@@ -1,17 +1,17 @@
 //! Gap-free Mongo event stream for sandbox lifecycle changes.
 
+mod historical;
+#[cfg(test)]
+mod historical_tests;
 mod retry;
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::{
-    SandboxEvent, SandboxEventKind, SandboxUnpublishedRecoveryProof, TypedFailure,
-};
+use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
 use mongodb::bson::{doc, Document};
 use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
-use serde::Deserialize;
 
 use super::sandbox_mongo::{
     commit_transaction, i64_field_matches, is_duplicate_key, is_transient, read_record,
@@ -63,12 +63,9 @@ pub(super) fn event_document(event: &SandboxEvent) -> Result<Document, SandboxSt
 }
 
 pub(super) fn read_event(document: &Document) -> Result<SandboxEvent, SandboxStoreError> {
-    let event: SandboxEvent = match read_record(document) {
-        Ok(event) => event,
-        Err(error) => read_historical_event(document)
-            .map_err(SandboxStoreError::Corrupt)?
-            .ok_or(SandboxStoreError::Corrupt(error))?,
-    };
+    let event: SandboxEvent = read_record(document)
+        .or_else(|error| historical::read_historical_event(document)?.ok_or(error))
+        .map_err(SandboxStoreError::Corrupt)?;
     let seq = signed(event.seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt)?;
     if !string_field_matches(document, "_id", &event_id(&event.sandbox_id, event.seq))
         || !string_field_matches(document, "sandbox_id", event.sandbox_id.as_str())
@@ -79,207 +76,6 @@ pub(super) fn read_event(document: &Document) -> Result<SandboxEvent, SandboxSto
         ));
     }
     Ok(event)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredSandboxEvent {
-    sandbox_id: SandboxId,
-    seq: u64,
-    appended_at: String,
-    kind: Document,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum HistoricalSandboxEvent {
-    WorkStepCompleted {
-        #[serde(rename = "step")]
-        _step: StoredAction,
-    },
-    WorkStepFailed {
-        #[serde(rename = "step")]
-        _step: StoredAction,
-        #[serde(rename = "failure")]
-        _failure: TypedFailure,
-    },
-    CheckpointSealed {
-        #[serde(rename = "object_reference")]
-        _object_reference: String,
-    },
-    StatusChanged {
-        from: StoredStatus,
-        to: StoredStatus,
-    },
-    RuntimeRecoveryAdmitted {
-        previous_status: StoredStatus,
-        #[serde(rename = "target_runtime_version")]
-        _target_runtime_version: String,
-        #[serde(rename = "proof")]
-        _proof: Box<SandboxUnpublishedRecoveryProof>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StoredStatus {
-    Provisioning,
-    Installing,
-    Active,
-    Pausing,
-    Paused,
-    Reviving,
-    CredentialRotating,
-    Rotating,
-    Failed,
-    Retiring,
-    Retired,
-}
-
-impl StoredStatus {
-    fn is_retired_spelling(&self) -> bool {
-        matches!(self, Self::Installing | Self::CredentialRotating)
-    }
-}
-
-#[derive(Deserialize, serde::Serialize)]
-#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
-enum StoredAction {
-    ProvisionRuntime,
-    RunInstall,
-    MintInitialCredential,
-    DeliverInitialCredential,
-    CreateProfileWorkspace(u16),
-    Activate,
-    WaitForCredentialRotation,
-    MintRotatedCredential,
-    DeliverRotatedCredential,
-    RevokeRotatedCredential,
-    FinishCredentialRotation,
-    RunLifecycleOperation,
-    StopAgents,
-    RevokeRetirementCredentials,
-    TeardownRuntime,
-    MarkRetired,
-    RetryRetiredRevocations,
-    WaitForPurge,
-    Purge,
-    None,
-}
-
-fn read_historical_event(document: &Document) -> Result<Option<SandboxEvent>, String> {
-    let stored: StoredSandboxEvent = read_record(document)?;
-    let Ok(tag) = stored.kind.get_str("type") else {
-        return Ok(None);
-    };
-    if !matches!(
-        tag,
-        "work_step_completed"
-            | "work_step_failed"
-            | "checkpoint_sealed"
-            | "status_changed"
-            | "runtime_recovery_admitted"
-    ) {
-        return Ok(None);
-    }
-    let kind: HistoricalSandboxEvent =
-        mongodb::bson::deserialize_from_document(stored.kind.clone())
-            .map_err(|err| err.to_string())?;
-    let archived = match kind {
-        HistoricalSandboxEvent::StatusChanged { from, to } => {
-            from.is_retired_spelling() || to.is_retired_spelling()
-        }
-        HistoricalSandboxEvent::RuntimeRecoveryAdmitted {
-            previous_status, ..
-        } => previous_status.is_retired_spelling(),
-        _ => true,
-    };
-    if !archived {
-        return Ok(None);
-    }
-    let kind =
-        mongodb::bson::deserialize_from_document(stored.kind).map_err(|err| err.to_string())?;
-    Ok(Some(SandboxEvent {
-        sandbox_id: stored.sandbox_id,
-        seq: stored.seq,
-        appended_at: stored.appended_at,
-        kind: SandboxEventKind::Historical(kind),
-    }))
-}
-
-#[cfg(test)]
-mod historical_tests {
-    use super::*;
-
-    fn stored_event(kind: Document) -> Document {
-        let sandbox_id = SandboxId("sbx_stored_history".into());
-        doc! {
-            "_id": event_id(&sandbox_id, 12),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "sandbox_id": sandbox_id.as_str(),
-            "seq": 12_i64,
-            "record": {
-                "sandbox_id": sandbox_id.as_str(),
-                "seq": 12_i64,
-                "appended_at": "2026-09-05T00:00:00Z",
-                "kind": kind,
-            }
-        }
-    }
-
-    #[test]
-    fn sandbox_history_preserves_payloads_and_raw_sequence() {
-        for kind in [
-            doc! {
-                "type": "work_step_completed",
-                "step": { "kind": "create_profile_workspace", "index": 2_i32 },
-            },
-            doc! {
-                "type": "work_step_failed",
-                "step": { "kind": "teardown_runtime" },
-                "failure": { "class": "runtime_unavailable", "detail": "runtime did not stop" },
-            },
-            doc! { "type": "checkpoint_sealed", "object_reference": "stored-checkpoint" },
-            doc! { "type": "status_changed", "from": "installing", "to": "active" },
-            doc! { "type": "status_changed", "from": "credential_rotating", "to": "active" },
-        ] {
-            let document = stored_event(kind.clone());
-            let history = read_historical_event(&document).unwrap().unwrap();
-            let expected: serde_json::Value =
-                mongodb::bson::deserialize_from_document(kind).unwrap();
-            assert_eq!(history.seq, 12);
-            assert_eq!(history.sandbox_id.as_str(), "sbx_stored_history");
-            assert_eq!(history.appended_at, "2026-09-05T00:00:00Z");
-            assert!(!history.kind.is_public_replay_event());
-            assert_eq!(serde_json::to_value(history.kind).unwrap(), expected);
-            assert_eq!(
-                serde_json::to_value(read_event(&document).unwrap().kind).unwrap(),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn sandbox_history_rejects_malformed_payloads_and_excludes_current_events() {
-        for kind in [
-            doc! { "type": "work_step_completed", "step": { "kind": "unknown" } },
-            doc! { "type": "work_step_completed", "step": { "kind": "create_profile_workspace" } },
-            doc! { "type": "work_step_failed", "step": { "kind": "teardown_runtime" } },
-            doc! { "type": "checkpoint_sealed", "object_reference": "checkpoint", "extra": true },
-            doc! { "type": "status_changed", "from": "installing", "to": "unknown" },
-        ] {
-            assert!(read_historical_event(&stored_event(kind)).is_err());
-        }
-        let mut document =
-            stored_event(doc! { "type": "status_changed", "from": "provisioning", "to": "active" });
-        assert!(read_historical_event(&document).unwrap().is_none());
-        assert!(read_event(&document).unwrap().kind.is_public_replay_event());
-        document.insert("seq", 13_i64);
-        assert!(matches!(
-            read_event(&document),
-            Err(SandboxStoreError::Corrupt(_))
-        ));
-    }
 }
 
 pub(super) enum TransactionEventError {
