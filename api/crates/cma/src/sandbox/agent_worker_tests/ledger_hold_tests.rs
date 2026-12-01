@@ -1,59 +1,64 @@
 use super::*;
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentStopRequest};
-use layer3_adapter::wire::RequestFrame;
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::{AgentSlot, ConversationChannel, RuntimeObservation};
 
 mod skills;
 mod slow;
 
-pub(super) const CASES: [(AgentWorkStep, WireOperation, AgentWorkStep); 10] = [
+pub(super) const CASES: [(AgentWorkStep, ReceiverEffect, AgentWorkStep); 10] = [
     (
         AgentWorkStep::AddWorktree,
-        WireOperation::AddWorktree,
+        ReceiverEffect::Open,
         AgentWorkStep::MaterializeHome,
     ),
     (
         AgentWorkStep::MaterializeHome,
-        WireOperation::MaterializeAgentHome,
+        ReceiverEffect::Open,
         AgentWorkStep::OpenConversation,
     ),
     (
         AgentWorkStep::OpenConversation,
-        WireOperation::OpenAgent,
+        ReceiverEffect::Open,
         AgentWorkStep::PublishReady,
     ),
     (
         AgentWorkStep::PublishReady,
-        WireOperation::OpenAgent,
+        ReceiverEffect::Attach,
         AgentWorkStep::PublishConnection,
     ),
     (
         AgentWorkStep::DispatchFirstMessage,
-        WireOperation::OpenAgent,
+        ReceiverEffect::Attach,
         AgentWorkStep::None,
     ),
     (
         AgentWorkStep::PublishConnection,
-        WireOperation::OpenAgent,
+        ReceiverEffect::Attach,
         AgentWorkStep::None,
     ),
     (
         AgentWorkStep::CloseProcess,
-        WireOperation::CloseAgent,
+        ReceiverEffect::Stop,
         AgentWorkStep::PublishStopped,
     ),
     (
         AgentWorkStep::EnsureProcessClosed,
-        WireOperation::CloseAgent,
+        ReceiverEffect::Stop,
         AgentWorkStep::RemoveHome,
     ),
     (
         AgentWorkStep::RemoveHome,
-        WireOperation::RemoveAgentHome,
+        ReceiverEffect::Purge,
         AgentWorkStep::RemoveWorktree,
     ),
     (
         AgentWorkStep::RemoveWorktree,
-        WireOperation::RemoveWorktree,
+        ReceiverEffect::Purge,
         AgentWorkStep::PublishDeleted,
     ),
 ];
@@ -68,11 +73,20 @@ pub(super) fn worker<S: FixtureStore>(
     store: Arc<S>,
     holder: &str,
 ) -> Arc<AgentWorker> {
+    worker_with_adapter(h, store, holder, h.adapter.clone())
+}
+
+fn worker_with_adapter<S: FixtureStore>(
+    h: &Harness<S>,
+    store: Arc<S>,
+    holder: &str,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter: h.adapter.clone(),
+            adapter,
             skills: Arc::new(EmptyAgentSkillResolver),
             // A restarted API must recover without a local staged attachment.
             registry: registry.clone(),
@@ -105,15 +119,23 @@ pub(super) async fn prepare<S: FixtureStore>(h: &Harness<S>, step: AgentWorkStep
         for _ in 0..2 {
             run_preparation(h, &agent.id).await;
         }
-        h.backend.lose_next_response(WireOperation::OpenAgent);
-        run_preparation(h, &agent.id).await;
-        let at = due(&h.stored(&agent.id).await);
-        h.backend.fail_next(
-            WireOperation::OpenAgent,
-            "request_rejected",
-            "synthetic rejection",
+        let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
+        let adapter = Arc::new(CodexAdapter::new(
+            receiver.clone(),
+            CodexSandboxSpec::default(),
+        ));
+        let worker = worker_with_adapter(h, h.store.clone(), "cleanup-preparation", adapter);
+        receiver.lose_reply(ReceiverEffect::Open);
+        let at = due(&h.stored(&agent.id).await)
+            .max(h.now)
+            .max(SystemTime::now());
+        assert!(worker.run_one(&agent.id, at).await.unwrap());
+        let at = due(&h.stored(&agent.id).await).max(at);
+        receiver.refuse(
+            ReceiverEffect::Open,
+            AdapterError::Rejected("synthetic rejection".into()),
         );
-        assert!(h.worker.run_one(&agent.id, at).await.unwrap());
+        assert!(worker.run_one(&agent.id, at).await.unwrap());
         let failed = h.stored(&agent.id).await;
         assert_eq!(failed.status, AgentStatus::Failed);
         h.store
@@ -181,14 +203,6 @@ async fn run_preparation<S: FixtureStore>(h: &Harness<S>, id: &AgentId) {
         .unwrap_or_else(|error| { panic!("fixture failed at {:?}: {error}", current.work.step) }));
 }
 
-pub(super) fn refuse(h: &Harness<impl FixtureStore>, op: WireOperation) {
-    h.backend.fail_next(
-        op,
-        "mutation_ledger_capacity",
-        "runtime mutation ledger capacity is exhausted",
-    );
-}
-
 pub(super) fn preserved(before: &Agent, after: &Agent) {
     assert_eq!(after.status, before.status);
     assert_eq!(after.work.step, before.work.step);
@@ -205,25 +219,215 @@ pub(super) fn preserved(before: &Agent, after: &Agent) {
     assert_eq!(after.conversation, expected);
 }
 
-pub(super) fn request_identity(request: &RequestFrame) -> (u64, String, String) {
-    macro_rules! identity {
-        ($value:expr) => {
-            (
-                $value.authority_fence,
-                $value.request.operation_id.clone(),
-                $value.request.request_sha256.clone(),
-            )
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReceiverEffect {
+    Open,
+    Attach,
+    Stop,
+    Purge,
+    InstallSkill,
+}
+
+enum Reply {
+    Refuse {
+        error: AdapterError,
+        delay: Duration,
+    },
+    Lost,
+}
+
+#[derive(Clone)]
+struct ReceiverCall {
+    effect: ReceiverEffect,
+    fence: u64,
+    operation: String,
+    digest: String,
+}
+
+pub(super) struct ReceiverBackend {
+    backend: InMemoryHostedBackend,
+    replies: Mutex<VecDeque<(ReceiverEffect, Reply)>>,
+    calls: Mutex<Vec<ReceiverCall>>,
+    mutations: Mutex<Vec<HostedMutation>>,
+}
+
+impl ReceiverBackend {
+    fn new(backend: InMemoryHostedBackend) -> Self {
+        Self {
+            backend,
+            replies: Mutex::default(),
+            calls: Mutex::default(),
+            mutations: Mutex::default(),
+        }
+    }
+
+    pub(super) fn refuse(&self, effect: ReceiverEffect, error: AdapterError) {
+        self.refuse_after(effect, error, Duration::ZERO);
+    }
+
+    fn refuse_after(&self, effect: ReceiverEffect, error: AdapterError, delay: Duration) {
+        self.replies
+            .lock()
+            .unwrap()
+            .push_back((effect, Reply::Refuse { error, delay }));
+    }
+
+    pub(super) fn lose_reply(&self, effect: ReceiverEffect) {
+        self.replies
+            .lock()
+            .unwrap()
+            .push_back((effect, Reply::Lost));
+    }
+
+    pub(super) fn count(&self, effect: ReceiverEffect) -> usize {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.effect == effect)
+            .count()
+    }
+
+    pub(super) fn mutations(&self) -> Vec<HostedMutation> {
+        self.mutations.lock().unwrap().clone()
+    }
+
+    fn observe(&self, call: ReceiverCall) -> Option<Reply> {
+        let effect = call.effect;
+        self.calls.lock().unwrap().push(call);
+        let mut replies = self.replies.lock().unwrap();
+        let index = replies.iter().position(|(pending, _)| *pending == effect)?;
+        replies.remove(index).map(|(_, reply)| reply)
+    }
+}
+
+fn mutation_call(request: &HostedMutation) -> Option<ReceiverCall> {
+    macro_rules! call {
+        ($effect:ident, $value:expr) => {
+            Some(ReceiverCall {
+                effect: ReceiverEffect::$effect,
+                fence: $value.authority_fence,
+                operation: $value.request.rt_op_id.clone(),
+                digest: layer2_core::profiles::content_digest(&$value.request).unwrap(),
+            })
         };
     }
     match request {
-        RequestFrame::AddWorktree(value) => identity!(value),
-        RequestFrame::MaterializeAgentHome(value) => identity!(value),
-        RequestFrame::OpenAgent(value) => identity!(value),
-        RequestFrame::CloseAgent(value) => identity!(value),
-        RequestFrame::RemoveAgentHome(value) => identity!(value),
-        RequestFrame::RemoveWorktree(value) => identity!(value),
-        _ => panic!("unexpected mutation fixture"),
+        HostedMutation::OpenComplete(value) => call!(Open, value),
+        HostedMutation::Stop(value) => call!(Stop, value),
+        HostedMutation::PurgeSlot(value) => call!(Purge, value),
+        HostedMutation::InstallSkill(value) => call!(InstallSkill, value),
+        _ => None,
     }
+}
+
+pub(super) fn request_identity(request: &HostedMutation) -> (u64, String, String) {
+    let call = mutation_call(request).expect("expected an Agent receiver mutation");
+    (call.fence, call.operation, call.digest)
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for ReceiverBackend {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.backend.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.backend.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.backend.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.mutations.lock().unwrap().push(request.clone());
+        let reply = mutation_call(request).and_then(|call| self.observe(call));
+        if let Some(Reply::Refuse { error, delay }) = reply {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            return Err(error);
+        }
+        let receipt = self.backend.exchange_mutation(handle, request).await?;
+        if matches!(reply, Some(Reply::Lost)) {
+            return Err(AdapterError::Unavailable(
+                "receiver reply lost after effect".into(),
+            ));
+        }
+        Ok(receipt)
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        fence: u64,
+        conversation_id: &str,
+        cwd: &str,
+        settings: HostedAgentOpenSettings,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        let reply = self.observe(ReceiverCall {
+            effect: ReceiverEffect::Attach,
+            fence,
+            operation: conversation_id.to_owned(),
+            digest: layer2_core::profiles::content_digest(&(slot, cwd)).unwrap(),
+        });
+        if let Some(Reply::Refuse { error, delay }) = reply {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            return Err(error);
+        }
+        self.backend
+            .attach_agent(handle, slot, fence, conversation_id, cwd, settings, updates)
+            .await
+    }
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.backend.teardown(handle).await
+    }
+}
+
+pub(super) fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<ReceiverBackend> {
+    let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
+    let adapter = Arc::new(CodexAdapter::new(
+        receiver.clone(),
+        CodexSandboxSpec::default(),
+    ));
+    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
+    config.lease_duration = Duration::from_secs(30);
+    config.retry_delay = Duration::from_secs(1);
+    config.open_timeout = Duration::from_secs(2);
+    h.worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: h.store.clone(),
+            adapter: adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: h.registry.clone(),
+            updates: h.updates.clone(),
+            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
+        },
+        config,
+    );
+    h.adapter = adapter;
+    receiver
 }
 
 #[tokio::test(start_paused = true)]
@@ -234,12 +438,17 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
         let initial = prepare(&h, step).await;
         assert_eq!(initial.work.step, step);
         let parent = h.store.get_sandbox(&initial.sandbox_id).await.unwrap();
-        let start = h.backend.requests().await.len();
+        let receiver = observe_receiver(&mut h);
         let mut previous = initial.clone();
         let mut at = due(&previous).max(h.now);
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
             let worker = worker(&h, h.store.clone(), &format!("holder-{attempt}"));
-            refuse(&h, op);
+            receiver.refuse(
+                op,
+                AdapterError::RuntimeLedgerHold(
+                    "runtime mutation ledger capacity is exhausted".into(),
+                ),
+            );
             assert!(worker.run_one(&initial.id, at).await.unwrap(), "{step:?}");
             let held = h.stored(&initial.id).await;
             // First startup attempt may record its original effect intent.
@@ -276,11 +485,13 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
             at = due(&held);
             previous = held;
         }
-        let requests = h.backend.requests().await;
-        let identities: Vec<_> = requests[start..]
+        let identities: Vec<_> = receiver
+            .calls
+            .lock()
+            .unwrap()
             .iter()
-            .filter(|(_, request)| request.operation() == op)
-            .map(|(_, request)| request_identity(request))
+            .filter(|call| call.effect == op)
+            .map(|call| (call.fence, call.operation.clone(), call.digest.clone()))
             .collect();
         assert_eq!(identities.len(), 6, "{step:?}");
         for pair in identities.windows(2) {
