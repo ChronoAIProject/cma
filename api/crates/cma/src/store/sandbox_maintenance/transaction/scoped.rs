@@ -70,12 +70,13 @@ pub(in crate::store::sandbox_maintenance) async fn apply(
     if store.sandbox_admission_routing().is_none() {
         let _ = store.install_sandbox_admission_routing_fixture();
     }
-    apply_with_sources(
+    apply_with_clock(
         store,
         request,
         session,
         None,
         IntegrityFailurePolicy::Quarantine,
+        Some(mongodb::bson::DateTime::now().timestamp_millis()),
     )
     .await
 }
@@ -87,10 +88,22 @@ pub(in crate::store::sandbox_maintenance) async fn apply_with_sources(
     sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
+    apply_with_clock(store, request, session, sources, failure_policy, None).await
+}
+
+pub(in crate::store::sandbox_maintenance) async fn apply_with_clock(
+    store: &MongoSandboxStore,
+    request: &MaintenanceRequest,
+    session: &mut ClientSession,
+    sources: Option<&CapturedActivities>,
+    failure_policy: IntegrityFailurePolicy,
+    admitted_at_ms: Option<i64>,
+) -> Result<MaintenanceReceipt, ApplyError> {
     MaintenancePreparation {
         request,
         sources,
         failure_policy,
+        admitted_at_ms,
     }
     .prepare(store, session)
     .await?
@@ -104,6 +117,11 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     session: &mut ClientSession,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
+    let admitted_at_ms = store
+        .sandbox_phases("active")
+        .server_time_ms()
+        .await
+        .map_err(ApplyError::Domain)?;
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -118,6 +136,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         request,
         sources: sources.as_ref(),
         failure_policy,
+        admitted_at_ms: Some(admitted_at_ms),
     };
     scope
         .prepare_sandbox_maintenance(store, preparation)
@@ -250,9 +269,9 @@ async fn stage_rotation<'session>(
     rotation: &layer2_core::sandbox::store::SandboxImageRotationRequest,
     admission: Admission,
 ) -> Result<(&'session mut ClientSession, Sandbox), ApplyError> {
-    let (session, mut sandbox, lease) = match candidate.status {
+    let (session, sandbox) = match candidate.status {
         SandboxStatus::Rotating => {
-            let (session, sandbox, lease, _) = store
+            let (session, sandbox, _, _) = store
                 .stage_active_image_update_with_agents(
                     transaction.into_scope()?,
                     current,
@@ -264,16 +283,17 @@ async fn stage_rotation<'session>(
                         owner_epoch: admission.epoch,
                         admitted_at_ms: admission.at_ms,
                         at: &rotation.requested_at,
+                        evidence: Some(&candidate),
                     },
                 )
                 .await
                 .map_err(lifecycle_error)?;
-            (session, sandbox, lease)
+            (session, sandbox)
         }
         SandboxStatus::Reviving => {
             let session = transaction.into_scope()?.release();
             let first_leg_id = admission.operation_id(current, MajorOpKind::ReviveSandbox);
-            let (sandbox, lease, _) = store
+            let (sandbox, _, _) = store
                 .stage_paused_image_update(
                     session,
                     current,
@@ -284,22 +304,15 @@ async fn stage_rotation<'session>(
                         owner_member: &admission.member,
                         owner_epoch: admission.epoch,
                         at: &rotation.requested_at,
+                        evidence: Some(&candidate),
                     },
                 )
                 .await
                 .map_err(lifecycle_error)?;
-            (session, sandbox, lease)
+            (session, sandbox)
         }
         _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     };
-    // The numbered writer owns the runtime generation, target and child fences.
-    // Record the evidence-bound update request in its same transaction.
-    sandbox.lifecycle.runtime_update = candidate.lifecycle.runtime_update;
-    sandbox.lifecycle.runtime_migration_admission = candidate.lifecycle.runtime_migration_admission;
-    if sandbox.status == SandboxStatus::Rotating {
-        sandbox.lifecycle.home_recovery = candidate.lifecycle.home_recovery;
-        sandbox.lifecycle.rollback_image = candidate.lifecycle.rollback_image;
-    }
     if sandbox.lifecycle.runtime_migration_admission.is_some() {
         crate::store::work_schema::floor::retain_runtime_migration(store, session)
             .await
@@ -308,26 +321,6 @@ async fn stage_rotation<'session>(
     sandbox
         .validate()
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let fields = sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?;
-    let exact_lease = bson::serialize_to_bson(&lease)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let result = store
-        .sandboxes
-        .update_one(
-            doc! {
-                "_id": sandbox.id.as_str(), "status": sandbox.status.as_str(),
-                "op_lease": exact_lease,
-                "revision": signed(sandbox.revision, "maintenance admission revision")
-                    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-            },
-            crate::store::work_lease_update::replacement(fields),
-        )
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
     Ok((session, sandbox))
 }
 

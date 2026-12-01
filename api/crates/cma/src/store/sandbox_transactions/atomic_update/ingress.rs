@@ -124,6 +124,7 @@ impl MongoSandboxStore {
                     owner_epoch: 0,
                     admitted_at_ms: now,
                     at: &at,
+                    evidence: None,
                 },
             )
             .await
@@ -196,6 +197,7 @@ impl MongoSandboxStore {
                             owner_member: request.owner_member,
                             owner_epoch: request.owner_epoch,
                             at: request.at,
+                            evidence: None,
                         },
                     )
                     .await?;

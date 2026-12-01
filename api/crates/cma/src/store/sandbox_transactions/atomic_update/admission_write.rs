@@ -1,0 +1,69 @@
+use super::{conflict, corrupt, guarded, signed, ApplyError, MongoSandboxStore, Sandbox};
+use cma_am_mongo_primitives::guarded::{check_fence, lifecycle_admission_filter, FenceCheck};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{SandboxLifecycleBlocker, SandboxStatus};
+use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::ClientSession;
+
+pub(super) async fn stage_active(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    current: &Sandbox,
+    row: &Document,
+    lease: &ActiveOpLease,
+    epoch: i64,
+    (mut fields, reset): (Document, Document),
+) -> Result<(), ApplyError> {
+    fields.insert(
+        "op_lease",
+        bson::serialize_to_bson(lease).map_err(|error| corrupt(error.to_string()))?,
+    );
+    let expected_fence = current.operation_lease().map(|previous| previous.op_fence);
+    let previous = row.get("op_lease").cloned().unwrap_or(Bson::Null);
+    let predicate = doc! {
+        "owner": current.owner.as_str(),
+        "revision": signed(current.revision, "image update revision").map_err(corrupt)?,
+        "$expr": { "$and": [
+            { "$eq": [{ "$ifNull": ["$op_lease", null] }, { "$literal": previous }] },
+            { "$eq": [{ "$ifNull": ["$owner_epoch", 1_i64] }, epoch] },
+            { "$lt": [{ "$toLong": "$$NOW" }, lease.lease_until_ms] },
+            { "$lt": [{ "$toLong": "$$NOW" }, lease.deadline_at_ms] },
+        ] },
+    };
+    let filter = lifecycle_admission_filter(
+        current.id.as_str(),
+        expected_fence,
+        current.status.as_str(),
+        predicate,
+    )
+    .map_err(guarded)?;
+    let write = store
+        .sandboxes
+        .update_one(filter, doc! { "$set": fields, "$unset": reset })
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if write.matched_count == 1 {
+        return Ok(());
+    }
+    match check_fence(
+        &store.sandboxes,
+        session,
+        current.id.as_str(),
+        expected_fence.unwrap_or_default(),
+    )
+    .await
+    .map_err(guarded)?
+    {
+        FenceCheck::StaleFence => Err(conflict()),
+        FenceCheck::Current | FenceCheck::Superseded => Err(superseded(current.status)),
+    }
+}
+
+pub(super) fn superseded(status: SandboxStatus) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::LifecycleBusy {
+        status,
+        reason: SandboxLifecycleBlocker::WorkInProgress,
+    })
+}

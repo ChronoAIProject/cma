@@ -5,9 +5,7 @@ use super::{
 };
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-use cma_am_mongo_primitives::guarded::{
-    preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
     SandboxStatus as OperationStatus,
@@ -74,6 +72,7 @@ impl MongoSandboxStore {
                     owner_epoch,
                     admitted_at_ms,
                     at: &at,
+                    evidence: None,
                 },
             )
             .await?;
@@ -162,7 +161,7 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let (next, lease) = self
+        let (mut next, lease) = self
             .admit_same_image_revive(
                 session,
                 current,
@@ -187,13 +186,38 @@ impl MongoSandboxStore {
         };
         let encoded =
             bson::serialize_to_document(&intent).map_err(|error| corrupt(error.to_string()))?;
+        let epoch = signed(request.owner_epoch, "image update owner epoch").map_err(corrupt)?;
+        let exact_lease =
+            bson::serialize_to_bson(&lease).map_err(|error| corrupt(error.to_string()))?;
         let predicate = doc! {
             "owner": current.owner.as_str(),
-            "op_lease.op_id": &lease.op_id,
-            "op_lease.op_kind": "revive_sandbox",
-            "op_lease.phase": "executing",
+            "revision": signed(next.revision, "image update revive revision").map_err(corrupt)?,
             "pending_followup_update": request.target_image,
+            "$expr": { "$and": [
+                { "$eq": ["$owner_epoch", epoch] },
+                { "$eq": ["$op_lease", { "$literal": exact_lease }] },
+                { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.lease_until_ms"] },
+                { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+            ] },
         };
+        let mut fields = doc! { "op_image_update_intent": encoded };
+        if let Some(evidence) = request.evidence {
+            copy_maintenance_evidence(&mut next, evidence);
+            let lifecycle = bson::serialize_to_document(&next.lifecycle)
+                .map_err(|error| corrupt(error.to_string()))?;
+            fields.insert(
+                "document_schema_version",
+                crate::store::work_schema::sandbox_version(&next),
+            );
+            for field in ["runtime_update", "runtime_migration_admission"] {
+                fields.insert(
+                    format!("record.lifecycle.{field}"),
+                    lifecycle.get(field).cloned().unwrap_or(Bson::Null),
+                );
+            }
+            next.validate()
+                .map_err(|error| corrupt(error.to_string()))?;
+        }
         let outcome = transition_with_fence_where(
             &self.sandboxes,
             session,
@@ -201,13 +225,16 @@ impl MongoSandboxStore {
             lease.op_fence,
             "reviving",
             predicate,
-            doc! { "$set": { "op_image_update_intent": encoded } },
+            doc! { "$set": fields },
         )
         .await
         .map_err(guarded)?;
         match outcome {
             TransitionOutcome::Applied => Ok((next, lease, intent)),
-            TransitionOutcome::StaleFence | TransitionOutcome::Superseded => Err(conflict()),
+            TransitionOutcome::StaleFence => Err(conflict()),
+            TransitionOutcome::Superseded => {
+                Err(super::admission_write::superseded(SandboxStatus::Reviving))
+            }
         }
     }
 
@@ -361,6 +388,11 @@ impl MongoSandboxStore {
         next.hydrate_pending_followup_update(None)
             .map_err(|_| conflict())?;
         next.lifecycle.runtime_generation_high_water = generation;
+        if let Some(evidence) = request.evidence {
+            copy_maintenance_evidence(&mut next, evidence);
+        }
+        next.validate()
+            .map_err(|error| corrupt(error.to_string()))?;
         let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
         fields.remove("pending_followup_update");
         let shard = i32::from(layer2_core::sandbox_shard_id(current.id.as_str()));
@@ -388,42 +420,47 @@ impl MongoSandboxStore {
             dispatch::ANCHOR_DISPATCH: "",
             "pending_followup_update": "",
         });
-        let outcome = preempt_with_fence(
-            &self.sandboxes,
+        super::admission_write::stage_active(
+            self,
             session,
-            current.id.as_str(),
-            bson::serialize_to_document(&lease).map_err(|error| corrupt(error.to_string()))?,
-            doc! { "$set": fields, "$unset": reset },
+            &current,
+            &row,
+            &lease,
+            epoch,
+            (fields, reset),
         )
-        .await
-        .map_err(guarded)?;
-        match outcome {
-            PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
-                crate::store::sandbox_usage::save::record_saved(
-                    self,
-                    session,
-                    &next,
-                    current.revision,
-                )
-                .await?;
-                crate::store::sandbox_events::append_in_transaction(
-                    self,
-                    session,
-                    &current.id,
-                    next.updated_at.clone(),
-                    SandboxEventKind::StatusChanged {
-                        from: current.status,
-                        to: next.status,
-                    },
-                )
-                .await?;
-                Ok((next, lease, target))
-            }
-            PreemptionOutcome::Applied { .. } => Err(corrupt(
-                "image update fence disagrees with admission".into(),
-            )),
-            PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
-        }
+        .await?;
+        crate::store::sandbox_usage::save::record_saved(self, session, &next, current.revision)
+            .await?;
+        crate::store::sandbox_events::append_in_transaction(
+            self,
+            session,
+            &current.id,
+            next.updated_at.clone(),
+            SandboxEventKind::StatusChanged {
+                from: current.status,
+                to: next.status,
+            },
+        )
+        .await?;
+        Ok((next, lease, target))
+    }
+}
+
+fn copy_maintenance_evidence(next: &mut Sandbox, evidence: &Sandbox) {
+    next.lifecycle
+        .runtime_update
+        .clone_from(&evidence.lifecycle.runtime_update);
+    next.lifecycle
+        .runtime_migration_admission
+        .clone_from(&evidence.lifecycle.runtime_migration_admission);
+    if next.status == SandboxStatus::Rotating {
+        next.lifecycle
+            .home_recovery
+            .clone_from(&evidence.lifecycle.home_recovery);
+        next.lifecycle
+            .rollback_image
+            .clone_from(&evidence.lifecycle.rollback_image);
     }
 }
 
