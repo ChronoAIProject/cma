@@ -2,6 +2,56 @@ import { test, expect } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { noEffects } from './resource-lifecycle.fixture';
 
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Sandbox Activity identifies Agents at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), theme);
+      const boundary = new LocalStartup();
+      const first = {
+        ...boundary.workspace.agents[0]!,
+        title: 'Research task',
+        owner_title: 'Research task',
+      };
+      const second = {
+        ...first,
+        id: 'agt_second',
+        title: 'Review task',
+        owner_title: 'Review task',
+      };
+      boundary.workspace = { ...boundary.workspace, agents: [first, second] };
+      boundary.otherAgents = [{ ...boundary.agent, id: second.id }];
+      await boundary.route(page, baseURL!);
+      const events = [first.id, second.id, 'agt_previous'].map((agent_id, index) => ({
+        sandbox_id: boundary.sandbox.id,
+        seq: index + 1,
+        appended_at: localTime,
+        kind: { type: 'agent_status_changed', agent_id, from: 'ready', to: 'paused' },
+      }));
+      await page.route('**/api/v1/sandboxes/*/events**', (route) => {
+        const after = Number(new URL(route.request().url()).searchParams.get('after') ?? 0);
+        return route.fulfill({ json: events.filter(({ seq }) => seq > after) });
+      });
+      await page.goto(`/sandboxes/${boundary.sandbox.id}`);
+      const activity = page.getByRole('tab', { name: 'Activity', exact: true });
+      await activity.press('Enter');
+      const recorded = page.getByRole('region', { name: 'Recorded activity' });
+      await expect(recorded.getByRole('listitem')).toHaveText([
+        /Research task \(agt_contract\): Paused/,
+        /Review task \(agt_second\): Paused/,
+        /Agent agt_previous: Paused/,
+      ]);
+      await expect(activity).toBeFocused();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await recorded.screenshot({ path: info.outputPath('agent-activity.png') });
+      noEffects(boundary);
+    });
+  }
+}
+
 for (const width of [1440, 390]) {
   test(`LOCAL retained history stays readable while lifecycle gates mutations at ${width}px`, async ({
     page,

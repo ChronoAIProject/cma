@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { agentDisplayTitle } from '../agent/presentation';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
@@ -69,6 +70,11 @@ export function SandboxSections({
     sandbox,
     readEnabled,
   });
+  const agentNames = new Map(
+    contents?.workspaces.flatMap(({ agents }) =>
+      agents.map((agent) => [agent.id, agentDisplayTitle(agent)] as const),
+    ),
+  );
   return (
     <SandboxTabs
       label="Sandbox sections"
@@ -131,12 +137,18 @@ export function SandboxSections({
               {sandboxQuiet(sandbox) ? (
                 <>
                   <p>No Sandbox operation is in progress.</p>
-                  <SandboxActivity client={client} sandboxId={sandbox.id} settled />
+                  <SandboxActivity
+                    client={client}
+                    sandboxId={sandbox.id}
+                    agentNames={agentNames}
+                    settled
+                  />
                 </>
               ) : (
                 <LifecycleProgress
                   client={client}
                   sandbox={sandbox}
+                  agentNames={agentNames}
                   observedAt={observedAt}
                   stale={stale}
                 />

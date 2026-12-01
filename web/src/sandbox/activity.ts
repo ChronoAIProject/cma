@@ -7,6 +7,7 @@ export interface ActivityEntry {
   readonly id: string;
   readonly at: string;
   readonly message: string;
+  readonly agentId?: string;
 }
 
 const steps: Readonly<Record<string, string>> = {
@@ -76,6 +77,13 @@ export function activityEntry(
   const timestamp = Date.parse(event.appendedAt);
   if (!Number.isFinite(timestamp) || !Number.isSafeInteger(event.seq) || event.seq < 1) return;
   const kind = event.kind;
+  const agentId =
+    source === 'sandbox' &&
+    kind.type === 'agent_status_changed' &&
+    typeof kind.agent_id === 'string' &&
+    kind.agent_id.trim()
+      ? kind.agent_id
+      : undefined;
   let message: string | undefined;
   if (kind.type === 'work_step_completed' || kind.type === 'work_step_failed') {
     const step =
@@ -106,7 +114,10 @@ export function activityEntry(
   ) {
     const label = known(statuses, kind.to);
     if (label !== undefined)
-      message = `${source === 'agent' || kind.type === 'agent_status_changed' ? 'Agent' : 'Sandbox'}: ${label}`;
+      message =
+        agentId === undefined
+          ? `${source === 'agent' || kind.type === 'agent_status_changed' ? 'Agent' : 'Sandbox'}: ${label}`
+          : label;
   } else if (source === 'sandbox' && sandboxKinds.has(kind.type)) {
     message = eventLabel(kind.type);
   } else if (source === 'agent' && kind.type === 'deleted') {
@@ -116,7 +127,12 @@ export function activityEntry(
   }
   return message === undefined
     ? undefined
-    : { id: `${source}-${event.seq}`, at: new Date(timestamp).toISOString(), message };
+    : {
+        id: `${source}-${event.seq}`,
+        at: new Date(timestamp).toISOString(),
+        message,
+        ...(agentId === undefined ? {} : { agentId }),
+      };
 }
 
 export function activityEntries(

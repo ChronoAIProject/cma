@@ -20,6 +20,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('distinguishes simultaneous Sandbox Agent transitions and retains unknown Agent identities', async () => {
+  const page = ['agt_one', 'agt_two'].map((agent_id, index) =>
+    event(index + 1, { type: 'agent_status_changed', agent_id, from: 'ready', to: 'paused' }),
+  );
+  const readSandboxEvents = vi.fn().mockResolvedValueOnce(page).mockResolvedValue([]);
+  render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" settled />);
+  expect(await screen.findByText('Agent agt_one: Paused')).toBeVisible();
+  expect(screen.getByText('Agent agt_two: Paused')).toBeVisible();
+});
+
 it('orders a display copy by real time then source and numeric sequence without changing ingestion', () => {
   const rows = [
     { id: 'sandbox-10', at, message: 'Sandbox tenth' },
