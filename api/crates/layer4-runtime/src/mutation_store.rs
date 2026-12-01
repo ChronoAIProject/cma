@@ -1,12 +1,17 @@
 //! Async supervisor interface. Format selection happens once before serving.
+#[cfg(test)]
 mod ticket;
 pub(crate) use crate::mutation_ledger::ProcessFilter;
-pub(crate) use ticket::{finish, Ticket};
+#[cfg(test)]
+pub(crate) use ticket::Ticket;
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::{self as v1, Operation, Record, Status};
-use crate::mutation_ledger::Ledger;
+use crate::mutation_journal as v1;
+#[cfg(test)]
+use crate::mutation_journal::{Operation, Status};
+use crate::mutation_ledger::{Ledger, Mutation};
+#[cfg(test)]
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 
@@ -16,16 +21,14 @@ pub(crate) struct Store {
     retirement: Option<crate::retirement_format::Reader>,
 }
 #[derive(Default)]
+#[cfg(test)]
 pub(crate) struct Cursor {
     scope: u64,
     after: String,
     done: bool,
 }
-pub(crate) struct Pending {
-    pub(crate) operation: Operation,
-    pub(crate) ticket: Ticket,
-}
 #[derive(Debug)]
+#[cfg(test)]
 pub(crate) enum Begin<T> {
     New(Ticket),
     Started(Ticket),
@@ -79,6 +82,15 @@ impl Store {
         Ok(())
     }
 
+    /// Check the verified retirement archive after the caller's fence preflight.
+    pub(crate) async fn authorize_retired_mutation(&self, mutation: &Mutation) -> Result<()> {
+        self.verify()?;
+        if let Some(retirement) = &self.retirement {
+            retirement.authorize_retired_mutation(mutation).await?;
+        }
+        Ok(())
+    }
+
     /// Current ledger clients require an indexed store on the bound persistent home.
     pub(crate) fn mutation_ledger(&self) -> Result<&Ledger> {
         self.verify()?;
@@ -96,6 +108,7 @@ impl Store {
         })?;
         Ok(ledger)
     }
+    #[cfg(test)]
     pub(crate) async fn admit(&self, fence: u64, operations: &[Operation]) -> Result<()> {
         self.authorize_retirement(operations).await?;
         match &self.ledger {
@@ -109,6 +122,7 @@ impl Store {
             },
         }
     }
+    #[cfg(test)]
     pub(crate) async fn admitted(&self, operation: &Operation) -> Result<bool> {
         self.authorize_retirement(std::slice::from_ref(operation))
             .await?;
@@ -118,64 +132,7 @@ impl Store {
         }
     }
 
-    pub(crate) async fn completed(&self, operation: &Operation) -> Result<bool> {
-        self.authorize_retirement(std::slice::from_ref(operation))
-            .await?;
-        match &self.ledger {
-            Some(ledger) => ledger.completed(operation.clone()).await,
-            None => v1::completed(&self.config, operation),
-        }
-    }
-
-    pub(crate) async fn find_operation(
-        &self,
-        operation_id: String,
-        operation: &Operation,
-    ) -> Result<Option<Record>> {
-        self.authorize_retirement(std::slice::from_ref(operation))
-            .await?;
-        match &self.ledger {
-            Some(ledger) => {
-                ledger
-                    .find_operation(operation_id, operation.subject.clone())
-                    .await
-            }
-            None => v1::find_operation(&self.config, &operation_id, &operation.subject),
-        }
-    }
-    pub(crate) async fn find_process_proof_record(
-        &self,
-        operation_id: String,
-        scope: &Operation,
-    ) -> Result<Option<Record>> {
-        self.authorize_retirement(std::slice::from_ref(scope))
-            .await?;
-        match &self.ledger {
-            Some(ledger) => {
-                ledger
-                    .find_operation(operation_id, scope.subject.clone())
-                    .await
-            }
-            None => v1::find_proof_record(&self.config, &operation_id, &scope.subject),
-        }
-    }
-
-    pub(crate) async fn has_process_writer(
-        &self,
-        agent_id: &str,
-        incarnation: u64,
-    ) -> Result<bool> {
-        use crate::mutation_authority::{self, ResourceKey};
-        let key = ResourceKey::AgentProcess {
-            agent_id: agent_id.to_owned(),
-            incarnation: Some(incarnation),
-        };
-        match &self.ledger {
-            Some(ledger) => ledger.has_process_writer(key).await,
-            None => mutation_authority::has_process_writer(&self.config, &key),
-        }
-    }
-
+    #[cfg(test)]
     pub(crate) async fn begin<T: DeserializeOwned>(
         &self,
         operation: &Operation,
@@ -206,6 +163,7 @@ impl Store {
             Status::Indeterminate => Begin::Indeterminate(entry.record.error()?),
         })
     }
+    #[cfg(test)]
     pub(crate) async fn recovery_fence(&self, operation: &Operation) -> Result<Option<u64>> {
         self.authorize_retirement(std::slice::from_ref(operation))
             .await?;
@@ -214,29 +172,15 @@ impl Store {
             None => crate::mutation_authority::recovery_fence(&self.config, operation),
         }
     }
-    pub(crate) async fn started(&self, cursor: &mut Cursor) -> Result<Vec<Pending>> {
+    #[cfg(test)]
+    pub(crate) async fn started(&self, cursor: &mut Cursor) -> Result<Vec<Operation>> {
         self.require_serving().await?;
         if cursor.done {
             return Ok(Vec::new());
         }
         let Some(ledger) = &self.ledger else {
             cursor.done = true;
-            let began = std::time::Instant::now();
-            return v1::started(&self.config).map(|rows| {
-                if self.config.legacy_journal_recovery_enabled {
-                    tracing::info!(
-                        pending_operations = rows.len(),
-                        elapsed_ms = began.elapsed().as_millis() as u64,
-                        "runtime legacy ledger recovery scan completed"
-                    );
-                }
-                rows.into_iter()
-                    .map(|p| Pending {
-                        operation: p.operation,
-                        ticket: Ticket::legacy(p.ticket),
-                    })
-                    .collect()
-            });
+            return v1::started(&self.config);
         };
         loop {
             let rows = ledger
@@ -244,13 +188,7 @@ impl Store {
                 .await?;
             if let Some(last) = rows.last() {
                 cursor.after = last.operation().operation_id;
-                return Ok(rows
-                    .into_iter()
-                    .map(|r| Pending {
-                        operation: r.operation(),
-                        ticket: Ticket::indexed(Arc::clone(ledger), r),
-                    })
-                    .collect());
+                return Ok(rows.into_iter().map(|row| row.operation()).collect());
             }
             if cursor.scope == 0 && self.config.home_identity.is_some() {
                 cursor.scope = self.config.generation;
@@ -269,6 +207,7 @@ impl Store {
         Ok(v1::active_agents(&self.config)?
             .iter()
             .any(|agent| match &filter {
+                #[cfg(test)]
                 ProcessFilter::Any => true,
                 ProcessFilter::Agent(id) => agent.agent_id == *id,
                 ProcessFilter::Worktree(path) => {
@@ -280,6 +219,7 @@ impl Store {
             }))
     }
 
+    #[cfg(test)]
     async fn authorize_retirement(&self, operations: &[Operation]) -> Result<()> {
         self.verify()?;
         if let Some(retirement) = &self.retirement {
