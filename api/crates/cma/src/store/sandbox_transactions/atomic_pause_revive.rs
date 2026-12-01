@@ -155,7 +155,6 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
-        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
         use layer2_core::sandbox::AgentStatus;
 
         if ctx.resource != OperationResource::Sandbox
@@ -196,17 +195,15 @@ impl MongoSandboxStore {
             };
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
             let next = prepare(&current).map_err(ApplyError::Domain)?;
-            let children = scope.find_page(
-                &self.agents,
+            let children = self.retained_agents_in_scope(
+                &mut scope,
                 doc! {
                     "sandbox_id": id,
                     "status": "paused",
                     "op_lease.op_kind": "pause_sandbox",
                     "op_lease.op_id": &ctx.lease.op_id,
                 },
-                doc! {"_id": 1},
-                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
-            ).await.map_err(ApplyError::Driver)?;
+            ).await?;
             let mut legacy = Vec::new();
             let mut parked = Vec::new();
             let mut events = vec![SandboxEventKind::StatusChanged {
@@ -1127,7 +1124,6 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
-        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
@@ -1188,15 +1184,9 @@ impl MongoSandboxStore {
             };
             let (current, dispatch) =
                 read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
-            let rows = scope
-                .find_page(
-                    &self.agents,
-                    doc! {"sandbox_id": id, "status": "paused"},
-                    doc! {"_id": 1},
-                    MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
-                )
-                .await
-                .map_err(ApplyError::Driver)?;
+            let rows = self
+                .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
+                .await?;
             let agents = rows
                 .iter()
                 .map(read_agent)
@@ -1362,6 +1352,44 @@ impl MongoSandboxStore {
             "Revive publication confirmed"
         );
         Ok(result)
+    }
+
+    async fn retained_agents_in_scope(
+        &self,
+        scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+        filter: Document,
+    ) -> Result<Vec<Document>, ApplyError> {
+        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+
+        let rows = scope
+            .find_page(
+                &self.agents,
+                filter.clone(),
+                doc! {"_id": 1},
+                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        if rows.len() < MAX_SANDBOX_LIFECYCLE_AGENTS {
+            return Ok(rows);
+        }
+        let last_id = rows[MAX_SANDBOX_LIFECYCLE_AGENTS - 1]
+            .get_str("_id")
+            .map_err(|error| corrupt(error.to_string()))?;
+        let overflow = scope
+            .find_projected(
+                &self.agents,
+                doc! {"$and": [filter, doc! {"_id": {"$gt": last_id}}]},
+                doc! {"_id": 1},
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        if overflow.is_some() {
+            return Err(corrupt(
+                "too many Agents for a retained Sandbox operation".into(),
+            ));
+        }
+        Ok(rows)
     }
 
     async fn publish_retained_agent_in_scope(
@@ -1821,18 +1849,15 @@ impl MongoSandboxStore {
     ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
         use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
 
-        let rows = scope.find_page(
-            &self.agents,
+        let rows = self.retained_agents_in_scope(
+            &mut scope,
             doc! {
                 "sandbox_id": expected.id.as_str(),
                 "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
             },
-            doc! {"_id": 1},
-            MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
-        ).await.map_err(ApplyError::Driver)?;
+        ).await?;
         let parent = scope
             .find_one(
                 &self.sandboxes,
