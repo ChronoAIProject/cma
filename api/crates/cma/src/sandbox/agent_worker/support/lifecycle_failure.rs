@@ -642,7 +642,10 @@ impl AgentWorker {
         parents: Option<PublicationParents>,
     ) -> impl std::future::Future<Output = Result<(), SandboxStoreError>> + Send + '_ {
         Box::pin(async move {
-            if failure.class == super::super::inspection_park::INSPECTION_HANDOFF {
+            if matches!(
+                failure.class,
+                "stale_fence" | super::super::inspection_park::INSPECTION_HANDOFF
+            ) {
                 return Err(SandboxStoreError::Conflict);
             }
             super::super::ledger_telemetry::observe(&failure);
@@ -689,6 +692,9 @@ impl AgentWorker {
         rebuild: bool,
         parents: Option<PublicationParents>,
     ) -> Result<(), SandboxStoreError> {
+        if failure.class == "stale_fence" {
+            return Err(SandboxStoreError::Conflict);
+        }
         let telemetry = self.config.work_retry_policy_enabled.then(|| {
             crate::sandbox::work_retry::RetryTelemetry::agent(
                 &agent,

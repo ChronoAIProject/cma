@@ -176,9 +176,7 @@ mod lifecycle_mongo {
                 let agents = fixture.database.collection::<Document>("agents");
                 let cause = RollbackCause::EffectRefused;
                 let mut session = client.start_session().await.unwrap();
-                crate::store::sandbox_mongo::start_transaction(&mut session)
-                    .await
-                    .unwrap();
+                crate::store::start_transaction(&mut session).await.unwrap();
                 assert_eq!(
                     transition_with_fence_where(
                         &agents,
