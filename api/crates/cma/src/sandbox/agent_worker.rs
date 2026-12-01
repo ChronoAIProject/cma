@@ -1,8 +1,3 @@
-#![allow(
-    dead_code,
-    reason = "C3b and C3f are unstaffed. Their scoped store and Ready publication wiring consume the preserved worker helpers."
-)]
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -21,6 +16,7 @@ use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 mod acquisition_backoff;
 mod attempt;
 pub(super) use attempt::ScheduleOutcome;
+#[cfg(test)]
 mod attempt_timing;
 mod capacity;
 #[cfg(test)]

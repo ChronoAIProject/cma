@@ -5,7 +5,9 @@ use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
-use super::attempt_timing::{elapsed_ms, AttemptTiming, ScheduledTiming};
+#[cfg(test)]
+use super::attempt_timing::{elapsed_ms, still_due_workspace_wait, AttemptTiming, ScheduledTiming};
+#[cfg(test)]
 use super::startup_holds::{Admission, ProbePermit};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
@@ -14,6 +16,13 @@ use crate::agent_manager::shard_router::DispatchRouting;
 pub(in crate::sandbox) enum ScheduleOutcome {
     Idle,
     Completed,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "C3b publishes the scoped Workspace-wait claim result"
+        )
+    )]
     RediscoverDueWait,
     WorkspaceWaitRetrySuperseded,
 }
@@ -72,6 +81,14 @@ impl AgentWorker {
             .await
             .map_err(|error| attempt.store(Origin::Claim, error))?
         else {
+            if let Some(revision) = attempt.workspace_wait_revision() {
+                if self
+                    .workspace_wait_retry_superseded(&candidate.id, revision)
+                    .await
+                {
+                    return Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded);
+                }
+            }
             return Ok(ScheduleOutcome::Idle);
         };
         if !claim.matches_candidate(candidate, scope.member_instance_id) {
@@ -143,6 +160,7 @@ impl AgentWorker {
         })
     }
 
+    #[cfg(test)]
     async fn run_one_observed(
         &self,
         id: &AgentId,
@@ -155,6 +173,7 @@ impl AgentWorker {
         result
     }
 
+    #[cfg(test)]
     async fn run_one_timed(
         &self,
         id: &AgentId,
@@ -263,6 +282,7 @@ impl AgentWorker {
         Box::pin(self.run_claimed(id, now, attempt, None, startup_probe.as_ref(), timing)).await
     }
 
+    #[cfg(test)]
     async fn run_claimed(
         &self,
         id: &AgentId,
@@ -363,6 +383,7 @@ impl AgentWorker {
             })
     }
 
+    #[cfg(test)]
     pub(in crate::sandbox) async fn run_scheduled_outcome(
         &self,
         id: &AgentId,
@@ -403,6 +424,7 @@ impl AgentWorker {
         matches!(observed, Ok(Ok(agent)) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
     }
 
+    #[cfg(test)]
     async fn run_unpaced(
         &self,
         id: &AgentId,
@@ -470,16 +492,4 @@ impl AgentWorker {
 
 pub(super) fn scoped_store_unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("scoped Agent store is unavailable".into())
-}
-
-fn still_due_workspace_wait(agent: &Agent, next_fence: u64, now: &str) -> bool {
-    // A subsequent claim advances the fence even if it has already ended.
-    agent.status == layer2_core::sandbox::AgentStatus::Starting
-        && agent.work.step == AgentWorkStep::WaitForWorkspace
-        && agent.work.next_fence == next_fence
-        && agent.requested_stop_reason.is_none()
-        && agent.deleted_at.is_none()
-        && agent.has_no_runtime_effects()
-        && agent.work.lease.is_none()
-        && agent.work.is_due(now)
 }
