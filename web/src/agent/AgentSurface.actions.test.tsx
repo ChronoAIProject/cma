@@ -252,21 +252,23 @@ it('omits management actions and parent links for a shared reader with account p
   expect(screen.queryByRole('menuitem', { name: /^Stop agent/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: /^Delete task/ })).not.toBeInTheDocument();
   expect(
-    screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' }),
+    screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ }),
   ).not.toBeInTheDocument();
   expect(onAgentAction).not.toHaveBeenCalled();
 });
 
 it.each<{
   status: SandboxStatus;
-  agent: 'stopped' | 'failed';
+  agent: 'paused' | 'stopped' | 'failed';
   stale?: boolean;
   busy?: boolean;
   resuming?: boolean;
   reason?: string;
   link?: boolean;
 }>([
+  { status: 'paused', agent: 'paused', link: true, reason: 'Resume the Sandbox' },
   { status: 'paused', agent: 'stopped', link: true, reason: 'Resume the Sandbox' },
+  { status: 'pausing', agent: 'paused', reason: 'finish pausing' },
   { status: 'paused', agent: 'failed', link: true, reason: 'Resume the Sandbox' },
   { status: 'paused', agent: 'stopped', stale: true, reason: 'Sandbox status is unavailable' },
   { status: 'paused', agent: 'stopped', busy: true, reason: 'Another action' },
@@ -325,7 +327,7 @@ it.each<{
     const remove = screen.getByRole('menuitem', { name: /^Delete task/ });
     expect(remove).toHaveAttribute('aria-disabled', String(reason !== undefined));
     if (reason) expect(remove).toHaveTextContent(reason);
-    const resume = screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' });
+    const resume = screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     if (link) {
       expect(remove).toHaveTextContent('and its Worktree');
       expect(resume).toHaveAttribute('href', '/sandboxes/sbx_1');

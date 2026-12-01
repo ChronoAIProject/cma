@@ -49,7 +49,7 @@ function verify(workflow, suite) {
     /failure\(\) && steps\.channel_setup\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch: \['channel-setup\.check\.ts', 'channel-setup-validation\.check\.ts'\]/,
+    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -71,6 +71,7 @@ test("omitted execution, filtered tests, retries and reused previews fail the co
   );
   for (const [from, to] of [
     ["retries: 0", "retries: 1"],
+    ["'channel-profile-revision.check.ts'", "'unrelated.check.ts'"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])
     assert.throws(() => verify(workflow, config.replace(from, to)));

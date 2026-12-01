@@ -9,6 +9,7 @@ import {
   type CreateChannelOptions,
   type ListChannelOptions,
   type UpdateChannelOptions,
+  type ChannelProfileRevisionOptions,
 } from './channels.js';
 import {
   CmaegConnections,
@@ -37,6 +38,8 @@ import type {
   OutboundMessage,
   RoutingUpdateRequest,
   MessageReactionRequest,
+  BaselineRequest,
+  RevisionRequest,
 } from './types.js';
 
 /** Independent gateway deployment configuration; baseUrl names the origin, without /v1. */
@@ -123,10 +126,24 @@ export class Cmaeg {
   getChannelConfigurationView(id: string, options?: ChannelConfigurationViewOptions) {
     return this.#channels.getChannelConfigurationView(id, options);
   }
+  baselineChannelProfileRevisions(
+    id: string,
+    body: BaselineRequest,
+    options?: ChannelProfileRevisionOptions,
+  ) {
+    return this.#channels.baselineChannelProfileRevisions(id, body, options);
+  }
+  publishChannelProfileRevision(
+    id: string,
+    body: RevisionRequest,
+    options?: ChannelProfileRevisionOptions,
+  ) {
+    return this.#channels.publishChannelProfileRevision(id, body, options);
+  }
   inspectChannelPartition(
     id: string,
     partitionKey: string,
-    options?: OperationOptions & { readonly consumerId?: string },
+    options?: ChannelProfileRevisionOptions & { readonly consumerId?: string },
   ) {
     return this.#channels.inspectChannelPartition(id, partitionKey, options);
   }
@@ -288,6 +305,7 @@ export class Cmaeg {
 export { signWebhook, type WebhookHeaders } from './signing.js';
 export type {
   ChannelConfigurationViewOptions,
+  ChannelProfileRevisionOptions,
   ChannelRecordManagementOptions,
   CreateChannelOptions,
   ListChannelOptions,
