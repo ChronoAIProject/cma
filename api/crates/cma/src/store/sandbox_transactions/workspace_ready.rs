@@ -28,7 +28,7 @@ pub(super) async fn check_parent(
     if parent.owner != current.owner
         || !matches!(
             parent.status,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         )
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));

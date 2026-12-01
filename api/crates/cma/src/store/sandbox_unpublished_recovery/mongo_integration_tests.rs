@@ -324,14 +324,10 @@ pub(in crate::store) fn home(id: &layer2_core::SandboxId) -> SandboxHome {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
                 cold_canary: false,
-                image: RuntimeImage {
-                    uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
-                    labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
-                        ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
-                        ("dev.chrono.cma.home-layout".into(), "2".into()),
-                    ]),
-                },
+                image: crate::warm_pools::deployment_image(format!(
+                    "registry.example/runtime@sha256:{}",
+                    "a".repeat(64)
+                )),
                 cpu_millis: 1000,
                 memory_mib: 2048,
                 home: policy,
