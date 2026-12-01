@@ -193,7 +193,7 @@ pub(super) fn row(id: &str, generation: u64, state: &str) -> RuntimeObservation 
         handle: RuntimeHandle(format!("runtime-{id}")),
         image_sha256: "a".repeat(43),
         spec_fingerprint: "b".repeat(43),
-        runtime_contract: "3".into(),
+        runtime_contract: "4".into(),
         lifecycle: RuntimeLifecycle {
             state: state.into(),
             reason: Some("private provider diagnostic".into()),
