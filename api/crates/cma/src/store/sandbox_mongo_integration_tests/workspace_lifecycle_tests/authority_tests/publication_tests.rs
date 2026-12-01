@@ -224,11 +224,17 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
             .unwrap();
         if let ClaimedWork::Workspace(before) = next {
             assert!(before.work.prepare_observations.is_none());
-            let after = successor.get_workspace(&before.id).await.unwrap().unwrap();
-            assert_eq!(
-                after.work.prepare_observations.unwrap().operation_id,
-                before.operation_id(WorkspaceWorkStep::Prepare)
-            );
+            let mut original = *before;
+            original.work.execution.get_or_insert_default();
+            let request = original.original_prepare_request().unwrap();
+            let after = successor
+                .get_workspace(&original.id)
+                .await
+                .unwrap()
+                .unwrap();
+            let observations = after.work.prepare_observations.unwrap();
+            assert_eq!(observations.operation_id, request.operation_id);
+            assert_eq!(observations.request_sha256, request.request_sha256);
         }
     }
     client.database(&name).drop().await.unwrap();
