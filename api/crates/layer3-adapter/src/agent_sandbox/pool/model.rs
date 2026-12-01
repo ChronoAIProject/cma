@@ -299,6 +299,14 @@ pub(super) fn claim(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
 ) -> Result<DynamicObject> {
+    claim_named(config, request, &request.home.sandbox_id)
+}
+
+pub(super) fn claim_named(
+    config: &AgentSandboxConfig,
+    request: &NativePoolClaimRequest,
+    sandbox_id: &str,
+) -> Result<DynamicObject> {
     request.validate()?;
     let original_config = binding_config(config, &request.pool);
     if request.pool.config_sha256 != digest(&original_config, &request.pool.spec)?
@@ -310,14 +318,8 @@ pub(super) fn claim(
             "native pool binding belongs to another configuration",
         ));
     }
-    let name = format!(
-        "cma-claim-{}",
-        &crate::provider_request_digest(&(
-            &config.deployment,
-            &request.home.sandbox_id,
-            request.runtime_generation,
-        ))?[..48]
-    );
+    let name =
+        super::home_origin::claim_name(&config.deployment, sandbox_id, request.runtime_generation)?;
     decode(json!({"apiVersion":API_VERSION,"kind":"SandboxClaim",
         "metadata":{"name":name,"namespace":config.namespace,"labels":{OWNER_LABEL:config.deployment},
             "annotations":{DIGEST_ANNOTATION:crate::provider_request_digest(request)?,

@@ -129,6 +129,8 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         DesktopFailed => "desktop_failed",
         NativeClaimNotReady(_) => "native_claim_not_ready",
         Rejected(_) => "rejected",
+        InitializeWorkspaceDiscarded(_) => "workspace_initialize_discarded",
+        StaleFence { .. } => "stale_fence",
         AdmittedSandboxSpecDrift => "sandbox_spec_drift",
         NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         NativePoolTargetWatermarkDrift => "target_watermark_drift",

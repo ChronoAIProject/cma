@@ -61,17 +61,26 @@ impl ColdPoolMutationGuard for MutationGuard<'_> {
             .allows(binding))
     }
 
-    async fn authorize(
+    async fn admit_dispatch(
         &self,
         binding: &NativePoolBinding,
-        request: &ColdPoolMutation,
-    ) -> layer3_adapter::Result<bool> {
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+    ) -> layer3_adapter::Result<Option<String>> {
         let Some(scope) = &self.worker.mutation_scope else {
-            return Ok(false);
+            return Ok(None);
         };
         self.worker
             .store
-            .authorize_mutation(scope, self.lease, binding, request)
+            .admit_dispatch(
+                scope,
+                self.lease,
+                binding,
+                operation,
+                namespace,
+                resource_version,
+            )
             .await
             .map_err(mutation_unavailable)
     }

@@ -1,14 +1,10 @@
 //! The production outer adapter must preserve optional provider diagnostics.
 use super::{CodexAdapter, CodexSandboxSpec};
-use crate::hosted::{HostedAgentOpenSettings, HostedBackend};
+use crate::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle,
-    RuntimeTermination, SandboxAdapter,
-};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{AdapterError, RuntimeHandle, RuntimeTermination, SandboxAdapter};
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
 
 #[derive(Default)]
 struct Diagnostics(Mutex<Vec<RuntimeHandle>>);
@@ -36,15 +32,12 @@ impl HostedBackend for Diagnostics {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> crate::Result<ResponseFrame> {
         panic!("diagnostics must not issue runtime commands")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("diagnostics must not open an Agent")
+        _: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        panic!("diagnostics must not issue a runtime mutation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> crate::Result<()> {
         panic!("diagnostics must not delete a runtime")

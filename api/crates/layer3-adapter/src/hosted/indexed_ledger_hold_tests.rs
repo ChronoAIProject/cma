@@ -26,7 +26,7 @@ const PAIRS: [(&str, &str); 5] = [
 ];
 fn failure(code: &str, detail: &str, retryable: bool) -> WireFailure {
     WireFailure {
-        operation: WireOperation::RemoveAgentHome,
+        operation: WireOperation::RuntimeStatus,
         code: code.into(),
         detail: detail.into(),
         retryable,

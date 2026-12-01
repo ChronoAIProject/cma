@@ -1,9 +1,6 @@
 use super::*;
-use crate::hosted::{
-    AgentSandboxBackend, HostedAgentOpenSettings, HostedBackend, HostedControlTransport,
-};
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{AgentLaunch, ConversationChannel, ConversationUpdate};
+use crate::hosted::{AgentSandboxBackend, HostedBackend, HostedControlTransport};
+use crate::wire::{RequestFrame, ResponseFrame};
 
 #[derive(Default)]
 struct Transport(Mutex<Vec<RuntimeHandle>>);
@@ -17,14 +14,11 @@ impl HostedControlTransport for Transport {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("no runtime exchange during provisioning");
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("no Agent admission during provisioning");
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
