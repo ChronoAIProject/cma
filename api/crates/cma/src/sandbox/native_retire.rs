@@ -7,7 +7,9 @@ use layer2_core::sandbox::lifecycle::{
     SandboxStatus,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep};
+use layer2_core::sandbox::{
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, FirstMessageDelivery,
+};
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
@@ -134,6 +136,23 @@ pub(crate) fn terminal_agent(
     if let Some(turn_sequence) = next.conversation.active_turn.take() {
         events.push(AgentLogKind::TurnInterrupted { turn_sequence });
     }
+    if let Some(first) = next
+        .conversation
+        .first_message
+        .as_mut()
+        .filter(|first| first.state == FirstMessageDelivery::Queued)
+    {
+        let result = if first.common_binding.is_some() {
+            first.fail_common_before_dispatch(at.into())
+        } else {
+            first.fail_startup(at.into())
+        };
+        result.map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        events.push(AgentLogKind::FirstMessageChanged {
+            state: first.state,
+            recovery_generation: first.recovery_generation,
+        });
+    }
     events.push(AgentLogKind::StatusChanged {
         from: current.status,
         to: AgentStatus::Deleted,
@@ -241,7 +260,9 @@ mod tests {
         use layer2_core::profiles::{
             AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
         };
-        use layer2_core::sandbox::{AgentOrigin, AgentWorkState, ConversationState};
+        use layer2_core::sandbox::{
+            AgentOrigin, AgentWorkState, ConversationState, FirstMessageRecord,
+        };
         use layer2_core::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
         let at = "2026-11-01T00:00:00Z";
         let mut work = AgentWorkState::new(AgentWorkStep::OpenConversation, at.into());
@@ -279,7 +300,9 @@ mod tests {
                 conversation_id: None,
                 runtime_generation: None,
                 last_seq: 0,
-                first_message: None,
+                first_message: Some(
+                    FirstMessageRecord::new("test-first", "Synthetic first prompt.", at).unwrap(),
+                ),
                 active_turn: None,
                 turn_timeout: None,
                 operation: None,
@@ -304,6 +327,16 @@ mod tests {
         assert!(terminal.work.lease.is_none());
         assert!(terminal.work.next_fence > fence);
         assert!(!terminal.work.owns("test-worker", fence));
+        let first = terminal.conversation.first_message.as_ref().unwrap();
+        assert_eq!(first.state, FirstMessageDelivery::Failed);
+        assert_eq!(first.attempt, 0);
+        assert!(events.iter().any(|entry| matches!(
+            entry.kind,
+            AgentLogKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Failed,
+                ..
+            }
+        )));
         assert_eq!(terminal.conversation.last_seq, events.last().unwrap().seq);
         assert!(matches!(events.last().unwrap().kind, AgentLogKind::Deleted));
     }
