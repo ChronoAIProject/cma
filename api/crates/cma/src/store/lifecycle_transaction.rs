@@ -33,7 +33,8 @@ use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
     CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
-use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use super::sandboxes::read_sandbox;
+use super::work_schema::{lifecycle_advance_filter, lifecycle_advance_update};
 
 #[derive(Clone)]
 pub(super) struct LifecycleReceipt {
@@ -344,7 +345,13 @@ async fn apply_fenced_lifecycle(
             crate::store::agent_ownership::FenceError::Driver(error) => ApplyError::Driver(error),
         })?;
 
-    advance_sandbox(store, &current, mutation, recovery, session).await?;
+    let mut published = mutation.sandbox.clone();
+    if published.status == layer2_core::sandbox::SandboxStatus::Active
+        && current.status != published.status
+    {
+        published.lifecycle.rollback_image = None;
+    }
+    advance_sandbox(store, &current, mutation, &published, recovery, session).await?;
     for change in &mutation.agents {
         let stored = by_id
             .get(&change.agent.id)
@@ -385,7 +392,7 @@ async fn apply_fenced_lifecycle(
     }
     Ok(LifecycleReceipt {
         segmented: segment_receipts.into_values().collect(),
-        sandbox: mutation.sandbox.clone(),
+        sandbox: published,
         agents: mutation
             .agents
             .iter()
@@ -445,10 +452,10 @@ async fn advance_sandbox(
     store: &MongoSandboxStore,
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
+    next: &Sandbox,
     recovery: Option<&OperationContext>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
-    let next = &mutation.sandbox;
     let mut filter = doc! {
         "_id": current.id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -466,12 +473,8 @@ async fn advance_sandbox(
     }
     if let Some(ctx) = recovery {
         filter = recovery_quiescence_filter(ctx, current, filter).map_err(ApplyError::Domain)?;
-    } else if current.admitted_retained_runtime_transition().is_some() {
-        // A retained transition must hold its original, unexpired claim even
-        // when renewable work is disabled on this worker.
-        let claim = crate::store::work_claim_authority::sandbox_claim(current)
-            .map_err(ApplyError::Domain)?;
-        filter = doc! {"$and":[filter, claim]};
+    } else {
+        filter = lifecycle_advance_filter(current, filter).map_err(ApplyError::Domain)?;
     }
     let advanced = store
         .sandboxes
@@ -480,9 +483,7 @@ async fn advance_sandbox(
                 crate::store::work_publication::sandbox(filter, current.id.as_str())
                     .map_err(ApplyError::Domain)?,
             ),
-            crate::store::work_lease_update::replacement(
-                sandbox_replacement_fields(next).map_err(ApplyError::Domain)?,
-            ),
+            lifecycle_advance_update(current, next).map_err(ApplyError::Domain)?,
         )
         .session(&mut *session)
         .await

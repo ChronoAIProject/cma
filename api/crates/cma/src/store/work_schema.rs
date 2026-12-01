@@ -154,6 +154,55 @@ pub(super) fn sandbox_phase_filter(
     Ok(filter)
 }
 
+pub(super) fn lifecycle_advance_filter(
+    current: &Sandbox,
+    filter: Document,
+) -> Result<Document, SandboxStoreError> {
+    use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+
+    let Some(lease) = current.in_flight_operation() else {
+        return Ok(filter);
+    };
+    let persisted = mongodb::bson::serialize_to_bson(lease)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    lifecycle_admission_filter(
+        current.id.as_str(),
+        Some(lease.op_fence),
+        current.status.as_str(),
+        doc! {"$and": [
+            filter,
+            {"op_lease": persisted,
+             "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}},
+        ]},
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(super) fn lifecycle_advance_update(
+    current: &Sandbox,
+    next: &Sandbox,
+) -> Result<Vec<Document>, SandboxStoreError> {
+    let mut fields = super::sandboxes::sandbox_replacement_fields(next)?;
+    if let Some(lease) = next
+        .operation_lease()
+        .filter(|lease| Some(*lease) != current.operation_lease())
+    {
+        fields.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_bson(lease)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+        );
+    }
+    if let Some(image) = &next.lifecycle.rollback_image {
+        fields.insert("rollback_image", image);
+    }
+    let mut update = super::work_lease_update::replacement(fields);
+    if next.status == SandboxStatus::Active && current.status != next.status {
+        update.push(doc! {"$unset": "rollback_image"});
+    }
+    Ok(update)
+}
+
 pub(super) mod admitted;
 pub(crate) mod credential_maintenance;
 
