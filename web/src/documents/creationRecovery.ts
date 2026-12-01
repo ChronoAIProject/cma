@@ -13,6 +13,10 @@ export interface CreationRecovery {
 const storageError =
   'Document creation recovery needs browser session storage. Restore it before continuing.';
 
+// Document storage requires a nonempty source. A newline renders as a blank document.
+export const blankDocumentMarkdown = '\n';
+const legacyDocumentMarkdown = '# Untitled\n';
+
 function storageKey(viewer: string) {
   return `cma:document-creation:${JSON.stringify([location.origin, viewer])}`;
 }
@@ -30,8 +34,11 @@ export function readCreationRecovery(viewer: string): {
     };
     const request = recovery?.request;
     if (
-      version !== 1 ||
+      (version !== 1 && version !== 2) ||
       !request ||
+      (version === 2 &&
+        request.markdown !== blankDocumentMarkdown &&
+        request.markdown !== legacyDocumentMarkdown) ||
       typeof request.title !== 'string' ||
       !request.title.length ||
       request.title.trim() !== request.title ||
@@ -54,7 +61,12 @@ export function readCreationRecovery(viewer: string): {
       return { error: storageError };
     }
     return {
-      recovery: { ...recovery, limitReasons: readDocumentLimitReasons(recovery.limitReasons) },
+      recovery: {
+        ...recovery,
+        // Replaying a legacy key requires the exact original Markdown fingerprint.
+        request: version === 1 ? { ...request, markdown: legacyDocumentMarkdown } : request,
+        limitReasons: readDocumentLimitReasons(recovery.limitReasons),
+      },
     };
   } catch {
     return { error: storageError };
@@ -67,7 +79,7 @@ export function writeCreationRecovery(
 ): string | undefined {
   try {
     const key = storageKey(viewer);
-    if (recovery) sessionStorage.setItem(key, JSON.stringify({ version: 1, recovery }));
+    if (recovery) sessionStorage.setItem(key, JSON.stringify({ version: 2, recovery }));
     else sessionStorage.removeItem(key);
   } catch {
     return storageError;

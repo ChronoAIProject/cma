@@ -118,6 +118,7 @@ it('prevents duplicate submission and waits for confirmed success before navigat
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   expect(screen.getByRole('textbox', { name: 'Title' })).toBeDisabled();
   expect(api.create).toHaveBeenCalledTimes(1);
+  expect(api.create.mock.calls[0]?.[0]).toEqual({ title: 'Original title', markdown: '\n' });
   expect(onNavigate).not.toHaveBeenCalled();
   await act(() => pending.resolve(created));
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'document', documentId: created.id });
@@ -147,6 +148,7 @@ it('keeps refusal distinct, retries the same request, and explicitly starts a ne
     api.create.mock.calls[0]![1].idempotencyKey,
   );
   expect(api.create.mock.calls[2]![0].title).toBe('Different title');
+  expect(api.create.mock.calls[2]![0].markdown).toBe('\n');
 });
 
 it('does not lose an uncertain original request when a later attempt is refused', async () => {
@@ -198,7 +200,6 @@ it('copies only build, time, request reference and classification, with a manual
     'private response',
     'synthetic-owner',
     'untrusted-code',
-    '# Untitled',
   ])
     expect(details).not.toContain(excluded);
   writeText.mockRejectedValueOnce(new Error('Clipboard denied'));
@@ -282,6 +283,35 @@ it('keeps a confirmed refusal distinct after reload without persisting the respo
   expect(screen.queryByText('Private response detail')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Edit as a new request' })).toBeEnabled();
   expect(api.create).toHaveBeenCalledOnce();
+});
+
+it('replays a pre-upgrade creation with the original Markdown and idempotency key', async () => {
+  const api = client();
+  const request = {
+    title: 'Original title',
+    key: 'a1234567-b123-c123-d123-e12345678901',
+    startedAt: '2026-11-21T00:00:00.000Z',
+  };
+  sessionStorage.setItem(
+    `cma:document-creation:${JSON.stringify([location.origin, 'owner'])}`,
+    JSON.stringify({ version: 1, recovery: { request, uncertain: true } }),
+  );
+  api.create.mockRejectedValueOnce(new TypeError('Network lost')).mockResolvedValueOnce(created);
+  const props = { client: api, viewer: 'owner', canCreate: true, onNavigate: vi.fn() };
+  const first = render(<DocumentRegistry {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Resume creation' }));
+  retry();
+  await screen.findByText('Creation not confirmed');
+  first.unmount();
+  render(<DocumentRegistry {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Resume creation' }));
+  retry();
+  await waitFor(() => expect(props.onNavigate).toHaveBeenCalledOnce());
+  expect(api.create).toHaveBeenCalledTimes(2);
+  for (const [body, options] of api.create.mock.calls) {
+    expect(body).toEqual({ title: request.title, markdown: '# Untitled\n' });
+    expect(options.idempotencyKey).toBe(request.key);
+  }
 });
 
 it('blocks dispatch when session storage cannot retain the original request', () => {

@@ -75,7 +75,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       (dirty &&
         title.trim().length > 0 &&
         new TextEncoder().encode(title.trim()).length <= 240 &&
-        markdown.trim().length > 0 &&
+        (markdown.trim().length > 0 || markdown === loaded.markdown) &&
         !oversized));
   const revoke = () => {
     loadRequest.current?.abort();

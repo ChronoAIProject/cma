@@ -354,6 +354,52 @@ test('LOCAL malformed confirmation and a lost response keep the same creation re
   expect(fixture.boundary.errors).toEqual([]);
 });
 
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL named blank document saves without a placeholder heading at ${width}px ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await documentCapacityAppearance(page, width, theme);
+      const fixture = new LocalDocuments();
+      fixture.exists = false;
+      await fixture.route(page, baseURL!);
+      await start(page);
+      const title = page.getByRole('textbox', { name: 'Document title' });
+      const content = page.getByRole('textbox', { name: 'Document content' });
+      const status = page.locator('.document-workspace__save-status');
+      const preview = page.getByRole('button', { name: 'Preview', exact: true });
+      const edit = page.getByRole('button', { name: 'Edit', exact: true });
+      const outline = page.getByRole('navigation', { name: 'On this page' });
+      await expect(title).toHaveValue('Original private title');
+      await expect(content).toBeVisible();
+      await expect(content).toHaveText('');
+      await expect(status).toHaveText('Saved');
+      expect(fixture.writes[0]?.body).toEqual({ title: 'Original private title', markdown: '\n' });
+      await preview.press('Enter');
+      await expect(preview).toBeFocused();
+      await expect(content).toHaveAttribute('aria-readonly', 'true');
+      await page.getByRole('button', { name: 'On this page' }).press('Enter');
+      await expect(outline).toContainText('Add headings to navigate your document.');
+      await expect(content.getByRole('heading')).toHaveCount(0);
+      await edit.press('Enter');
+      await expect(edit).toBeFocused();
+      await expect(content).toHaveAttribute('aria-readonly', 'false');
+      await title.fill('Renamed blank');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(status).toHaveText('Saved');
+      await page.reload();
+      await expect(title).toHaveValue('Renamed blank');
+      await expect(content).toBeVisible();
+      await expect(content).toHaveText('');
+      await expect(content.getByRole('heading')).toHaveCount(0);
+      expect(fixture.markdown).toBe('\n');
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+    });
+  }
+}
+
 test('LOCAL known refusal requires an explicit new request before editing its title', async ({
   page,
   baseURL,
@@ -385,6 +431,6 @@ test('LOCAL known refusal requires an explicit new request before editing its ti
   await page.getByRole('button', { name: 'Create document', exact: true }).click();
   await expect(page).toHaveURL(`/artifacts/${documentId}`);
   expect(attempts[2]!.key).not.toBe(attempts[0]!.key);
-  expect(attempts[2]!.body).toEqual({ title: 'Explicit new title', markdown: '# Untitled\n' });
+  expect(attempts[2]!.body).toEqual({ title: 'Explicit new title', markdown: '\n' });
   expect(fixture.boundary.errors).toEqual([]);
 });
