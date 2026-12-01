@@ -15,7 +15,8 @@ const MAX_FAILURE_DETAIL_BYTES: usize = 256;
 const MAX_WORKER_HOLDER_BYTES: usize = 128;
 
 impl Sandbox {
-    pub(crate) fn repair_service_grant_failure(
+    /// Replay the launch repair transition under a store-issued provisioning lease.
+    pub fn repair_service_grant_failure(
         &mut self,
         launch_id: &str,
         requested_at: String,
