@@ -250,11 +250,29 @@ fn receipt_matches(receipt: &Document, expected: &Document) -> bool {
 }
 
 fn startup_read_error(error: &Error) -> &'static str {
-    if let Some(dependency) = Dependency::current() {
-        dependency.0.observation.lock().unwrap().startup_io_failure = temporary(error)
-            || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 50);
-    }
+    Dependency::observe_bounded_startup_io(error, false);
     "Lifecycle migration or index verification failed"
+}
+
+impl Dependency {
+    pub(crate) fn observe_bounded_startup_io(error: &Error, ambiguous_write: bool) -> bool {
+        let retryable = temporary(error)
+            || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 50)
+            || ambiguous_write
+                && (error.contains_label("RetryableWriteError")
+                    || matches!(
+                        error.kind.as_ref(),
+                        ErrorKind::Write(mongodb::error::WriteFailure::WriteConcernError(_))
+                    ));
+        Self::record_startup_io(retryable);
+        retryable
+    }
+
+    pub(crate) fn record_startup_io(retryable: bool) {
+        if let Some(dependency) = Self::current() {
+            dependency.0.observation.lock().unwrap().startup_io_failure = retryable;
+        }
+    }
 }
 
 impl Observation {

@@ -178,9 +178,14 @@ pub(super) mod mongo {
         use layer3_adapter::hosted::RuntimeRoutingStore;
 
         let fixture = Fixture::start(0, false).await;
-        let legacy_cutover = MongoRuntimeRouting::open(&fixture.db, "legacy-cutover", false)
-            .await
-            .unwrap();
+        let legacy_cutover = MongoRuntimeRouting::open_with_default_pool_holds(
+            &fixture.db,
+            "legacy-cutover",
+            false,
+            Default::default(),
+        )
+        .await
+        .unwrap();
         let native = MongoRuntimeRouting::open(&fixture.db, "fixture", true)
             .await
             .unwrap();
@@ -222,6 +227,16 @@ pub(super) mod mongo {
             .await
             .unwrap());
         fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn provider_route_inserts_follow_concurrent_generation_adoption() {
+        for background in [false, true] {
+            let fixture = Fixture::start(0, false).await;
+            fixture.verify_route_source_fence(background).await;
+            fixture.cleanup().await;
+        }
     }
 
     #[tokio::test]
@@ -295,6 +310,43 @@ pub(super) mod mongo {
         }
         surface.abort();
         fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn routing_prerequisites_recover_in_the_same_process() {
+        let (provider, surface) = mongo_regressions::provider().await;
+        for (operation, error) in [
+            ("find", doc! {"errorCode": 50}),
+            (
+                "update",
+                doc! {
+                    "writeConcernError": {"code": 64, "codeName": "WriteConcernFailed", "errmsg": "fixture"}
+                },
+            ),
+        ] {
+            let fixture = Fixture::start(0, false).await;
+            let bind = bind_test_address();
+            let mut fault = doc! {
+                "failCommands": [operation], "appName": profile::APP,
+                "namespace": format!("{}.runtime_backend_routes", fixture.db.name()),
+                "blockConnection": true, "blockTimeMS": 250,
+            };
+            fault.extend(error);
+            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+                fixture.launch(&bind, &provider.to_string(), "isolated")
+            })
+            .await;
+            assert!(fixture
+                .db
+                .collection::<Document>("runtime_backend_routes")
+                .find_one(doc! {"_id": "provider-routing-initialized:fixture"})
+                .await
+                .unwrap()
+                .is_some());
+            fixture.cleanup().await;
+        }
+        surface.abort();
     }
 
     pub(in crate::startup::recovery) async fn until_ready(

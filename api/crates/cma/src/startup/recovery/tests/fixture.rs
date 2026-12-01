@@ -186,6 +186,100 @@ impl Fixture {
         dependency::verify_lifecycle_schema(&reader).await.unwrap();
     }
 
+    pub(super) async fn verify_route_source_fence(&self, background: bool) {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        use layer3_adapter::{hosted::RuntimeRoutingStore, provider_request_digest};
+
+        let id = "sbx_fixture_00000";
+        let mut source = historical_sandbox(0);
+        source.insert("runtime_version", "fixture-image");
+        let record = source.get_document_mut("record").unwrap();
+        record.insert(
+            "runtime",
+            doc! {
+                "runtime_id": "agent-sandbox:fixture:retained", "runtime_version": "fixture-image",
+                "bound_at": "2020-01-01T00:00:00Z",
+            },
+        );
+        record.insert(
+            "lifecycle",
+            doc! {"next_authority": 1_i64, "runtime_generation_high_water": 1_i64},
+        );
+        let sandboxes = self.db.collection::<Document>("sandboxes");
+        sandboxes.insert_one(source).await.unwrap();
+
+        let admin = self.db.client().database("admin");
+        let armed = admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": 1}, "data": {
+                    "failCommands": ["update"], "appName": profile::APP,
+                    "namespace": format!("{}.sandboxes", self.db.name()),
+                    "blockConnection": true, "blockTimeMS": 2_500,
+                }
+            })
+            .await
+            .unwrap();
+        let count = armed
+            .get_i64("count")
+            .or_else(|_| armed.get_i32("count").map(i64::from))
+            .unwrap();
+        let mut options = ClientOptions::parse(&self.uri).await.unwrap();
+        crate::store::transaction_barrier::bind(&mut options, self.db.name());
+        let actor = Client::with_options(options)
+            .unwrap()
+            .database(self.db.name());
+        let operation = tokio::spawn(async move {
+            if background {
+                MongoRuntimeRouting::open(&actor, "fixture", false)
+                    .await
+                    .unwrap();
+            } else {
+                let routing = MongoRuntimeRouting::open_with_default_pool_holds(
+                    &actor,
+                    "fixture",
+                    false,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+                let error = routing.select(id, 1, false).await.unwrap_err();
+                assert!(error.to_string().contains("generation has been superseded"));
+            }
+        });
+        admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": count + 1, "maxTimeMS": 10_000})
+            .await.unwrap();
+        assert_eq!(
+            sandboxes
+                .update_one(
+                    doc! {"_id": id},
+                    doc! {
+                        "$set": {"revision": 2_i64, "record.revision": 2_i64,
+                            "record.lifecycle.runtime_generation_high_water": 2_i64,
+                            "record.runtime.provision_generation": 2_i64},
+                    }
+                )
+                .write_concern(mongodb::options::WriteConcern::majority())
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+        operation.await.unwrap();
+
+        let routes = self.db.collection::<Document>("runtime_backend_routes");
+        let key = |generation| doc! {"_id": provider_request_digest(&("fixture", id, generation)).unwrap()};
+        assert!(routes.find_one(key(1_u64)).await.unwrap().is_none());
+        let successor = routes.find_one(key(2_u64)).await.unwrap();
+        if background {
+            assert_eq!(
+                successor.unwrap().get_str("backend").unwrap(),
+                "agent-sandbox"
+            );
+        } else {
+            assert!(successor.is_none());
+        }
+    }
+
     pub(in crate::startup::recovery) async fn start(count: u32, omit_ledger: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
         let options = ClientOptions::parse(&uri).await.unwrap();
