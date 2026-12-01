@@ -54,6 +54,43 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .collect())
     }
 
+    async fn advance_workspace_removal_children(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        let mut state = self.lock();
+        let now = workspace_clock_ms()?;
+        let effect = check_memory_operation(&state, claimed, lease, now)?;
+        if lease.op_kind != MajorOpKind::RemoveWorkspace
+            || lease.phase != OpExecPhase::Executing
+            || lease.deadline_at_ms <= now
+            || parent.status != SandboxStatus::Active
+            || parent.id != claimed.sandbox_id
+            || parent.owner != claimed.owner
+            || parent.lifecycle.checkpoint_capture.is_some()
+            || state.sandboxes.get(&parent.id) != Some(parent)
+            || workspace_victims(&state, claimed)
+                != (effect.agents.clone(), effect.worktrees.clone())
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let children: Vec<_> = effect
+            .agents
+            .iter()
+            .map(|id| state.agents[id].clone())
+            .collect();
+        if victims_are_terminal(&state, claimed, effect) {
+            return Ok(Some(children));
+        }
+        let mut candidate = state.clone();
+        removal::stage_active_child_controls(&mut candidate, claimed, &children, at)?;
+        *state = candidate;
+        Ok(None)
+    }
+
     async fn settle_offline_workspace_work(
         &self,
         claimed: &Workspace,

@@ -9,7 +9,6 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use super::work_lease_update::replacement;
-use super::workspace_removal::apply_removal;
 use super::workspaces::{read_workspace, workspace_document};
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 use crate::store::sandbox_transactions::ApplyError as LifecycleApplyError;
@@ -454,16 +453,20 @@ pub(super) async fn lock_offline_removal_records(
         );
     }
     lock_removal_record(&store.sandboxes, parent_filter, session).await?;
-    let agent_revisions = children
-        .agents
-        .iter()
-        .map(|agent| (&store.agents, agent.id.as_str(), agent.revision, "deleted"));
+    let agent_revisions = children.agents.iter().map(|agent| {
+        (
+            &store.agents,
+            agent.id.as_str(),
+            agent.revision,
+            agent.status.name(),
+        )
+    });
     let worktree_revisions = children.worktrees.values().map(|worktree| {
         (
             &store.worktrees,
             worktree.id.as_str(),
             worktree.revision,
-            "removed",
+            worktree.status.name(),
         )
     });
     for (collection, id, revision, status) in agent_revisions.chain(worktree_revisions) {

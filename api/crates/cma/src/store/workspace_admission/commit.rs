@@ -1,6 +1,8 @@
 //! Retry catalogue and snapshot workspace admissions with the same transaction.
 use super::*;
-use crate::store::workspace_removal::TombstoneParent;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::workspace_removal::{PreparedWorkspaceRemoval, TombstoneParent};
+use crate::store::workspace_worker_store::cascade::stage_child_controls;
 use crate::store::workspaces::workspace_replacement_fields;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
@@ -43,6 +45,17 @@ impl RemovalChildren {
                 .worktrees
                 .values()
                 .all(|worktree| worktree.status == WorktreeStatus::Removed)
+    }
+
+    pub(in crate::store) fn can_settle_offline(&self) -> bool {
+        self.worktrees.values().all(|worktree| {
+            worktree.status == WorktreeStatus::Removed
+                || self.agents.iter().any(|agent| {
+                    agent.status != AgentStatus::Deleted
+                        && agent.worktree_id == worktree.id
+                        && worktree.agent_id.as_ref() == Some(&agent.id)
+                })
+        })
     }
 }
 
@@ -159,7 +172,7 @@ pub(in crate::store) async fn operation(
     Ok((active, originating_fence))
 }
 
-async fn start_paused_settlement(
+pub(in crate::store) async fn start_paused_settlement(
     session: &mut mongodb::ClientSession,
 ) -> Result<(), mongodb::error::Error> {
     // The worker's prior parent binding is the live runtime that just stopped.
@@ -299,6 +312,51 @@ pub(super) async fn reconcile_workspace_admission(
     Ok(actual.as_ref() == Some(expected))
 }
 
+async fn apply_removal(
+    store: &MongoSandboxStore,
+    id: &WorkspaceId,
+    owner: &SubjectId,
+    at: &str,
+    claimed: Option<&Workspace>,
+    mut scope: TransactionScope<'_>,
+) -> Result<Workspace, ApplyError> {
+    let prepared = scope
+        .prepare_workspace_removal(store, id, owner, at, claimed)
+        .await?;
+    let prepared = match prepared {
+        PreparedWorkspaceRemoval::Complete(workspace) => return Ok(workspace),
+        PreparedWorkspaceRemoval::Paused(prepared) => prepared,
+    };
+
+    stage_child_controls(
+        store,
+        &mut scope,
+        &prepared.lease,
+        prepared.parent.status,
+        &prepared.children.agents,
+        at,
+    )
+    .await?;
+    let session = scope.release();
+    let children = read_removal_children(store, &prepared.workspace, session).await?;
+    if children.identities() != prepared.children.identities() || !children.is_terminal() {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    settle_paused_workspace_removal(
+        store,
+        session,
+        prepared.workspace,
+        &prepared.lease,
+        &TombstoneParent {
+            sandbox: &prepared.parent,
+            op_fence: prepared.parent_fence,
+        },
+        &children,
+        at,
+    )
+    .await
+}
+
 impl MongoSandboxStore {
     pub(super) async fn commit_workspace_admission(
         &self,
@@ -379,19 +437,19 @@ impl MongoSandboxStore {
                 .await
                 .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
             let opened = if claimed.is_some() {
-                start_paused_settlement(&mut session).await
+                TransactionScope::start_workspace_offline_removal(&mut session).await
             } else {
-                start_transaction(&mut session).await
+                TransactionScope::start(&mut session).await
             };
-            if let Err(error) = opened {
-                if is_transient(&error) {
+            let scope = match opened {
+                Ok(scope) => scope,
+                Err(error) if is_transient(&error) => {
                     last_transient = Some(error.to_string());
                     continue;
                 }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let workspace = match apply_removal(self, id, owner, &now, claimed, &mut session).await
-            {
+                Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            };
+            let workspace = match apply_removal(self, id, owner, &now, claimed, scope).await {
                 Ok(workspace) => workspace,
                 Err(ApplyError::Domain(error)) => {
                     let _ = session.abort_guarded().await;

@@ -5,7 +5,6 @@ use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::work_publication::FenceError;
 use crate::store::workspace_admission::{
     commit::{live_workspace_operation_claim, RemovalChildren},
     ApplyError,
@@ -84,14 +83,6 @@ async fn advance_in_scope(
     lease: &ActiveOpLease,
     at: &str,
 ) -> Result<Option<Vec<Agent>>, ApplyError> {
-    scope
-        .fence_ordinary_work(store)
-        .await
-        .map_err(|error| match error {
-            FenceError::Domain(error) => ApplyError::Domain(error),
-            FenceError::Driver(error) => ApplyError::Driver(error),
-        })?;
-
     let workspace_fence = crate::store::work_claim_authority::workspace_claim(workspace)
         .map_err(ApplyError::Domain)?;
     let filter = doc! {"$and": [workspace_fence, {

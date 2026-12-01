@@ -60,6 +60,55 @@ pub(super) fn workspace_victims(
     (agents, worktrees)
 }
 
+pub(super) fn stage_active_child_controls(
+    state: &mut State,
+    workspace: &Workspace,
+    children: &[Agent],
+    at: &str,
+) -> Result<(), SandboxStoreError> {
+    use super::super::agent_control::{
+        stage_workspace_removal_delete, stage_workspace_removal_stop,
+    };
+    use crate::sandbox::store::{
+        AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
+    };
+    use crate::sandbox::AgentStopReason;
+
+    for child in children {
+        if child.workspace_id != workspace.id
+            || child.sandbox_id != workspace.sandbox_id
+            || child.owner != workspace.owner
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let target = AgentControlTarget::from(child);
+        let result = match Workspace::removal_agent_action(SandboxStatus::Active, child.status) {
+            Some(MajorOpKind::StopAgent) => stage_workspace_removal_stop(
+                state,
+                AgentStopRequest {
+                    target,
+                    reason: AgentStopReason::Owner,
+                    requested_at: at.to_owned(),
+                },
+            ),
+            Some(MajorOpKind::DeleteAgent) => stage_workspace_removal_delete(
+                state,
+                AgentDeleteRequest {
+                    target,
+                    requested_at: at.to_owned(),
+                },
+            ),
+            _ => continue,
+        };
+        result.map_err(|error| match error {
+            AgentControlStoreError::Corrupt(detail) => SandboxStoreError::Corrupt(detail),
+            AgentControlStoreError::Unavailable(detail) => SandboxStoreError::Unavailable(detail),
+            _ => SandboxStoreError::Conflict,
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) fn victims_are_terminal(
     state: &State,
     workspace: &Workspace,
