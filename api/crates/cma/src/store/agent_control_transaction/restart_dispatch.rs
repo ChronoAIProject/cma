@@ -1,7 +1,6 @@
 use super::*;
-use crate::sandbox::agent_process_proof::stop_matches_runtime;
 use crate::store::{
-    agent_control_lineage::fence_restart_lineage,
+    agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
     agent_control_receipt::matches_restart_predecessor,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
@@ -26,26 +25,9 @@ use mongodb::{
 
 use super::restart::ACTIVE_RESTART_FIELD;
 use super::restart_receipt::decode_recorded_open;
+pub(in crate::store) use super::restart_receipt::load_restart_connection;
 
 pub(in crate::store) const DISPATCH_FIELD: &str = "control_restart_dispatch_v1";
-
-pub(in crate::store) async fn load_restart_connection(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-) -> Result<Option<AgentOpenRequest>, SandboxStoreError> {
-    let row = store
-        .agents
-        .find_one(doc! {"_id": agent.id.as_str()})
-        .await
-        .map_err(driver_domain)?
-        .ok_or(SandboxStoreError::NotFound)?;
-    if read_agent(&row)? != *agent {
-        return Err(SandboxStoreError::Conflict);
-    }
-    row.get(crate::store::agent_worker_transaction::restart_ready::CONNECTION_FIELD)
-        .map(|value| decode_recorded_open(value, agent, None))
-        .transpose()
-}
 
 pub(in crate::store) async fn load_restart_work(
     store: &MongoSandboxStore,
@@ -148,7 +130,7 @@ async fn apply(
         || current.sandbox.lifecycle.operation.is_some()
         || current.sandbox.lifecycle.checkpoint_capture.is_some()
         || !current.sandbox.credential.delivered
-        || !stop_matches_runtime(&source.stop, &current.sandbox)
+        || !matches_retained_runtime(&current.sandbox, &source.stop.runtime)
         || current.worktree.revision != source.worktree_revision
         || current.workspace.status != WorkspaceStatus::Ready
         || current
