@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[test]
 fn mongo_agent_control_plans_exact_replays_and_conflicts() {
@@ -24,7 +25,7 @@ fn mongo_agent_control_plans_exact_replays_and_conflicts() {
     );
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -217,11 +218,11 @@ fn agent_control_receipts_reject_impossible_histories() {
 
     let mut cleared_stop_workflow = scheduled.clone();
     cleared_stop_workflow.requested_stop_reason = None;
-    cleared_stop_workflow.work.step = AgentWorkStep::None;
+    cleared_stop_workflow.hydrate_operation_lease(None);
     assert_control_receipts_corrupt(&stop_receipt, &cleared_stop_workflow);
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -302,12 +303,27 @@ fn agent_control_reconciliation_accepts_only_valid_workflow_descendants() {
     assert!(stop.durable_replay(&scheduled, &scheduled));
 
     let mut stopping = scheduled.clone();
-    stopping.work.step = AgentWorkStep::CloseProcess;
+    let admitted_at =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        None,
+        "owner-stop".into(),
+        MajorOpKind::StopAgent,
+        "worker".into(),
+        admitted_at,
+    )
+    .unwrap();
+    let successor = lease
+        .take_over("successor".into(), lease.lease_until_ms)
+        .unwrap();
+    assert_eq!(successor.op_id, lease.op_id);
+    assert!(successor.op_fence > lease.op_fence);
+    stopping.hydrate_operation_lease(Some(successor));
     stopping.revision += 1;
     assert!(stop.durable_replay(&stopping, &scheduled));
 
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped.work.settle(MINUTE.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -318,7 +334,14 @@ fn agent_control_reconciliation_accepts_only_valid_workflow_descendants() {
     assert!(stop.durable_replay(&stopped, &scheduled));
 
     let mut invalid_stop = stopped.clone();
-    invalid_stop.work.step = AgentWorkStep::AddWorktree;
+    invalid_stop.status = AgentStatus::Starting;
+    invalid_stop.hydrate_operation_lease(ActiveOpLease::successor(
+        Some(&lease),
+        "start".into(),
+        MajorOpKind::StartAgent,
+        "worker".into(),
+        admitted_at,
+    ));
     assert!(!stop.durable_replay(&invalid_stop, &scheduled));
 
     let delete_request = AgentDeleteRequest {
@@ -345,12 +368,13 @@ fn agent_control_reconciliation_accepts_only_valid_workflow_descendants() {
     assert!(stop.durable_replay(&deleted, &scheduled));
     assert!(delete.durable_replay(&deleted, &deleting));
 
-    deleted.work.step = AgentWorkStep::FenceInteraction;
+    deleted.status = AgentStatus::Stopping;
+    deleted.hydrate_operation_lease(Some(lease));
     assert!(!stop.durable_replay(&deleted, &scheduled));
     assert!(!delete.durable_replay(&deleted, &deleting));
 
     let mut failed = agent_for_worker("agt_control_failed_descendant", NOW);
-    failed.work.schedule(AgentWorkStep::None, NOW.into());
+    failed.work.settle(NOW.into());
     failed
         .fail(
             TypedFailure {
@@ -441,9 +465,7 @@ fn historical_owner_stop_is_separate_from_the_replacement_stop() {
     let old_receipt = first_stop.receipt_update(&old_scheduled).unwrap();
     let mut replacement = original;
     replacement.revision = old_scheduled.revision + 4;
-    replacement
-        .work
-        .schedule(AgentWorkStep::None, MINUTE.into());
+    replacement.work.settle(MINUTE.into());
     replacement.status = AgentStatus::Starting;
     let close = AgentCloseRequest::new(
         AgentProcessAction::Close.operation_id(replacement.id.as_str(), 1),

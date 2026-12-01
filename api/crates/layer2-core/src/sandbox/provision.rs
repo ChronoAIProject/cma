@@ -6,48 +6,6 @@ use super::SandboxModelError;
 // retry. A distant due time also keeps older workers from claiming the row.
 pub(crate) const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
 
-/// One durable sandbox lifecycle step. Each worker claim executes at most one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
-pub enum SandboxWorkStep {
-    ProvisionRuntime,
-    RunInstall,
-    MintInitialCredential,
-    DeliverInitialCredential,
-    CreateProfileWorkspace(u16),
-    Activate,
-    WaitForCredentialRotation,
-    MintRotatedCredential,
-    DeliverRotatedCredential,
-    RevokeRotatedCredential,
-    FinishCredentialRotation,
-    RunLifecycleOperation,
-    StopAgents,
-    RevokeRetirementCredentials,
-    TeardownRuntime,
-    MarkRetired,
-    RetryRetiredRevocations,
-    WaitForPurge,
-    Purge,
-    None,
-}
-
-impl SandboxWorkStep {
-    pub const fn is_pending(self) -> bool {
-        !matches!(self, Self::None)
-    }
-
-    pub const fn is_retirement(self) -> bool {
-        matches!(
-            self,
-            Self::StopAgents
-                | Self::RevokeRetirementCredentials
-                | Self::TeardownRuntime
-                | Self::MarkRetired
-        )
-    }
-}
-
 /// Finite ownership of one lifecycle step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -146,7 +104,6 @@ pub struct SandboxWorkState {
     pub prepared_installation_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retirement_credential_recovery: Option<RetirementCredentialRecovery>,
-    pub step: SandboxWorkStep,
     pub ready_at: String,
     pub next_fence: u64,
     pub attempts: u32,
@@ -157,16 +114,11 @@ pub struct SandboxWorkState {
 impl SandboxWorkState {
     /// Initialize scheduling metadata for a record with separate operation authority.
     pub fn settled(ready_at: String) -> Self {
-        Self::new(SandboxWorkStep::None, ready_at)
-    }
-
-    pub fn new(step: SandboxWorkStep, ready_at: String) -> Self {
         Self {
             authority_protocol: None,
             execution: None,
             prepared_installation_digest: None,
             retirement_credential_recovery: None,
-            step,
             ready_at,
             next_fence: 1,
             attempts: 0,
@@ -175,8 +127,7 @@ impl SandboxWorkState {
     }
 
     pub fn is_due(&self, now: &str) -> bool {
-        self.step.is_pending()
-            && self.ready_at != RETIREMENT_STOPPED
+        self.ready_at != RETIREMENT_STOPPED
             && self.ready_at.as_str() <= now
             && self
                 .lease
@@ -211,28 +162,15 @@ impl SandboxWorkState {
             .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
     }
 
-    pub fn schedule(&mut self, step: SandboxWorkStep, ready_at: String) {
-        if self.step != step {
-            self.retirement_credential_recovery = None;
-        }
-        self.step = step;
+    pub fn reset_schedule(&mut self, ready_at: String) {
         self.ready_at = ready_at;
         self.attempts = 0;
         self.lease = None;
     }
 
-    pub fn advance(
-        &mut self,
-        holder: &str,
-        fence: u64,
-        next: SandboxWorkStep,
-        ready_at: String,
-    ) -> Result<(), SandboxModelError> {
-        if !self.owns(holder, fence) {
-            return Err(SandboxModelError::invalid_value("sandbox.work.fence"));
-        }
-        self.schedule(next, ready_at);
-        Ok(())
+    pub fn settle(&mut self, ready_at: String) {
+        self.retirement_credential_recovery = None;
+        self.reset_schedule(ready_at);
     }
 
     pub fn retry(
@@ -253,14 +191,27 @@ impl SandboxWorkState {
         Ok(())
     }
 
-    pub fn stop_retirement(&mut self, holder: &str, fence: u64) -> Result<(), SandboxModelError> {
-        if !self.step.is_retirement() || !self.owns(holder, fence) {
+    fn stop_retirement(&mut self, holder: &str, fence: u64) -> Result<(), SandboxModelError> {
+        if !self.owns(holder, fence) {
             return Err(SandboxModelError::invalid_value("sandbox.work.retirement"));
         }
         self.attempts = self.attempts.saturating_add(1);
         self.lease = None;
         self.ready_at = RETIREMENT_STOPPED.into();
         Ok(())
+    }
+}
+
+impl super::Sandbox {
+    pub fn stop_retirement_work(
+        &mut self,
+        holder: &str,
+        fence: u64,
+    ) -> Result<(), SandboxModelError> {
+        if self.status != super::SandboxStatus::Retiring || self.in_flight_operation().is_none() {
+            return Err(SandboxModelError::invalid_value("sandbox.work.retirement"));
+        }
+        self.work.stop_retirement(holder, fence)
     }
 }
 
@@ -277,7 +228,7 @@ mod tests {
         authority_protocol: Option<super::super::store::WorkAuthorityProtocol>,
         #[serde(default)]
         execution: Option<super::super::ProvisioningExecution>,
-        step: SandboxWorkStep,
+        step: serde_json::Value,
         ready_at: String,
         next_fence: u64,
         attempts: u32,
@@ -287,10 +238,16 @@ mod tests {
 
     #[test]
     fn prepared_proof_is_rejected_by_the_legacy_strict_reader() {
-        let mut state = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, "now".into());
+        let mut state = SandboxWorkState::settled("now".into());
         state.authority_protocol = Some(super::super::store::WorkAuthorityProtocol::RenewedV1);
+        let legacy_step = serde_json::json!({ "kind": "provision_runtime" });
+        let mut predecessor = serde_json::to_value(&state).unwrap();
+        predecessor["step"] = legacy_step.clone();
+        assert!(serde_json::from_value::<LegacySandboxWorkState>(predecessor).is_ok());
+
         state.prepared_installation_digest = Some("a".repeat(64));
-        let encoded = serde_json::to_value(state).unwrap();
+        let mut encoded = serde_json::to_value(state).unwrap();
+        encoded["step"] = legacy_step;
         assert!(serde_json::from_value::<LegacySandboxWorkState>(encoded).is_err());
     }
 }

@@ -13,7 +13,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxLifecycleOperation,
-    SandboxPausePhase, SandboxWorkStep,
+    SandboxPausePhase,
 };
 use mongodb::{
     bson::{doc, Document},

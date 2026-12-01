@@ -58,7 +58,7 @@ async fn complete_first(store: &MongoSandboxStore, first: &AgentAccessRecord) {
     sandbox.status = SandboxStatus::Paused;
     sandbox.runtime = None;
     sandbox.lifecycle.operation = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     sandbox.revision += 1;
     revival_tests::save_parent(store, &sandbox).await;
     let record = store.read_access_request(&first.id).await.unwrap().unwrap();
@@ -83,7 +83,7 @@ async fn complete_first(store: &MongoSandboxStore, first: &AgentAccessRecord) {
     sandbox.lifecycle.operation = None;
     sandbox.lifecycle.home_recovery = None;
     sandbox.lifecycle.paused_notice = None;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
+    sandbox.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
     sandbox.credential.key_generation += 1;
     let current = sandbox.credential.current.as_mut().unwrap();
     current.generation = sandbox.credential.key_generation;

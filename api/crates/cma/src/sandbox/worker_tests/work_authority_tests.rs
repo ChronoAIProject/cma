@@ -574,7 +574,7 @@ mod b1_mongo_contracts {
     }
 
     async fn migrate_legacy_credential_rotation(fixture: &Fixture, sandbox: &Sandbox) -> Sandbox {
-        use cma_service_migrations::{lifecycle_v2, Release};
+        use cma_service_migrations::{atomic_lifecycle, Release};
         use layer2_core::sandbox::store::SandboxStore as _;
 
         let key = doc! { "_id": sandbox.id.as_str() };
@@ -596,8 +596,8 @@ mod b1_mongo_contracts {
             .unwrap();
         assert_eq!(updated.matched_count, 1);
         let db = fixture.client.database(&fixture.rows.namespace().db);
-        let runner = lifecycle_v2::runner(&db).await.unwrap();
-        let manifest = lifecycle_v2::manifest(&db).await.unwrap();
+        let runner = atomic_lifecycle::runner(&db).await.unwrap();
+        let manifest = atomic_lifecycle::manifest(&db).await.unwrap();
         runner
             .activate("disposable credential fixture")
             .await
@@ -606,7 +606,7 @@ mod b1_mongo_contracts {
             source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         };
-        let result = lifecycle_v2::apply(&runner, &manifest.checksum(), release)
+        let result = atomic_lifecycle::apply(&runner, &manifest.checksum(), release)
             .await
             .unwrap();
         assert_eq!(result["outcome"], "completed");
@@ -959,7 +959,7 @@ mod b1_mongo_contracts {
             .unwrap();
         let debt_kind = CompensationDebtKind::CredentialRevoke;
         let debt_key =
-            cma_service_migrations::lifecycle_v2::debt_key(id, debt_kind.as_str(), fence);
+            cma_service_migrations::atomic_lifecycle::debt_key(id, debt_kind.as_str(), fence);
 
         for invalid in ["missing", "digest", "owner", "phase"] {
             if invalid != "missing" {

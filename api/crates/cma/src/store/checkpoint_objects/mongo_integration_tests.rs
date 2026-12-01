@@ -1,9 +1,7 @@
 use layer2_core::sandbox::store::{
     SandboxCheckpointMutation, SandboxLifecycleExecutionStore, SandboxMutationGuard, SandboxStore,
 };
-use layer2_core::sandbox::{
-    RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxWorkState, SandboxWorkStep,
-};
+use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxWorkState};
 use layer3_adapter::hosted::{CheckpointArchiveDownload, CheckpointArchiveUpload};
 use layer3_adapter::{AdapterError, CheckpointReceipt, Result as AdapterResult, WriterState};
 use mongodb::bson::{doc, DateTime};
@@ -129,7 +127,7 @@ fn active_sandbox(id: &str) -> Sandbox {
         bound_at: "2026-09-05T00:00:00Z".into(),
     });
     value.lifecycle.runtime_generation_high_water = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, "2026-09-05T00:00:00Z".into());
+    value.work = SandboxWorkState::settled("2026-09-05T00:00:00Z".into());
     value
 }
 
@@ -141,8 +139,7 @@ fn retired_sandbox(id: &str) -> Sandbox {
     value.credential.delivered = false;
     value.retired_at = Some("2026-09-05T00:00:00Z".into());
     value.purge_after = Some("2026-10-05T00:00:00Z".into());
-    value.work =
-        SandboxWorkState::new(SandboxWorkStep::WaitForPurge, "2026-10-05T00:00:00Z".into());
+    value.work = SandboxWorkState::settled("2026-10-05T00:00:00Z".into());
     value
 }
 async fn stored_checkpoint(

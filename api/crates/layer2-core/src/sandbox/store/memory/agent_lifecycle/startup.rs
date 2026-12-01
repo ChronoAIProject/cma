@@ -1,4 +1,5 @@
 //! Startup custody and publication under the in-memory store mutex.
+use super::super::startup_commands::{open, routed_epoch};
 use super::*;
 use crate::agent_ownership::PROTOCOL_VERSION;
 use crate::sandbox::agent_io::AdmittedAgentCommand;
@@ -12,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Clone)]
 pub(in crate::sandbox::store) struct MemoryAgentStartup {
     pub lease: Option<ActiveOpLease>,
+    pub receiver_epoch: Option<u64>,
+    pub open: Option<std::sync::Arc<open::StartupOpen>>,
     pub first_command: Option<MemoryStartupCommand>,
     pub publication: Option<MemoryStartupPublication>,
 }
@@ -87,6 +90,9 @@ pub(super) fn claim(
     let Some(agent) = state.agents.get(&candidate.id) else {
         return Ok(None);
     };
+    let Some(receiver_epoch) = routed_epoch(&agent.id, scope.member_instance_id) else {
+        return Ok(None);
+    };
     let now_ms = millis(now);
     if agent.sandbox_id != candidate.sandbox_id
         || retry_revision.is_some_and(|revision| revision != agent.revision)
@@ -102,6 +108,9 @@ pub(super) fn claim(
     let Some(startup) = state.agent_startup.get_mut(&candidate.id) else {
         return Ok(None);
     };
+    if startup.receiver_epoch > receiver_epoch {
+        return Ok(None);
+    }
     let Some(previous) = &startup.lease else {
         return Ok(None);
     };
@@ -147,9 +156,10 @@ pub(super) fn claim(
             .insert(worktree.id.clone(), worktree.clone());
     }
     startup.lease = Some(lease.clone());
+    startup.receiver_epoch = receiver_epoch;
     Ok(Some(AgentStartupClaim {
         lease,
-        receiver_epoch: None,
+        receiver_epoch,
         agent: agent.clone(),
         sandbox,
         sandbox_fence: None,
@@ -182,7 +192,7 @@ pub(super) fn publish(
         return Ok(StaleFence);
     }
     if !lease_matches(lease, &claim.lease)
-        || claim.receiver_epoch.is_some()
+        || startup.receiver_epoch != claim.receiver_epoch
         || startup
             .first_command
             .as_ref()
@@ -196,17 +206,22 @@ pub(super) fn publish(
     {
         return Ok(Superseded);
     }
-    if !valid_open(claim, proof) || crate::seconds_from_rfc3339(at).is_none() {
+    if !open::valid_open(claim, proof) || crate::seconds_from_rfc3339(at).is_none() {
         return Err(SandboxStoreError::InvalidTransaction(
             "invalid Agent startup proof",
         ));
     }
+    let pin_matches = startup
+        .open
+        .as_ref()
+        .is_some_and(|pin| pin.matches_ready(claim, proof));
     if let Some(prior) = &startup.publication {
         if &prior.proof != proof || prior.source_tree != claim.worktree {
             return Ok(Superseded);
         }
         return Ok(
-            if published_matches(state, claim, prior, startup.first_command.as_ref()) {
+            if pin_matches && published_matches(state, claim, prior, startup.first_command.as_ref())
+            {
                 Replayed
             } else {
                 Unresolved
@@ -214,7 +229,9 @@ pub(super) fn publish(
         );
     }
     let now = millis(SystemTime::now());
-    if !current_hierarchy(state, claim)
+    if !pin_matches
+        || !startup.receiver_matches(claim)
+        || !current_hierarchy(state, claim)
         || lease.lease_until_ms <= now
         || lease.deadline_at_ms <= now
     {
@@ -352,7 +369,10 @@ fn hierarchy<'a>(
     .then_some((sandbox, workspace, worktree))
 }
 
-pub(super) fn current_hierarchy(state: &State, claim: &AgentStartupClaim) -> bool {
+pub(in crate::sandbox::store::memory) fn current_hierarchy(
+    state: &State,
+    claim: &AgentStartupClaim,
+) -> bool {
     state.agents.get(&claim.agent.id) == Some(&claim.agent)
         && claim.sandbox_fence.is_none()
         && claim.workspace_fence.is_none()
@@ -368,9 +388,11 @@ fn same_parents(sandbox: &Sandbox, workspace: &Workspace, claim: &AgentStartupCl
         && sandbox.created_at == claim.sandbox.created_at
         && sandbox.runtime.is_some()
         && sandbox.runtime == claim.sandbox.runtime
+        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
         && sandbox.lifecycle.runtime_generation_high_water
             == claim.sandbox.lifecycle.runtime_generation_high_water
         && workspace.id == claim.workspace.id
+        && workspace.name == claim.workspace.name
         && workspace.created_at == claim.workspace.created_at
         && workspace.resolved_commit == claim.workspace.resolved_commit
 }
@@ -419,36 +441,10 @@ fn published_matches(
         })
 }
 
-fn valid_open(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
-    let key = claim
-        .lease
-        .effect_keys(claim.agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    proof.agent_id == claim.agent.id
-        && proof.effect_key == key.as_str()
-        && proof.open_request_sha256.len() == 64
-        && proof
-            .open_request_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        && proof.authority_fence == claim.lease.op_fence
-        && claim
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            == Some(proof.runtime_generation)
-        && !proof.conversation_id.is_empty()
-        && proof.conversation_id.len() <= 512
-        && proof.conversation_id.trim() == proof.conversation_id
-        && !proof.conversation_id.chars().any(char::is_control)
-        && proof.worktree_path == claim.worktree.path
-        && proof.worktree_branch == format!("cma/{}-{key}", claim.worktree.name)
-        && claim.workspace.resolved_commit.as_ref() == Some(&proof.worktree_base_commit)
-}
-
-pub(super) fn lease_matches(current: &ActiveOpLease, claimed: &ActiveOpLease) -> bool {
+pub(in crate::sandbox::store::memory) fn lease_matches(
+    current: &ActiveOpLease,
+    claimed: &ActiveOpLease,
+) -> bool {
     current.op_id == claimed.op_id
         && current.op_kind == claimed.op_kind
         && current.op_fence == claimed.op_fence
@@ -459,7 +455,7 @@ pub(super) fn lease_matches(current: &ActiveOpLease, claimed: &ActiveOpLease) ->
         && current.deadline_at_ms == claimed.deadline_at_ms
 }
 
-pub(super) fn millis(now: SystemTime) -> i64 {
+pub(in crate::sandbox::store::memory) fn millis(now: SystemTime) -> i64 {
     now.duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|duration| i64::try_from(duration.as_millis()).ok())
@@ -492,6 +488,8 @@ pub(in crate::sandbox::store::memory) fn stage_startup(
         agent.id.clone(),
         MemoryAgentStartup {
             lease: Some(lease),
+            receiver_epoch: None,
+            open: None,
             first_command: None,
             publication: None,
         },

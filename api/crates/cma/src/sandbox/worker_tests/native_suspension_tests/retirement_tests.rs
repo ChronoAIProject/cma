@@ -136,8 +136,56 @@ mod b5_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
+        use crate::agent_manager::shard_router::DispatchRouting;
+
         let (database, store) = mongo().await;
-        crate::sandbox::worker_tests::base_retirement::exercise_retirement_policy(store).await;
+        let member = "live-policy-worker";
+        let store = Arc::new(store.enable_agent_ownership(member.into()).await.unwrap());
+        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let created = harness.create().await;
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let now = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
+        store.create_sandbox(created.clone()).await.unwrap();
+        let sealed = store
+            .retire_owner_sandbox(&created, &layer2_core::rfc3339_at(now), |id, outcome| {
+                assert_eq!(id, &created.id);
+                assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_sandbox(&created.id).await.unwrap().unwrap(),
+            sealed
+        );
+        assert_eq!(sealed.status, SandboxStatus::Retiring);
+        assert!(sealed.purge_after.is_none());
+
+        let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
+        let worker = harness.worker_with_policy_source(
+            member,
+            harness.credentials.clone(),
+            Duration::from_secs(60),
+            source.clone(),
+        );
+        worker.install_sealed_retirements(store.clone()).unwrap();
+        source
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retention_grace = Duration::from_secs(120);
+        assert_eq!(
+            worker
+                .run_due_in(now, &DispatchRouting::fixture())
+                .await
+                .unwrap(),
+            1
+        );
+        let retired = store.get_sandbox(&created.id).await.unwrap().unwrap();
+        assert_eq!(retired.status, SandboxStatus::Retired);
+        assert_eq!(
+            retired.purge_after,
+            Some(rfc3339_at(now + Duration::from_secs(120)))
+        );
         database.drop().await.unwrap();
     }
 
@@ -177,7 +225,7 @@ mod b5_mongo_contracts {
         use crate::store::outbox_debts::UnbindTarget;
         use layer2_core::sandbox::binding::{BindingState, BindingStore};
         use layer2_core::sandbox::store::WorktreeStore;
-        use layer2_core::sandbox::{AgentWorkStep, Worktree, WorktreeStatus};
+        use layer2_core::sandbox::{Worktree, WorktreeStatus};
 
         let (database, store) =
             crate::store::MongoSandboxStore::open_routed_retirement_fixture().await;
@@ -239,9 +287,7 @@ mod b5_mongo_contracts {
             if startup {
                 let mut starting = agent.clone();
                 starting.status = AgentStatus::Starting;
-                starting
-                    .work
-                    .schedule(AgentWorkStep::OpenConversation, rfc3339_at(now));
+                starting.work.ready_at = rfc3339_at(now);
                 store.seed_b5_claimed_start(&starting).await;
             }
         }
@@ -500,7 +546,7 @@ mod b5_mongo_contracts {
         parent.lifecycle.runtime_generation_high_water = 1;
         parent.status = layer2_core::sandbox::SandboxStatus::Active;
         let at = parent.created_at.clone();
-        parent.work.schedule(SandboxWorkStep::None, at.clone());
+        settle_fixture_sandbox_work(at.clone(), &mut parent);
         parent
             .begin_pause(at, Some("fixture pause notice".into()))
             .unwrap();
@@ -609,7 +655,7 @@ mod b5_mongo_contracts {
             return;
         }
         parent.status = layer2_core::sandbox::SandboxStatus::Active;
-        parent.work.schedule(SandboxWorkStep::None, at.clone());
+        settle_fixture_sandbox_work(at.clone(), &mut parent);
         match status {
             Pausing => parent.begin_pause(at, None).unwrap(),
             Paused | Reviving => {
@@ -634,7 +680,7 @@ mod b5_mongo_contracts {
                     )
                     .unwrap();
                 parent.lifecycle.operation = None;
-                parent.work.schedule(SandboxWorkStep::None, at.clone());
+                settle_fixture_sandbox_work(at.clone(), &mut parent);
                 if status == Reviving {
                     parent
                         .begin_revive(SandboxReviveCause::ExplicitRequest, at)

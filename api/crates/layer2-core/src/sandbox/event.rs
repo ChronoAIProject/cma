@@ -2,10 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
-use super::{
-    AgentOperationDelivery, AgentOperationKind, AgentStatus, SandboxStatus, SandboxWorkStep,
-    TypedFailure,
-};
+use super::{AgentOperationDelivery, AgentOperationKind, AgentStatus, SandboxStatus, TypedFailure};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -304,13 +301,6 @@ pub struct AgentLogEntry {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SandboxEventKind {
     Created,
-    WorkStepCompleted {
-        step: SandboxWorkStep,
-    },
-    WorkStepFailed {
-        step: SandboxWorkStep,
-        failure: TypedFailure,
-    },
     StatusChanged {
         from: SandboxStatus,
         to: SandboxStatus,
@@ -359,9 +349,6 @@ pub enum SandboxEventKind {
     ServiceAccessRevised {
         scope: Box<super::SandboxServiceScopeRevision>,
     },
-    CheckpointSealed {
-        object_reference: String,
-    },
     RuntimeRecoveryAdmitted {
         previous_status: SandboxStatus,
         target_runtime_version: String,
@@ -369,6 +356,14 @@ pub enum SandboxEventKind {
     },
     RuntimeRecoveryQuiesced {
         receipt: Box<super::SandboxUnpublishedRecoveryQuiescence>,
+    },
+    PauseCancellationRequested {
+        op_id: String,
+        op_fence: u64,
+    },
+    RecoveryPauseCancelled {
+        op_id: String,
+        op_fence: u64,
     },
     Revived,
     HomeRestored {
@@ -387,6 +382,18 @@ pub enum SandboxEventKind {
     Historical(serde_json::Value),
 }
 
+impl SandboxEventKind {
+    /// Whether an event belongs to the owner-facing lifecycle replay.
+    pub fn is_public_replay_event(&self) -> bool {
+        !matches!(
+            self,
+            Self::Historical(_)
+                | Self::PauseCancellationRequested { .. }
+                | Self::RecoveryPauseCancelled { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxEvent {
@@ -397,9 +404,50 @@ pub struct SandboxEvent {
 }
 
 #[cfg(test)]
-mod agent_log_tests {
-    use super::{AgentLogKind, AgentPreparationStage, TypedFailure};
+mod tests {
     use serde_json::json;
+
+    use super::{AgentLogKind, AgentPreparationStage, SandboxEventKind, TypedFailure};
+
+    #[test]
+    fn historical_sandbox_events_preserve_their_original_payloads() {
+        for document in [
+            json!({"type": "status_changed", "from": "provisioning", "to": "installing"}),
+            json!({"type": "status_changed", "from": "credential_rotating", "to": "active"}),
+            json!({
+                "type": "work_step_completed",
+                "step": {"kind": "create_profile_workspace", "index": 2}
+            }),
+            json!({
+                "type": "work_step_failed",
+                "step": {"kind": "teardown_runtime"},
+                "failure": {"class": "runtime_unavailable", "detail": "runtime did not stop"}
+            }),
+            json!({"type": "checkpoint_sealed", "object_reference": "historical-checkpoint"}),
+        ] {
+            assert!(serde_json::from_value::<SandboxEventKind>(document.clone()).is_err());
+            let kind = SandboxEventKind::Historical(document.clone());
+            assert!(!kind.is_public_replay_event());
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+        for document in [
+            json!({"type": "status_changed", "from": "provisioning", "to": "active"}),
+            json!({
+                "type": "failed",
+                "failure": {"class": "runtime_unavailable", "detail": "runtime did not respond"}
+            }),
+            json!({
+                "type": "home_restored",
+                "restore_id": "restore-1",
+                "backup_id": "backup-1",
+                "restored_to": "home"
+            }),
+        ] {
+            let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(kind.is_public_replay_event());
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+    }
 
     #[test]
     fn initial_preparation_diagnostics_keep_the_stage_and_exclude_cleanup() {

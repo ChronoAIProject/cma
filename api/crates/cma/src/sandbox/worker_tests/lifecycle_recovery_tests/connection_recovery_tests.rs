@@ -169,7 +169,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .work
             .receipts
             .iter()
-            .any(|receipt| receipt.step == AgentWorkStep::OpenConversation));
+            .any(|receipt| receipt.effect == AgentEffect::OpenConversation));
     } else {
         harness
             .store
@@ -241,7 +241,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     );
     if pending_skill {
         let reopened = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(reopened.work.step, AgentWorkStep::InstallSkill);
+        assert!(reopened.work.pending_skill().is_some());
         assert_eq!(
             reopened.work.live_skills[0].status,
             layer2_core::sandbox::AgentSkillInstallStatus::Pending
@@ -278,9 +278,8 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
         .await
         .unwrap());
     let reconnected = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(
-        reconnected.work.step,
-        AgentWorkStep::None,
+    assert!(
+        reconnected.work.is_settled(),
         "{:?}",
         harness.store.agent_log(&agent.id, 0, 100).await.unwrap()
     );
@@ -300,7 +299,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .work
             .receipts
             .iter()
-            .filter(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+            .filter(|receipt| receipt.effect == AgentEffect::OpenConversation)
             .count(),
         1
     );
@@ -309,7 +308,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .work
             .receipts
             .iter()
-            .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+            .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
             .unwrap()
             .completed_at,
         rfc3339_at(if interrupt_revival {

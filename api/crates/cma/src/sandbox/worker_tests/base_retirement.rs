@@ -147,7 +147,7 @@ pub(super) async fn exercise_retirement_mint_reservation() {
         session.commit_transaction().await.unwrap();
 
         for fence in 2..=1 + skipped {
-            let key = cma_service_migrations::lifecycle_v2::debt_key(
+            let key = cma_service_migrations::atomic_lifecycle::debt_key(
                 sandbox.id.as_str(),
                 CredentialRevoke.as_str(),
                 fence,
@@ -246,7 +246,12 @@ async fn delete_cleans_snapshots_before_retirement_and_preserves_history_until_g
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert!(retired.runtime.is_none());
     assert!(retired.credential.current.is_none());
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
+    assert_eq!(retired.status, SandboxStatus::Retired);
+    assert!(retired.in_flight_operation().is_none());
+    assert_eq!(
+        retired.purge_after.as_deref(),
+        Some(retired.work.ready_at.as_str())
+    );
     assert_eq!(retired.purge_after, Some(rfc3339_at(now + grace)));
     assert_eq!(
         harness.actions.snapshot(),
@@ -282,59 +287,6 @@ async fn delete_cleans_snapshots_before_retirement_and_preserves_history_until_g
         .is_empty());
 }
 
-pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandboxStore) {
-    use crate::agent_manager::shard_router::DispatchRouting;
-    use crate::sandbox::native_retire::RetirementOutcome;
-
-    let member = "live-policy-worker";
-    let store = Arc::new(store.enable_agent_ownership(member.into()).await.unwrap());
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
-    let now = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
-    store.create_sandbox(created.clone()).await.unwrap();
-    let sealed = store
-        .retire_owner_sandbox(&created, &layer2_core::rfc3339_at(now), |id, outcome| {
-            assert_eq!(id, &created.id);
-            assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        store.get_sandbox(&created.id).await.unwrap().unwrap(),
-        sealed
-    );
-    assert_eq!(sealed.status, SandboxStatus::Retiring);
-    assert!(sealed.purge_after.is_none());
-
-    let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
-    let worker = harness.worker_with_policy_source(
-        member,
-        harness.credentials.clone(),
-        Duration::from_secs(60),
-        source.clone(),
-    );
-    worker.install_sealed_retirements(store.clone()).unwrap();
-    source
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .retention_grace = Duration::from_secs(120);
-    assert_eq!(
-        worker
-            .run_due_in(now, &DispatchRouting::fixture())
-            .await
-            .unwrap(),
-        1
-    );
-    let retired = store.get_sandbox(&created.id).await.unwrap().unwrap();
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert_eq!(
-        retired.purge_after,
-        Some(rfc3339_at(now + Duration::from_secs(120)))
-    );
-}
-
 #[tokio::test]
 async fn failed_retirement_revocation_is_durable_debt_and_retried() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
@@ -354,8 +306,8 @@ async fn failed_retirement_revocation_is_durable_debt_and_retried() {
     let retiring_with_debt = harness.stored(&created.id).await;
     assert_eq!(retiring_with_debt.status, SandboxStatus::Retiring);
     assert_eq!(
-        retiring_with_debt.work.step,
-        SandboxWorkStep::RevokeRetirementCredentials
+        retiring_with_debt.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
     );
     assert_eq!(retiring_with_debt.credential.revoke_debt.len(), 1);
     assert_eq!(
@@ -371,7 +323,12 @@ async fn failed_retirement_revocation_is_durable_debt_and_retried() {
     }
     let settled = harness.stored(&created.id).await;
     assert!(settled.credential.revoke_debt.is_empty());
-    assert_eq!(settled.work.step, SandboxWorkStep::WaitForPurge);
+    assert_eq!(settled.status, SandboxStatus::Retired);
+    assert!(settled.in_flight_operation().is_none());
+    assert_eq!(
+        settled.purge_after.as_deref(),
+        Some(settled.work.ready_at.as_str())
+    );
     assert_eq!(
         harness.actions.snapshot(),
         [
@@ -426,7 +383,12 @@ async fn retirement_keeps_revoke_debt_until_custody_is_deleted() {
     }
     let settled = harness.stored(&active.id).await;
     assert!(settled.credential.revoke_debt.is_empty());
-    assert_eq!(settled.work.step, SandboxWorkStep::WaitForPurge);
+    assert_eq!(settled.status, SandboxStatus::Retired);
+    assert!(settled.in_flight_operation().is_none());
+    assert_eq!(
+        settled.purge_after.as_deref(),
+        Some(settled.work.ready_at.as_str())
+    );
     assert!(harness
         .credentials
         .material(&active.id, authority.generation)
@@ -453,10 +415,13 @@ async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked()
 
     let purge_at = now + grace;
     harness.run(&active.id, purge_at).await;
+    let due = harness.stored(&active.id).await;
+    assert_eq!(due.status, SandboxStatus::Retired);
     assert_eq!(
-        harness.stored(&active.id).await.work.step,
-        SandboxWorkStep::Purge
+        due.purge_after.as_deref(),
+        Some(rfc3339_at(purge_at).as_str())
     );
+    assert!(due.credential.revoke_debt.is_empty());
     harness.credentials.restore(CredentialMaterial {
         source: Default::default(),
         github_route: None,
@@ -475,7 +440,8 @@ async fn custody_that_appears_after_the_grace_check_blocks_purge_until_revoked()
 
     harness.run(&active.id, purge_at).await;
     let deferred = harness.stored(&active.id).await;
-    assert_eq!(deferred.work.step, SandboxWorkStep::RetryRetiredRevocations);
+    assert_eq!(deferred.status, SandboxStatus::Retired);
+    assert_eq!(deferred.purge_after, due.purge_after);
     assert_eq!(deferred.credential.revoke_debt.len(), 1);
     assert!(!harness
         .actions

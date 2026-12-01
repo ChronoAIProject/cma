@@ -5,10 +5,12 @@ use async_trait::async_trait;
 use crate::ids::{SandboxId, SubjectId};
 use crate::seconds_from_rfc3339;
 
-use super::{SandboxStore, SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
-use crate::sandbox::{
-    Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxReviveCause, SandboxStatus,
+use super::{
+    InMemorySandboxStore, SandboxStore, SandboxStoreError, SandboxTransaction,
+    SandboxTransactionStore,
 };
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
 
 const COMMAND_CAS_ATTEMPTS: usize = 16;
 
@@ -22,7 +24,6 @@ pub enum SandboxLifecycleCommandKind {
 pub struct SandboxLifecycleCommand {
     /// Optional authority fence for a system decision made from one snapshot.
     pub expected_revision: Option<u64>,
-    pub managed_runtime_version: Option<String>,
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub requested_at: String,
@@ -43,7 +44,6 @@ impl SandboxLifecycleCommand {
     ) -> Self {
         Self {
             expected_revision: None,
-            managed_runtime_version: None,
             sandbox_id,
             owner,
             requested_at,
@@ -59,7 +59,6 @@ impl SandboxLifecycleCommand {
     ) -> Self {
         Self {
             expected_revision: None,
-            managed_runtime_version: None,
             sandbox_id,
             owner,
             requested_at,
@@ -97,35 +96,39 @@ pub trait SandboxLifecycleCommandStore: Send + Sync {
 }
 
 #[async_trait]
-impl<T> SandboxLifecycleCommandStore for T
-where
-    T: SandboxStore + SandboxTransactionStore + Send + Sync,
-{
+impl SandboxLifecycleCommandStore for InMemorySandboxStore {
     async fn schedule_sandbox_lifecycle(
         &self,
         command: SandboxLifecycleCommand,
     ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
-        let mut command = command;
-        command.managed_runtime_version = self.managed_runtime_version();
         validate_command(&command)?;
         for _ in 0..COMMAND_CAS_ATTEMPTS {
-            let release = self.capture_released_runtime();
             let current = self
                 .get_sandbox(&command.sandbox_id)
                 .await?
                 .filter(|sandbox| sandbox.owner == command.owner)
                 .ok_or(SandboxStoreError::NotFound)?;
-            command.managed_runtime_version = release
-                .as_ref()
-                .and_then(|release| {
-                    self.managed_runtime_for_release(&current, release)
-                        .map(|(_, target)| target)
-                })
-                .map(str::to_owned);
+            let lease = match (&command.kind, current.status) {
+                (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
+                    Some(memory_lifecycle_lease(
+                        &current,
+                        MajorOpKind::PauseSandbox,
+                        &command.requested_at,
+                    )?)
+                }
+                (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
+                    Some(memory_lifecycle_lease(
+                        &current,
+                        MajorOpKind::ReviveSandbox,
+                        &command.requested_at,
+                    )?)
+                }
+                _ => None,
+            };
             current.validate().map_err(|error| {
                 SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
             })?;
-            let application = apply_sandbox_lifecycle_command(current, &command)?;
+            let application = apply_sandbox_lifecycle_command(current, &command, lease)?;
             let SandboxLifecycleCommandApplication::Commit {
                 expected_revision,
                 sandbox,
@@ -137,7 +140,7 @@ where
             match self
                 .commit(SandboxTransaction::SaveSandboxAndAppend {
                     command_revival: None,
-                    released_runtime: release,
+                    released_runtime: None,
                     expected_revision,
                     sandbox: Box::new(sandbox.clone()),
                     event_at: command.requested_at.clone(),
@@ -190,6 +193,7 @@ impl SandboxLifecycleCommandApplication {
 pub fn apply_sandbox_lifecycle_command(
     current: Sandbox,
     command: &SandboxLifecycleCommand,
+    lease: Option<ActiveOpLease>,
 ) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
     validate_command(command)?;
     if current.id != command.sandbox_id || current.owner != command.owner {
@@ -205,8 +209,12 @@ pub fn apply_sandbox_lifecycle_command(
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     match &command.kind {
-        SandboxLifecycleCommandKind::Pause { notice } => apply_pause(current, command, notice),
-        SandboxLifecycleCommandKind::Revive { cause } => apply_revive(current, command, *cause),
+        SandboxLifecycleCommandKind::Pause { notice } => {
+            apply_pause(current, command, notice, lease)
+        }
+        SandboxLifecycleCommandKind::Revive { cause } => {
+            apply_revive(current, command, *cause, lease)
+        }
     }
 }
 
@@ -214,13 +222,9 @@ fn apply_pause(
     current: Sandbox,
     command: &SandboxLifecycleCommand,
     notice: &Option<String>,
+    lease: Option<ActiveOpLease>,
 ) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
-    if current.status == SandboxStatus::Pausing
-        && matches!(
-            current.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Pause { .. })
-        )
-    {
+    if current.status == SandboxStatus::Pausing && current.in_flight_operation().is_some() {
         return Ok(accepted(
             current,
             SandboxLifecycleCommandDisposition::AlreadyScheduled,
@@ -239,7 +243,11 @@ fn apply_pause(
     let previous = current.status;
     let mut sandbox = current.clone();
     if sandbox
-        .begin_pause(command.requested_at.clone(), notice.clone())
+        .begin_pause(
+            command.requested_at.clone(),
+            notice.clone(),
+            lease.ok_or(SandboxStoreError::Conflict)?,
+        )
         .is_err()
     {
         return Ok(SandboxLifecycleCommandApplication::NotEligible(current));
@@ -259,6 +267,7 @@ fn apply_revive(
     current: Sandbox,
     command: &SandboxLifecycleCommand,
     cause: SandboxReviveCause,
+    lease: Option<ActiveOpLease>,
 ) -> Result<SandboxLifecycleCommandApplication, SandboxStoreError> {
     if current.status == SandboxStatus::Pausing {
         let mut sandbox = current.clone();
@@ -267,21 +276,23 @@ fn apply_revive(
             .is_ok()
         {
             validate_candidate(&sandbox)?;
+            let active = sandbox
+                .in_flight_operation()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let event = SandboxEventKind::PauseCancellationRequested {
+                op_id: active.op_id.clone(),
+                op_fence: active.op_fence,
+            };
             return Ok(SandboxLifecycleCommandApplication::Commit {
                 expected_revision: current.revision,
                 sandbox,
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: crate::sandbox::SandboxWorkStep::RunLifecycleOperation,
-                },
+                event,
             });
         }
-        if matches!(
-            current.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Pause {
-                phase: crate::sandbox::SandboxPausePhase::ResumeWriters,
-                ..
-            })
-        ) {
+        if current
+            .in_flight_operation()
+            .is_some_and(|active| active.phase == OpExecPhase::FencingRollback)
+        {
             return Ok(accepted(
                 current,
                 SandboxLifecycleCommandDisposition::AlreadyScheduled,
@@ -289,23 +300,23 @@ fn apply_revive(
         }
         return Ok(SandboxLifecycleCommandApplication::NotEligible(current));
     }
-    if current.status == SandboxStatus::Reviving
-        && matches!(
-            current.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Revive { .. })
-        )
-    {
+    if current.status == SandboxStatus::Reviving && current.in_flight_operation().is_some() {
         let mut sandbox = current.clone();
         if sandbox
             .cancel_recovery_pause(&command.requested_at)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
         {
+            let active = sandbox
+                .in_flight_operation()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let event = SandboxEventKind::RecoveryPauseCancelled {
+                op_id: active.op_id.clone(),
+                op_fence: active.op_fence,
+            };
             return Ok(SandboxLifecycleCommandApplication::Commit {
                 expected_revision: current.revision,
                 sandbox,
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: crate::sandbox::SandboxWorkStep::RunLifecycleOperation,
-                },
+                event,
             });
         }
         return Ok(accepted(
@@ -335,10 +346,10 @@ fn apply_revive(
     let previous = current.status;
     let mut sandbox = current.clone();
     if sandbox
-        .begin_revive_with_managed_runtime(
+        .begin_revive(
             cause,
-            command.managed_runtime_version.as_deref(),
             command.requested_at.clone(),
+            lease.ok_or(SandboxStoreError::Conflict)?,
         )
         .is_err()
     {
@@ -381,4 +392,25 @@ fn validate_candidate(sandbox: &Sandbox) -> Result<(), SandboxStoreError> {
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("scheduled sandbox is invalid: {error}"))
     })
+}
+
+pub(super) fn memory_lifecycle_lease(
+    sandbox: &Sandbox,
+    kind: MajorOpKind,
+    requested_at: &str,
+) -> Result<ActiveOpLease, SandboxStoreError> {
+    let now_ms = seconds_from_rfc3339(requested_at)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid operation time",
+        ))?;
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        format!("{}:revision:{}", sandbox.id, sandbox.revision),
+        kind,
+        "in-memory".into(),
+        now_ms,
+    )
+    .ok_or(SandboxStoreError::Conflict)
 }

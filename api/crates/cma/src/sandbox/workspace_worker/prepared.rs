@@ -1,6 +1,6 @@
 //! Transfer only actual, durable preparation receipts after one fresh native observation.
 use super::*;
-use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceWorkStep};
+use layer2_core::sandbox::WorkspaceOrigin;
 use layer3_adapter::{AdapterError, RuntimeInspection};
 
 impl WorkspaceWorker {
@@ -57,14 +57,14 @@ impl WorkspaceWorker {
             SandboxStoreError::Corrupt("prepared Workspace execution missing".into())
         })?;
         let prepare = WorkspaceRequest::with_clone_depth(
-            workspace.operation_id(WorkspaceWorkStep::Prepare),
+            format!("workspace:{}:prepare:v1", workspace.id),
             workspace.id.to_string(),
             workspace.name.clone(),
             RuntimeWorkspaceSource::Init,
             execution.clone_depth,
         );
         let setup = WorkspaceSetupRequest::with_timeouts(
-            workspace.operation_id(WorkspaceWorkStep::Setup),
+            format!("workspace:{}:setup:v1", workspace.id),
             workspace.id.to_string(),
             workspace.name.clone(),
             workspace.profile.content.preparation_commands(),

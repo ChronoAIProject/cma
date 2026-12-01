@@ -126,7 +126,7 @@ fn retained_ready_proposal(
         next.work
             .receipts
             .push(layer2_core::sandbox::AgentWorkReceipt {
-                step: debt.step,
+                effect: debt.effect,
                 operation_id: debt.operation_id,
                 request_sha256: debt.request_sha256,
                 completed_at: at.to_owned(),

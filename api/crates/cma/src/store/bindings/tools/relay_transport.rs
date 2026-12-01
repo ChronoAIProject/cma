@@ -1,8 +1,9 @@
 //! Preserve the runtime and issuer authority while admitting one idle reload.
 use super::*;
+use crate::store::agent_tool_open::OpenPublication;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::{
-    AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep, SandboxStatus,
+    AgentOperationDelivery, AgentOperationIntent, AgentStatus, SandboxStatus,
 };
 
 pub(super) struct RelayLineage {
@@ -78,7 +79,25 @@ impl MongoProviderToolSource {
         binding: &ProviderBinding,
         session: &mut ClientSession,
     ) -> transaction::Result<()> {
-        let guarded=self.store.bindings.records.update_one(doc!{"_id":&binding.binding_id,"revision":integer(binding.revision).map_err(unavailable)?},doc!{"$inc":{"tool_open_fence":1_i64}}).session(&mut *session).await?;
+        let guarded = self
+            .store
+            .bindings
+            .records
+            .update_one(
+                doc! {
+                    "_id": &binding.binding_id,
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "revision": integer(binding.revision).map_err(unavailable)?,
+                    "generation": integer(binding.generation).map_err(unavailable)?,
+                    "record.owner": binding.owner.as_str(),
+                    "record.sandbox_id": binding.sandbox_id.as_str(),
+                    "record.workspace_id": binding.workspace_id.as_str(),
+                    "record.key_sha256": &binding.key_sha256
+                },
+                doc! {"$inc": {"tool_open_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await?;
         if guarded.matched_count != 1 {
             return Err(refused().into());
         }
@@ -135,15 +154,17 @@ impl MongoProviderToolSource {
         // Credential rotation invalidates stale proxy observations. Reobserve
         // the original runtime before admitting its descriptor reload.
         observed.validate_for(&current_proxy)?;
-        let completed = agent.work.lease.is_none() && agent.work.step == AgentWorkStep::None;
-        let recovering = agent.work.step == AgentWorkStep::PublishConnection
-            && agent.work.lease.as_ref().is_some_and(|lease| {
-                lease.fence == fence
-                    && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expiry| {
-                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
-                            > std::time::SystemTime::now()
-                    })
-            });
+        let settled = if scope.numbered_open.is_some() {
+            let (_, publication) = self
+                .read_numbered_open(scope, request, fence, session)
+                .await?;
+            publication == OpenPublication::Published
+        } else {
+            fence > 0
+                && agent.status == AgentStatus::Ready
+                && agent.operation_lease().is_none()
+                && agent.operation_fence() == fence
+        };
         if original.conversation != conversation
             || original.boot_id != observed.boot_id
             || scope.runtime.runtime_id != runtime.0
@@ -153,8 +174,7 @@ impl MongoProviderToolSource {
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| boot != &observed.boot_id)
-            || !(completed || recovering)
-            || fence.checked_add(1) != Some(agent.work.next_fence)
+            || !settled
             || requested_origin.is_some_and(|origin| {
                 url::Url::parse(origin).ok().as_ref().map(url::Url::as_str)
                     != Some(authority.origin.as_str())
@@ -168,10 +188,12 @@ impl MongoProviderToolSource {
         }
         let existing = self.relay_record(scope, session).await?;
         if let Some(previous) = &existing {
-            if previous
-                .conversation
-                .as_deref()
-                .is_some_and(|id| id != conversation)
+            if previous.request != *request
+                || previous.fence > fence
+                || previous
+                    .conversation
+                    .as_deref()
+                    .is_some_and(|id| id != conversation)
                 || previous
                     .boot_id
                     .as_deref()

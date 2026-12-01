@@ -23,7 +23,7 @@ fn conflict_fails_at_first_attempt_with_scenario_origin_caller_and_counts() {
                     failure(origin, SandboxStoreError::Conflict),
                     "Sandbox",
                     caller,
-                    "status=Installing step=Activate due_in_ms=Some(-1)",
+                    "status=Provisioning op_kind=provision_sandbox due_in_ms=Some(-1)",
                 );
             });
             for expected in [
@@ -34,7 +34,7 @@ fn conflict_fails_at_first_attempt_with_scenario_origin_caller_and_counts() {
                 "conflict_count=1",
                 "elapsed_ms=",
                 "attempt_elapsed_ms=",
-                "step=Activate",
+                "op_kind=provision_sandbox",
                 "due_in_ms=Some(-1)",
                 "non-retryable worker failure",
             ] {

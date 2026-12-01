@@ -11,11 +11,10 @@ use crate::profiles::{
     WorkspaceProfileSnapshot, WorkspaceProfileStore,
 };
 use crate::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-    FirstMessageDelivery, FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageDelivery,
+    FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
+    SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use crate::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
@@ -1904,7 +1903,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -1931,7 +1930,7 @@ fn workspace(profiles: &ResolvedTriggerProfiles) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -1967,7 +1966,7 @@ fn agent(profiles: &ResolvedTriggerProfiles, trigger_id: &TriggerId, status: Age
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: Some("Existing Agent".into()),
         created_at: NOW.into(),

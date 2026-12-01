@@ -399,7 +399,7 @@ async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replayi
     let before = custody.0.lock().unwrap().clone();
     let debts = store
         .database
-        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
     let held = store.inspect(&request.sandbox_id).await.unwrap();
     let scalar_cases = [
         "guard_pending",

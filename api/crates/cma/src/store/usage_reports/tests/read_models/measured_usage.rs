@@ -7,7 +7,6 @@ use axum::{extract::RawQuery, routing::get, Router};
 use layer2_core::sandbox::{
     store::{SandboxEventStore, SandboxStore},
     RuntimeBinding, Sandbox, SandboxEventKind, SandboxHome, SandboxHomeRecovery, SandboxStatus,
-    SandboxWorkStep,
 };
 use layer3_adapter::{
     sandbox_metrics::{MetricsClient, SourceMetric},
@@ -187,7 +186,7 @@ pub(in crate::store::usage_reports::tests) async fn collected() -> (Arc<Reportin
     primary.status = SandboxStatus::Paused;
     primary.credential.delivered = false;
     primary.credential.current = None;
-    primary.work.schedule(SandboxWorkStep::None, pause_at);
+    primary.work.settle(pause_at);
     save(&meter, &mut primary, pause).await;
 
     let observer = "measured-binding-fixture";

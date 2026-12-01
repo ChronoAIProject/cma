@@ -1,8 +1,10 @@
 //! Advisory retry pacing outside the rollback-sensitive Agent record schema.
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{AgentRetryObservation, AgentWorkMutation, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentWorkStep, TypedFailure};
+use layer2_core::sandbox::store::{
+    AgentConnectionRecoveryCandidate, AgentRetryObservation, AgentWorkMutation, SandboxStoreError,
+};
+use layer2_core::sandbox::{Agent, AgentLogKind, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +26,11 @@ const FIELD: &str = "worker_failure_pacing_v1";
 const CLASS: &str = "agent_runtime_unavailable";
 const PARENT_CLASS: &str = "agent_parent_not_ready";
 const MAX_DELAY: u64 = 300;
+
+fn retained_recovery_eligible(agent: &Agent) -> bool {
+    AgentConnectionRecoveryCandidate::from_agent(agent)
+        .is_some_and(|candidate| candidate.recovery_eligible)
+}
 
 pub(super) fn command_generation(row: &Document) -> Option<u64> {
     match row.get("agent_command_admission_fence") {
@@ -64,7 +71,7 @@ impl Pacing {
             return false;
         };
         matches!(self.class.as_str(), CLASS | PARENT_CLASS)
-            && agent.work.step == AgentWorkStep::PublishConnection
+            && retained_recovery_eligible(agent)
             && self.ready_at == agent.work.ready_at
             && self.attempts == agent.work.attempts
             && self.repeats <= 4
@@ -105,7 +112,7 @@ pub(super) async fn record_with_marker(
     if !matches!(class, CLASS | PARENT_CLASS) {
         return Ok(());
     }
-    if next.work.step != AgentWorkStep::PublishConnection || next.work.lease.is_some() {
+    if !retained_recovery_eligible(next) || next.work.lease.is_some() {
         return Ok(());
     }
     let Some(at) = layer2_core::seconds_from_rfc3339(&mutation.appended_at) else {

@@ -2,9 +2,7 @@ use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxReviveCause, SandboxWorkStep,
-};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
@@ -13,6 +11,20 @@ use super::{
     command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
     RetainedPause, RetainedPauseCause, ReviveCredentialRenewal, SameImageRevive,
 };
+
+fn has_active_agent_operation(row: &Document) -> bool {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => false,
+        Some(Bson::Document(lease)) => {
+            lease.len() != 1
+                || !lease
+                    .get_i64("op_fence")
+                    .or_else(|_| lease.get_i32("op_fence").map(i64::from))
+                    .is_ok_and(|fence| fence > 0)
+        }
+        Some(_) => true,
+    }
+}
 
 impl MongoSandboxStore {
     /// Stage the parent of Op 6 in the session used to settle its children.
@@ -76,9 +88,8 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let mut next = expected.clone();
-        next.begin_pause(request.at.into(), request.notice)
+        next.begin_pause(request.at.into(), request.notice, lease.clone())
             .map_err(|_| conflict())?;
-        next.work.step = SandboxWorkStep::None;
         if self
             .legacy_reuse_blocks_quiescence(expected, &next, session)
             .await
@@ -154,10 +165,11 @@ impl MongoSandboxStore {
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
         if !matches!(request.cause, RetainedPauseCause::Manual)
-            && agent_sequence.iter().any(|agent| {
+            && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
                 !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
                     || agent.conversation.active_turn.is_some()
-                    || agent.work.step.is_pending()
+                    || !agent.work.is_settled()
+                    || has_active_agent_operation(row)
                     || agent.requested_stop_reason.is_some()
                     || !agent.conversation.queued_messages.is_empty()
             })
@@ -284,7 +296,8 @@ impl MongoSandboxStore {
                 || agent.status != AgentStatus::Ready
                 || agent.conversation.active_turn.is_some()
                 || agent.conversation.turn_timeout.is_some()
-                || agent.work.step.is_pending()
+                || !agent.work.is_settled()
+                || has_active_agent_operation(row)
                 || agent.requested_stop_reason.is_some()
                 || !agent.conversation.queued_messages.is_empty()
             {
@@ -348,11 +361,8 @@ impl MongoSandboxStore {
             .checked_add(1)
             .ok_or_else(conflict)?;
         let mut next = expected.clone();
-        next.begin_revive(request.cause, request.at.into())
+        next.begin_revive(request.cause, request.at.into(), lease.clone())
             .map_err(|_| conflict())?;
-        // The embedded aggregate still validates against the historical shape.
-        // The Op 7 lease is the sole dispatcher authority for this admission.
-        next.work.step = SandboxWorkStep::None;
         next.lifecycle.runtime_generation_high_water = generation;
         next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))
             .map_err(|_| conflict())?;
@@ -407,8 +417,7 @@ fn prepare_parked_agent(
         .last_seq
         .checked_add(logs.len() as u64)
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    agent.work.lease = None;
-    agent.work.step = AgentWorkStep::None;
+    agent.work.settle(at.to_owned());
     agent.work.next_fence = agent.work.next_fence.checked_add(1).ok_or_else(conflict)?;
     agent
         .validate_conversation()

@@ -50,12 +50,14 @@ enum HistoricalSandboxEvent {
 #[serde(rename_all = "snake_case")]
 enum StoredStatus {
     Provisioning,
-    Installing,
+    #[serde(rename = "installing")]
+    LegacyProvisioning,
     Active,
     Pausing,
     Paused,
     Reviving,
-    CredentialRotating,
+    #[serde(rename = "credential_rotating")]
+    LegacyRotation,
     Rotating,
     Failed,
     Retiring,
@@ -64,7 +66,7 @@ enum StoredStatus {
 
 impl StoredStatus {
     fn is_retired_spelling(&self) -> bool {
-        matches!(self, Self::Installing | Self::CredentialRotating)
+        matches!(self, Self::LegacyProvisioning | Self::LegacyRotation)
     }
 }
 

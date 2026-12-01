@@ -57,7 +57,7 @@ pub(in crate::rest) fn native_runtime_update_sandbox(
     });
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.validate().unwrap();
     sandbox
 }

@@ -332,7 +332,7 @@ async fn coherent_prepared_inspection_allows_initial_installation_without_owner_
     assert!(installing.installed_request_sha256.is_none());
     let (adapter, probe) = coherent(&harness, pools, Observation::Exact);
     let next = check(adapter.as_ref(), &installing).await.unwrap();
-    assert_eq!(next.state, WarmSandboxState::Installing);
+    assert_eq!(next.state, WarmSandboxState::Bootstrapping);
     assert!(next.installed_request_sha256.is_some());
     assert_eq!(next.runtime, installing.runtime);
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);

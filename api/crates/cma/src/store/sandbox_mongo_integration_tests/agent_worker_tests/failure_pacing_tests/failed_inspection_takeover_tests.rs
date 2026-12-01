@@ -1,33 +1,26 @@
 use super::*;
-use layer2_core::agent_ownership::OwnershipError;
+use layer2_core::agent_ownership::{OwnershipError, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::{lifecycle::MajorOpKind, AgentEffect};
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn failed_inspection_parks_across_owner_takeover() {
     tokio::try_join!(
-        Box::pin(observe_takeover(AgentWorkStep::CloseProcess, "auth", false)),
+        Box::pin(observe_takeover(Inspection::Stop, "auth", false)),
+        Box::pin(observe_takeover(Inspection::Reconnect, "auth", false)),
         Box::pin(observe_takeover(
-            AgentWorkStep::PublishConnection,
-            "auth",
-            false
-        )),
-        Box::pin(observe_takeover(
-            AgentWorkStep::PublishConnection,
+            Inspection::Reconnect,
             "confirm_ambiguous",
             false
         )),
-        Box::pin(observe_takeover(AgentWorkStep::CloseProcess, "auth", true)),
-        Box::pin(observe_takeover(
-            AgentWorkStep::CloseProcess,
-            "after_close",
-            false
-        )),
+        Box::pin(observe_takeover(Inspection::Stop, "auth", true)),
+        Box::pin(observe_takeover(Inspection::Stop, "after_close", false)),
     )
     .unwrap();
 }
 
 async fn observe_takeover(
-    step: AgentWorkStep,
+    inspection: Inspection,
     refusal: &'static str,
     interrupt_retry: bool,
 ) -> Result<(), OwnershipError> {
@@ -69,7 +62,7 @@ async fn observe_takeover(
         .work
         .receipts
         .iter_mut()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+        .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
         .unwrap();
     assert_eq!(receipt.operation_id, open.operation_id);
     receipt.request_sha256 = open.request_sha256;
@@ -77,7 +70,7 @@ async fn observe_takeover(
     let crash_after_close = refusal == "after_close";
     let runtime = Runtime::start(if crash_after_close { "auth" } else { refusal }).await;
     let confirmations = usize::from(refusal == "confirm_ambiguous");
-    if step == AgentWorkStep::CloseProcess {
+    if inspection == Inspection::Stop {
         standalone
             .schedule_agent_stop(AgentStopRequest {
                 target: AgentControlTarget::from(&agent),
@@ -106,12 +99,19 @@ async fn observe_takeover(
         home.clone(),
         None,
     );
-    if step == AgentWorkStep::CloseProcess {
-        assert!(worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
-    }
     let before = first.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(before.work.step, step);
-    assert!(!worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
+    let admitted = stored_operation(&first, &agent.id).await;
+    match inspection {
+        Inspection::Stop => {
+            assert_eq!(before.status, AgentStatus::Stopping);
+            assert_eq!(admitted.as_ref().unwrap().op_kind, MajorOpKind::StopAgent);
+        }
+        Inspection::Reconnect => {
+            assert_eq!(before.status, AgentStatus::Ready);
+            assert!(admitted.is_none());
+        }
+    }
+    assert!(!run_inspection(inspection, &worker, &first, &before, "first").await);
     runtime.assert_counts_with_confirmation(1, confirmations);
     let authority = first_manager.owned().await.pop().unwrap();
     assert!(authority.receiver_cancelled());
@@ -120,12 +120,23 @@ async fn observe_takeover(
     assert_eq!(original.token, authority.token);
 
     let parked = first.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(parked.work.step, before.work.step);
+    let parked_lease = stored_operation(&first, &agent.id).await;
+    if let Some(admitted) = &admitted {
+        let held = parked_lease.as_ref().unwrap();
+        assert_eq!(held.op_id, admitted.op_id);
+        assert_eq!(
+            held.effect_keys(agent.id.as_str()),
+            admitted.effect_keys(agent.id.as_str())
+        );
+        assert!(held.op_fence >= admitted.op_fence);
+        assert_eq!(held.owner_member, original.token.instance_id);
+    } else {
+        assert!(parked_lease.is_none());
+    }
     assert_eq!(parked.work.attempts, before.work.attempts);
     assert_eq!(parked.work.receipts, before.work.receipts);
     assert_eq!(parked.conversation, before.conversation);
     assert_eq!(parked.status, before.status);
-    assert!(parked.work.lease.is_some());
     let field = crate::store::agent_inspection_park::FIELD;
     let row = first
         .agents
@@ -180,7 +191,7 @@ async fn observe_takeover(
             .unwrap();
         assert!(due.contains(&healthy.id));
         assert!(!due.contains(&agent.id));
-        assert!(!worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
+        assert!(!run_inspection(inspection, &worker, &second, &agent, "second").await);
     }
     runtime.assert_counts_with_confirmation(1, confirmations);
     assert!(second_manager.owned().await.is_empty());
@@ -383,40 +394,22 @@ async fn observe_takeover(
             home,
             None,
         );
-        assert!(worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
-        let advanced = successor.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(advanced.work.step, AgentWorkStep::PublishStopped);
-        assert_eq!(
-            advanced
-                .work
-                .receipts
-                .iter()
-                .filter(|receipt| receipt.step == step)
-                .count(),
-            1
-        );
+        assert!(run_inspection(inspection, &worker, &successor, &agent, "first-restarted").await);
+        assert_stop_finality(&successor, &agent.id, admitted.as_ref().unwrap()).await;
         runtime.assert_close_replayed();
         client.database(&name).drop().await.unwrap();
         return Ok(());
     }
     if confirmations == 0 {
         runtime.repair();
-        assert!(worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
+        assert!(run_inspection(inspection, &worker, &second, &agent, "second").await);
         let advanced = second.get_agent(&agent.id).await.unwrap().unwrap();
-        let controls = if step == AgentWorkStep::CloseProcess {
-            assert_eq!(advanced.work.step, AgentWorkStep::PublishStopped);
-            assert_eq!(
-                advanced
-                    .work
-                    .receipts
-                    .iter()
-                    .filter(|receipt| receipt.step == step)
-                    .count(),
-                1
-            );
+        let controls = if inspection == Inspection::Stop {
+            assert_stop_finality(&second, &agent.id, admitted.as_ref().unwrap()).await;
             3
         } else {
-            assert_eq!(advanced.work.step, AgentWorkStep::None);
+            assert_eq!(advanced.status, parked.status);
+            assert!(stored_operation(&second, &agent.id).await.is_none());
             assert_eq!(advanced.conversation, parked.conversation);
             let completion = second
                 .agent_log(&agent.id, parked.conversation.last_seq, 2)
@@ -428,7 +421,7 @@ async fn observe_takeover(
         runtime.assert_repaired_probe(controls);
         assert!(!second.agent_inspection_parked(&agent.id).await.unwrap());
     } else {
-        assert!(!worker.run_one(&agent.id, SystemTime::now()).await.unwrap());
+        assert!(!run_inspection(inspection, &worker, &second, &agent, "second").await);
         runtime.assert_counts_with_confirmation(2, 2 * confirmations);
         let next = second
             .agents
@@ -451,10 +444,43 @@ async fn observe_takeover(
         original.token.epoch as i64 + 1
     );
     println!(
-        "step={step:?} unchanged_epoch={} deferred_attempts=3 reviewed_retry=1",
+        "inspection={inspection:?} unchanged_epoch={} deferred_attempts=3 reviewed_retry=1",
         original.token.epoch
     );
 
     client.database(&name).drop().await.unwrap();
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Inspection {
+    Stop,
+    Reconnect,
+}
+
+async fn run_inspection(
+    inspection: Inspection,
+    worker: &Arc<AgentWorker>,
+    store: &Arc<MongoSandboxStore>,
+    agent: &Agent,
+    member: &str,
+) -> bool {
+    match inspection {
+        Inspection::Stop => worker.run_one(&agent.id, SystemTime::now()).await.unwrap(),
+        Inspection::Reconnect => {
+            let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+            let scope = WorkScope {
+                member_instance_id: member,
+                protocol: PROTOCOL_VERSION,
+                buckets: &buckets,
+                placement_revision: 1,
+            };
+            worker
+                .scoped_connections(store.clone())
+                .reconcile_in(&scope, SystemTime::now())
+                .await
+                .unwrap()
+                > 0
+        }
+    }
 }

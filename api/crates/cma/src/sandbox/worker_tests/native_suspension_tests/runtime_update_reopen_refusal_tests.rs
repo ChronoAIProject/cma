@@ -115,7 +115,7 @@ async fn staging_runtime_update_parking_is_exact_and_retireable() {
         }
 
         assert_eq!(after.lifecycle.operation, parent.lifecycle.operation);
-        assert_eq!(after.work.step, SandboxWorkStep::None);
+        assert!(after.runtime_update_request().unwrap().failure.is_some());
         assert!(after.work.lease.is_none());
         assert_eq!(
             f.harness.store.get_agent(&agent.id).await.unwrap(),
@@ -177,7 +177,10 @@ async fn runtime_update_reopen_output_refusal_parks_only_the_enabled_current_rot
             .await;
         let mut after = f.harness.stored(&parent.id).await;
         if cursors.len() > 1 {
-            assert_eq!(after.work.step, SandboxWorkStep::RunLifecycleOperation);
+            assert_eq!(
+                after.in_flight_operation().unwrap().op_kind,
+                MajorOpKind::UpdateSandboxImage
+            );
             assert!(after.runtime_update_request().unwrap().failure.is_none());
             f.step(&parent.id, now + Duration::from_secs(12), &released)
                 .await;
@@ -186,7 +189,10 @@ async fn runtime_update_reopen_output_refusal_parks_only_the_enabled_current_rot
         assert_eq!(after.runtime, parent.runtime);
         assert_eq!(after.lifecycle.home, parent.lifecycle.home);
         assert_eq!(after.lifecycle.operation, parent.lifecycle.operation);
-        assert_eq!(after.work.step == SandboxWorkStep::None, parked);
+        assert_eq!(
+            after.runtime_update_request().unwrap().failure.is_some(),
+            parked
+        );
         assert!(after.work.lease.is_none());
         assert_eq!(
             after
@@ -272,7 +278,10 @@ async fn runtime_update_reopen_output_refusal_leaves_ordinary_revive_retryable()
         .await;
     let after = f.harness.stored(&parent.id).await;
     assert_eq!(after.lifecycle.operation, parent.lifecycle.operation);
-    assert_eq!(after.work.step, SandboxWorkStep::RunLifecycleOperation);
+    assert_eq!(
+        after.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
     assert!(after.runtime_update_request().is_none());
     assert!(f
         .backend

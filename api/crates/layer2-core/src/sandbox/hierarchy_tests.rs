@@ -102,7 +102,7 @@ fn workspace(parent: &Sandbox, id: &str, owner: Option<&str>) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 2,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

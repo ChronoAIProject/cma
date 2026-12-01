@@ -190,10 +190,7 @@ async fn terminal_purge_retains_capture_and_late_projection_does_not_recreate_ow
     parent.runtime = None;
     parent.credential.delivered = false;
     parent.credential.current = None;
-    parent.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::Purge,
-        MINUTE.into(),
-    );
+    parent.work = layer2_core::sandbox::SandboxWorkState::settled(MINUTE.into());
     parent.retired_at = Some(MINUTE.into());
     parent.purge_after = Some(MINUTE.into());
     fixture.store.save_sandbox(1, parent.clone()).await.unwrap();

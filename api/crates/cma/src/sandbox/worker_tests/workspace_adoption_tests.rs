@@ -293,7 +293,7 @@ async fn durable_provisioner_keeps_each_effect_proof_and_removes_only_outer_adop
     assert_eq!(parent.operation_lease(), fixture.parent.operation_lease());
     let child = fixture.child().await;
     assert_eq!(child.status, WorkspaceStatus::Ready);
-    assert!(child.work.is_settled());
+    assert!(child.work_is_settled());
     let events = fixture
         .harness
         .store
@@ -492,7 +492,7 @@ async fn authority_changes_after_initialize_refuse_child_and_parent_publication(
             assert_eq!(child.work.lease.as_ref().unwrap().holder, "successor");
             assert_eq!(child.status, WorkspaceStatus::Preparing);
             assert!(child.resolved_commit.is_none());
-            assert!(!child.work.is_settled());
+            assert!(!child.work_is_settled());
         }
     }
 }

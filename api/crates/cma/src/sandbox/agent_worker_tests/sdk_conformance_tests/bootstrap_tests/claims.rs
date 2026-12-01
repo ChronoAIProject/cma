@@ -146,7 +146,8 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
         .await
         .unwrap()
         .unwrap();
-    assert!(!claimed.work.is_settled());
+    assert_eq!(claimed.status, WorkspaceStatus::Preparing);
+    assert!(claimed.has_pending_operation());
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, h.workspace.revision + 1);
     assert!(claimed.failed.is_none());
