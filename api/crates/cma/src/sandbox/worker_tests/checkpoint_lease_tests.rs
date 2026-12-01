@@ -1,6 +1,6 @@
 use super::background_checkpoint_tests::{export_dependencies, fixture, SnapshotBarrier};
 use super::*;
-use crate::sandbox::OfflineSnapshotExport;
+use crate::sandbox::checkpoint_maintenance::OfflineSnapshotExport;
 use layer3_adapter::HomeSnapshotStore as _;
 
 #[tokio::test(start_paused = true)]

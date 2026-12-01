@@ -297,10 +297,8 @@ pub(super) async fn seed(store: &MongoSandboxStore) {
 pub(super) async fn acquire(replicas: &[Replica]) -> (usize, Arc<Authority>) {
     let coordinator = replicas[0].coordinator.as_ref().unwrap();
     let id = AgentId(AGENT.into());
-    let membership = coordinator.store.membership().await.unwrap();
-    let preferred = candidates(&id, &membership, None).unwrap()[0]
-        .instance_id
-        .clone();
+    let preferred =
+        crate::agent_manager::relay::tests::preferred_member(coordinator.store.as_ref(), &id).await;
     let owner = replicas
         .iter()
         .position(|replica| replica.coordinator.as_ref().unwrap().instance_id == preferred)
