@@ -2,8 +2,10 @@
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
+};
 use context::ContextError;
-use mongodb::bson::Bson;
 
 pub(super) async fn publish(
     store: &MongoSandboxStore,
@@ -87,34 +89,32 @@ async fn apply(
                 .hold_before_parent_fence(claim, completion, parent)
                 .await;
         }
-        parent::fence(store, &work, parent, &mut *session).await?;
+        if !parent::fence(store, &work, parent, &mut *session).await? {
+            return Ok(false);
+        }
         let revision = i64::try_from(agent.revision)
             .map_err(|error| ContextError::Domain(unavailable(error)))?;
-        let generation = agent
-            .conversation
-            .runtime_generation
-            .map(i64::try_from)
-            .transpose()
-            .map_err(|error| ContextError::Domain(unavailable(error)))?
-            .map(Bson::Int64)
-            .unwrap_or(Bson::Null);
-        let guarded = crate::store::work_lease_update::with_fence(
+        let generation = agent.conversation.runtime_generation.ok_or_else(|| {
+            ContextError::Domain(unavailable("suggestion has no Agent generation"))
+        })?;
+        let guarded = side_write_with_generation_where(
             &store.agents,
+            session,
+            agent.id.as_str(),
+            RuntimeGenerationField::AgentConversation,
+            generation,
             doc! {
-                "_id": agent.id.as_str(), "record.id": agent.id.as_str(),
+                "record.id": agent.id.as_str(),
                 "owner": work.owner.as_str(), "record.owner": work.owner.as_str(),
                 "sandbox_id": parent.id.as_str(), "record.sandbox_id": parent.id.as_str(),
                 "status": "ready", "record.status": "ready",
                 "revision": revision, "record.revision": revision,
-                "record.conversation.runtime_generation": generation,
             },
-            None,
-            "suggestion_completion_fence",
-            session,
+            doc! {"$inc": {"suggestion_completion_fence": 1_i64}},
         )
         .await
-        .map_err(ContextError::Driver)?;
-        if guarded.matched_count != 1 {
+        .map_err(context::guard_error)?;
+        if guarded != TransitionOutcome::Applied {
             return Ok(false);
         }
     }
