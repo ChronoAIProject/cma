@@ -115,7 +115,7 @@ impl Request {
     }
 }
 
-pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
+pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(recover: bool) {
     use crate::store::agent_commands::targeted_control::TurnInterruptPublication;
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use cma_am_mongo_primitives::guarded::{
@@ -124,16 +124,28 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
     let f = Fixture::new().await;
-    let (agent_id, Request::Targeted(intent)) = Request::prepare(&f.store, Kind::Targeted).await
-    else {
-        unreachable!();
-    };
-    let control = f.store.reserve_targeted_control(*intent).await.unwrap();
-    let prior = f.store.get_agent(&agent_id).await.unwrap().unwrap();
+    let (prior, control) = super::pair::acknowledge_targeted_interrupt(&f.store).await;
+    let agent_id = prior.id.clone();
+    let control_id = &control.binding.command_id;
+    let pending = f.store.get_command(control_id).await.unwrap().unwrap();
+    assert_eq!(pending.status, AgentResponseStatus::InProgress);
+    assert_eq!(
+        f.store.reconcile_command(control_id).await.unwrap(),
+        pending
+    );
+    assert_eq!(
+        f.store.get_command(control_id).await.unwrap(),
+        Some(pending)
+    );
+    if recover {
+        super::persist_predecessor_success(&f.store, control_id).await;
+    }
+    let previous_update = layer2_core::seconds_from_rfc3339(&prior.updated_at).unwrap();
+    let cutoff_time = std::time::UNIX_EPOCH + Duration::from_secs(previous_update + 1);
     let entry = layer2_core::sandbox::AgentLogEntry {
         agent_id: agent_id.clone(),
         seq: prior.conversation.last_seq + 1,
-        appended_at: layer2_core::now_rfc3339(),
+        appended_at: layer2_core::rfc3339_at(cutoff_time),
         kind: layer2_core::sandbox::AgentLogKind::TurnInterrupted {
             turn_sequence: control.binding.turn_sequence,
         },
@@ -172,7 +184,8 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     next.conversation.last_seq = entry.seq;
     next.conversation.active_turn = None;
     next.conversation.operation = None;
-    let document = crate::store::agents::agent_document(&next).unwrap();
+    let mut fields = crate::store::agents::agent_replacement_fields(&next).unwrap();
+    fields.insert("last_seq", i64::try_from(entry.seq).unwrap());
     assert_eq!(
         transition_with_fence(
             &f.store.agents,
@@ -180,8 +193,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
             agent_id.as_str(),
             lease.op_fence,
             "working",
-            doc! {"$set": {"status": "ready", "last_seq": entry.seq as i64,
-            "revision": next.revision as i64, "record": document.get_document("record").unwrap()}},
+            doc! {"$set": fields},
         )
         .await
         .unwrap(),
@@ -193,14 +205,19 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         control_id: &control.binding.command_id,
         cutoff: &entry,
     };
-    assert!(matches!(
-        f.store
-            .settle_targeted_interrupt(&mut tx, publication())
-            .await,
-        Err(crate::store::agent_commands::ApplyError::Domain(
-            CommandLedgerError::Conflict
-        )),
-    ));
+    let missing_cutoff = f
+        .store
+        .settle_targeted_interrupt(&mut tx, publication())
+        .await;
+    assert!(
+        matches!(
+            missing_cutoff,
+            Err(crate::store::agent_commands::ApplyError::Domain(
+                CommandLedgerError::Conflict
+            ))
+        ),
+        "{missing_cutoff:?}"
+    );
     f.store
         .agent_log
         .insert_one(crate::store::agent_log::log_document(&entry).unwrap())
@@ -252,7 +269,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     assert_eq!(
         f.store
             .agent_commands
-            .find_one(source_filter)
+            .find_one(source_filter.clone())
             .session(&mut tx)
             .await
             .unwrap(),
@@ -283,12 +300,17 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         .session(&mut tx)
         .await
         .unwrap();
-    for _ in 0..2 {
-        f.store
-            .settle_targeted_interrupt(&mut tx, publication())
-            .await
-            .unwrap();
-    }
+    f.store
+        .settle_targeted_interrupt(&mut tx, publication())
+        .await
+        .unwrap();
+    super::assert_settlement_replay_requires_interrupted_source(
+        &f.store,
+        &mut tx,
+        publication,
+        source_filter,
+    )
+    .await;
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -307,12 +329,17 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         .unwrap()
         .unwrap();
     assert_eq!(control.status, AgentResponseStatus::Completed);
+    assert_eq!(
+        f.store.reconcile_command(control_id).await.unwrap(),
+        control
+    );
     let ready = f.store.get_agent(&agent_id).await.unwrap().unwrap();
     assert_eq!(
         ready.conversation.conversation_id,
         prior.conversation.conversation_id
     );
     assert!(ready.conversation.active_turn.is_none());
+    super::cases::assert_completed_cutoff_reads(&f.store, &control).await;
     f.cleanup().await;
 }
 
