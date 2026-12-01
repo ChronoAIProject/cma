@@ -17,6 +17,10 @@ pub struct RuntimeBackends {
 }
 #[async_trait::async_trait]
 impl HostedBackend for RuntimeBackends {
+    fn transition_backend(&self, handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
+        self.for_handle(handle)
+    }
+
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         // Count the whole batch against every selected owner; never sum capacities.
         let mut headroom = usize::MAX;

@@ -38,6 +38,21 @@ mod status;
 use context::observation;
 pub use context::NativeStatusInspection;
 
+impl AgentSandboxBackend {
+    async fn finish_resume(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> Result<()> {
+        if let Some(until) = request.funded_until {
+            self.client
+                .set_runtime_deadline(handle, request, until)
+                .await?;
+        }
+        self.bind_resumed(handle, request).await
+    }
+}
+
 #[async_trait::async_trait]
 impl HostedBackend for AgentSandboxBackend {
     fn stale_turn_producer(
@@ -202,6 +217,49 @@ impl HostedBackend for AgentSandboxBackend {
         self.client.suspend(handle, request).await?;
         self.transport.retire(handle).await
     }
+    async fn prepare_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        self.client
+            .prepare_transition(handle, request, operation_id, action)
+            .await
+    }
+    async fn suspend_with_permit(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.client
+            .suspend_with_permit(handle, request, permit)
+            .await?;
+        self.forget_assignment(handle);
+        self.transport.retire(handle).await
+    }
+    async fn resume_with_permit(
+        &self,
+        handle: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        next: &ProviderSandboxRequest,
+        home: Option<&HomeVolumeAttachment>,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.client
+            .resume_with_permit(handle, previous, next, home, permit)
+            .await?;
+        self.finish_resume(handle, next).await
+    }
+    async fn fence_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.client.fence_transition(handle, permit).await
+    }
     async fn verify_suspended(
         &self,
         handle: &RuntimeHandle,
@@ -226,12 +284,7 @@ impl HostedBackend for AgentSandboxBackend {
         next: &ProviderSandboxRequest,
     ) -> Result<()> {
         self.client.resume(handle, previous, next).await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn resume_with_home(
         &self,
@@ -243,12 +296,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .resume_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn upgrade_with_home(
         &self,
@@ -260,12 +308,7 @@ impl HostedBackend for AgentSandboxBackend {
         self.client
             .upgrade_with_home(handle, previous, next, home)
             .await?;
-        if let Some(until) = next.funded_until {
-            self.client
-                .set_runtime_deadline(handle, next, until)
-                .await?;
-        }
-        self.bind_resumed(handle, next).await
+        self.finish_resume(handle, next).await
     }
     async fn provision_receipted(
         &self,

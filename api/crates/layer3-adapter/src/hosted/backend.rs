@@ -2,7 +2,8 @@ use super::RuntimeRecoveryCommand;
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
 use crate::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation,
+    AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle,
+    RuntimeObservation, RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 use tokio::sync::mpsc;
 mod agent_runtime;
@@ -190,6 +191,57 @@ pub trait HostedBackend: Send + Sync {
         Err(crate::AdapterError::Unsupported(
             "provider suspension is unavailable".into(),
         ))
+    }
+    /// Resolve the original provider for a fenced transition.
+    fn transition_backend(&self, _handle: &RuntimeHandle) -> Result<&dyn HostedBackend> {
+        Err(crate::AdapterError::Rejected(
+            "runtime has no provider transition authority".into(),
+        ))
+    }
+    async fn prepare_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        self.transition_backend(handle)?
+            .prepare_runtime_transition(handle, request, operation_id, action)
+            .await
+    }
+    async fn suspend_with_permit(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.transition_backend(handle)?
+            .suspend_with_permit(handle, request, permit)
+            .await
+    }
+    async fn resume_with_permit(
+        &self,
+        handle: &RuntimeHandle,
+        previous: &ProviderSandboxRequest,
+        next: &ProviderSandboxRequest,
+        home: Option<&crate::HomeVolumeAttachment>,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        if let Some(home) = home {
+            self.verify_retained_home_route(handle, &home.request)?;
+        }
+        self.transition_backend(handle)?
+            .resume_with_permit(handle, previous, next, home, permit)
+            .await
+    }
+    async fn fence_runtime_transition(
+        &self,
+        handle: &RuntimeHandle,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.transition_backend(handle)?
+            .fence_runtime_transition(handle, permit)
+            .await
     }
     async fn verify_suspended(
         &self,
