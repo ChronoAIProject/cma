@@ -11,6 +11,10 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
     parent.lifecycle.runtime_generation_high_water = 1;
+    if state == "lifecycle" {
+        use crate::sandbox::lifecycle_test_support::retained_launch_home;
+        parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    }
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     let at = crate::now_rfc3339();
@@ -27,9 +31,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
                 now_ms,
             )
             .unwrap();
-            next.transition(SandboxStatus::Pausing, at.clone(), None)
-                .unwrap();
-            next.hydrate_operation_lease(Some(lease));
+            next.begin_pause(at.clone(), None, lease).unwrap();
         }
         "failed" => {
             next.status = SandboxStatus::Failed;

@@ -404,19 +404,17 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     parent.runtime.as_mut().unwrap().provision_generation =
         Some(parent.lifecycle.runtime_generation_high_water);
     let at = crate::now_rfc3339();
-    parent
-        .transition(SandboxStatus::Pausing, at.clone(), None)
-        .unwrap();
     let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1000;
-    parent.hydrate_operation_lease(ActiveOpLease::successor(
+    let authority = ActiveOpLease::successor(
         parent.operation_lease(),
         format!("pause:{}", parent.id),
         MajorOpKind::PauseSandbox,
         "fixture-member".into(),
         now_ms,
-    ));
+    )
+    .unwrap();
+    parent.begin_pause(at, None, authority.clone()).unwrap();
     store.save_sandbox(revision, parent.clone()).await.unwrap();
-    let authority = parent.operation_lease().unwrap().clone();
     let proof = proof(&access, &command).await;
     let SandboxLifecycleCommandResult::Accepted(result) =
         store.schedule_command_revival(proof).await.unwrap()
