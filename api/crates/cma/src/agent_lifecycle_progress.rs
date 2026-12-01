@@ -291,3 +291,77 @@ pub(super) async fn callback_url(
         }
     }
 }
+
+use axum::http::StatusCode;
+use layer1_public::rest::AgentLifecycleFailure;
+use layer2_core::StoreError;
+use mongodb::bson::{spec::BinarySubtype, Binary, Bson};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(crate) struct TerminalReceipt {
+    status: i32,
+    body: Binary,
+}
+
+impl TerminalReceipt {
+    pub(crate) fn from_outcome(
+        id: &str,
+        agent_id: Option<&str>,
+        error: Option<&str>,
+        failure: Option<&AgentLifecycleFailure>,
+        status_override: Option<StatusCode>,
+    ) -> Result<Self, StoreError> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            id: &'a str,
+            status: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            agent_id: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            failure: Option<&'a AgentLifecycleFailure>,
+        }
+        let (state, status) = match (error, failure, agent_id) {
+            (_, Some(AgentLifecycleFailure::SandboxLimitReached { .. }), _) => {
+                ("failed", StatusCode::TOO_MANY_REQUESTS)
+            }
+            (Some(_), _, _) => ("failed", StatusCode::CONFLICT),
+            (None, None, Some(_)) => ("ready", StatusCode::OK),
+            (None, None, None) => {
+                return Err(StoreError::Malformed(
+                    "creation outcome is incomplete".into(),
+                ));
+            }
+        };
+        let bytes = serde_json::to_vec(&Body {
+            id,
+            status: state,
+            agent_id,
+            error,
+            failure,
+        })
+        .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        Ok(Self {
+            status: i32::from(status_override.unwrap_or(status).as_u16()),
+            body: Binary {
+                subtype: BinarySubtype::Generic,
+                bytes,
+            },
+        })
+    }
+
+    pub(crate) fn into_parts(self) -> Result<(u16, Vec<u8>), StoreError> {
+        let status = u16::try_from(self.status)
+            .ok()
+            .and_then(|code| StatusCode::from_u16(code).ok())
+            .ok_or_else(|| StoreError::Malformed("invalid terminal creation HTTP status".into()))?;
+        Ok((status.as_u16(), self.body.bytes))
+    }
+
+    pub(crate) fn into_bson(self) -> Result<Bson, StoreError> {
+        mongodb::bson::serialize_to_bson(&self)
+            .map_err(|error| StoreError::Malformed(error.to_string()))
+    }
+}
