@@ -30,7 +30,9 @@ impl RuntimeFixture {
             .unwrap()
             .join(format!("a6-runtime-{}", uuid::Uuid::new_v4()));
         let sandbox_home = root.join("home");
+        let transfer = root.join("transfer");
         std::fs::create_dir_all(&sandbox_home).unwrap();
+        std::fs::create_dir(&transfer).unwrap();
         let config = RuntimeConfig::from_values(BTreeMap::from([
             ("CHRONO_SANDBOX_ID".into(), "sandbox-test".into()),
             ("CHRONO_RUNTIME_BIND".into(), "127.0.0.1:0".into()),
@@ -43,10 +45,7 @@ impl RuntimeFixture {
                 root.join("state").to_str().unwrap().into(),
             ),
             ("CHRONO_RUNTIME_HOME_IDENTITY".into(), "a".repeat(43)),
-            (
-                "TMPDIR".into(),
-                root.join("transfer").to_str().unwrap().into(),
-            ),
+            ("TMPDIR".into(), transfer.to_str().unwrap().into()),
         ]))
         .unwrap();
         Self { root, config }
