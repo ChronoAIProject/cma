@@ -1,6 +1,7 @@
 use super::*;
 use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
 use layer2_core::profiles::EnvironmentVariable;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::SandboxRuntimeImageOrigin::{ManagedMachine, UserSelected};
 use layer3_adapter::PinnedReleasedRuntime;
 
@@ -129,7 +130,7 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     let machine_v2 = format!("registry.example/omarchy@sha256:{}", "2".repeat(64));
 
     use layer2_core::sandbox::store::{
-        SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
+        SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxAdmissionStore,
     };
 
     let mut shared_desktop = shared_desktop_sandbox(&machine_v1, Some(ManagedMachine));
@@ -141,7 +142,18 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     initial.credential.key_generation = 0;
     initial.credential.delivered = false;
     initial.credential.current = None;
-    initial.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    initial.work = SandboxWorkState::settled(NOW.into());
+    let admitted_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("provision:{}", initial.id),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-member".into(),
+        admitted_ms,
+    )
+    .unwrap();
+    initial.hydrate_operation_lease(Some(lease.clone()));
     initial.revision = 1;
     let name = SandboxAdmissionName::Exact(initial.name.clone());
     let admission = SandboxAdmission::new(initial, name, 4, NOW.into()).unwrap();
@@ -151,7 +163,13 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     f.store = Arc::new(
         InMemorySandboxStore::default().with_managed_machine_runtime_version(machine_v2.clone()),
     );
-    f.store.admit_sandbox(admission).await.unwrap();
+    let SandboxAdmissionResult::Created(provisioning) =
+        f.store.admit_sandbox(admission).await.unwrap()
+    else {
+        panic!("expected fresh Sandbox admission");
+    };
+    assert_eq!(provisioning.in_flight_operation(), Some(&lease));
+    shared_desktop.hydrate_operation_lease(Some(lease));
     f.store.save_sandbox(1, shared_desktop).await.unwrap();
     let releases = Arc::new(PinnedReleasedRuntime::new(
         agent_v2,
