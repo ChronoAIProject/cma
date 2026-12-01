@@ -12,7 +12,7 @@ pub(in crate::store) async fn preserve(
     if previous.work.authority_protocol.is_some()
         || next.work.authority_protocol.is_none()
         || (previous.work.lease.is_none() && previous.work.attempts == 0)
-        || !may_have_minted(previous)?
+        || !previous.credential.source.is_managed()
     {
         return Ok(());
     }
@@ -20,6 +20,16 @@ pub(in crate::store) async fn preserve(
         return Err(mongodb::error::Error::custom(
             "legacy issuance promotion changed sandbox lineage",
         ));
+    }
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": previous.id.as_str()})
+        .projection(doc! {"record.work.step": 1, "record.lifecycle.operation": 1})
+        .session(&mut *session)
+        .await?
+        .ok_or_else(|| mongodb::error::Error::custom("historical mint Sandbox is absent"))?;
+    if !may_have_minted(&row, previous.needs_service_access_credential())? {
+        return Ok(());
     }
     let rows = store
         .client
@@ -91,26 +101,21 @@ fn unobserved_evidence_id(sandbox: &SandboxId, claim_fence: u64) -> String {
     format!("mint_{}", id.simple())
 }
 
-fn may_have_minted(sandbox: &Sandbox) -> Result<bool, mongodb::error::Error> {
-    if !sandbox.credential.source.is_managed() {
-        return Ok(false);
-    }
+fn may_have_minted(row: &Document, needs_credential: bool) -> Result<bool, mongodb::error::Error> {
     // The historical tags are local to the persistence adapter. No admitted
     // operation ID can be reconstructed from this evidence.
-    let step = mongodb::bson::serialize_to_document(&sandbox.work.step)
+    let record = row
+        .get_document("record")
         .map_err(mongodb::error::Error::custom)?;
-    let operation = sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(mongodb::bson::serialize_to_document)
-        .transpose()
+    let step = record
+        .get_document("work")
+        .and_then(|work| work.get_document("step"))
         .map_err(mongodb::error::Error::custom)?;
-    Ok(historical_mint_attempt(
-        &step,
-        operation.as_ref(),
-        sandbox.needs_service_access_credential(),
-    ))
+    let operation = record
+        .get_document("lifecycle")
+        .and_then(|lifecycle| lifecycle.get_document("operation"))
+        .ok();
+    Ok(historical_mint_attempt(step, operation, needs_credential))
 }
 
 fn historical_mint_attempt(
