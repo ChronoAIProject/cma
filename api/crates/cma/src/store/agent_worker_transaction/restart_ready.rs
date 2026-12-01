@@ -2,9 +2,9 @@ use super::*;
 use crate::store::{
     agent_control_lineage::{fence_restart_lineage, load_control_snapshot, LineageError},
     agent_control_transaction::{
-        restart_live_lease_expression,
         restart::ACTIVE_RESTART_FIELD,
         restart_dispatch::{read_work, DISPATCH_FIELD},
+        restart_live_lease_expression,
     },
 };
 use layer2_core::sandbox::{
