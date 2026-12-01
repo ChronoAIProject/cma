@@ -29,7 +29,7 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
         Some(failed.agent)
     );
 
-    let current = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    let current = f.claim(TWO_MINUTES).await;
     let mut changed = fixture::stop_publication(&current, TWO_MINUTES);
     changed
         .agent
@@ -79,7 +79,7 @@ async fn close_retry_capacity_and_metadata_only_settlement_keep_full_audits() {
         let current = if at == MINUTE {
             f.agent.clone()
         } else {
-            claim(&f.store, &f.agent.id, at).await
+            f.claim(at).await
         };
         let last = f
             .store

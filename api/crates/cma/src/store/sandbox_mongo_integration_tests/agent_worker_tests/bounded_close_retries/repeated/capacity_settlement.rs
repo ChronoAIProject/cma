@@ -44,7 +44,7 @@ async fn seeded(
     let marker = proposal(&f, MINUTE, TWO_MINUTES).await;
     assert_eq!(marker.agent_logs.len(), 1);
     f.store.commit_agent_work(marker).await.unwrap();
-    f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    f.agent = f.claim(TWO_MINUTES).await;
     assert_eq!(f.agent.conversation.last_seq, 10_001);
     assert!(
         parse_integrity(&f.row().await)
@@ -93,7 +93,7 @@ async fn warm(f: &mut Fixture) {
         .commit_agent_work(proposal(f, TWO_MINUTES, THIRD).await)
         .await
         .unwrap();
-    f.agent = claim(&f.store, &f.agent.id, THIRD).await;
+    f.agent = f.claim(THIRD).await;
 }
 
 #[tokio::test]
@@ -114,7 +114,7 @@ async fn capacity_settlement_10001_rows_matches_full_snapshot_with_bounded_reads
                 let at = rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds));
                 let due = rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds + 60));
                 if attempt > 0 {
-                    f.agent = claim(&f.store, &f.agent.id, &at).await;
+                    f.agent = f.claim(&at).await;
                 }
                 let mutation = proposal(&f, &at, &due).await;
                 assert!(mutation.agent_logs.is_empty());

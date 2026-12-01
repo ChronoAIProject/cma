@@ -24,7 +24,8 @@ pub(super) async fn position(f: &mut Fixture, operation: MajorOpKind, effect: Ag
         .await
         .unwrap()
         .into_agent();
-    f.agent = claim(&f.store, &deleting.id, MINUTE).await;
+    assert_eq!(deleting.id, f.agent.id);
+    f.agent = f.claim(MINUTE).await;
     assert_eq!(f.agent.status, AgentStatus::Deleting);
     assert_eq!(
         f.agent.operation_lease().unwrap().op_kind,

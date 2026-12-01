@@ -56,7 +56,7 @@ async fn repeated_failure_policy_keeps_first_and_changed_class_full_audits() {
         (TWO_MINUTES, "2026-09-05T00:03:00Z", "changed"),
     ] {
         if at != MINUTE {
-            f.agent = claim(&f.store, &f.agent.id, at).await;
+            f.agent = f.claim(at).await;
         }
         let marker = f
             .store
@@ -110,7 +110,7 @@ async fn repeated_failure_at_capacity_audits_once_and_preserves_reserve() {
         let current = if attempt == 0 {
             f.agent.clone()
         } else {
-            claim(&f.store, &f.agent.id, &at).await
+            f.claim(&at).await
         };
         let marker = f
             .store
@@ -158,7 +158,7 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
         )
         .await
         .unwrap();
-    f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
+    f.agent = f.claim("2026-09-05T00:03:00Z").await;
     let at = "2026-09-05T00:03:00Z";
     let mut done = fixture::stop_publication(&f.agent, at);
     assert_eq!(
@@ -207,7 +207,7 @@ async fn repeated_failure_unknown_commit_uses_full_receipt_without_appending() {
         )
         .await
         .unwrap();
-    f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
+    f.agent = f.claim("2026-09-05T00:03:00Z").await;
     let retry = proposal(
         &f.agent,
         &marker,

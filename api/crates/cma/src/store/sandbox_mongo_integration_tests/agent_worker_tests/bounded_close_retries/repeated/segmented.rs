@@ -50,7 +50,7 @@ async fn repeated_failure_segmented_publication_keeps_head_and_exact_receipt() {
         f.store.get_agent(&f.agent.id).await.unwrap(),
         Some(first.mutation.agent)
     );
-    f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    f.agent = f.claim(TWO_MINUTES).await;
     assert_eq!(f.row().await.get_i64("document_schema_version").unwrap(), 2);
     assert_eq!(f.agent.conversation.last_seq, marker.seq);
     let retry = proposal(&f.agent, &marker, TWO_MINUTES, "2026-09-05T00:03:00Z");

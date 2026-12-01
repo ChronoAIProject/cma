@@ -10,7 +10,7 @@ mod recovery;
 mod refusals;
 mod repeated;
 mod startup_hold_tests;
-use fixture::{claim, repeated_retry, retry, Fixture};
+use fixture::{repeated_retry, retry, Fixture};
 const CALLER: ScanCaller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
 
 #[tokio::test]
@@ -102,4 +102,116 @@ async fn close_retry_untrusted_or_disabled_fallbacks_keep_complete_validation() 
         );
         f.cleanup().await;
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn scoped_close_claim_refuses_foreign_and_stale_owners_before_takeover() {
+    use layer2_core::agent_ownership::{OwnershipStore, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::seconds_from_rfc3339;
+
+    let f = Fixture::new(100).await;
+    let id = &f.agent.id;
+    let owner = f.coordinator.acquire(id).await.unwrap().unwrap();
+    let buckets = [layer2_core::sandbox_shard_id(f.agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = UNIX_EPOCH + Duration::from_secs(seconds_from_rfc3339(MINUTE).unwrap());
+    let candidates = f
+        .scoped
+        .due_scoped_agent_controls(&scope, now, 2, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    let candidate = &candidates[0];
+    let mut foreign_candidate = candidate.clone();
+    foreign_candidate.placement_revision += 1;
+    let first = f.agent.operation_lease().unwrap();
+    let first_row = f.row().await;
+    assert!(owner
+        .run(
+            f.scoped
+                .claim_scoped_agent_control(&scope, &foreign_candidate, now)
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .is_none());
+    assert!(f
+        .scoped
+        .claim_scoped_agent_control(&scope, candidate, now)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(f.row().await, first_row);
+
+    let (_, _, _, _, renewed, _, epoch) = owner
+        .run(f.scoped.claim_scoped_agent_control(&scope, candidate, now))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(epoch, owner.token.epoch);
+    assert_eq!(renewed.op_fence, first.op_fence);
+    assert!(renewed.lease_until_ms >= first.lease_until_ms);
+    let renewed_agent = f.readback.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(renewed_agent.operation_lease(), Some(&renewed));
+
+    let replacement_store = f
+        .store
+        .clone()
+        .enable_agent_ownership("replacement".into())
+        .await
+        .unwrap();
+    let replacement_coordinator = fixture::register_member(&replacement_store, "replacement").await;
+    assert!(replacement_coordinator.acquire(id).await.unwrap().is_none());
+    f.scoped
+        .agent_ownership
+        .as_ref()
+        .unwrap()
+        .release(&owner.token)
+        .await
+        .unwrap();
+    let replacement = replacement_coordinator.acquire(id).await.unwrap().unwrap();
+    assert!(replacement.token.epoch > epoch);
+    let new_scope = WorkScope {
+        member_instance_id: "replacement",
+        ..scope
+    };
+    assert!(replacement
+        .run(replacement_store.claim_scoped_agent_control(&new_scope, candidate, now))
+        .await
+        .unwrap()
+        .unwrap()
+        .is_none());
+    assert_eq!(f.readback.get_agent(id).await.unwrap(), Some(renewed_agent));
+
+    f.expire(&renewed).await;
+    let expired_row = f.row().await;
+    assert!(matches!(
+        owner
+            .run(f.scoped.claim_scoped_agent_control(&scope, candidate, now))
+            .await
+            .unwrap(),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(f.row().await, expired_row);
+    let (_, _, _, _, takeover, _, successor_epoch) = replacement
+        .run(replacement_store.claim_scoped_agent_control(&new_scope, candidate, now))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(successor_epoch, replacement.token.epoch);
+    assert_eq!(takeover.op_fence, renewed.op_fence + 1);
+    assert_eq!(takeover.op_id, renewed.op_id);
+    assert_eq!(takeover.originating_fence(), renewed.originating_fence());
+    assert_eq!(takeover.deadline_at_ms, renewed.deadline_at_ms);
+    let saved = f.readback.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(saved.operation_lease(), Some(&takeover));
+    f.cleanup().await;
 }

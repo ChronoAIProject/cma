@@ -75,7 +75,7 @@ async fn close_retry_restart_mixed_writers_and_kill_switch_preserve_the_claim() 
     })
     .await;
     assert_recorded_retry(&peer, &initial).await;
-    let current = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    let current = f.claim(TWO_MINUTES).await;
     let mut mutation = retry(&current);
     mutation.appended_at = TWO_MINUTES.into();
     mutation.agent.updated_at = TWO_MINUTES.into();
@@ -95,7 +95,7 @@ async fn close_retry_restart_mixed_writers_and_kill_switch_preserve_the_claim() 
     .await;
     assert_recorded_retry(&f.store, &full_audit).await;
     // The claim changes revision without changing history; the proof survives.
-    let current = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
+    let current = f.claim("2026-09-05T00:03:00Z").await;
     let mut mutation = retry(&current);
     mutation.appended_at = "2026-09-05T00:03:00Z".into();
     mutation.agent.updated_at = mutation.appended_at.clone();

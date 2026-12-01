@@ -63,7 +63,7 @@ async fn repeated_failure_scan_baseline() {
                 let at = seconds_from_rfc3339(MINUTE).unwrap() + attempt * 60;
                 let at = rfc3339_at(UNIX_EPOCH + Duration::from_secs(at));
                 if attempt > 0 {
-                    f.agent = claim(&f.store, &f.agent.id, &at).await;
+                    f.agent = f.claim(&at).await;
                 }
                 let mut mutation = retry(&f.agent);
                 mutation.appended_at = at.clone();

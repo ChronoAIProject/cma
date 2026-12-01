@@ -75,7 +75,7 @@ async fn startup_hold_reserves_one_tail_reuses_metadata_and_appends_after_ledger
                 let ledger = proposal(&f, MINUTE, TWO_MINUTES, true).await;
                 assert_eq!(ledger.agent_logs.len(), 1);
                 f.store.commit_agent_work(ledger).await.unwrap();
-                f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+                f.agent = f.claim(TWO_MINUTES).await;
                 let tail = f
                     .store
                     .agent_log_entry(&f.agent.id, 10_001)
@@ -95,7 +95,7 @@ async fn startup_hold_reserves_one_tail_reuses_metadata_and_appends_after_ledger
             let head = 10_001 + u64::from(ledger_first);
             assert_eq!(mutation.agent.conversation.last_seq, head);
             f.store.commit_agent_work(mutation).await.unwrap();
-            f.agent = claim(&f.store, &f.agent.id, due).await;
+            f.agent = f.claim(due).await;
             let marker = f
                 .store
                 .agent_log_entry(&f.agent.id, head)

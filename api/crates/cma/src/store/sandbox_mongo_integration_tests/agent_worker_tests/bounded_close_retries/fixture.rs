@@ -1,4 +1,8 @@
 use super::*;
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+use layer2_core::agent_ownership::{
+    Member, OwnershipCoordinator, WorkScope, DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, AgentEffect};
 use layer2_core::seconds_from_rfc3339;
 use mongodb::event::cmap::CmapEvent;
@@ -16,6 +20,9 @@ pub(super) struct Fixture {
     pub complete_reads: Arc<AtomicU64>,
     pub ambiguous_commits: Arc<AtomicU64>,
     pub app: String,
+    pub(super) scoped: MongoSandboxStore,
+    pub(super) readback: MongoSandboxStore,
+    pub(super) coordinator: Arc<OwnershipCoordinator>,
 }
 
 impl Fixture {
@@ -78,6 +85,24 @@ impl Fixture {
         let client = Client::with_options(options).unwrap();
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         let mut agent = ready_conversation_fixture(&store, "bounded_close").await;
+        let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+        parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+        parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
+        let revision = parent.revision;
+        parent.revision += 1;
+        let fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+        assert_eq!(
+            store
+                .sandboxes
+                .update_one(
+                    doc! {"_id": parent.id.as_str(), "revision": revision as i64},
+                    doc! {"$set": fields},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
         store.agent_log.delete_many(doc! {}).await.unwrap();
         let mut kinds = vec![
             AgentLogKind::Created {
@@ -143,16 +168,17 @@ impl Fixture {
             .await
             .unwrap()
             .with_bounded_close_retries(true);
-        let agent = claim(&store, &agent.id, MINUTE).await;
-        assert_eq!(agent.conversation.last_seq, history);
-        let row = store
-            .agents
-            .find_one(doc! { "_id": agent.id.as_str() })
+        let scoped = store
+            .clone()
+            .enable_agent_ownership("worker".into())
             .await
-            .unwrap()
             .unwrap();
-        assert!(parse_integrity(&row).unwrap().unwrap().semantic.valid);
-        Self {
+        let coordinator = register_member(&scoped, "worker").await;
+        let independent = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap();
+        let readback = MongoSandboxStore::open(&independent, &name).await.unwrap();
+        let mut fixture = Self {
             client,
             name,
             store,
@@ -164,7 +190,99 @@ impl Fixture {
             complete_reads,
             ambiguous_commits,
             app,
+            scoped,
+            readback,
+            coordinator,
+        };
+        fixture.agent = fixture.claim(MINUTE).await;
+        assert_eq!(fixture.agent.conversation.last_seq, history);
+        assert!(
+            parse_integrity(&fixture.row().await)
+                .unwrap()
+                .unwrap()
+                .semantic
+                .valid
+        );
+        fixture
+    }
+
+    pub async fn claim(&self, at: &str) -> Agent {
+        let authority = self
+            .coordinator
+            .acquire(&self.agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let buckets = [layer2_core::sandbox_shard_id(
+            self.agent.sandbox_id.as_str(),
+        )];
+        let scope = WorkScope {
+            member_instance_id: &authority.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
+        let now = UNIX_EPOCH + Duration::from_secs(seconds_from_rfc3339(at).unwrap());
+        let candidates = self
+            .scoped
+            .due_scoped_agent_controls(&scope, now, 2, &Default::default())
+            .await
+            .unwrap();
+        assert_eq!(candidates.len(), 1);
+        let candidate = &candidates[0];
+        assert_eq!(candidate.id, self.agent.id);
+        assert_eq!(candidate.sandbox_id, self.agent.sandbox_id);
+        let predecessor = self
+            .readback
+            .get_agent(&self.agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let incumbent = predecessor.operation_lease().unwrap();
+        if incumbent.lease_until_ms != 0 {
+            // Retry tests advance a synthetic schedule. Only advance the fixture's
+            // expiry; the store still checks Mongo time and allocates the fence.
+            self.expire(incumbent).await;
         }
+        let (before, parent, workspace, worktree, lease, status, epoch) = authority
+            .run(
+                self.scoped
+                    .claim_scoped_agent_control(&scope, candidate, now),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(status, predecessor.status);
+        assert_eq!(before.revision, predecessor.revision);
+        assert_eq!(parent.id, predecessor.sandbox_id);
+        assert_eq!(workspace.id, predecessor.workspace_id);
+        assert_eq!(worktree.id, predecessor.worktree_id);
+        assert_eq!(epoch, authority.token.epoch);
+        assert_eq!(lease.owner_member, authority.token.instance_id);
+        assert_eq!(lease.op_id, incumbent.op_id);
+        assert_eq!(lease.originating_fence(), incumbent.originating_fence());
+        assert_eq!(lease.deadline_at_ms, incumbent.deadline_at_ms);
+        assert_eq!(
+            lease.op_fence,
+            incumbent.op_fence + u64::from(incumbent.lease_until_ms != 0)
+        );
+        let saved = self
+            .readback
+            .get_agent(&self.agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.operation_lease(), Some(&lease));
+        saved
+    }
+
+    pub(super) async fn expire(&self, lease: &ActiveOpLease) {
+        let update = self.scoped.agents.update_one(
+            doc! {"_id": self.agent.id.as_str(), "op_lease": mongodb::bson::serialize_to_bson(lease).unwrap()},
+            doc! {"$set": {"op_lease.lease_until_ms": 1_i64}},
+        ).await.unwrap();
+        assert_eq!(update.modified_count, 1);
     }
 
     pub async fn row(&self) -> Document {
@@ -198,39 +316,24 @@ impl Fixture {
     }
 }
 
-pub(super) async fn claim(store: &MongoSandboxStore, id: &AgentId, at: &str) -> Agent {
-    let key = doc! {"_id": id.as_str()};
-    let row = store.agents.find_one(key.clone()).await.unwrap().unwrap();
-    let incumbent: ActiveOpLease =
-        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
-            .unwrap();
-    let now_ms = i64::try_from(seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
-    assert!(incumbent.lease_until_ms <= now_ms);
-    let lease = if incumbent.lease_until_ms == 0 {
-        let mut admitted = incumbent;
-        admitted.owner_member = "worker".into();
-        admitted.lease_until_ms =
-            now_ms + i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
-        admitted
-    } else {
-        assert_eq!(incumbent.owner_member, "worker");
-        incumbent.reacquire_expired(now_ms).unwrap()
-    };
-    let mut query = key;
-    query.insert("op_lease", row.get_document("op_lease").unwrap().clone());
-    query.insert("revision", row.get_i64("revision").unwrap());
-    let update = store
-        .agents
-        .update_one(
-            query,
-            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(update.modified_count, 1);
-    let mut agent = store.get_agent(id).await.unwrap().unwrap();
-    agent.hydrate_operation_lease(Some(lease));
-    agent
+pub(super) async fn register_member(
+    store: &MongoSandboxStore,
+    name: &str,
+) -> Arc<OwnershipCoordinator> {
+    OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: name.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: DEFAULT_MAX_OWNED_AGENTS,
+        },
+    )
+    .await
+    .unwrap()
 }
 
 pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {

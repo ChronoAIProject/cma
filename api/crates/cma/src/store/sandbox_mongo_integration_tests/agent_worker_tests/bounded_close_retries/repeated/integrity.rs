@@ -22,7 +22,7 @@ async fn repeated_failure_full_and_bounded_proofs_refuse_damage() {
                     .unwrap();
                 at = due;
                 due = "2026-09-05T00:04:00Z";
-                f.agent = claim(&f.store, &f.agent.id, at).await;
+                f.agent = f.claim(at).await;
             }
             match damage {
                 "tail" => {
@@ -95,7 +95,7 @@ async fn repeated_failure_missing_stale_or_untrusted_proofs_fully_scan() {
             )
             .await
             .unwrap();
-        f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:03:00Z").await;
+        f.agent = f.claim("2026-09-05T00:03:00Z").await;
         match mode {
             "off" => f.store = f.store.with_bounded_close_retries(false),
             "cohort_off" => f.store.bounded_admission_agents.clear(),

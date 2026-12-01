@@ -46,7 +46,7 @@ async fn seeded_effect(
         .commit_agent_work_repeated_failure(first, None)
         .await
         .unwrap();
-    f.agent = claim(&f.store, &f.agent.id, TWO_MINUTES).await;
+    f.agent = f.claim(TWO_MINUTES).await;
     f.store = f.store.with_bounded_close_retries(true);
     f
 }
@@ -85,7 +85,7 @@ async fn repeated_failure_bounds_scans_with_conflicts_and_matches_full_snapshot(
                 let at = rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds));
                 let due = rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds + 60));
                 if attempt > 0 {
-                    f.agent = claim(&f.store, &f.agent.id, &at).await;
+                    f.agent = f.claim(&at).await;
                 }
                 let retry = proposal(&f.agent, &marker, &at, &due);
                 // Compare every persisted Agent and integrity field, including
@@ -210,7 +210,7 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
         let at = rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds));
         let due = rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds + 60));
         if attempt > 0 {
-            f.agent = claim(&f.store, &f.agent.id, &at).await;
+            f.agent = f.claim(&at).await;
         }
         if attempt == 2 {
             f.store.retry_audits.expire(&f.agent);
@@ -233,14 +233,14 @@ async fn repeated_failure_restart_expiry_rollback_and_class_change() {
         .await;
     }
     let at = "2026-09-05T00:07:00Z";
-    f.agent = claim(&f.store, &f.agent.id, at).await;
+    f.agent = f.claim(at).await;
     // A full-audit writer can resume the metadata-only retry after a restart.
     let old = proposal(&f.agent, &marker, at, "2026-09-05T00:08:00Z");
     f.store
         .commit_agent_work_repeated_failure(old, None)
         .await
         .unwrap();
-    f.agent = claim(&f.store, &f.agent.id, "2026-09-05T00:08:00Z").await;
+    f.agent = f.claim("2026-09-05T00:08:00Z").await;
     let tail = f
         .store
         .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
