@@ -157,8 +157,10 @@ impl ProviderHostedControlTransport {
                 native_pool::NativeHttpLane::Control,
                 RuntimeWorkloadClass::Continuity,
             ),
+            // Open holds the control connection until authentication finishes.
+            // Its short, owner-fenced observation must use a different connection.
             None => (
-                native_pool::NativeHttpLane::Control,
+                native_pool::NativeHttpLane::Ownership,
                 RuntimeWorkloadClass::Control,
             ),
             _ => (
