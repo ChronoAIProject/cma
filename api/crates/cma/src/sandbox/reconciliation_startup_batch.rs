@@ -3,15 +3,15 @@ use std::future::Future;
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
 
-pub(super) struct Report<E> {
-    pub(super) started: usize,
-    pub(super) settled: usize,
-    pub(super) deferred: usize,
-    pub(super) peak: usize,
-    pub(super) error: Option<E>,
+pub(in crate::sandbox::reconciliation) struct Report<E> {
+    pub(in crate::sandbox::reconciliation) started: usize,
+    pub(in crate::sandbox::reconciliation) settled: usize,
+    pub(in crate::sandbox::reconciliation) deferred: usize,
+    pub(in crate::sandbox::reconciliation) peak: usize,
+    pub(in crate::sandbox::reconciliation) error: Option<E>,
 }
 
-pub(super) async fn run<T, E, F, Fut>(
+pub(in crate::sandbox::reconciliation) async fn run<T, E, F, Fut>(
     items: impl IntoIterator<Item = T>,
     limit: usize,
     stopping: impl Fn() -> bool,
@@ -55,4 +55,4 @@ where
 
 #[cfg(test)]
 #[path = "reconciliation_startup_batch_tests.rs"]
-mod tests;
+pub(in crate::sandbox::reconciliation) mod tests;

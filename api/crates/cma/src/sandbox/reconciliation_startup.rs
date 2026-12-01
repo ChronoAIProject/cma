@@ -1,10 +1,384 @@
 //! Binding recovery runs under lifecycle worker supervision.
 
-#[cfg(test)]
+use super::binding_holds::observation::{BindingObservation, Publication};
+use super::{corrupt, SandboxReconciler};
+use crate::agent_manager::shard_router::DispatchRouting;
+use layer2_core::{
+    agent_ownership::{ScopedCursor, WorkScope},
+    sandbox::{
+        lifecycle::ActiveOpLease,
+        store::{Page, PageRequest},
+        Sandbox, SandboxStoreError,
+    },
+    sandbox_shard_id, SandboxId,
+};
+use std::time::SystemTime;
+use tokio::{sync::watch, time::Instant};
+
 #[path = "reconciliation_startup_batch.rs"]
-mod batch;
+pub(super) mod batch;
 #[path = "reconciliation_startup_binding.rs"]
 mod binding;
-#[cfg(test)]
 #[path = "reconciliation_startup_targets.rs"]
-mod targets;
+pub(super) mod targets;
+
+const BINDING_CONCURRENCY: usize = 8;
+const PAGE_SIZE: u16 = 32;
+
+#[async_trait::async_trait]
+pub(super) trait ScopedBindingStore: Send + Sync {
+    /// Capture the admitted operation before starting provider inspection.
+    async fn observed_lease(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError>;
+
+    /// Fence membership and confirm the transaction before returning Published.
+    async fn publish_binding(
+        &self,
+        scope: &WorkScope<'_>,
+        observation: BindingObservation<'_>,
+    ) -> Result<Publication, SandboxStoreError>;
+
+    fn wake_sandbox(&self, id: &SandboxId);
+}
+
+pub(super) enum StartupPage {
+    Settled { next: Option<ScopedCursor<String>> },
+    Retry,
+    AuthorityLost,
+}
+
+impl SandboxReconciler {
+    /// Run one bounded page. The supervisor records its next cursor only on
+    /// settlement and retains the current cursor on failure or interrupted drain.
+    pub(super) async fn recover_binding_page(
+        &self,
+        routing: &DispatchRouting,
+        scope: &WorkScope<'_>,
+        after: Option<&ScopedCursor<String>>,
+        publisher: &dyn ScopedBindingStore,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<StartupPage, SandboxStoreError> {
+        let current = || {
+            !*shutdown.borrow()
+                && routing.snapshot(Instant::now()).is_some_and(|view| {
+                    view.work_scope()
+                        .is_some_and(|active| same_scope(scope, &active))
+                })
+        };
+        if !current() || after.is_some_and(|after| !scope.accepts_cursor(after)) {
+            return Ok(StartupPage::AuthorityLost);
+        }
+        let request = PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?;
+        let page = self
+            .store
+            .sandbox_runtime_authority_in(scope, &request)
+            .await?;
+        if !current() {
+            return Ok(StartupPage::AuthorityLost);
+        }
+        validate_page(scope, &request, &page)?;
+        let limit = match targets::independent(page.items.iter(), &[]) {
+            Ok(handles)
+                if self
+                    .adapter
+                    .startup_binding_headroom(&handles)
+                    .is_some_and(|capacity| capacity >= handles.len()) =>
+            {
+                BINDING_CONCURRENCY
+            }
+            _ => 1,
+        };
+        let _holds_report = self.binding_holds.report_on_drop();
+        let report = batch::run(
+            page.items.iter(),
+            limit,
+            || !current(),
+            |sandbox| self.recover_binding_candidate(scope, publisher, sandbox, &current),
+        )
+        .await;
+        tracing::debug!(
+            placement_revision = scope.placement_revision,
+            started = report.started,
+            settled = report.settled,
+            deferred = report.deferred,
+            peak = report.peak,
+            "scoped binding page processed"
+        );
+        if !current() {
+            return Ok(StartupPage::AuthorityLost);
+        }
+        if let Some(error) = report.error {
+            return Err(error);
+        }
+        if report.deferred != 0 {
+            return Ok(StartupPage::Retry);
+        }
+        Ok(StartupPage::Settled {
+            next: page.next.map(|after| ScopedCursor {
+                placement_revision: scope.placement_revision,
+                after,
+            }),
+        })
+    }
+}
+
+fn same_scope(left: &WorkScope<'_>, right: &WorkScope<'_>) -> bool {
+    left.member_instance_id == right.member_instance_id
+        && left.protocol == right.protocol
+        && left.placement_revision == right.placement_revision
+        && left.buckets == right.buckets
+}
+
+fn validate_page(
+    scope: &WorkScope<'_>,
+    request: &PageRequest,
+    page: &Page<Sandbox>,
+) -> Result<(), SandboxStoreError> {
+    let mut previous = request.cursor.as_deref();
+    for sandbox in &page.items {
+        let id = sandbox.id.as_str();
+        if previous.is_some_and(|previous| previous >= id)
+            || scope.buckets.binary_search(&sandbox_shard_id(id)).is_err()
+        {
+            return Err(corrupt(
+                "startup binding page disagrees with its current shard scope",
+            ));
+        }
+        sandbox
+            .validate()
+            .map_err(|error| corrupt(&error.to_string()))?;
+        previous = Some(id);
+    }
+    if page.items.len() > usize::from(request.limit)
+        || page
+            .next
+            .as_deref()
+            .is_some_and(|next| page.items.is_empty() || previous != Some(next))
+    {
+        return Err(corrupt("startup binding page did not advance completely"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod b6b_mongo_contracts {
+    use super::super::binding_holds::observation::{BindingObservation, Publication};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        store::SandboxStore,
+        Sandbox, SandboxHome,
+    };
+    use layer2_core::sandbox_shard_id;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, RuntimeStatus};
+    use mongodb::bson::{self, doc, Document};
+    use mongodb::Client;
+    use std::time::SystemTime;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn home_inventory_spans_attempts_and_exposes_only_a_complete_set() {
+        super::targets::mongo_fixture::multi_route_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn held_binding_keeps_its_home_while_independent_orphan_cleanup_continues() {
+        super::targets::mongo_fixture::held_home_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_only_rank_zero_accepts_fresh_complete_global_home_inventory() {
+        super::targets::mongo_fixture::leader_change_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn shutdown_joins_started_bindings_without_admitting_more() {
+        super::batch::tests::mongo_fixture::exercise_startup_page(true).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_startup_yields_pages_after_readiness_and_revalidates_epoch() {
+        super::batch::tests::mongo_fixture::exercise_startup_page(false).await;
+    }
+
+    fn attach_home(sandbox: &mut Sandbox, storage: &str) {
+        let mut home = SandboxHome::reserve(
+            &sandbox.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture".into(),
+                capacity_gib: 1,
+                template_name: "seed".into(),
+                template_generation: "seed-uid".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            request_sha256: home.request.computed_sha256(),
+            volume_id: home.request.volume_id.clone(),
+            storage_reference: storage.into(),
+            storage_generation: format!("{storage}-uid"),
+        })
+        .unwrap();
+        sandbox.lifecycle.home = Some(Box::new(home));
+    }
+
+    fn status(sandbox: &Sandbox, generation: u64, boot: char) -> RuntimeStatus {
+        RuntimeStatus {
+            agent_browser: false,
+            agent_filesystem: false,
+            agent_attachment_upload: false,
+            agent_skill_install: false,
+            agent_skill_upgrade: false,
+            agent_model_catalog: false,
+            agent_resource_preparation: false,
+            agent_process_restart: false,
+            exact_github_credential_route: false,
+            github_repository_scope: false,
+            sandbox_id: sandbox.id.to_string(),
+            generation,
+            home_identity: sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            boot_id: boot.to_string().repeat(32),
+            installation_ready: true,
+            credential_ready: true,
+            restore_pending: false,
+            agent_processes: 0,
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6b_mongo_stale_binding_observation_cannot_replace_current_home() {
+        let (client, name, store) = database().await;
+        let (mut old, _) = fixture(&store, "sbx_binding_race").await;
+        attach_home(&mut old, "original-home");
+        old.revision += 1;
+        store
+            .save_sandbox(old.revision - 1, old.clone())
+            .await
+            .unwrap();
+        let old_lease = ActiveOpLease::successor(
+            None,
+            "original-operation".into(),
+            MajorOpKind::UpdateSandboxImage,
+            "first-manager".into(),
+            0,
+        )
+        .unwrap();
+        let select = doc! {"_id": old.id.as_str()};
+        let db = client.database(&name);
+        let sandboxes = db.collection::<Document>("sandboxes");
+        sandboxes
+            .update_one(
+                select.clone(),
+                doc! { "$set": {
+                    "shard_id": i32::from(sandbox_shard_id(old.id.as_str())),
+                    "runtime_generation": 1_i64,
+                    "op_lease": bson::serialize_to_bson(&old_lease).unwrap(),
+                } },
+            )
+            .await
+            .unwrap();
+
+        let old_boot = status(&old, 1, 'a');
+        let mut current = old.clone();
+        attach_home(&mut current, "current-home");
+        current.revision += 1;
+        current.runtime.as_mut().unwrap().provision_generation = Some(2);
+        current.lifecycle.runtime_generation_high_water = 2;
+        let current_lease = old_lease
+            .take_over("second-manager".into(), old_lease.lease_until_ms + 1)
+            .unwrap();
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("CHRONO_TEST_MONGODB_URI must name a disposable replica set");
+        let second = Client::with_uri_str(uri).await.unwrap();
+        let successor = second.database(&name).collection::<Document>("sandboxes");
+        let outcome = successor
+            .update_one(
+                select.clone(),
+                doc! { "$set": {
+                    "runtime_generation": 2_i64,
+                    "revision": i64::try_from(current.revision).unwrap(),
+                    "record": bson::serialize_to_bson(&current).unwrap(),
+                    "op_lease": bson::serialize_to_bson(&current_lease).unwrap(),
+                } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome.modified_count, 1);
+        let observation = BindingObservation {
+            sandbox: &old,
+            lease: Some(&old_lease),
+            generation: 1,
+            status: &old_boot,
+            observed_at: SystemTime::now(),
+        };
+        let mut session = client.start_session().await.unwrap();
+        crate::store::start_transaction(&mut session).await.unwrap();
+        assert_eq!(
+            observation
+                .publish_in(&sandboxes, &mut session)
+                .await
+                .unwrap(),
+            Publication::StaleFence
+        );
+        session.abort_transaction().await.unwrap();
+        assert_eq!(
+            store.get_sandbox(&current.id).await.unwrap(),
+            Some(current.clone())
+        );
+        let committed = successor.find_one(select.clone()).await.unwrap().unwrap();
+        assert_eq!(
+            committed.get_document("op_lease").unwrap(),
+            &bson::serialize_to_document(&current_lease).unwrap()
+        );
+
+        let current_boot = status(&current, 2, 'b');
+        let observation = BindingObservation {
+            sandbox: &current,
+            lease: Some(&current_lease),
+            generation: 2,
+            status: &current_boot,
+            observed_at: SystemTime::now(),
+        };
+        crate::store::start_transaction(&mut session).await.unwrap();
+        assert_eq!(
+            observation
+                .publish_in(&sandboxes, &mut session)
+                .await
+                .unwrap(),
+            Publication::Published
+        );
+        session.commit_transaction().await.unwrap();
+        let row = store.get_sandbox(&current.id).await.unwrap().unwrap();
+        assert_eq!(row.lifecycle.home, current.lifecycle.home);
+        let runtime = row.runtime.unwrap();
+        assert_eq!(runtime.boot_id, Some(current_boot.boot_id));
+        assert_eq!(
+            runtime.runtime_version,
+            old.runtime.unwrap().runtime_version
+        );
+        let published = successor.find_one(select).await.unwrap().unwrap();
+        assert_eq!(
+            published.get_document("op_lease"),
+            committed.get_document("op_lease")
+        );
+        db.drop().await.unwrap();
+    }
+}

@@ -181,188 +181,190 @@ async fn serial_fallback_preserves_row_order_and_first_error_boundary() {
     );
 }
 
-// These fixtures exercise the historical overlap and provider-failure cases
-// directly. Startup itself runs through lifecycle worker supervision.
-use super::super::super::{provider_error, SandboxReconciler};
-use super::super::{batch, targets};
-use crate::startup_timing::{observe, Phase};
-use layer2_core::sandbox::SandboxStoreError;
-use std::time::SystemTime;
+#[cfg(test)]
+pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
+    use super::super::super::{
+        BindingObservation, Publication, SandboxReconciler, ScopedBindingStore, WorkScope,
+    };
+    use super::super::super::{StartupPage, BINDING_CONCURRENCY, PAGE_SIZE};
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::shutdown::ShutdownCoordinator;
+    use crate::store::{
+        agent_ownership::MongoAgentOwnership,
+        sandbox_maintenance::mongo_integration_tests::{database, fixture},
+        MongoSandboxStore,
+    };
+    use layer2_core::sandbox::{Sandbox, SandboxStoreError};
+    use layer2_core::{
+        agent_ownership::{
+            ConfirmedMembership, Member, MembershipUpdate, OwnershipStore, PROTOCOL_VERSION,
+        },
+        sandbox::{lifecycle::ActiveOpLease, store::SandboxStore, SandboxPolicy},
+        sandbox_shard_id, SandboxId,
+    };
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+    use mongodb::bson::{doc, Document};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc,
+    };
+    use std::time::Duration;
+    use tokio::{sync::Semaphore, time::Instant};
 
-const BINDING_CONCURRENCY: usize = 8;
-
-impl SandboxReconciler {
-    /// General/reused callers without exclusive ownership keep the old serial path.
-    pub(crate) async fn initialize(&self, now: SystemTime) -> Result<(), SandboxStoreError> {
-        self.initialize_with_exclusion(now, false, &|| false).await
+    struct Control {
+        store: MongoSandboxStore,
+        entered: Semaphore,
+        release: Semaphore,
+        attempts: AtomicUsize,
     }
 
-    /// Whether a binding hold currently protects this Sandbox.
-    pub(crate) fn binding_held(&self, id: &str) -> bool {
-        self.binding_holds.contains(id)
-    }
+    #[async_trait::async_trait]
+    impl ScopedBindingStore for Control {
+        async fn observed_lease(
+            &self,
+            _: &WorkScope<'_>,
+            sandbox: &Sandbox,
+        ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+            assert_eq!(
+                self.store.get_sandbox(&sandbox.id).await?,
+                Some(sandbox.clone())
+            );
+            self.attempts.fetch_add(1, SeqCst);
+            self.entered.add_permits(1);
+            self.release.acquire().await.unwrap().forget();
+            Ok(None)
+        }
 
-    pub(crate) async fn initialize_before_workers(
-        &self,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.initialize_with_exclusion(now, true, &|| false).await
-    }
+        async fn publish_binding(
+            &self,
+            _: &WorkScope<'_>,
+            _: BindingObservation<'_>,
+        ) -> Result<Publication, SandboxStoreError> {
+            panic!("this fixture has no provider binding to publish");
+        }
 
-    pub(crate) fn startup_binding_schedule(
-        &self,
-        authority: &std::collections::BTreeMap<
-            layer2_core::SandboxId,
-            layer2_core::sandbox::Sandbox,
-        >,
-        inventory: &[layer3_adapter::RuntimeObservation],
-        exclusive: bool,
-    ) -> (usize, &'static str) {
-        if exclusive {
-            match targets::independent(authority.values(), inventory) {
-                Ok(handles) => match self.adapter.startup_binding_headroom(&handles) {
-                    Some(headroom) if headroom >= authority.len() => (BINDING_CONCURRENCY, "none"),
-                    Some(_) => (1, "capacity_limited"),
-                    None => (1, "capacity_unknown"),
-                },
-                Err(reason) => (1, reason),
-            }
-        } else {
-            (1, "nonexclusive_context")
+        fn wake_sandbox(&self, _: &SandboxId) {
+            panic!("an unconfirmed binding must not wake B1");
         }
     }
 
-    async fn initialize_with_exclusion(
-        &self,
-        now: SystemTime,
-        exclusive: bool,
-        stopping: &impl Fn() -> bool,
-    ) -> Result<(), SandboxStoreError> {
-        if stopping() {
-            return Ok(());
+    async fn publish(router: &ShardRouter, store: &MongoAgentOwnership, generation: u64) {
+        let now = Instant::now();
+        router
+            .replace_membership(
+                &MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: generation,
+                    routing_generation: generation,
+                    membership: store.membership().await.unwrap(),
+                    sample_started_at: now,
+                    valid_until: now + Duration::from_secs(5),
+                }),
+                now,
+            )
+            .unwrap();
+    }
+
+    pub(in crate::sandbox::reconciliation::startup) async fn exercise_startup_page(stopping: bool) {
+        let (client, name, store) = database().await;
+        let db = client.database(&name);
+        let sandboxes = db.collection::<Document>("sandboxes");
+        for index in 0..PAGE_SIZE + 2 {
+            let (row, _) = fixture(&store, &format!("sbx_page_{index:03}")).await;
+            sandboxes
+                .update_one(
+                    doc! { "_id": row.id.as_str() },
+                    doc! { "$set": { "shard_id": i32::from(sandbox_shard_id(row.id.as_str())) } },
+                )
+                .await
+                .unwrap();
         }
-        let inventory = observe(
-            "runtime_inventory",
-            self.adapter.runtime_inventory(),
-            |rows| Some(rows.len()),
-        )
-        .await
-        .map_err(provider_error)?;
-        if stopping() {
-            return Ok(());
-        }
-        let authority = observe("durable_authority", self.authority(), |rows| {
-            Some(rows.len())
-        })
-        .await?;
-        let (limit, fallback) = self.startup_binding_schedule(&authority, &inventory, exclusive);
-        let phase = Phase::new("binding_reconciliation");
-        let report = batch::run(authority.values(), limit, stopping, |sandbox| {
-            self.reconcile_startup_binding(sandbox, &inventory, now)
-        })
-        .await;
-        let outcome = if report.error.is_some() {
-            "error"
-        } else {
-            "ok"
+
+        let members = MongoAgentOwnership::open(&client, &name).await.unwrap();
+        let instance_id = "fixture-manager";
+        members
+            .register(Member {
+                instance_id: instance_id.into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://fixture.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 16,
+            })
+            .await
+            .unwrap();
+        let (router, routing) = DispatchRouting::standalone(instance_id.into());
+        assert!(routing.snapshot(Instant::now()).is_none());
+        let control = Control {
+            store: store.clone(),
+            entered: Semaphore::new(0),
+            release: Semaphore::new(if stopping {
+                0
+            } else {
+                usize::from(PAGE_SIZE) + 2
+            }),
+            attempts: AtomicUsize::new(0),
         };
-        tracing::info!(
-            target: "cma_startup",
-            parent: None,
-            phase = "binding_reconciliation",
-            configured_concurrency = BINDING_CONCURRENCY,
-            effective_concurrency = limit,
-            fallback,
-            binding_count = authority.len(),
-            started = report.started,
-            settled = report.settled,
-            deferred = report.deferred,
-            active_peak = report.peak,
-            outcome,
-            "API startup binding batch settled"
+        assert_eq!(control.attempts.load(SeqCst), 0);
+        let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+        let reconciler = SandboxReconciler::new(
+            Arc::new(store),
+            Arc::new(adapter),
+            Arc::new(SandboxPolicy::default()),
+            "fixture".into(),
         );
-        phase.finish(outcome, Some(report.settled));
-        if let Some(error) = report.error {
-            return Err(error);
-        }
-        if stopping() {
-            return Ok(());
-        }
-        if report.deferred > 0 {
-            // Startup cleanup does not consult binding holds. Leave every
-            // cleanup phase to the fresh, hold-aware background sweep when
-            // even one binding remains unresolved; a conflict grants no
-            // authority to reclaim its runtime, native Claim or home.
-            tracing::warn!(target: "cma_startup", parent: None,
-                deferred_bindings = report.deferred,
-                "API startup cleanup deferred until held bindings reconcile");
-            return Ok(());
-        }
-        observe(
-            "orphan_reconciliation",
-            async {
-                for observation in &inventory {
-                    if stopping() {
-                        break;
-                    }
-                    self.reconcile_runtime(observation).await?;
+        let shutdown = ShutdownCoordinator::new();
+        let signal = shutdown.subscribe();
+        publish(&router, &members, 1).await;
+        let view = routing.snapshot(Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        let page = reconciler.recover_binding_page(&routing, &scope, None, &control, &signal);
+        let result = if stopping {
+            tokio::pin!(page);
+            tokio::select! {
+                permits = control.entered.acquire_many(BINDING_CONCURRENCY as u32) => {
+                    permits.unwrap().forget();
                 }
-                Ok::<_, SandboxStoreError>(())
-            },
-            |_| Some(inventory.len()),
-        )
-        .await?;
-        if stopping() {
-            return Ok(());
-        }
-        observe(
-            "home_reconciliation",
-            self.finish_fixture_homes(stopping),
-            |counts| Some(counts.0 + counts.1),
-        )
-        .await
-        .map(|_| ())
-    }
-    async fn finish_fixture_homes(
-        &self,
-        stopping: &impl Fn() -> bool,
-    ) -> Result<(usize, usize), SandboxStoreError> {
-        let claims = self.reconcile_native_claims(stopping).await?;
-        if stopping() {
-            return Ok((claims, 0));
-        }
-        let Some(homes) = self.adapter.home_volumes() else {
-            return Ok((claims, 0));
-        };
-        let inventory = homes.inventory().await.map_err(provider_error)?;
-        let count = inventory.len();
-        for observed in inventory {
-            if stopping() {
-                break;
+                result = &mut page => panic!("page finished before shutdown: {}", result.is_ok()),
+                () = tokio::time::sleep(Duration::from_secs(3)) => panic!("binding admission did not reach the concurrency limit"),
             }
-            self.reconcile_home(&observed).await?;
-        }
-        tracing::info!(target: "cma_startup", parent: None,
-            native_claim_count = claims, home_count = count,
-            "API startup home reconciliation counts");
-        Ok((claims, count))
-    }
-
-    async fn reconcile_native_claims(
-        &self,
-        stopping: &impl Fn() -> bool,
-    ) -> Result<usize, SandboxStoreError> {
-        let Some(pools) = self.adapter.native_pools() else {
-            return Ok(0);
+            shutdown.signal();
+            assert!(futures_util::poll!(&mut page).is_pending());
+            control.release.add_permits(BINDING_CONCURRENCY);
+            assert_eq!(control.attempts.load(SeqCst), BINDING_CONCURRENCY);
+            page.await.unwrap()
+        } else {
+            page.await.unwrap()
         };
-        let inventory = pools.inventory_claims().await.map_err(provider_error)?;
-        let count = inventory.len();
-        for claim in inventory {
-            if stopping() {
-                break;
-            }
-            self.reconcile_native_claim(&claim).await?;
+        if stopping {
+            assert!(matches!(result, StartupPage::AuthorityLost));
+            assert_eq!(control.attempts.load(SeqCst), BINDING_CONCURRENCY);
+            assert_eq!(
+                sandboxes
+                    .count_documents(doc! {"record.runtime.boot_id": {"$exists": true}})
+                    .await
+                    .unwrap(),
+                0
+            );
+        } else {
+            let StartupPage::Settled { next: Some(cursor) } = result else {
+                panic!("expected bounded discovery to return its next cursor");
+            };
+            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE));
+            members.heartbeat(instance_id, false).await.unwrap();
+            publish(&router, &members, 2).await;
+            let view = routing.snapshot(Instant::now()).unwrap();
+            let replacement = view.work_scope().unwrap();
+            assert_ne!(replacement.placement_revision, cursor.placement_revision);
+            assert!(matches!(
+                reconciler
+                    .recover_binding_page(&routing, &replacement, Some(&cursor), &control, &signal)
+                    .await
+                    .unwrap(),
+                StartupPage::AuthorityLost
+            ));
+            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE));
         }
-        Ok(count)
+        db.drop().await.unwrap();
     }
 }
