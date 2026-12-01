@@ -131,28 +131,15 @@ pub(crate) fn remove_workspace(
     {
         return Err(unsafe_path());
     }
-    let path = home.join(&request.name);
-    let receipt = RemoveWorkspaceReceipt {
+    crate::workspace_removal_intent::isolate_removed_workspace(home, request)
+        .map_err(|error| super::discard_unconfirmed(error.detail))?;
+    Ok(RemoveWorkspaceReceipt {
         rt_op_id: request.rt_op_id.clone(),
         workspace_id: request.workspace_id.clone(),
-    };
-    match crate::workspace_removal_paths::inspect_live(home, &request.workspace_id, &request.name)?
-    {
-        crate::workspace_removal_paths::Presence::Absent
-        | crate::workspace_removal_paths::Presence::Successor => {
-            sync_move_parents(home, home)?;
-            Ok(receipt)
-        }
-        crate::workspace_removal_paths::Presence::Original => {
-            let target =
-                super::verified_discard_checkout(home, &path, &request.workspace_id, None)?;
-            atomic_move_to_trash(home, &target, &request.rt_op_id)?;
-            Ok(receipt)
-        }
-    }
+    })
 }
 
-pub(super) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
+pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
     fs_durability::sync_directory(source_parent).map_err(io_error)?;
     fs_durability::sync_directory(&trash_root(home)?).map_err(io_error)
 }
@@ -220,6 +207,13 @@ fn move_to_trash(
     match fs::symlink_metadata(&destination) {
         Ok(metadata) => {
             if !target.matches(&metadata) {
+                if held {
+                    match fs_durability::rename_noreplace(&destination, &source) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(io_error(error)),
+                    }
+                }
                 return Err(unsafe_path());
             }
             if fs::symlink_metadata(&source).is_ok_and(|metadata| target.matches(&metadata)) {

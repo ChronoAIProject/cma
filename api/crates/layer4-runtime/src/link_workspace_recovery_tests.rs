@@ -133,7 +133,7 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
-    for window in ["pending", "held", "moved", "swept"] {
+    for window in ["pending", "held", "wrong-held", "moved", "swept"] {
         let (mut fixture, _sweeper_lock) = recovery_with_paused_sweep().await;
 
         let mut request = stage_request();
@@ -205,9 +205,16 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
                 fs::remove_file(directory.join("stage.json")).unwrap();
                 fs::write(&marker, &pending).unwrap();
             }
-            "held" => {
+            "held" | "wrong-held" => {
                 let name = isolated.file_name().unwrap().to_str().unwrap();
-                fs::rename(&isolated, trash.join(format!(".{name}"))).unwrap();
+                let held = trash.join(format!(".{name}"));
+                if window == "wrong-held" {
+                    fs::rename(&isolated, &saved).unwrap();
+                    fs::create_dir(&held).unwrap();
+                    fs::write(held.join("partial.log"), b"foreign").unwrap();
+                } else {
+                    fs::rename(&isolated, held).unwrap();
+                }
                 fs::remove_file(directory.join("stage.json")).unwrap();
                 fs::write(&marker, &pending).unwrap();
                 assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 0);
@@ -248,6 +255,12 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
                 b"replacement"
             );
             fs::rename(&checkout, directory.join("retained-replacement")).unwrap();
+            fs::rename(&saved, &checkout).unwrap();
+        } else if window == "wrong-held" {
+            assert_retryable_cleanup(&fixture, &current).await;
+            assert_eq!(fs::read(&marker).unwrap(), pending);
+            assert_eq!(fs::read(checkout.join("partial.log")).unwrap(), b"foreign");
+            fs::rename(&checkout, directory.join("retained-foreign")).unwrap();
             fs::rename(&saved, &checkout).unwrap();
         } else if window == "swept" {
             for (path, bad_record) in [

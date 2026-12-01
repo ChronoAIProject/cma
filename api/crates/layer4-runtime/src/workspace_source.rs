@@ -288,35 +288,21 @@ pub(crate) async fn inspect_prepared(
 }
 
 pub(crate) fn remove(home: &Path, workspace_id: &str, name: &str) -> Result<()> {
-    use crate::workspace_removal_paths::{inspect, Presence};
-    match inspect(home, workspace_id, name)? {
-        Presence::Absent => return Ok(()),
-        Presence::Successor => {
-            return Err(RuntimeError::rejected(
-                "workspace_incarnation_mismatch",
-                "workspace path belongs to a successor",
-            ));
+    use crate::workspace_removal_paths::{inspect_location, Presence};
+    match inspect_location(home, workspace_id, name)? {
+        (Presence::Absent, _) => Ok(()),
+        (Presence::Successor, _) => Err(RuntimeError::rejected(
+            "workspace_incarnation_mismatch",
+            "workspace path belongs to a successor",
+        )),
+        (Presence::Original, Some(path)) => {
+            let target = verified_discard_checkout(home, &path, workspace_id, None)?;
+            trash::atomic_move_to_trash(home, &target, workspace_id).map(|_| ())
         }
-        Presence::Original => {}
+        _ => Err(discard_unconfirmed(
+            "workspace removal has no verified path",
+        )),
     }
-    // Historical recovery may find the exact original in any of these paths.
-    // Its persistent workspace ID identifies the isolated historical entry.
-    let cma = home.join(".cma");
-    for path in [
-        home.join(name),
-        cma.join("preparing").join(workspace_id),
-        cma.join("removing").join(workspace_id),
-    ] {
-        if path_is_directory(&path) {
-            let target = trash::OwnedPath::capture(home, &path)?;
-            trash::atomic_move_to_trash(home, &target, workspace_id)?;
-            return Ok(());
-        }
-    }
-    Err(RuntimeError::unavailable(
-        "workspace_removal_unconfirmed",
-        "workspace directory changed before isolation",
-    ))
 }
 
 pub(crate) async fn resolve_commit(

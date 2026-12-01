@@ -366,27 +366,25 @@ fn inventory_io(error: std::io::Error) -> RuntimeError {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-type WorkspaceDiscardHook = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
+type WorkspaceDiscardHook = Box<dyn FnOnce() + Send>;
 
 #[cfg(all(test, target_os = "linux"))]
-static WORKSPACE_DISCARD_HOOK: std::sync::Mutex<Option<WorkspaceDiscardHook>> =
-    std::sync::Mutex::new(None);
+static WORKSPACE_DISCARD_HOOKS: std::sync::Mutex<
+    BTreeMap<std::path::PathBuf, WorkspaceDiscardHook>,
+> = std::sync::Mutex::new(BTreeMap::new());
 
 #[cfg(test)]
 impl Supervisor {
     #[cfg(target_os = "linux")]
     pub(crate) fn set_workspace_discard_hook(path: &Path, hook: impl FnOnce() + Send + 'static) {
-        let mut pending = WORKSPACE_DISCARD_HOOK.lock().unwrap();
-        assert!(pending.replace((path.to_owned(), Box::new(hook))).is_none());
+        let mut pending = WORKSPACE_DISCARD_HOOKS.lock().unwrap();
+        assert!(pending.insert(path.to_owned(), Box::new(hook)).is_none());
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn run_workspace_discard_hook(path: &Path) {
-        let hook = WORKSPACE_DISCARD_HOOK
-            .lock()
-            .unwrap()
-            .take_if(|(expected, _)| expected == path);
-        if let Some((_, action)) = hook {
+        let hook = WORKSPACE_DISCARD_HOOKS.lock().unwrap().remove(path);
+        if let Some(action) = hook {
             action();
         }
     }

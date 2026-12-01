@@ -72,7 +72,25 @@ pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<
     if result != 0 {
         return Err(io::Error::last_os_error());
     }
+    #[cfg(all(test, target_os = "linux"))]
+    if let Some(error) = RENAME_SYNC_ERRORS.lock().unwrap().remove(source) {
+        return Err(io::Error::new(
+            error,
+            "fixture interrupted rename durability",
+        ));
+    }
     sync_distinct_parents(source, destination)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+static RENAME_SYNC_ERRORS: std::sync::Mutex<
+    std::collections::BTreeMap<std::path::PathBuf, io::ErrorKind>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn fail_rename_sync_for_test(source: &Path, error: io::ErrorKind) {
+    let mut pending = RENAME_SYNC_ERRORS.lock().unwrap();
+    assert!(pending.insert(source.to_owned(), error).is_none());
 }
 
 /// Device identity alone does not distinguish bind mounts of the same volume.

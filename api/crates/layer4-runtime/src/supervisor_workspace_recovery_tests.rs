@@ -6,6 +6,133 @@ use crate::workspace_source::{
 use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
+    use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt};
+
+    use crate::supervisor::Supervisor;
+    use layer3_adapter::wire::v4::{
+        RemoveWorkspacePayload, RemoveWorkspaceResponse, REMOVE_WORKSPACE_PATH,
+    };
+
+    for failure in [ErrorKind::Interrupted, ErrorKind::Other] {
+        for (wrong_entry, namesake) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let mut fixture = RecoveryFixture::new().await;
+            fixture.bootstrap().await;
+            let mut prepared = stage_request();
+            prepared.setup.commands.clear();
+            receipt(&fixture, &fixture.envelope(1, 1, &prepared)).await;
+            let home = fixture.config.home.clone();
+            let live = home.join(&prepared.workspace.name);
+            let original = live.metadata().unwrap().ino();
+            fs::write(live.join("retained"), b"original").unwrap();
+            let stashed = home.join("stashed-original");
+            if wrong_entry {
+                let (current, saved) = (live.clone(), stashed.clone());
+                Supervisor::set_workspace_discard_hook(&live, move || {
+                    fs::rename(&current, saved).unwrap();
+                    fs::create_dir_all(current.join(".git/info")).unwrap();
+                    fs::write(current.join(".git/info/cma-workspace-id"), "foreign").unwrap();
+                    fs::write(current.join("retained"), b"foreign").unwrap();
+                });
+            }
+            crate::fs_durability::fail_rename_sync_for_test(&live, failure);
+            let request = RemoveWorkspacePayload {
+                rt_op_id: "e".repeat(64),
+                workspace_id: prepared.workspace.workspace_id,
+                name: prepared.workspace.name,
+                agent_slots: vec![],
+            };
+            let marker = home
+                .join(".cma/workspace-removals")
+                .join(format!("{}.json", request.rt_op_id));
+            let interrupted = fixture
+                .post(REMOVE_WORKSPACE_PATH, &fixture.envelope(2, 2, &request))
+                .await;
+            assert_eq!(
+                interrupted.status(),
+                reqwest::StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert!(marker.is_file());
+            assert!(!live.exists());
+            let held = fs::read_dir(home.join(".trash"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert!(held.file_name().unwrap().to_str().unwrap().starts_with('.'));
+            if namesake {
+                fs::create_dir_all(live.join(".git/info")).unwrap();
+                fs::write(live.join(".git/info/cma-workspace-id"), "successor").unwrap();
+                fs::write(live.join("retained"), b"successor").unwrap();
+            }
+
+            fixture.restart().await;
+            fixture.restore_credentials().await;
+            let replay = fixture.envelope(3, 2, &request);
+            let result = fixture.post(REMOVE_WORKSPACE_PATH, &replay).await;
+            if wrong_entry {
+                assert_eq!(result.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+                assert!(marker.is_file());
+                assert_eq!(stashed.metadata().unwrap().ino(), original);
+                assert_eq!(fs::read(stashed.join("retained")).unwrap(), b"original");
+                let retained_foreign = if namesake { &held } else { &live };
+                assert_eq!(
+                    fs::read(retained_foreign.join("retained")).unwrap(),
+                    b"foreign"
+                );
+            } else {
+                let settled = result
+                    .error_for_status()
+                    .unwrap()
+                    .json::<RemoveWorkspaceResponse>()
+                    .await
+                    .unwrap();
+                assert_eq!(settled.receipt.workspace_id, request.workspace_id);
+                assert_eq!(settled.authority_fence, 3);
+                assert!(!marker.exists());
+                assert!(!held.exists());
+            }
+            if namesake {
+                assert_eq!(fs::read(live.join("retained")).unwrap(), b"successor");
+            }
+        }
+    }
+}
+
+#[test]
+fn workspace_historical_removal_uses_the_inspected_location() {
+    use std::fs;
+
+    for relative in ["notes", ".cma/preparing/original", ".cma/removing/original"] {
+        let home =
+            std::env::temp_dir().join(format!("cma-workspace-history-{}", uuid::Uuid::new_v4()));
+        let path = home.join(relative);
+        fs::create_dir_all(path.join(".git/info")).unwrap();
+        fs::write(path.join(".git/info/cma-workspace-id"), "foreign").unwrap();
+        fs::write(path.join("retained"), b"exact checkout").unwrap();
+        assert!(crate::workspace_source::remove(&home, "original", "notes").is_err());
+        assert_eq!(fs::read(path.join("retained")).unwrap(), b"exact checkout");
+        fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();
+        crate::workspace_source::remove(&home, "original", "notes").unwrap();
+        assert!(!path.exists());
+        let isolated = fs::read_dir(home.join(".trash"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(
+            fs::read(isolated.join("retained")).unwrap(),
+            b"exact checkout"
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn workspace_setup_checkpoint_loss_does_not_repeat_commands() {
     let mut fixture = RecoveryFixture::new().await;

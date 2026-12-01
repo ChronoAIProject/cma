@@ -32,6 +32,14 @@ pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Resul
 }
 
 pub(crate) fn inspect(home: &Path, workspace_id: &str, name: &str) -> Result<Presence> {
+    inspect_location(home, workspace_id, name).map(|(presence, _)| presence)
+}
+
+pub(crate) fn inspect_location(
+    home: &Path,
+    workspace_id: &str,
+    name: &str,
+) -> Result<(Presence, Option<PathBuf>)> {
     safe_component(workspace_id, "workspace id")?;
     safe_component(name, "workspace name")?;
     if !path_is_directory(home) {
@@ -61,14 +69,14 @@ pub(crate) fn inspect(home: &Path, workspace_id: &str, name: &str) -> Result<Pre
         }
         let identity = workspace_identity(path)?;
         found = Some(if identity == workspace_id {
-            Presence::Original
+            (Presence::Original, Some(path.to_owned()))
         } else if index == 0 {
-            Presence::Successor
+            (Presence::Successor, None)
         } else {
             return Err(unsafe_path());
         });
     }
-    Ok(found.unwrap_or(Presence::Absent))
+    Ok(found.unwrap_or((Presence::Absent, None)))
 }
 
 fn workspace_identity(path: &Path) -> Result<String> {
