@@ -237,13 +237,16 @@ fn late_lifecycle_retry_requires_fresh_capture_for_pause_and_image_rotation() {
 #[test]
 fn only_exact_runtime_loss_discards_capture_debt_without_resume() {
     let mut value = active();
-    value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
+    let archived = checkpoint(1, NOW);
+    value.lifecycle.checkpoints.latest = Some(archived.clone());
     value.begin_checkpoint_capture(LATER.into()).unwrap();
     value
         .recover_runtime_loss(&[], false, LATER.into())
         .unwrap();
-    assert_eq!(value.status, SandboxStatus::Reviving);
+    assert_eq!(value.status, SandboxStatus::Failed);
+    assert!(value.lifecycle.operation.is_none());
     assert!(value.lifecycle.checkpoint_capture.is_none());
+    assert_eq!(value.lifecycle.checkpoints.latest, Some(archived));
     assert!(value.runtime.is_none());
     value.validate().unwrap();
 }
