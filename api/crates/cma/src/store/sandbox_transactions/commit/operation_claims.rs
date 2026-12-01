@@ -1,6 +1,5 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::transaction_terminal::GuardedTerminal;
 use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome,
 };
@@ -46,28 +45,25 @@ impl MongoSandboxPhases<'_> {
             .start_session()
             .await
             .map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let successor = match self
+        let transaction =
+            begin_phase_attempt(&mut session, ctx.lease.op_kind, TransactionPhase::Admission)
+                .await?;
+        let staged = self
             .claim_expired_in_session(ctx, member, epoch, now, &mut session)
-            .await
-        {
-            Ok(Confirmed::Applied(successor)) => successor,
-            result => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return result;
-            }
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(successor)),
-            CommitOutcome::Unknown(error) => {
+            .await;
+        finish_phase_attempt(
+            session,
+            transaction,
+            staged,
+            move |session, error, successor| async move {
                 let filter = self.filters(&successor, successor.lease.phase, true)?;
                 self.store
                     .read_sandbox_operation_commit(&session, filter, error)
                     .await?;
                 Ok(Confirmed::Replayed(successor))
-            }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
-        }
+            },
+        )
+        .await
     }
 
     async fn claim_expired_in_session(

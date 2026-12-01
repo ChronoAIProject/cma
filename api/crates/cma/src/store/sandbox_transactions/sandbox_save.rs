@@ -3,12 +3,13 @@ use super::*;
 use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
 
 pub(in crate::store) mod operation_phase {
+    use super::super::commit::{begin_phase_attempt, finish_phase_attempt};
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
     };
-    use crate::store::transaction_terminal::GuardedTerminal;
     use crate::store::work_schema::sandbox_phase_filter;
+    use crate::telemetry::work::lifecycle::TransactionPhase;
     use cma_am_mongo_primitives::guarded::{
         check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
     };
@@ -206,17 +207,15 @@ pub(in crate::store) mod operation_phase {
                 .start_session()
                 .await
                 .map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
-            let applied = match self.apply_marker(ctx, &mut session, cause).await {
-                Ok(applied @ Confirmed::Applied(_)) => applied,
-                result => {
-                    session.abort_guarded().await.map_err(unavailable)?;
-                    return result;
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(applied),
-                CommitOutcome::Unknown(error) => {
+            let transaction =
+                begin_phase_attempt(&mut session, ctx.lease.op_kind, TransactionPhase::Rollback)
+                    .await?;
+            let staged = self.apply_marker(ctx, &mut session, cause).await;
+            finish_phase_attempt(
+                session,
+                transaction,
+                staged,
+                move |session, error, _| async move {
                     let row = self
                         .store
                         .read_sandbox_operation_commit(
@@ -226,11 +225,9 @@ pub(in crate::store) mod operation_phase {
                         )
                         .await?;
                     Ok(Confirmed::Replayed(Self::cause(&row)?))
-                }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
-                }
-            }
+                },
+            )
+            .await
         }
 
         async fn schedule_retry(
@@ -256,57 +253,62 @@ pub(in crate::store) mod operation_phase {
                 .start_session()
                 .await
                 .map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
-            let collection = &self.store.sandboxes;
-            let check = match check_fence(
-                collection,
-                &mut session,
-                ctx.resource_id(),
-                ctx.lease.op_fence,
-            )
-            .await
-            .map_err(guarded_error)?
-            {
-                FenceCheck::StaleFence => Confirmed::StaleFence,
-                FenceCheck::Superseded => Confirmed::Superseded,
-                FenceCheck::Current => Confirmed::Applied(()),
-            };
-            let result =
-                if matches!(check, Confirmed::Applied(())) {
-                    let mut predicate = self.filters(ctx, OpExecPhase::Executing, true)?;
-                    predicate.insert("$and", [doc! {
-                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
-                }]);
-                    self.write_phase_where(
-                        ctx,
-                        &mut session,
-                        predicate,
-                        doc! { "$set": {
-                            RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
-                        } },
-                    )
-                    .await?
-                } else {
-                    check
-                };
-            if !matches!(result, Confirmed::Applied(())) {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return Ok(result);
-            }
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(result),
-                CommitOutcome::Unknown(error) => {
+            let transaction =
+                begin_phase_attempt(&mut session, ctx.lease.op_kind, TransactionPhase::Commit)
+                    .await?;
+            let staged = self
+                .stage_retry(ctx, &mut session, ready_at_ms, next.attempt)
+                .await;
+            finish_phase_attempt(
+                session,
+                transaction,
+                staged,
+                move |session, error, ()| async move {
                     let mut predicate = self.filters(&next, OpExecPhase::Executing, true)?;
                     predicate.insert(RETRY_AT, ready_at_ms);
                     self.store
                         .read_sandbox_operation_commit(&session, predicate, error)
                         .await?;
                     Ok(Confirmed::Replayed(()))
-                }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
-                }
+                },
+            )
+            .await
+        }
+    }
+
+    impl MongoSandboxPhases<'_> {
+        async fn stage_retry(
+            &self,
+            ctx: &OperationContext,
+            session: &mut ClientSession,
+            ready_at_ms: i64,
+            attempt: u32,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            let collection = &self.store.sandboxes;
+            match check_fence(collection, session, ctx.resource_id(), ctx.lease.op_fence)
+                .await
+                .map_err(guarded_error)?
+            {
+                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+                FenceCheck::Current => {}
             }
+            let mut predicate = self.filters(ctx, OpExecPhase::Executing, true)?;
+            predicate.insert(
+                "$and",
+                [doc! {
+                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+                }],
+            );
+            self.write_phase_where(
+                ctx,
+                session,
+                predicate,
+                doc! {
+                    "$set": { RETRY_AT: ready_at_ms, "op_attempt": i64::from(attempt) },
+                },
+            )
+            .await
         }
     }
 }
