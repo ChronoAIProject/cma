@@ -2,29 +2,16 @@ use super::*;
 use layer2_core::sandbox::{SandboxCapacitySnapshot, SandboxQuotaUsage, SandboxStatus};
 use mongodb::ClientSession;
 
-// Keep this expression aligned with Sandbox::retirement_released_owner_slot.
-// Missing settlement facts charge quota for retained rows.
+// The owner-fenced rollback or retirement transaction releases the quota slot.
 fn owner_slot_released() -> Document {
     doc! {"$and": [
         {"$in": ["$document_schema_version", super::super::work_schema::SANDBOX_VERSIONS.to_vec()]},
-        {"$eq": ["$status", "retiring"]},
-        {"$eq": ["$record.status", "retiring"]},
+        {"$in": ["$status", ["retiring", "failed"]]},
+        {"$eq": ["$status", "$record.status"]},
+        {"$eq": [{"$type": "$owner"}, "string"]},
         {"$eq": ["$owner", "$record.owner"]},
         {"$eq": [{"$ifNull": ["$record.retired_at", Bson::Null]}, Bson::Null]},
-        {"$eq": ["$record.work.step.kind", "mark_retired"]},
-        {"$eq": [{"$ifNull": ["$record.runtime", Bson::Null]}, Bson::Null]},
-        {"$eq": [{"$ifNull": ["$record.lifecycle.suspended_runtime", Bson::Null]}, Bson::Null]},
-        {"$eq": [{"$ifNull": ["$record.credential.current", Bson::Null]}, Bson::Null]},
-        {"$eq": [{"$ifNull": ["$record.credential.pending", Bson::Null]}, Bson::Null]},
-        {"$eq": ["$record.credential.delivered", false]},
-        {"$or": [
-            {"$eq": [{"$type": "$record.credential.revoke_debt"}, "missing"]},
-            {"$eq": ["$record.credential.revoke_debt", Bson::Array(vec![])]},
-        ]},
-        {"$or": [
-            {"$eq": ["$record.lifecycle.home.released", true]},
-            {"$eq": ["$record.lifecycle.home.native_pool.cleaned", true]},
-        ]},
+        {"$eq": ["$owner_slot_released", true]},
     ]}
 }
 
@@ -125,7 +112,9 @@ pub(super) async fn read(
             return Err(invalid());
         }
         if key.get_bool("owner_slot_released").map_err(|_| invalid())? {
-            retiring_released = count as u64;
+            if status == SandboxStatus::Retiring {
+                retiring_released = count as u64;
+            }
         } else {
             counts.push((status, count as u64));
         }

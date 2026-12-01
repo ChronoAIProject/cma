@@ -11,8 +11,8 @@ use layer2_core::profiles::{
     AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
 };
 use layer2_core::sandbox::{
-    SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxCredentialAuthority, SandboxCredentialState, SandboxHome, SandboxHomeRecovery,
+    SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
 use layer2_core::{SandboxId, SandboxProfileId, ServiceId, SubjectId};
 
@@ -336,7 +336,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, now.clone()),
+        work: SandboxWorkState::settled(now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
@@ -384,20 +384,32 @@ async fn service_access_never_reuses_pregrant_or_stale_worker_custody() {
     before.credential.current = Some(initial.authority.clone());
     before.credential.delivered = true;
     before.status = SandboxStatus::Paused;
-    before.work.step = SandboxWorkStep::None;
-    before.lifecycle.checkpoints.latest = Some(
-        layer2_core::sandbox::SandboxCheckpointRef::seal(
-            &layer3_adapter::CheckpointReceipt {
-                epoch: 1,
-                object_reference: "checkpoints/service-access".into(),
-                sha256: "a".repeat(64),
-                writers: layer3_adapter::WriterState::Resumed,
-            },
-            &[],
-            before.updated_at.clone(),
-        )
-        .unwrap(),
-    );
+    let mut home = SandboxHome::reserve(
+        &before.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "empty".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "service-access-home".into(),
+        storage_generation: "fixture-volume".into(),
+        native_authority: None,
+    })
+    .unwrap();
+    before.lifecycle.runtime_generation_high_water = 1;
+    before.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home.attachment().unwrap().identity().unwrap(),
+        source_generation: 1,
+        resume_pause: None,
+    }));
+    before.lifecycle.home = Some(Box::new(home));
     let mut granted = before.clone();
     granted
         .grant_service_access(

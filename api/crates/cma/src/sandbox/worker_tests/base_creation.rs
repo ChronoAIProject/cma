@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
@@ -12,12 +13,18 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     harness.backend.record_credential_requests();
     let created = harness.create().await;
     assert_eq!(created.status, SandboxStatus::Provisioning);
+    let admitted = created.operation_lease().unwrap();
+    assert_eq!(admitted.op_kind, MajorOpKind::ProvisionSandbox);
     let active = harness
         .drive_active(&created.id, start_time(&created))
         .await;
 
     assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    let completed = active.operation_lease().unwrap();
+    assert_eq!(completed.op_id, admitted.op_id);
+    assert_eq!(completed.originating_fence(), admitted.originating_fence());
+    assert!(active.work.lease.is_none());
+    assert!(active.credential.delivered);
     assert_eq!(active.credential.key_generation, 1);
     assert!(active.credential.current.is_some());
     assert!(active.credential.pending.is_none());
@@ -67,50 +74,36 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .sandbox_events(&created.id, 0, 20)
         .await
         .unwrap();
-    assert_eq!(events.len(), 8);
     assert_eq!(events[0].kind, SandboxEventKind::Created);
-    assert_eq!(
-        events[1].kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Provisioning,
-            to: SandboxStatus::Installing,
+    let default_workspace = &bootstrap.request.default_workspace.workspace_id;
+    let mut created_workspace = None;
+    let mut ready_workspace = None;
+    let mut activated = None;
+    for event in &events {
+        match &event.kind {
+            SandboxEventKind::WorkspaceCreated { workspace_id }
+                if workspace_id.as_str() == default_workspace =>
+            {
+                assert!(created_workspace.replace(event.seq).is_none());
+            }
+            SandboxEventKind::WorkspaceReady {
+                workspace_id,
+                resolved_commit,
+            } if workspace_id.as_str() == default_workspace => {
+                assert!(!resolved_commit.is_empty());
+                assert!(ready_workspace.replace(event.seq).is_none());
+            }
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Active,
+            } => assert!(activated.replace(event.seq).is_none()),
+            _ => {}
         }
-    );
-    assert_eq!(
-        events[2].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunInstall,
-        }
-    );
-    assert_eq!(
-        events[3].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::MintInitialCredential,
-        }
-    );
-    assert_eq!(
-        events[4].kind,
-        SandboxEventKind::CredentialChanged { key_generation: 1 }
-    );
-    assert_eq!(
-        events[5].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::CreateProfileWorkspace(0),
-        }
-    );
-    assert_eq!(
-        events[6].kind,
-        SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::CreateProfileWorkspace(1),
-        }
-    );
-    assert_eq!(
-        events[7].kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Installing,
-            to: SandboxStatus::Active,
-        }
-    );
+    }
+    let created_workspace = created_workspace.expect("Bootstrap workspace was recorded");
+    let ready_workspace = ready_workspace.expect("Bootstrap workspace became ready");
+    let activated = activated.expect("Sandbox became active");
+    assert!(created_workspace < ready_workspace && ready_workspace < activated);
 }
 
 #[tokio::test]
@@ -139,7 +132,11 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     let paused = harness.stored(&active.id).await;
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert!(paused.runtime.is_none());
-    assert!(paused.lifecycle.operation.is_none());
+    assert!(paused.work.lease.is_none());
+    assert_eq!(
+        paused.operation_lease().unwrap().op_kind,
+        MajorOpKind::PauseSandbox
+    );
     assert_eq!(
         paused
             .lifecycle
@@ -168,7 +165,11 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
     }
     let revived = harness.stored(&paused.id).await;
     assert_eq!(revived.status, SandboxStatus::Active);
-    assert!(revived.lifecycle.operation.is_none());
+    assert!(revived.work.lease.is_none());
+    assert_eq!(
+        revived.operation_lease().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
     assert!(revived.lifecycle.paused_notice.is_none());
     assert_ne!(revived.runtime.as_ref().unwrap().runtime_id, old_runtime.0);
     assert_eq!(
@@ -318,7 +319,9 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
     assert!(worker.run_one(&created.id, now).await.unwrap());
 
     let installed = harness.stored(&created.id).await;
-    assert_eq!(installed.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(installed.status, SandboxStatus::Active);
+    assert_eq!(installed.credential.key_generation, 1);
+    assert!(installed.credential.delivered);
     assert_eq!(
         installed.runtime.as_ref().unwrap().runtime_id,
         expected_runtime
