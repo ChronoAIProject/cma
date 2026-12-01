@@ -1,4 +1,4 @@
-//! Kernel-neutral sandbox supervisor for the contract-3 runtime protocol.
+//! Kernel-neutral sandbox supervisor for the fenced runtime protocol.
 
 mod agent_attachment;
 mod agent_filesystem;
@@ -7,9 +7,7 @@ mod agent_skill_install;
 mod agent_skill_upgrade;
 mod bridge;
 mod browser;
-mod checkpoint;
 mod checkpoint_archive;
-mod checkpoint_copy;
 mod checkpoint_manifest;
 mod command;
 mod config;
@@ -53,7 +51,6 @@ mod repository_snapshot;
 mod resource_cgroup;
 mod resource_network;
 mod resources;
-mod restore_bootstrap;
 mod retirement_archive;
 mod retirement_format;
 mod skills;
@@ -232,6 +229,14 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     if TRAP_SERVING_STARTUP.get() {
         return Err("serving_startup_trapped".into());
     }
+    require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION)
+        .map_err(|error| error.diagnostic())?;
+    let standalone = if waiting {
+        None
+    } else {
+        let auth = control_auth::ControlAuth::from_environment()?;
+        Some((config::RuntimeConfig::from_environment()?, auth))
+    };
     // Native pools invoke this binary directly. Initialize image-specific
     // identity or trust before advertising readiness, never while seeding a reusable home.
     let initializer = std::path::Path::new("/usr/local/libexec/cma/initialize-sandbox");
@@ -252,22 +257,22 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     if qualification {
         publication_qualification::arm();
     }
-    let (mut config, control_auth, _assignment_server) = if waiting {
+    let (mut config, control_auth, _assignment_server) = if let Some((config, auth)) = standalone {
+        (config, auth, None)
+    } else {
         let (assigned, server) = pool_bootstrap::wait_for_assignment().await?;
         if let Some((fault, confirmed)) = assigned.startup_failure {
             pool_bootstrap::apply_staging_startup_failure(&server, fault, confirmed).await?;
         }
         (assigned.config, Some(assigned.auth), Some(server))
-    } else {
-        let auth = control_auth::ControlAuth::from_environment()?;
-        (config::RuntimeConfig::from_environment()?, auth, None)
     };
     config.configure_stale_turn_seal(control_auth.is_some());
     let bind = config.bind;
+    let startup_started = std::time::Instant::now();
     let writer_boundary = writer_fence::SupervisorBoundary::install()?;
     let supervisor = supervisor::Supervisor::start(config, writer_boundary)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.diagnostic())?;
     if qualification {
         return Err(
             "publication qualification did not reach the initial publication boundary".into(),
@@ -276,18 +281,14 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|error| format!("bind runtime supervisor at {bind}: {error}"))?;
+    supervisor.observe_listener_ready(startup_started);
     tracing::info!(
         %bind,
+        runtime_contract = layer3_adapter::RUNTIME_CONTRACT_VERSION,
         stale_turn_seal_enabled = supervisor.stale_turn_seal_enabled(),
         "runtime supervisor listening"
     );
-    let mut router = link::router(supervisor.clone());
-    if let Some(auth) = control_auth {
-        router = router.layer(axum::middleware::from_fn_with_state(
-            auth,
-            control_auth::authenticate,
-        ));
-    }
+    let router = runtime_router(supervisor.clone(), control_auth);
     // Runtime WebSockets carry interactive desktop and conversation frames.
     // Flush small frames immediately instead of waiting for TCP coalescing.
     use axum::serve::ListenerExt as _;
@@ -303,6 +304,31 @@ async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String>
         })
         .await
         .map_err(|error| format!("serve runtime supervisor: {error}"))
+}
+
+fn runtime_router(
+    supervisor: std::sync::Arc<supervisor::Supervisor>,
+    auth: Option<std::sync::Arc<control_auth::ControlAuth>>,
+) -> axum::Router {
+    let router = link::router(supervisor);
+    match auth {
+        Some(auth) => router.layer(axum::middleware::from_fn_with_state(
+            auth,
+            control_auth::authenticate,
+        )),
+        None => router,
+    }
+}
+
+fn require_serving_contract(version: &str) -> failure::Result<()> {
+    if version == "4" {
+        Ok(())
+    } else {
+        Err(failure::RuntimeError::rejected(
+            "runtime_contract_unsupported",
+            "runtime serving requires contract 4",
+        ))
+    }
 }
 
 async fn shutdown_signal() {

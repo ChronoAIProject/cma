@@ -1,11 +1,12 @@
 use layer3_adapter::{
     HomeSnapshotConversationIdentity, HomeSnapshotObservation, HomeSnapshotReceipt,
     HomeSnapshotRequest, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeRequest, InstallReceipt, InstallRequest,
+    HomeVolumeRequest,
 };
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::install::{InstallCompletion, InstallIntent};
 
 struct Fixture {
     root: PathBuf,
@@ -90,11 +91,11 @@ impl Fixture {
         )
         .unwrap();
         crate::persistent_home::initialize(&config).unwrap();
-        let install = InstallRequest::new("export-install", vec![]);
+        let install = InstallIntent::new("export-install", vec![]);
         let record = crate::install_state::InstallRecord::completed(
             &config,
             &install,
-            InstallReceipt {
+            InstallCompletion {
                 operation_id: install.operation_id.clone(),
                 request_sha256: install.request_sha256.clone(),
                 commands: vec![],
@@ -186,6 +187,35 @@ fn read_only_mount_gate_rejects_writable_sources_before_any_export_write() {
     assert!(!io::read_only(&fixture.source.config.home).unwrap());
     assert!(ReadOnlySource::open(fixture.source.config.clone(), &fixture.output).is_err());
     assert_eq!(std::fs::read_dir(&fixture.output).unwrap().count(), 0);
+}
+
+#[test]
+fn v4_snapshot_export_preserves_read_only_source_and_digest() {
+    let fixture = Fixture::new();
+    let source_path = fixture.source.config.home.join("project/changed");
+    let original = std::fs::read(&source_path).unwrap();
+    let journal = fixture
+        .source
+        .config
+        .checkpoint_root
+        .join("runtime-state/install-v2.json");
+    let authority = std::fs::read(&journal).unwrap();
+    assert!(ReadOnlySource::open(fixture.source.config.clone(), &fixture.output).is_err());
+    assert_eq!(std::fs::read_dir(&fixture.output).unwrap().count(), 0);
+
+    let receipt = fixture.run().unwrap();
+    receipt.validate_for(&fixture.request).unwrap();
+    let archive_path = fixture.output.join(&receipt.checkpoint.object_reference);
+    let bytes = std::fs::read(&archive_path).unwrap();
+    assert_eq!(receipt.archive_bytes, bytes.len() as u64);
+    assert_eq!(
+        receipt.checkpoint.sha256,
+        format!("{:x}", Sha256::digest(&bytes))
+    );
+    assert_eq!(fixture.run().unwrap(), receipt);
+    assert_eq!(std::fs::read(&archive_path).unwrap(), bytes);
+    assert_eq!(std::fs::read(&journal).unwrap(), authority);
+    assert_eq!(std::fs::read(&source_path).unwrap(), original);
 }
 
 #[cfg(unix)]
