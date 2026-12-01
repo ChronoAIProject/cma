@@ -149,12 +149,7 @@ test.describe('Operations custom Usage range', () => {
           dashboard.getByRole('button', { name: 'Copy Sandbox ID for Research Sandbox' }),
         ).toBeFocused();
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-        await dashboard
-          .getByRole('row')
-          .filter({ has: identifier })
-          .screenshot({
-            path: info.outputPath('operations-identifier-focus.png'),
-          });
+        await page.screenshot({ path: info.outputPath('operations-identifier-focus.png') });
 
         const form = page.getByRole('form', { name: 'Usage filters' });
         const from = form.getByLabel('Usage range from');

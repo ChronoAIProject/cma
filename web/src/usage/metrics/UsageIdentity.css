@@ -7,7 +7,7 @@
 }
 .usage-identity__value,
 .usage-identity__full {
-  max-width: calc(100% - 40px);
+  max-width: 100%;
   font: 12px/20px var(--ds-font-family-code);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -17,7 +17,6 @@
   font: inherit;
 }
 .usage-identity .usage-identity__full {
-  max-width: 100%;
   overflow-wrap: anywhere;
   white-space: normal;
 }
