@@ -13,7 +13,7 @@ pub(super) async fn exercise_startup_release() {
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::admission::AdmissionCause;
-    use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
+    use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode, CommandLedgerError};
     use layer2_core::sandbox::{store::SandboxStore as _, AgentStatus};
     use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 
