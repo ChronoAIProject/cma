@@ -1,3 +1,4 @@
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ProtocolError } from '@cma/client';
@@ -41,6 +42,8 @@ export function useLifecycleIntent(
   const observedWait = useRef<AgentLifecycleOperationView | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<LifecycleFailure>();
+  const retryAt = failure?.kind === 'limit' ? failure.retryAt : undefined;
+  const coolingDown = useRetryCooldown(retryAt);
   const [operation, setOperation] = useState<AgentLifecycleOperationView>();
   const [connection, setConnection] = useState<AgentLifecycleOperationView['connection']>();
   const statusRead = useRef<{ retry: () => void; recover: (startedAt: number) => void }>(undefined);
@@ -234,6 +237,7 @@ export function useLifecycleIntent(
     if (
       live.current !== generation ||
       active.current ||
+      (retryAt !== undefined && retryAt > Date.now()) ||
       !client.createAgentLifecycle ||
       saved.error
     )
@@ -370,6 +374,6 @@ export function useLifecycleIntent(
       live.current = undefined;
       active.current?.abort();
     },
-    blocked: saved.error !== undefined,
+    blocked: saved.error !== undefined || coolingDown,
   };
 }

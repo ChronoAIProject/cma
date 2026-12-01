@@ -172,6 +172,7 @@ export class AgentLifecycleCreateError extends Error {
     code?: string,
     connection?: AgentLifecycleConnectionRequired,
     failure?: import('@cma/client').AgentLifecycleFailure,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'AgentLifecycleCreateError';
@@ -185,6 +186,7 @@ export class AgentLifecycleCreateError extends Error {
 /** A transport-free view of the public CMA operations consumed by the web app. */
 export interface CmaWebClient {
   readonly usageViews?: import('../usage/client').UsageClient;
+  readonly accountDeletion?: Pick<Cma['accountDeletion'], 'status'>;
   /** The verified owner's acceptance of the deployment's published terms. */
   readonly legalConsent?: Pick<Cma['legalConsent'], 'status' | 'accept'>;
   readonly readSuggestedReplies?: (

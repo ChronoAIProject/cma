@@ -1,8 +1,9 @@
 use super::{
-    text::{chunks, escaped, literal, TextStyle},
+    text::{chunks, discord, escaped, literal, TextStyle},
     RenderedPart, Renderer,
 };
 use crate::tools::Capabilities;
+use cmaeg_core::channel::Platform;
 use cmaeg_core::message::{
     Block, BlockRendering, BlockRenderingOutcome, ChoiceOption, OutboundMessage, RenderingOutcome,
     RenderingReport,
@@ -37,6 +38,31 @@ impl RelayText {
             },
             report,
         )
+    }
+
+    pub(in crate::delivery) fn whole_for_platform(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+        platform: Platform,
+        commonmark: bool,
+    ) -> (RenderedPart, RenderingReport) {
+        match (platform, commonmark) {
+            (Platform::Discord, false) => DiscordText.whole(message, capabilities),
+            (platform, false) if super::literal_platform(platform) => {
+                LiteralText.whole(message, capabilities)
+            }
+            (platform, true) if super::literal_platform(platform) => {
+                let (text, report) = sections(message, capabilities);
+                (
+                    RenderedPart {
+                        text: discord(&text),
+                    },
+                    report,
+                )
+            }
+            _ => self.whole_with_commonmark(message, capabilities, commonmark),
+        }
     }
 }
 impl Renderer for RelayText {
@@ -77,6 +103,46 @@ impl Renderer for LiteralText {
         capabilities: &Capabilities,
     ) -> (Vec<RenderedPart>, RenderingReport) {
         render_parts(message, capabilities, TextStyle::Literal)
+    }
+}
+
+pub(in crate::delivery) struct DiscordText;
+
+impl DiscordText {
+    pub(in crate::delivery) fn whole(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (RenderedPart, RenderingReport) {
+        let (text, report) = sections(message, capabilities);
+        (
+            RenderedPart {
+                text: discord(&text),
+            },
+            report,
+        )
+    }
+}
+
+impl Renderer for DiscordText {
+    fn render(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (Vec<RenderedPart>, RenderingReport) {
+        render_parts(message, capabilities, TextStyle::Discord)
+    }
+}
+
+pub(crate) struct LarkText;
+
+impl Renderer for LarkText {
+    fn render(
+        &self,
+        message: &OutboundMessage,
+        capabilities: &Capabilities,
+    ) -> (Vec<RenderedPart>, RenderingReport) {
+        render_parts(message, capabilities, TextStyle::LarkPost)
     }
 }
 

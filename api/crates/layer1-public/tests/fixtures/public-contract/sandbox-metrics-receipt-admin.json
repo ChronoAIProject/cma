@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "metrics-receipt-admin-historical",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_receipt",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1059999&revision=1",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "schema_version": 1,
+          "receipt": {
+            "source_kind": "measured_evidence",
+            "coverage_basis": "wall_time_ms",
+            "sandbox_id": "sbx_00000000000000000000000000000001",
+            "owner_id": "owner",
+            "from_ms": 1000000,
+            "to_ms": 1060000,
+            "source_cutoff_ms": 1090000,
+            "evidence_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "evidence_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "revision": 1,
+            "correction_of": null,
+            "metric_definition_version": 1,
+            "metrics": [
+              {
+                "metric_code": "cma.sandbox.cpu.runtime_core_seconds",
+                "unit": "core_seconds",
+                "coverage": {
+                  "expected_ms": 60000,
+                  "measured_ms": 20000,
+                  "estimated_ms": 20000,
+                  "pending_ms": 20000,
+                  "unmapped_ms": 0,
+                  "not_running_ms": 0,
+                  "not_allocated_ms": 0
+                },
+                "measured_quantity": {
+                  "numerator": "0",
+                  "denominator": "1"
+                },
+                "estimated_quantity": {
+                  "numerator": "2",
+                  "denominator": "3"
+                },
+                "known_subtotal": {
+                  "numerator": "2",
+                  "denominator": "3"
+                },
+                "complete_quantity": null,
+                "intervals": [
+                  {
+                    "from_ms": 1000000,
+                    "to_ms": 1020000,
+                    "measurement_status": "measured",
+                    "measured_quantity": {
+                      "numerator": "0",
+                      "denominator": "1"
+                    },
+                    "estimated_quantity": null,
+                    "allocation_cap": {
+                      "numerator": "20",
+                      "denominator": "1"
+                    },
+                    "expected_ms": 20000,
+                    "derivation": "counter_delta",
+                    "reason": null
+                  },
+                  {
+                    "from_ms": 1020000,
+                    "to_ms": 1040000,
+                    "measurement_status": "estimated",
+                    "measured_quantity": null,
+                    "estimated_quantity": {
+                      "numerator": "2",
+                      "denominator": "3"
+                    },
+                    "allocation_cap": {
+                      "numerator": "20",
+                      "denominator": "1"
+                    },
+                    "expected_ms": 20000,
+                    "derivation": "neighboring_rates",
+                    "reason": null
+                  },
+                  {
+                    "from_ms": 1040000,
+                    "to_ms": 1060000,
+                    "measurement_status": "pending",
+                    "measured_quantity": null,
+                    "estimated_quantity": null,
+                    "allocation_cap": {
+                      "numerator": "20",
+                      "denominator": "1"
+                    },
+                    "expected_ms": 20000,
+                    "derivation": null,
+                    "reason": "no_observation"
+                  }
+                ]
+              },
+              {
+                "metric_code": "cma.sandbox.ram.working_set_gib_seconds",
+                "unit": "byte_milliseconds",
+                "coverage": {
+                  "expected_ms": 60000,
+                  "measured_ms": 60000,
+                  "estimated_ms": 0,
+                  "pending_ms": 0,
+                  "unmapped_ms": 0,
+                  "not_running_ms": 0,
+                  "not_allocated_ms": 0
+                },
+                "measured_quantity": {
+                  "numerator": "9007199254740993",
+                  "denominator": "1"
+                },
+                "estimated_quantity": null,
+                "known_subtotal": {
+                  "numerator": "9007199254740993",
+                  "denominator": "1"
+                },
+                "complete_quantity": {
+                  "numerator": "9007199254740993",
+                  "denominator": "1"
+                },
+                "intervals": [
+                  {
+                    "from_ms": 1000000,
+                    "to_ms": 1060000,
+                    "measurement_status": "measured",
+                    "measured_quantity": {
+                      "numerator": "9007199254740993",
+                      "denominator": "1"
+                    },
+                    "estimated_quantity": null,
+                    "allocation_cap": {
+                      "numerator": "12000000000000000",
+                      "denominator": "1"
+                    },
+                    "expected_ms": 60000,
+                    "derivation": "left_hold",
+                    "reason": null
+                  }
+                ]
+              },
+              {
+                "metric_code": "cma.sandbox.disk.pvc_used_gib_seconds",
+                "unit": "byte_milliseconds",
+                "coverage": {
+                  "expected_ms": 60000,
+                  "measured_ms": 0,
+                  "estimated_ms": 0,
+                  "pending_ms": 60000,
+                  "unmapped_ms": 0,
+                  "not_running_ms": 0,
+                  "not_allocated_ms": 0
+                },
+                "measured_quantity": null,
+                "estimated_quantity": null,
+                "known_subtotal": null,
+                "complete_quantity": null,
+                "intervals": [
+                  {
+                    "from_ms": 1000000,
+                    "to_ms": 1060000,
+                    "measurement_status": "pending",
+                    "measured_quantity": null,
+                    "estimated_quantity": null,
+                    "allocation_cap": {
+                      "numerator": "64424509440000",
+                      "denominator": "1"
+                    },
+                    "expected_ms": 60000,
+                    "derivation": null,
+                    "reason": "no_usable_pvc_sample"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-legacy-period",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_receipt",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1060000",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "schema_version": 1,
+          "receipt": null
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-anonymous",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-forbidden",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_owner_only",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "usage authority required",
+          "code": "forbidden"
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-missing",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_receipt",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000002?at_ms=1000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not_found",
+          "title": "not_found",
+          "status": 404,
+          "detail": "usage report or resource not found",
+          "code": "not_found"
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-invalid-revision",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_receipt",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1000000&revision=129",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_query",
+          "title": "invalid_query",
+          "status": 400,
+          "detail": "Invalid usage receipt period or revision.",
+          "code": "invalid_query"
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-disabled",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_receipts_disabled",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 501,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/usage_receipts_disabled",
+          "title": "usage_receipts_disabled",
+          "status": 501,
+          "detail": "usage receipts are not enabled",
+          "code": "usage_receipts_disabled"
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-busy",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_busy",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "retry-after": "2"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/reporting_budget_exceeded",
+          "title": "reporting_budget_exceeded",
+          "status": 429,
+          "detail": "reporting budget exhausted; retry with a narrower range",
+          "code": "reporting_budget_exceeded"
+        }
+      },
+      "captures": {}
+    },
+    {
+      "id": "metrics-receipt-admin-unavailable",
+      "operation": "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+      "scenario": "metrics_admin_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/usage/metrics/receipts/sandboxes/sbx_00000000000000000000000000000001?at_ms=1000000",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "retry-after": "2"
+        },
+        "bodyKind": "json",
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/usage_unavailable",
+          "title": "usage_unavailable",
+          "status": 503,
+          "detail": "usage reporting is temporarily unavailable; retry or use a narrower range",
+          "code": "usage_unavailable"
+        }
+      },
+      "captures": {}
+    }
+  ]
+}

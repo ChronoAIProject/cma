@@ -43,6 +43,7 @@ pub(super) fn selected(case: &Case) -> bool {
             | "agent_customization_owner"
             | "agent_customization_admission"
             | "usage_owner"
+            | "metrics_receipt"
     ) || case.scenario.starts_with("document_owner__");
     private && (200..300).contains(&case.response.status) && case.operation.contains("/{")
 }

@@ -1,5 +1,6 @@
 const labels: Record<string, string> = {
   name: 'Channel name',
+  slug: 'Provider',
   issuer: 'NyxID issuer',
   key_id: 'Signing key ID',
   bot_id: 'Bot ID',

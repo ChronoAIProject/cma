@@ -136,6 +136,8 @@ it('shows the QA provider error through send, two status reads and remount with 
   fireEvent.click(screen.getByRole('button', { name: 'Review message' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Send message' }));
   await screen.findByText(/The provider reported an error/);
+  expect(screen.getByRole('status')).toHaveTextContent('Sending failed.');
+  expect(screen.getByRole('status')).toHaveFocus();
   expect(screen.getByRole('status')).toHaveTextContent(
     'some or all of the message may have been sent',
   );
