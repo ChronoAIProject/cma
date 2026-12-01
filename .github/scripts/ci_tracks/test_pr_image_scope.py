@@ -57,10 +57,9 @@ class ImageCandidateTests(unittest.TestCase):
 
 class ImageGateTests(unittest.TestCase):
     def data(self, track):
-        data = needs(track, split=True)
+        data = needs(track)
         if track == 'am':
-            for job in ('two-am-features', 'eg-fixture-image'):
-                data[job]['result'] = 'skipped'
+            data['two-am-features']['result'] = 'skipped'
         if track == 'eg':
             for job in ('runtime-images', 'omarchy'):
                 del data[job]

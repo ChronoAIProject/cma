@@ -44,8 +44,14 @@ impl Dispatcher {
             }
             StartResult::NotAcceptedWithCode { code } => {
                 self.journal.record_non_admission(lease, &code).await?;
-                if code == "conversation_not_ready" {
-                    self.acknowledge_readiness_wait(plan, target, lease, current, &body)
+                let acknowledge = code == "conversation_not_ready"
+                    && body.delivery.destination.is_origin()
+                    && super::readiness_acknowledgement::allows_acknowledgement(
+                        &body.delivery.policy,
+                    );
+                let recoverable_ack = self.preparation_acknowledgement_enabled();
+                if acknowledge && !recoverable_ack {
+                    self.acknowledge_readiness_wait(plan, target, lease, current.clone())
                         .await;
                 }
                 let mut change = crate::activity::Change::state(
@@ -56,6 +62,12 @@ impl Dispatcher {
                 change.last_non_admission_code = Some(code);
                 self.journal.observe(&plan.identity, change).await;
                 self.journal.transition(lease, Phase::Prepared).await?;
+                // Publish the proved no-admission retry before a delivery
+                // interruption can leave the provider start in doubt.
+                if acknowledge && recoverable_ack {
+                    self.acknowledge_readiness_wait(plan, target, lease, current)
+                        .await;
+                }
                 Ok(RunResult::Done(DispatchOutcome::Retry))
             }
             StartResult::Rejected { code } if !code.is_empty() && code.len() <= 128 => {

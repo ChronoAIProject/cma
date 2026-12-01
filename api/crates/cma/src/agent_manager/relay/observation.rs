@@ -178,6 +178,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     // The dispatcher admits only eligible observation routes here.
     let path = request.uri().path();
     let responses_v2 = path.starts_with("/api/v2/responses") || path.ends_with("/responses");
+    let response_read = responses_v2 && request.method() == Method::GET;
     if responses_v2 && request.extensions().get::<CallerContext>().is_none() {
         return layer1_public::responses::v2::authentication_required();
     }
@@ -232,7 +233,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         );
         match commands.response_status(context, credential, &id).await {
             Ok(status) => status.receipt.agent_id,
-            Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
+            Err(_) => return public_access::response_not_found(),
         }
     } else {
         match agent(&request, &bytes) {
@@ -251,6 +252,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         .await
     {
         Ok(value) => value,
+        Err(_) if response_read => return public_access::response_not_found(),
         Err(_) => return public_access::refusal(StatusCode::NOT_FOUND.into()),
     };
     let Some(created) = authorized.incarnation() else {
