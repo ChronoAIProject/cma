@@ -227,7 +227,7 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
             let after = successor.get_workspace(&before.id).await.unwrap().unwrap();
             assert_eq!(
                 after.work.prepare_observations.unwrap().operation_id,
-                before.operation_id(WorkspaceWorkStep::Prepare)
+                before.original_prepare_request().unwrap().operation_id
             );
         }
     }
@@ -356,15 +356,11 @@ async fn protected_completion_clears_exact_claim_and_appends_one_event() {
         authority.run(
             async {
                 let mut next = claimed.clone();
-                let token = next.work.lease.clone().unwrap();
-                next.work
-                    .advance(
-                        &token.holder,
-                        token.fence,
-                        SandboxWorkStep::WaitForCredentialRotation,
-                        at(60),
-                    )
-                    .unwrap();
+                let token = claimed.work.lease.as_ref().unwrap();
+                assert!(next.work.owns(&token.holder, token.fence));
+                let protocol = next.work.authority_protocol;
+                next.work = SandboxWorkState::settled(at(60));
+                next.work.authority_protocol = protocol;
                 next.revision += 1;
                 store
                     .commit(SandboxTransaction::SaveSandboxAndAppend {
@@ -373,8 +369,8 @@ async fn protected_completion_clears_exact_claim_and_appends_one_event() {
                         expected_revision: claimed.revision,
                         sandbox: Box::new(next.clone()),
                         event_at: at(0),
-                        event: SandboxEventKind::WorkStepCompleted {
-                            step: claimed.work.step,
+                        event: SandboxEventKind::CredentialChanged {
+                            key_generation: next.credential.key_generation,
                         },
                     })
                     .await?;

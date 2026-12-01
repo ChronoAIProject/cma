@@ -6,7 +6,7 @@ pub(super) fn conversation_agent_for_rules(id: &str) -> Agent {
     agent.conversation.conversation_id = Some(format!("conversation-{id}"));
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.last_seq = 2;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.work = AgentWorkState::settled(NOW.into());
     agent.ready_at = Some(NOW.into());
     agent.validate_conversation().unwrap();
     agent
@@ -58,28 +58,43 @@ pub(super) async fn begin_stored_conversation_turn(
 }
 
 pub(super) async fn claim_interaction_fence(store: &MongoSandboxStore, id: &AgentId) -> Agent {
-    use layer2_core::rfc3339_at;
-    use std::time::Duration;
+    use layer2_core::agent_ownership::{
+        Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use std::time::{Duration, SystemTime};
 
-    // Only the lease needs database time. The cleanup fixtures use their fixed
-    // timeline to publish events and drive the subsequent steps.
-    let hello = store
-        .client
-        .database("admin")
-        .run_command(doc! { "hello": 1 })
-        .await
-        .unwrap();
-    let now = hello.get_datetime("localTime").unwrap().to_system_time();
-    let claimed = store
-        .claim_agent_work(
-            id,
-            "worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(60)),
-        )
+    let agent = store.get_agent(id).await.unwrap().unwrap();
+    let candidate = ScopedCandidate {
+        id: id.clone(),
+        shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+        sandbox_id: agent.sandbox_id,
+        placement_revision: 1,
+    };
+    let buckets = [candidate.shard_id];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: candidate.placement_revision,
+    };
+    let mut authority = Authority::new(
+        OwnershipToken {
+            agent_id: id.clone(),
+            instance_id: scope.member_instance_id.into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + Duration::from_secs(60),
+    );
+    let (claimed, _, _, _, lease, _, _) = authority
+        .run(store.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
         .await
         .unwrap()
+        .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(claimed.status, AgentStatus::Stopping);
+    assert_eq!(claimed.operation_lease(), Some(&lease));
     claimed
 }
