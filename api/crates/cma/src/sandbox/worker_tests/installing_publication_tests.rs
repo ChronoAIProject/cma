@@ -311,6 +311,21 @@ async fn cold_workspace_publication_requires_the_pinned_profile_and_receipt() {
         receipt.bootstrap.receipt.default_workspace = changed;
         assert!(receipt.ready_workspace(&at).is_err(), "{field}");
     }
+
+    let pinned = "a".repeat(40);
+    let content = &mut receipt.workspace.profile.content;
+    content.location = WorkspaceLocation::RepositorySnapshot {
+        url: "https://github.com/fixture-owner/fixture-repository".into(),
+        reference: Some(pinned.to_ascii_uppercase()),
+        connection_id: None,
+    };
+    receipt.workspace.profile.digest = content_digest(content).unwrap();
+    let mut snapshot = published;
+    snapshot.source_commit = Some(pinned);
+    receipt.bootstrap.receipt.default_workspace = snapshot;
+    assert!(receipt.ready_workspace(&at).is_ok());
+    receipt.bootstrap.receipt.default_workspace.source_commit = Some("c".repeat(40));
+    assert!(receipt.ready_workspace(&at).is_err());
 }
 
 #[test]

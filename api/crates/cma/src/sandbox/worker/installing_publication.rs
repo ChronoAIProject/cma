@@ -52,7 +52,12 @@ impl ColdCreateReceipt {
                 },
                 Some(resolved),
             ) if valid_commit(resolved)
-                && (connection_id.is_none() || reference.as_ref() == Some(resolved)) =>
+                && reference
+                    .as_deref()
+                    .filter(|reference| super::initial_runtime::valid_commit(reference))
+                    .map_or(connection_id.is_none(), |pinned| {
+                        resolved.eq_ignore_ascii_case(pinned)
+                    }) =>
             {
                 WorkspaceSource::RepositorySnapshot {
                     url: url.clone(),

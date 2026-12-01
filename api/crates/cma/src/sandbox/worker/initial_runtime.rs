@@ -116,7 +116,7 @@ fn require_cold_bootstrap_receipt(
     Ok(())
 }
 
-fn valid_commit(commit: &str) -> bool {
+pub(super) fn valid_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
