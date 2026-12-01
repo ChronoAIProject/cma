@@ -74,6 +74,7 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let provenance = request.provenance.ok_or(SandboxStoreError::Conflict)?;
         let mut tx = self.client.start_session().await.map_err(fail)?;
         start_transaction(&mut tx).await.map_err(fail)?;
         if check_fence(&self.agents, &mut tx, agent.id.as_str(), lease.op_fence)
@@ -120,33 +121,56 @@ impl MongoSandboxStore {
                 payload_sha256: layer2_core::profiles::content_digest(&request.request)
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
                 payload: request.request,
-                provenance: request.provenance.ok_or(SandboxStoreError::Conflict)?,
+                provenance: provenance.clone(),
                 attachment,
             },
         };
-        if !pinned.matches(agent, lease) {
+        if pinned.provenance != provenance || !pinned.matches(agent, lease) {
             tx.abort_guarded().await.map_err(fail)?;
             return Err(SandboxStoreError::Conflict);
         }
         pinned.write_fence = lease.op_fence;
-        let mut predicate: Document = custody;
+        let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
+        let mut predicate: Document = custody.clone();
         predicate.remove("_id");
         predicate.remove("status");
         let result = transition_with_fence_where(
-            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, "restarting", predicate,
+            &self.agents,
+            &mut tx,
+            agent.id.as_str(),
+            lease.op_fence,
+            "restarting",
+            predicate,
             doc! {"$set": {
-                (PINNED_RESTART_DISPATCH): record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?,
+                (PINNED_RESTART_DISPATCH): &stored,
             }},
-        ).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        )
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         if result != TransitionOutcome::Applied {
             tx.abort_guarded().await.map_err(fail)?;
             return Ok(None);
         }
         match commit_transaction(&mut tx).await {
             CommitOutcome::Committed => Ok(Some(pinned)),
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Unknown(error)
-            | CommitOutcome::Failed(error) => Err(fail(error)),
+            CommitOutcome::Unknown(error) => {
+                let mut filter = custody;
+                filter.insert(PINNED_RESTART_DISPATCH, stored);
+                if self
+                    .agents
+                    .find_one(filter)
+                    .projection(doc! {"_id": 1})
+                    .read_concern(ReadConcern::majority())
+                    .await
+                    .map_err(fail)?
+                    .is_some()
+                {
+                    Ok(Some(pinned))
+                } else {
+                    Err(fail(error))
+                }
+            }
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(fail(error)),
         }
     }
 }
