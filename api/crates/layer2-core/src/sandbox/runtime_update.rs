@@ -277,6 +277,7 @@ impl Sandbox {
     ) -> Result<(), SandboxModelError> {
         if self.admitted_runtime_update_target().is_none()
             || self.in_flight_operation() != Some(lease)
+            || lease.phase != OpExecPhase::Executing
             || crate::seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid());
@@ -285,6 +286,7 @@ impl Sandbox {
         let mut rollback = lease.clone();
         rollback.phase = OpExecPhase::FencingRollback;
         next.hydrate_operation_lease(Some(rollback));
+        next.work.reset_schedule(at.clone());
         next.lifecycle
             .runtime_update
             .as_mut()

@@ -273,6 +273,7 @@ impl Sandbox {
     pub fn retirement_retry_exhausted(&self) -> bool {
         self.status == SandboxStatus::Retiring
             && self.in_flight_operation().is_some()
+            && self.work.lease.is_none()
             && self.work.ready_at == super::provision::RETIREMENT_STOPPED
     }
 
@@ -380,6 +381,7 @@ impl Sandbox {
             .as_mut()
             .ok_or_else(|| SandboxModelError::invalid_value("sandbox.pause_cancellation"))?;
         lease.phase = OpExecPhase::FencingRollback;
+        next.work.reset_schedule(at.clone());
         next.revision = next
             .revision
             .checked_add(1)
