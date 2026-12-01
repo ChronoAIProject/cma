@@ -11,10 +11,21 @@ use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatu
 
 const COMMAND_CAS_ATTEMPTS: usize = 16;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxLifecyclePauseCause {
+    Manual,
+    PrepaidFunding,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxLifecycleCommandKind {
-    Pause { notice: Option<String> },
-    Revive { cause: SandboxReviveCause },
+    Pause {
+        notice: Option<String>,
+        cause: SandboxLifecyclePauseCause,
+    },
+    Revive {
+        cause: SandboxReviveCause,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +55,30 @@ impl SandboxLifecycleCommand {
             sandbox_id,
             owner,
             requested_at,
-            kind: SandboxLifecycleCommandKind::Pause { notice },
+            kind: SandboxLifecycleCommandKind::Pause {
+                notice,
+                cause: SandboxLifecyclePauseCause::Manual,
+            },
+        }
+    }
+
+    /// A prepaid funding decision applies only to the revision it evaluated.
+    pub fn pause_for_prepaid_funding(
+        sandbox_id: SandboxId,
+        owner: SubjectId,
+        requested_at: String,
+        notice: Option<String>,
+        expected_revision: u64,
+    ) -> Self {
+        Self {
+            expected_revision: Some(expected_revision),
+            sandbox_id,
+            owner,
+            requested_at,
+            kind: SandboxLifecycleCommandKind::Pause {
+                notice,
+                cause: SandboxLifecyclePauseCause::PrepaidFunding,
+            },
         }
     }
 
@@ -172,7 +206,7 @@ pub fn apply_sandbox_lifecycle_command(
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     match &command.kind {
-        SandboxLifecycleCommandKind::Pause { notice } => {
+        SandboxLifecycleCommandKind::Pause { notice, .. } => {
             apply_pause(current, command, notice, lease)
         }
         SandboxLifecycleCommandKind::Revive { cause } => {
@@ -340,6 +374,18 @@ fn accepted(
 }
 
 fn validate_command(command: &SandboxLifecycleCommand) -> Result<(), SandboxStoreError> {
+    if matches!(
+        command.kind,
+        SandboxLifecycleCommandKind::Pause {
+            cause: SandboxLifecyclePauseCause::PrepaidFunding,
+            ..
+        }
+    ) && command.expected_revision.is_none()
+    {
+        return Err(SandboxStoreError::InvalidTransaction(
+            "prepaid funding pause requires an expected revision",
+        ));
+    }
     if command.sandbox_id.as_str().trim().is_empty()
         || command.owner.as_str().trim().is_empty()
         || seconds_from_rfc3339(&command.requested_at).is_none()

@@ -471,13 +471,13 @@ async fn funding_pause_fence_cannot_mutate_a_newer_sandbox_revision() {
         .save_sandbox(value.revision, changed.clone())
         .await
         .unwrap();
-    let command = SandboxLifecycleCommand::pause(
+    let command = SandboxLifecycleCommand::pause_for_prepaid_funding(
         value.id.clone(),
         value.owner,
         NOW.into(),
         Some("funding unavailable".into()),
-    )
-    .at_revision(value.revision);
+        value.revision,
+    );
     assert_eq!(
         store.schedule_sandbox_lifecycle(command.clone()).await,
         Err(SandboxStoreError::Conflict)
