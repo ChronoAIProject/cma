@@ -1,13 +1,12 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::read_sandbox;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxReviveCause, SandboxWorkStep};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
-use super::super::transaction::retained_operation_fields;
+use super::super::transaction::{retained_operation_fields, validate_retained_admission};
 use super::agents::prepare_pause_agent;
 use super::{
     command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
@@ -124,13 +123,6 @@ impl MongoSandboxStore {
         use crate::store::agents::read_agent;
         use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
 
-        let rows = self.retained_agents_in_scope(
-            &mut scope,
-            doc! {
-                "sandbox_id": expected.id.as_str(),
-                "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
-            },
-        ).await?;
         let parent = scope
             .find_one(
                 &self.sandboxes,
@@ -138,10 +130,8 @@ impl MongoSandboxStore {
             )
             .await
             .map_err(ApplyError::Driver)?
-            .ok_or_else(conflict)?;
-        if read_sandbox(&parent).map_err(ApplyError::Domain)? != *expected {
-            return Err(conflict());
-        }
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        validate_retained_admission(&parent, expected, AdmissionRequest::Pause)?;
         let lease = self
             .retained_successor(
                 &parent,
@@ -150,6 +140,13 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
+        let rows = self.retained_agents_in_scope(
+            &mut scope,
+            doc! {
+                "sandbox_id": expected.id.as_str(),
+                "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+            },
+        ).await?;
         let agent_sequence = rows
             .iter()
             .map(read_agent)
@@ -197,9 +194,6 @@ impl MongoSandboxStore {
 
         let at = request.at;
         let session = scope.release();
-        let parent = self
-            .read_retained_admission(session, expected, AdmissionRequest::Pause)
-            .await?;
         let pausing = self
             .stage_retained_pause_parent(session, expected, &parent, request, &lease)
             .await?;

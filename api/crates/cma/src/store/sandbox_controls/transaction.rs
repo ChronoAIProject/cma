@@ -237,22 +237,7 @@ impl MongoSandboxStore {
             .await
             .map_err(RetainedApplyError::Driver)?
             .ok_or(RetainedApplyError::Domain(SandboxStoreError::NotFound))?;
-        let current = sandboxes::read_sandbox(&row).map_err(RetainedApplyError::Domain)?;
-        let status = row
-            .get("status")
-            .cloned()
-            .and_then(|value| bson::deserialize_from_bson::<SandboxStatus>(value).ok());
-        if current != *expected
-            || status.is_none_or(|status| {
-                admit(AdmissionState::new(status), request) != AdmissionDecision::Admit
-            })
-            || row.contains_key("channel_reuse_cleanup_execution")
-            || row
-                .get("pending_followup_update")
-                .is_some_and(|value| value != &Bson::Null)
-        {
-            return Err(conflict());
-        }
+        validate_retained_admission(&row, expected, request)?;
         Ok(row)
     }
 
@@ -351,6 +336,30 @@ impl MongoSandboxStore {
             PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
         }
     }
+}
+
+pub(super) fn validate_retained_admission(
+    row: &Document,
+    expected: &Sandbox,
+    request: AdmissionRequest<'_>,
+) -> Result<(), RetainedApplyError> {
+    let current = sandboxes::read_sandbox(row).map_err(RetainedApplyError::Domain)?;
+    let status = row
+        .get("status")
+        .cloned()
+        .and_then(|value| bson::deserialize_from_bson::<SandboxStatus>(value).ok());
+    if current != *expected
+        || status.is_none_or(|status| {
+            admit(AdmissionState::new(status), request) != AdmissionDecision::Admit
+        })
+        || row.contains_key("channel_reuse_cleanup_execution")
+        || row
+            .get("pending_followup_update")
+            .is_some_and(|value| value != &Bson::Null)
+    {
+        return Err(conflict());
+    }
+    Ok(())
 }
 
 pub(super) fn retained_operation_fields(
