@@ -2,8 +2,7 @@ use super::RuntimeRecoveryCommand;
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
 use crate::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle,
-    RuntimeObservation, RuntimeTransitionAction, RuntimeTransitionPermit,
+    AgentLaunch, ConversationChannel, ConversationUpdate, Result, RuntimeHandle, RuntimeObservation,
 };
 use tokio::sync::mpsc;
 mod agent_runtime;
@@ -203,8 +202,8 @@ pub trait HostedBackend: Send + Sync {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         operation_id: &str,
-        action: RuntimeTransitionAction,
-    ) -> Result<RuntimeTransitionPermit> {
+        action: crate::RuntimeTransitionAction,
+    ) -> Result<crate::RuntimeTransitionPermit> {
         self.transition_backend(handle)?
             .prepare_runtime_transition(handle, request, operation_id, action)
             .await
@@ -213,7 +212,7 @@ pub trait HostedBackend: Send + Sync {
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
-        permit: &RuntimeTransitionPermit,
+        permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         self.transition_backend(handle)?
             .suspend_with_permit(handle, request, permit)
@@ -225,7 +224,7 @@ pub trait HostedBackend: Send + Sync {
         previous: &ProviderSandboxRequest,
         next: &ProviderSandboxRequest,
         home: Option<&crate::HomeVolumeAttachment>,
-        permit: &RuntimeTransitionPermit,
+        permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         if let Some(home) = home {
             self.verify_retained_home_route(handle, &home.request)?;
@@ -237,7 +236,7 @@ pub trait HostedBackend: Send + Sync {
     async fn fence_runtime_transition(
         &self,
         handle: &RuntimeHandle,
-        permit: &RuntimeTransitionPermit,
+        permit: &crate::RuntimeTransitionPermit,
     ) -> Result<()> {
         self.transition_backend(handle)?
             .fence_runtime_transition(handle, permit)
