@@ -2,50 +2,21 @@ use super::*;
 use crate::alv2::{
     evidence::{
         digest, sample_for_case,
-        source::{measurement_claim, reconcile_claim, ObservationScope, SourceRecord},
-        tests::{artifact, id, manifest, ns, stamp},
+        source::{measurement_claim, reconcile_claim, ObservationScope},
+        tests::{id, ns, stamp},
     },
     reconcile::DOMAINS,
-    sandbox::definitions,
+    sandbox::{
+        definitions,
+        fixtures::{bind_source, manifest_with_source_clocks, witness, UTC},
+    },
     types::{
         CaseClass, Coverage, Execution, Fact, FactItem, Int, Measure, MeasureUnit, Reconcile,
         ReconcileStatus, Subject, Witness,
     },
 };
-use serde_json::{json, Value};
-use std::{collections::BTreeMap, fs};
-
-const UTC: &str = "2026-01-01T00:00:00Z";
-
-fn witness(reference: &str, source: Source, at: u128) -> Witness {
-    Witness {
-        source,
-        source_ref: id(reference),
-        at: stamp("runner", UTC, Some(at), 1),
-        artifact: artifact(reference),
-    }
-}
-
-fn bind_source(
-    root: &Path,
-    scope: &ObservationScope,
-    witness: &mut Witness,
-    claims: BTreeMap<String, Value>,
-) {
-    let source = SourceRecord {
-        locator: witness.artifact.locator.clone().unwrap(),
-        scope: scope.clone(),
-        source: witness.source,
-        source_ref: witness.source_ref.clone(),
-        observed_at: witness.at.clone(),
-        claims,
-    };
-    let bytes = serde_json::to_vec(&source).unwrap();
-    let target = root.join(&witness.artifact.path);
-    fs::create_dir_all(target.parent().unwrap()).unwrap();
-    fs::write(target, &bytes).unwrap();
-    witness.artifact.sha256 = digest(&bytes);
-}
+use serde_json::json;
+use std::collections::BTreeMap;
 
 fn bind_reconciliation(root: &Path, scope: &ObservationScope, record: &mut Reconcile) {
     let mut claims = BTreeMap::from([(
@@ -76,7 +47,7 @@ fn value(s: &str) -> FactValue {
 fn independent_pause_inventory_detects_residual_pod_and_replacement_home() {
     let bundle = tempfile::tempdir().unwrap();
     let root = bundle.path();
-    let mut manifest = manifest();
+    let mut manifest = manifest_with_source_clocks(root);
     let case = definitions()
         .iter()
         .find(|entry| entry.variant == "pause_manual" && entry.class == CaseClass::Sla)

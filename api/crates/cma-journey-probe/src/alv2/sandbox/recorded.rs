@@ -312,3 +312,6 @@ fn source_matches(domain: Domain, source: Source) -> bool {
             | (Domain::G, Source::CmaegAudit)
     )
 }
+
+#[cfg(test)]
+mod tests;

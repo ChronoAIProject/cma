@@ -455,4 +455,6 @@ pub fn check_rollback(rollback: &Rollback<'_>) -> Evaluation {
 }
 
 #[cfg(test)]
+mod fixtures;
+#[cfg(test)]
 mod tests;
