@@ -290,7 +290,7 @@ async fn stop_intent_rejects_new_input_before_runtime_resolution() {
             .send_message(&owner(), &stopping.id, "too late".into())
             .await,
         Err(AgentOperationError::StatusConflict {
-            status: AgentStatus::Ready
+            status: AgentStatus::Stopping
         })
     );
     assert_eq!(registry.resolutions(), 0);
