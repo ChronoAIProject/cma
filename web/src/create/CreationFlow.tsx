@@ -36,11 +36,18 @@ export function CreationFlow({
   const initial = request.kind === 'profile_use' ? fromProfileUse(request.selection) : undefined;
   if (request.kind === 'new_agent') {
     return (
-      <Modal open presentation="task" title="New task" onClose={onClose}>
+      <Modal
+        open
+        presentation="task"
+        title="New task"
+        onClose={onClose}
+        recoverFocusOnContentChange
+      >
         <TaskHome
           client={client}
           viewerId={viewerId}
           workspaceId={'workspaceId' in request ? request.workspaceId : undefined}
+          workspaceLabel={'workspaceId' in request ? request.workspaceLabel : undefined}
           sandboxId={'sandboxId' in request ? request.sandboxId : undefined}
           canCreateSandbox={canCreateSandbox}
           onCreated={onCreated}
