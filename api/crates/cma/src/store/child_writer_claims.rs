@@ -1,10 +1,11 @@
 //! Runtime-writer claims serialized with the owning Sandbox capture marker.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
-    AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
+    AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError, WorkspaceStore,
 };
-use layer2_core::sandbox::{Agent, Workspace};
+use layer2_core::sandbox::{Agent, AgentStatus, Workspace, WorkspaceStatus};
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{doc, Document, Timestamp};
 use mongodb::options::ReadConcern;
@@ -172,9 +173,7 @@ pub(super) async fn persist_observed(
     }
     let detail = if store.workspace_authority_retry
         && diagnostics.exhausted_on_parent_write_conflicts()
-        && matches!(&claim, ChildWriterClaim::Agent(agent)
-            if agent.status == layer2_core::sandbox::AgentStatus::Starting
-                && agent.work.step == layer2_core::sandbox::AgentWorkStep::WaitForWorkspace)
+        && waiting_on_workspace(store, &claim).await
     {
         ClaimDetail::WorkspaceWaitParentFenceExhausted {
             revision: expected_revision,
@@ -189,6 +188,27 @@ pub(super) async fn persist_observed(
         ),
         detail,
     ))
+}
+
+async fn waiting_on_workspace(store: &MongoSandboxStore, claim: &ChildWriterClaim) -> bool {
+    let ChildWriterClaim::Agent(agent) = claim else {
+        return false;
+    };
+    agent.status == AgentStatus::Starting
+        && agent.has_no_runtime_effects()
+        && agent
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::StartAgent)
+        && store
+            .get_workspace(&agent.workspace_id)
+            .await
+            .is_ok_and(|workspace| {
+                workspace.is_some_and(|workspace| {
+                    workspace.sandbox_id == agent.sandbox_id
+                        && workspace.owner == agent.owner
+                        && workspace.status == WorkspaceStatus::Preparing
+                })
+            })
 }
 
 async fn apply(
