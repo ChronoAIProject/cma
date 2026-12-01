@@ -362,6 +362,30 @@ async fn publish_ready(segmented: bool) {
         .work
         .dispatch
         .is_some());
+    let working = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(working.status, AgentStatus::Working);
+    let turn = working.conversation.active_turn.unwrap();
+    let ended = recorder
+        .record_update(
+            &ready.id,
+            accepted.next_incarnation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+                layer3_adapter::TurnStopReason::EndTurn,
+            )),
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    assert!(ended.appended.iter().any(|entry| matches!(entry.kind,
+        AgentLogKind::TurnCompleted { turn_sequence } if turn_sequence == turn)));
+    let idle = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(idle.status, AgentStatus::Ready);
+    assert!(idle.conversation.active_turn.is_none());
+    assert_eq!(
+        store.reconcile_command(new_id).await.unwrap().status,
+        AgentResponseStatus::Completed
+    );
     assert_restart_skill_claim(&store, &ready.id, &lease, &scope, &candidate).await;
     client.database(&name).drop().await.unwrap();
 }
