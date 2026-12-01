@@ -48,7 +48,6 @@ pub fn validate_checkpoint_capture_work(
     workspaces: &[Workspace],
 ) -> Result<(), SandboxStoreError> {
     if sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
         || sandbox.work.lease.is_some()
         || sandbox.in_flight_operation().is_some()

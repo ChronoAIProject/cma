@@ -1,7 +1,8 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use crate::store::work_claim_authority::LEDGER_MAINTENANCE_FIELD;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentConversationStore, AgentLogStore, AgentReopenGuard, AgentStore, ReopenRefusalFence,
     SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
@@ -9,16 +10,13 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     AgentConversationError, AgentEffect, AgentLogKind, AgentMessageAssembly, AgentStatus,
-    AgentUpdateRecorder, AgentWorkReceipt, DurableAgentUpdateRecorder,
-    SandboxCheckpointConversation, SandboxCheckpointRef, SandboxEventKind,
-    SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRotationIdentity,
-    SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
+    AgentUpdateRecorder, AgentWorkReceipt, DurableAgentUpdateRecorder, SandboxEventKind,
+    SandboxHomeRecovery, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
+    TypedFailure,
 };
 use layer3_adapter::{
-    CheckpointReceipt, ConversationSnapshot, ConversationUpdate, ReleasedRuntime,
-    RuntimeOutputReceipt, RuntimeOutputSource, WriterState,
+    ConversationUpdate, ReleasedRuntime, RuntimeOutputReceipt, RuntimeOutputSource,
 };
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 #[path = "reopen_machine_tests.rs"]
 mod machine;
@@ -42,85 +40,41 @@ async fn runtime_update_reopen_refusal_mongo_fences_checkpoint_owner_and_claim()
 async fn run_case(count: usize, park: bool, machine: bool) {
     let (client, name, mut store) = database().await;
     let (mut parent, mut agent) = fixture(&store, "sbx_reopen_output").await;
+    let home = native_home(&parent.id);
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    runtime.boot_id = Some("a".repeat(32));
     let released = if machine {
         Some(machine::setup_release(&client.database(&name), &mut store, &mut parent).await)
     } else {
         None
     };
+    let fixture_target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let target = released
         .as_ref()
         .and_then(|value| value.machine.as_deref())
-        .unwrap_or("image-v2");
+        .unwrap_or(&fixture_target);
     let (store, authority) = ownership::setup(store, &agent, count).await;
     ownership::under(authority.as_ref(), async {
         let at = layer2_core::now_rfc3339();
         let native = agent.conversation.conversation_id.clone().unwrap();
-        let archive = b"original conversation archive".to_vec();
-        let conversation = SandboxCheckpointConversation::new(
-            agent.id.clone(),
-            native.clone(),
-            ConversationSnapshot {
-                conversation_id: native.clone(),
-                archive_sha256: format!("{:x}", Sha256::digest(&archive)),
-                archive,
-            },
-        )
-        .unwrap();
-        let checkpoint = SandboxCheckpointRef::seal(
-            &CheckpointReceipt {
-                epoch: 1,
-                object_reference: "checkpoint/reopen".into(),
-                sha256: "e".repeat(64),
-                writers: WriterState::Resumed,
-            },
-            &[conversation],
-            &at,
-        )
-        .unwrap();
-        parent.lifecycle.checkpoints.publish(checkpoint).unwrap();
-        if park {
-            parent.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
-                checked_at: at.clone(),
-                observed_version: target.into(),
-                request: Some(SandboxRuntimeUpdateRequest {
-                    target_version: target.into(),
-                    requested_at: at.clone(),
-                    automatic: false,
-                    started_at: None,
-                    completed_at: None,
-                    failure: None,
-                    retained_transition: None,
-                }),
-            });
-        }
-        let identity =
-            SandboxRotationIdentity::capture(&parent, std::slice::from_ref(&agent)).unwrap();
-        parent
-            .begin_image_rotation(target.into(), identity, at.clone())
-            .unwrap();
-        let Some(SandboxLifecycleOperation::ImageRotation {
-            phase,
-            checkpoint_epoch,
-            ..
-        }) = parent.lifecycle.operation.as_mut()
-        else {
-            unreachable!()
-        };
-        *phase = SandboxImageRotationPhase::ConversationReopen;
-        *checkpoint_epoch = Some(1);
-        parent.runtime.as_mut().unwrap().provision_generation = Some(2);
-        parent.runtime.as_mut().unwrap().runtime_version = target.into();
-        parent.lifecycle.runtime_generation_high_water = 2;
+        let original = parent.runtime.as_ref().unwrap().runtime_version.clone();
+        parent.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
+            checked_at: at.clone(),
+            observed_version: original.clone(),
+            request: Some(SandboxRuntimeUpdateRequest {
+                target_version: target.into(),
+                requested_at: at.clone(),
+                automatic: false,
+                started_at: Some(at.clone()),
+                completed_at: None,
+                failure: None,
+                retained_transition: None,
+            }),
+        });
         let now = std::time::SystemTime::now();
-        let claim_duration = std::time::Duration::from_secs(300);
-        parent
-            .work
-            .claim(
-                "reopen-worker".into(),
-                &at,
-                layer2_core::rfc3339_at(now + claim_duration),
-            )
-            .unwrap();
         let admitted_ms = mongodb::bson::DateTime::from_system_time(now).timestamp_millis();
         let mut operation = ActiveOpLease::successor(
             parent.operation_lease(),
@@ -130,10 +84,25 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             admitted_ms,
         )
         .unwrap();
-        operation.lease_until_ms = (admitted_ms
-            + i64::try_from(claim_duration.as_millis()).unwrap())
-        .min(operation.deadline_at_ms);
+        operation.lease_until_ms = operation.deadline_at_ms;
+        // Seed the admitted manual update after the replacement has reopened.
+        parent
+            .transition(SandboxStatus::Rotating, at.clone(), None)
+            .unwrap();
         parent.hydrate_operation_lease(Some(operation.clone()));
+        parent.lifecycle.rollback_image = Some(original.clone());
+        parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity,
+            source_generation: 1,
+            resume_pause: None,
+        }));
+        let replacement = parent.runtime.as_mut().unwrap();
+        replacement.provision_generation = Some(2);
+        replacement.runtime_version = target.into();
+        replacement.boot_id = Some("b".repeat(32));
+        replacement.bound_at = at.clone();
+        parent.lifecycle.runtime_generation_high_water = 2;
+        parent.work.settle(at.clone());
         parent.validate().unwrap();
         agent.status = AgentStatus::Paused;
         let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap();
@@ -141,6 +110,8 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             "op_lease",
             mongodb::bson::serialize_to_bson(&operation).unwrap(),
         );
+        fields.insert("rollback_image", original);
+        fields.insert("runtime_generation", 2_i64);
         store
             .sandboxes
             .update_one(doc! {"_id":parent.id.as_str()}, doc! {"$set": fields})
@@ -313,6 +284,12 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             .record_reopen_update(&agent.id, &obsolete, &mut assembly, &output(1), at.clone())
             .await
             .is_err());
+        let mut rollback = guard.clone();
+        rollback.sandbox.op_lease.as_mut().unwrap().phase = OpExecPhase::FencingRollback;
+        assert!(recorder
+            .record_reopen_update(&agent.id, &rollback, &mut assembly, &output(1), at.clone())
+            .await
+            .is_err());
         assert_eq!(
             store.agent_message_checkpoint(&agent.id).await.unwrap(),
             Some(held)
@@ -327,10 +304,20 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             )
             .await
             .unwrap();
-        let lease = parent.work.lease.clone().unwrap();
         let mut next_parent = parent.clone();
+        next_parent.lifecycle.rollback_image = None;
+        next_parent.lifecycle.home_recovery = None;
         next_parent
-            .complete_lifecycle_conversation_reopen(&lease.holder, lease.fence, at.clone())
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .unwrap()
+            .request
+            .as_mut()
+            .unwrap()
+            .completed_at = Some(at.clone());
+        next_parent
+            .transition(SandboxStatus::Active, at.clone(), None)
             .unwrap();
         let mut ready = agent.clone();
         ready.conversation.runtime_generation = Some(2);
@@ -367,11 +354,20 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             }],
             agent_scope: SandboxLifecycleAgentScope::RestoreParticipants,
             appended_at: at.clone(),
-            events: vec![SandboxEventKind::AgentStatusChanged {
-                agent_id: agent.id.clone(),
-                from: AgentStatus::Paused,
-                to: AgentStatus::Ready,
-            }],
+            events: vec![
+                SandboxEventKind::AgentStatusChanged {
+                    agent_id: agent.id.clone(),
+                    from: AgentStatus::Paused,
+                    to: AgentStatus::Ready,
+                },
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Rotating,
+                    to: SandboxStatus::Active,
+                },
+                SandboxEventKind::Rotated {
+                    runtime_version: target.into(),
+                },
+            ],
         };
         let successor = ownership::publish(&store, mutation, authority.as_ref()).await;
         let checkpoint = store
@@ -425,9 +421,9 @@ async fn prove_refusal_fences(
         detail: "retained conversation output is discontinuous".into(),
     };
     let mut parked = parent.clone();
-    let lease = parent.work.lease.as_ref().unwrap();
+    let lease = parent.in_flight_operation().unwrap();
     parked
-        .park_failed_runtime_update(failure, &lease.holder, lease.fence, at.clone())
+        .park_failed_runtime_update(failure, lease, at.clone())
         .unwrap();
     let mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(parent),

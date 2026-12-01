@@ -9,6 +9,7 @@ import { SandboxRuntimeFacts } from './SandboxRuntimeFacts';
 import { eventLabel } from '../vocabulary/status';
 import { ProvisioningProgress } from './ProvisioningProgress';
 import { sandboxProgress, workspaceProgress } from './progress';
+import { sandboxCurrentOperationResult } from './parkedRuntimeUpdate';
 
 export function SandboxAdvanced({
   client,
@@ -51,6 +52,7 @@ export function SandboxAdvanced({
     return () => abort.abort();
   }, [client, sandbox, retry]);
   const operation = sandbox.lifecycle?.operation;
+  const startedAt = sandboxCurrentOperationResult(sandbox.lifecycle)?.startedAt;
   return (
     <Modal open title="Technical details" onClose={onClose} placement="modal--wide">
       <div className="sandbox-advanced">
@@ -83,15 +85,17 @@ export function SandboxAdvanced({
         />
         {operation === undefined ? null : (
           <p>
-            Current step: {operation.phase.replaceAll('_', ' ')}. Started{' '}
-            <time dateTime={operation.startedAt}>
-              {new Date(operation.startedAt).toLocaleString()}
-            </time>
-            .
+            Current operation: {operation.opKind.replaceAll('_', ' ')} (
+            {operation.phase.replaceAll('_', ' ')}).
+            {startedAt ? (
+              <>
+                {' '}
+                Started <time dateTime={startedAt}>{new Date(startedAt).toLocaleString()}</time>.
+              </>
+            ) : null}
           </p>
         )}
-        {events !== undefined &&
-        ['provisioning', 'installing', 'failed'].includes(sandbox.status) ? (
+        {events !== undefined && ['provisioning', 'failed'].includes(sandbox.status) ? (
           <ProvisioningProgress
             title="Sandbox preparation"
             steps={sandboxProgress(sandbox, events)}

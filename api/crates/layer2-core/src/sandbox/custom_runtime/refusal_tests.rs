@@ -57,7 +57,6 @@ fn custom_runtime_never_enters_managed_daily_owner_or_unadmitted_rotation_paths(
     let mut value = custom();
     let original = value.clone();
     assert!(!value.supports_retained_runtime_update());
-    assert!(!value.check_daily_runtime_update(&image('b'), NOW).unwrap());
     assert!(value
         .request_runtime_update(image('b'), false, NOW.into())
         .is_err());
