@@ -25,6 +25,7 @@ export interface AsyncActionOptions {
 
 export interface AsyncActionHandle {
   readonly state: ActionState;
+  readonly eventKey: string;
   readonly busy: boolean;
   readonly availability: ActionAvailability;
   readonly pendingLabel: string;

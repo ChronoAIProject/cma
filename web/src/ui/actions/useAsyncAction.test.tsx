@@ -35,6 +35,7 @@ it('shares the pre-render latch across buttons and form submission', async () =>
 
   function Form() {
     const action = useAsyncAction(configuration);
+    const statusProps: { readonly eventKey: string } = { eventKey: action.eventKey };
     return (
       <form
         aria-label="Settings"
@@ -45,7 +46,7 @@ it('shares the pre-render latch across buttons and form submission', async () =>
       >
         <ActionButton action={action}>Save</ActionButton>
         <ActionButton action={action}>Save settings</ActionButton>
-        <output>{action.state.phase}</output>
+        <output data-event-key={statusProps.eventKey}>{action.state.phase}</output>
       </form>
     );
   }
@@ -58,6 +59,9 @@ it('shares the pre-render latch across buttons and form submission', async () =>
   const form = screen.getByRole('form', { name: 'Settings' });
   const save = screen.getByRole('button', { name: 'Save' });
   const other = screen.getByRole('button', { name: 'Save settings' });
+  const status = screen.getByRole('status');
+  const idleKey = status.dataset.eventKey;
+  expect(idleKey).toBeTruthy();
   save.focus();
   act(() => {
     save.click();
@@ -66,6 +70,10 @@ it('shares the pre-render latch across buttons and form submission', async () =>
     form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
   expect(execute).toHaveBeenCalledTimes(1);
+  const pendingKey = status.dataset.eventKey;
+  expect(pendingKey).not.toBe(idleKey);
+  act(() => other.click());
+  expect(status.dataset.eventKey).toBe(pendingKey);
   expect(save).toHaveFocus();
   expect(save).toHaveAccessibleName('Save');
   expect(save).toHaveAccessibleDescription('Saving…');
@@ -76,7 +84,8 @@ it('shares the pre-render latch across buttons and form submission', async () =>
   expect(other).toHaveAttribute('aria-busy', 'true');
 
   await act(async () => pending.resolve(succeeded));
-  expect(screen.getByRole('status')).toHaveTextContent('settled');
+  expect(status).toHaveTextContent('settled');
+  expect(status.dataset.eventKey).toBe(pendingKey);
   expect(save).toHaveFocus();
   expect(save).not.toHaveAttribute('aria-busy');
   expect(save).not.toHaveAttribute('aria-disabled');
@@ -89,6 +98,7 @@ it('allows a new explicit attempt after a known rejection only while permitted',
 
   await act(() => result.current.run());
   expect(result.current.state).toEqual({ phase: 'settled', outcome: rejected });
+  const rejectedKey = result.current.eventKey;
   expect(result.current.canRun).toBe(true);
   const run = result.current.run;
 
@@ -96,10 +106,12 @@ it('allows a new explicit attempt after a known rejection only while permitted',
   expect(result.current.canRun).toBe(false);
   await act(run);
   expect(execute).toHaveBeenCalledTimes(1);
+  expect(result.current.eventKey).toBe(rejectedKey);
 
   rerender(configuration);
   await act(run);
   expect(result.current.state).toEqual({ phase: 'settled', outcome: succeeded });
+  expect(result.current.eventKey).not.toBe(rejectedKey);
   expect(execute).toHaveBeenCalledTimes(2);
 });
 
@@ -112,11 +124,15 @@ it('keeps an unknown request locked until the adapter establishes its outcome', 
     reconcile: () => lookup(requestIdentity),
   });
   const { result, rerender } = renderHook(useAsyncAction, { initialProps: configuration });
+  const idleKey = result.current.eventKey;
   await act(() => result.current.reconcile());
   expect(lookup).not.toHaveBeenCalled();
+  expect(result.current.eventKey).toBe(idleKey);
   await act(() => result.current.run());
+  const unknownKey = result.current.eventKey;
   await act(() => result.current.run());
   expect(submit).toHaveBeenCalledExactlyOnceWith(requestIdentity);
+  expect(result.current.eventKey).toBe(unknownKey);
 
   rerender({ ...configuration, availability: { allowed: false, reasonId: 'read-only' } });
   expect(result.current.canRun).toBe(false);
@@ -126,12 +142,24 @@ it('keeps an unknown request locked until the adapter establishes its outcome', 
   });
   expect(lookup).toHaveBeenCalledExactlyOnceWith(requestIdentity);
   expect(result.current.state).toEqual({ phase: 'settled', outcome: unknown });
+  const reconciliationKey = result.current.eventKey;
+  expect(reconciliationKey).not.toBe(unknownKey);
   expect(result.current.canRun).toBe(false);
 
   await act(() => result.current.reconcile());
   expect(result.current.state).toEqual({ phase: 'settled', outcome: succeeded });
+  expect(result.current.eventKey).not.toBe(reconciliationKey);
   expect(lookup.mock.calls).toEqual([[requestIdentity], [requestIdentity]]);
   expect(result.current.canReconcile).toBe(false);
+});
+
+it('identifies consecutive actions with the same immediately settled outcome', async () => {
+  const { result } = renderHook(useAsyncAction, { initialProps: options() });
+  await act(() => result.current.run());
+  const firstKey = result.current.eventKey;
+  await act(() => result.current.run());
+  expect(result.current.state).toEqual({ phase: 'settled', outcome: succeeded });
+  expect(result.current.eventKey).not.toBe(firstKey);
 });
 
 it('projects an unexpected failure to safe copy and reports the original error', async () => {

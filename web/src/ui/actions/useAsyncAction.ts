@@ -1,17 +1,20 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ActionOutcome, ActionState, AsyncActionHandle, AsyncActionOptions } from './types';
 
 type Operation = 'execute' | 'reconcile';
 
-const idle: ActionState = { phase: 'idle' };
+type Snapshot = { readonly state: ActionState; readonly sequence: number };
+
+const initial: Snapshot = { state: { phase: 'idle' }, sequence: 0 };
 
 function actionIsUnknown(state: ActionState): boolean {
   return state.phase === 'settled' && state.outcome.kind === 'unknown';
 }
 
 export function useAsyncAction(options: AsyncActionOptions): AsyncActionHandle {
-  const [state, setState] = useState<ActionState>(idle);
-  const currentState = useRef<ActionState>(idle);
+  const id = useId();
+  const [{ state, sequence }, setSnapshot] = useState(initial);
+  const latest = useRef(initial);
   const committed = useRef<AsyncActionOptions | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -22,11 +25,11 @@ export function useAsyncAction(options: AsyncActionOptions): AsyncActionHandle {
   }, [options]);
 
   const invoke = useCallback(async (operation: Operation) => {
-    const current = currentState.current;
+    const current = latest.current;
     const selected = committed.current;
-    if (!selected || current.phase === 'pending') return;
+    if (!selected || current.state.phase === 'pending') return;
 
-    const unknown = actionIsUnknown(current);
+    const unknown = actionIsUnknown(current.state);
     const perform =
       operation === 'execute'
         ? selected.availability.allowed && !unknown
@@ -38,13 +41,19 @@ export function useAsyncAction(options: AsyncActionOptions): AsyncActionHandle {
     if (!perform) return;
 
     // Reentrant entry points consult the latch before React commits the busy render.
-    const pending: ActionState = { phase: 'pending', operation };
-    currentState.current = pending;
-    setState(pending);
+    const pending: Snapshot = {
+      state: { phase: 'pending', operation },
+      sequence: current.sequence + 1,
+    };
+    latest.current = pending;
+    setSnapshot(pending);
     const settle = (outcome: ActionOutcome) => {
-      const next: ActionState = { phase: 'settled', outcome };
-      currentState.current = next;
-      if (committed.current) setState(next);
+      const next: Snapshot = {
+        state: { phase: 'settled', outcome },
+        sequence: pending.sequence,
+      };
+      latest.current = next;
+      if (committed.current) setSnapshot(next);
     };
 
     try {
@@ -65,6 +74,7 @@ export function useAsyncAction(options: AsyncActionOptions): AsyncActionHandle {
 
   return {
     state,
+    eventKey: `${id}:${sequence}`,
     busy,
     availability: options.availability,
     pendingLabel: options.pendingLabel,
