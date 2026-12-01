@@ -92,11 +92,14 @@ impl AgentTaskStatus {
         pending_work: bool,
     ) -> Self {
         match agent.status {
-            AgentStatus::Starting => return Self::Starting,
+            AgentStatus::Starting | AgentStatus::Restarting => return Self::Starting,
             AgentStatus::Working => return Self::Working,
             AgentStatus::WaitingApproval => return Self::WaitingApproval,
             AgentStatus::Paused => return Self::Paused,
-            AgentStatus::Stopped | AgentStatus::Deleted => return Self::Stopped,
+            AgentStatus::Stopping
+            | AgentStatus::Stopped
+            | AgentStatus::Deleting
+            | AgentStatus::Deleted => return Self::Stopped,
             AgentStatus::Failed => return Self::Failed,
             AgentStatus::Ready => (),
         }
@@ -167,8 +170,8 @@ impl AgentTaskStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentTaskStatus, SandboxStatus};
-    use crate::sandbox::lifecycle_test_support::sandbox;
+    use super::{AgentStatus, AgentTaskStatus, SandboxStatus};
+    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
 
     #[test]
     fn service_credential_refresh_preserves_task_progress() {
@@ -202,6 +205,19 @@ mod tests {
             assert_eq!(Working.for_sandbox_status(sandbox_status), expected);
             assert_eq!(Failed.for_sandbox_status(sandbox_status), Failed);
             assert_eq!(Stopped.for_sandbox_status(sandbox_status), Stopped);
+        }
+    }
+
+    #[test]
+    fn admitted_agent_controls_take_precedence_over_pending_turn_work() {
+        let mut value = agent("agt_control", "conversation-control", 1);
+        for (status, expected) in [
+            (AgentStatus::Stopping, AgentTaskStatus::Stopped),
+            (AgentStatus::Restarting, AgentTaskStatus::Starting),
+            (AgentStatus::Deleting, AgentTaskStatus::Stopped),
+        ] {
+            value.status = status;
+            assert_eq!(AgentTaskStatus::from_log(&value, &[], true), expected);
         }
     }
 }
