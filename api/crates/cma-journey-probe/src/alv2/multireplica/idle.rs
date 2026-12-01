@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+pub(super) mod recorded;
+
 use super::metrics::{idle_cpu, Point, Series, Window};
 use super::{present, ready_replicas, require, CheckError, Checked, Process, MIN_REPLICAS, SECOND};
 
@@ -7,7 +9,8 @@ const CADENCE_NS: u64 = 15 * SECOND;
 const DURATION_NS: u64 = 1800 * SECOND;
 const EDGE_NS: u64 = 300 * SECOND;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct MemoryPolicy {
     pub(crate) growth_limit_bps: u64,
     pub(crate) slope_limit_bytes_per_hour: u64,
@@ -58,6 +61,31 @@ pub(crate) struct Evidence<'a> {
 }
 
 pub(super) fn validate(evidence: Evidence<'_>) -> Checked<()> {
+    validate_with_metrics(&evidence, |replica, policy| {
+        let cpu = replica
+            .cpu_time
+            .counter_delta(evidence.metric_duration_ns, evidence.max_gap_ns)?;
+        idle_cpu(
+            cpu,
+            evidence.window.lower_ns,
+            replica.approved_cpu_millicores,
+        )?;
+        for series in [&replica.rss_bytes, &replica.working_set_bytes] {
+            validate_memory(
+                series,
+                evidence.metric_duration_ns,
+                evidence.max_gap_ns,
+                policy,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn validate_with_metrics(
+    evidence: &Evidence<'_>,
+    check_metrics: impl Fn(&Replica<'_>, MemoryPolicy) -> Checked<()>,
+) -> Checked<()> {
     evidence.window.validate()?;
     ready_replicas(evidence.ready, MIN_REPLICAS)?;
     require(
@@ -101,22 +129,7 @@ pub(super) fn validate(evidence: Evidence<'_>) -> Checked<()> {
                 && process == replica.working_set_bytes.process,
             "idle_replica_metric_identity",
         )?;
-        let cpu = replica
-            .cpu_time
-            .counter_delta(evidence.metric_duration_ns, evidence.max_gap_ns)?;
-        idle_cpu(
-            cpu,
-            evidence.window.lower_ns,
-            replica.approved_cpu_millicores,
-        )?;
-        for series in [&replica.rss_bytes, &replica.working_set_bytes] {
-            validate_memory(
-                series,
-                evidence.metric_duration_ns,
-                evidence.max_gap_ns,
-                policy,
-            )?;
-        }
+        check_metrics(replica, policy)?;
         validate_cadence(
             replica.reconciliation_sweeps_ns,
             evidence.metric_duration_ns,
@@ -126,8 +139,8 @@ pub(super) fn validate(evidence: Evidence<'_>) -> Checked<()> {
     if covered.len() != evidence.ready.len() {
         return Err(CheckError::Blocked("missing_idle_replica_metrics"));
     }
-    validate_scans(&evidence)?;
-    validate_renewal(&evidence)
+    validate_scans(evidence)?;
+    validate_renewal(evidence)
 }
 
 pub(crate) fn validate_memory(
@@ -153,6 +166,106 @@ pub(crate) fn validate_memory(
         require(increase <= allowed, "idle_memory_growth")?;
     }
     validate_slope(series.points, policy.slope_limit_bytes_per_hour)
+}
+
+pub(super) struct GaugeBounds {
+    pub(super) start_lower: i128,
+    pub(super) start_upper: i128,
+    pub(super) end_lower: i128,
+    pub(super) end_upper: i128,
+    pub(super) duration: u64,
+}
+
+pub(super) fn validate_bracketed_memory(
+    points: &[Point],
+    always_inside: std::ops::RangeInclusive<usize>,
+    bounds: GaugeBounds,
+    policy: MemoryPolicy,
+) -> Checked<()> {
+    if bounds.duration < 2 * EDGE_NS {
+        return Err(CheckError::Blocked("memory_observation_window_too_short"));
+    }
+    let start_lower = u64::try_from(bounds.start_lower.max(0))
+        .map_err(|_| CheckError::Failed("memory_bound_range"))?;
+    let start_upper = u64::try_from(bounds.start_upper.max(0))
+        .map_err(|_| CheckError::Failed("memory_bound_range"))?;
+    let horizon = present(points.last(), "missing_memory_baseline")?.time_ns;
+    let end_lower = u64::try_from(bounds.end_lower.clamp(0, i128::from(horizon)))
+        .map_err(|_| CheckError::Failed("memory_bound_range"))?;
+    let end_upper = u64::try_from(bounds.end_upper.clamp(0, i128::from(horizon)))
+        .map_err(|_| CheckError::Failed("memory_bound_range"))?;
+    let first = gauge_area_bounds(points, start_lower, start_upper)?;
+    let last = gauge_area_bounds(
+        points,
+        end_lower.saturating_sub(EDGE_NS),
+        end_upper.saturating_sub(EDGE_NS),
+    )?;
+    if first.0 == 0 {
+        return Err(CheckError::Blocked("missing_memory_baseline"));
+    }
+    let within = |from: u128, to: u128| -> Checked<bool> {
+        Ok(product(to.saturating_sub(from), 10_000)?
+            <= product(from, u128::from(policy.growth_limit_bps))?)
+    };
+    if !within(first.1, last.0)? {
+        return Err(CheckError::Failed("idle_memory_growth"));
+    }
+    if !within(first.0, last.1)? {
+        return Err(CheckError::Blocked("uncertain_idle_memory_growth"));
+    }
+    // An uncertain edge can change which actual samples enter the fit.
+    // Every supported membership must satisfy the approved slope.
+    let mut failed = 0;
+    let mut passed = 0;
+    for first in 0..=*always_inside.start() {
+        for last in *always_inside.end()..points.len() {
+            if first == last {
+                return Err(CheckError::Blocked("memory_slope_denominator"));
+            }
+            let first_at = i128::from(points[first].time_ns);
+            let last_at = i128::from(points[last].time_ns);
+            if first_at < bounds.start_lower || last_at > bounds.end_upper {
+                continue;
+            }
+            match validate_slope(&points[first..=last], policy.slope_limit_bytes_per_hour) {
+                Ok(()) => passed += 1,
+                Err(CheckError::Failed("idle_memory_slope")) => failed += 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    match (passed, failed) {
+        (0, 0) => Err(CheckError::Blocked("memory_slope_denominator")),
+        (0, _) => Err(CheckError::Failed("idle_memory_slope")),
+        (_, 0) => Ok(()),
+        _ => Err(CheckError::Blocked("uncertain_idle_memory_slope")),
+    }
+}
+
+fn gauge_area_bounds(points: &[Point], from: u64, to: u64) -> Checked<(u128, u128)> {
+    let last_start = present(points.last(), "missing_memory_baseline")?
+        .time_ns
+        .checked_sub(EDGE_NS)
+        .ok_or(CheckError::Blocked("metric_window_incomplete"))?;
+    let from = from.min(last_start);
+    let to = to.min(last_start);
+    let mut min = gauge_area(points, from, from + EDGE_NS)?;
+    let mut max = min;
+    for start in std::iter::once(to).chain(
+        points
+            .iter()
+            .flat_map(|point| {
+                [Some(point.time_ns), point.time_ns.checked_sub(EDGE_NS)]
+                    .into_iter()
+                    .flatten()
+            })
+            .filter(|start| (from..=to).contains(start)),
+    ) {
+        let area = gauge_area(points, start, start + EDGE_NS)?;
+        min = min.min(area);
+        max = max.max(area);
+    }
+    Ok((min, max))
 }
 
 fn gauge_area(points: &[Point], from: u64, to: u64) -> Checked<u128> {

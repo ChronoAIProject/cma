@@ -1,6 +1,7 @@
 use super::{present, require, CheckError, Checked, Process, SECOND};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Window {
     /// Lower elapsed bound from aligned source clocks.
     pub(crate) lower_ns: u64,
@@ -94,12 +95,13 @@ impl Series<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct HttpAttempt {
     pub(crate) outcome: HttpOutcome,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum HttpOutcome {
     Response(u16),
     UnexpectedTransportFailure,
