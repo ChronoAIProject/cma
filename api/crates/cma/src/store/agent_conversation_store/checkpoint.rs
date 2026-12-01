@@ -365,15 +365,6 @@ pub(in crate::store) async fn write_from_row(
     checkpoint: Option<&AgentMessageCheckpoint>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
-    super::super::agent_log_segments::ordinary::source(store, current, row, session).await?;
-    let mut filter = super::super::agent_capacity_recovery::source::envelope_filter(current, row)
-        .map_err(ApplyError::Domain)?;
-    filter.insert(
-        "record.conversation.last_seq",
-        signed(current.conversation.last_seq, "checkpoint sequence")
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-    );
-    filter.insert("channel_history_seal", doc! {"$exists":false});
     let update = match checkpoint {
         Some(checkpoint) => {
             checkpoint.validate().map_err(ApplyError::Domain)?;
@@ -384,6 +375,25 @@ pub(in crate::store) async fn write_from_row(
         }
         None => doc! { "$unset": { FIELD: "" } },
     };
+    write_metadata(store, current, row, update, session).await
+}
+
+pub(in crate::store) async fn write_metadata(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    row: &Document,
+    update: Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    super::super::agent_log_segments::ordinary::source(store, current, row, session).await?;
+    let mut filter = super::super::agent_capacity_recovery::source::envelope_filter(current, row)
+        .map_err(ApplyError::Domain)?;
+    filter.insert(
+        "record.conversation.last_seq",
+        signed(current.conversation.last_seq, "checkpoint sequence")
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+    );
+    filter.insert("channel_history_seal", doc! {"$exists":false});
     if let Some(generation) = current.conversation.runtime_generation {
         let result = side_write_with_generation_where(
             &store.agents,
@@ -407,7 +417,7 @@ pub(in crate::store) async fn write_from_row(
         };
     }
     // A retained checkpoint can be cleared while the conversation is detached.
-    if checkpoint.is_none() {
+    if update.contains_key("$unset") {
         filter.insert("record.conversation.runtime_generation", Bson::Null);
         let result = store
             .agents

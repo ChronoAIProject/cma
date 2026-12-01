@@ -96,14 +96,15 @@ pub(in crate::store) async fn fence_checkpoint_replay(
     };
     let actual = read_agent(&row).map_err(ApplyError::Domain)?;
     require_checkpoint_replay_agent(expected, &actual, &saved, next).map_err(ApplyError::Domain)?;
-    super::super::agent_capacity_recovery::source::fence_agent(
+    // Write the observed Agent row so preemption and replay cannot both win.
+    domain::checkpoint::write_metadata(
         store,
         &actual,
-        "agent_message_replay_fence",
+        &row,
+        doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
         scope.session(),
     )
     .await
-    .map_err(ApplyError::from)
 }
 
 pub(in crate::store) struct RetirementPublication<'a> {
