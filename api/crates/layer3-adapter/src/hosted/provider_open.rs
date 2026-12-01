@@ -4,6 +4,9 @@ use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[path = "provider_open/notice.rs"]
+mod notice;
+
 impl ProviderHostedControlTransport {
     pub(in crate::hosted) async fn mutate(
         &self,
@@ -115,7 +118,7 @@ impl ProviderHostedControlTransport {
                 authority.as_ref().and(slot),
                 || {
                     dispatch_started.store(true, Ordering::Relaxed);
-                    self.mutation_http(&endpoint, url, body, mutation)
+                    self.mutation_http(&endpoint, url, body, Some(mutation))
                 },
             )
             .await?;
@@ -127,13 +130,17 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         url: url::Url,
         body: Vec<u8>,
-        mutation: &HostedMutation,
+        mutation: Option<&HostedMutation>,
     ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
         use super::super::provider_http::{
             bounded_body, CONTROL_RESPONSE_BYTES, MUTATION_REFUSAL_BYTES,
         };
+        let response_limit = match mutation {
+            Some(_) => CONTROL_RESPONSE_BYTES,
+            None => 32 * 1024,
+        };
         let (lane, class) = match mutation {
-            HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_)
+            Some(HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_))
                 if self.native_close_agent_lane
                     && crate::owner_protocol::current_authority().is_some() =>
             {
@@ -142,13 +149,17 @@ impl ProviderHostedControlTransport {
                     RuntimeWorkloadClass::Control,
                 )
             }
-            HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_) => (
+            Some(HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_)) => (
                 native_pool::NativeHttpLane::Control,
                 RuntimeWorkloadClass::Control,
             ),
-            HostedMutation::Restart(_) | HostedMutation::RestoreAndReopen(_) => (
+            Some(HostedMutation::Restart(_) | HostedMutation::RestoreAndReopen(_)) => (
                 native_pool::NativeHttpLane::Control,
                 RuntimeWorkloadClass::Continuity,
+            ),
+            None => (
+                native_pool::NativeHttpLane::Control,
+                RuntimeWorkloadClass::Control,
             ),
             _ => (
                 native_pool::NativeHttpLane::Control,
@@ -164,7 +175,7 @@ impl ProviderHostedControlTransport {
                         http::Method::POST,
                         url,
                         body,
-                        CONTROL_RESPONSE_BYTES,
+                        response_limit,
                         (lane, class),
                     )
                     .await?;
@@ -195,7 +206,7 @@ impl ProviderHostedControlTransport {
             })?;
             let status = response.status();
             let bytes = if status.is_success() {
-                bounded_body(response, CONTROL_RESPONSE_BYTES).await?
+                bounded_body(response, response_limit).await?
             } else {
                 bounded_body(response, MUTATION_REFUSAL_BYTES).await?
             };

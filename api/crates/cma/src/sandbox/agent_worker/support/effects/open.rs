@@ -4,7 +4,8 @@ use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
-    PreparedAgentResources, RuntimeIdentity,
+    PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeRequest,
+    RuntimeIdentity,
 };
 use layer3_adapter::{AgentHomeRequest, RuntimeHandle};
 
@@ -151,11 +152,62 @@ impl AgentOperationClaim {
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
-        let reply = worker
-            .dependencies
-            .adapter
-            .open_agent_complete(&runtime, &request)
-            .await?;
+        let adapter = worker.dependencies.adapter.as_ref();
+        let opening = adapter.open_agent_complete(&runtime, &request);
+        let reply = if startup.sandbox.profile.content.model_access
+            == layer2_core::profiles::ModelAccess::OwnCredentials
+        {
+            let notice = ReadOpenAgentNoticeRequest::new_v4(
+                *authority_fence,
+                ReadOpenAgentNoticePayload {
+                    rt_op_id: request.request.rt_op_id.clone(),
+                    slot: request.request.resources.agent_id.clone(),
+                },
+                request.provenance.clone().ok_or(PhaseBError::Fatal)?,
+            );
+            let read_notice = async {
+                let mut checks = tokio::time::interval(Duration::from_millis(250));
+                checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    checks.tick().await;
+                    if !scope_is_current() {
+                        return AgentOpenError::Superseded;
+                    }
+                    let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
+                        Ok(reply) => reply,
+                        Err(AdapterError::Unavailable(_)) => continue,
+                        Err(error) => return error.into(),
+                    };
+                    if reply.authority_fence != *authority_fence
+                        || reply.receipt.rt_op_id != notice.request.rt_op_id
+                    {
+                        return AgentOpenError::Effect(PhaseBError::Fatal);
+                    }
+                    let Some(challenge) = reply.receipt.notice else {
+                        continue;
+                    };
+                    match persistence
+                        .publish_open_notice(&self.context, challenge)
+                        .await
+                    {
+                        Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
+                            return std::future::pending().await;
+                        }
+                        Ok(Confirmed::Superseded) => return AgentOpenError::Superseded,
+                        Ok(Confirmed::StaleFence) => return AgentOpenError::StaleFence,
+                        Err(SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_)) => {}
+                        Err(error) => return AgentOpenError::Write(error),
+                    }
+                }
+            };
+            tokio::select! {
+                biased;
+                reply = opening => reply?,
+                error = read_notice => return Err(error),
+            }
+        } else {
+            opening.await?
+        };
         timing.completed("open_runtime");
         let verified = self.verify_open_reply(
             reply,

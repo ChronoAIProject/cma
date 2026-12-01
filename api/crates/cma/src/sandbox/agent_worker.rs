@@ -57,7 +57,6 @@ pub(crate) use reconcile::ConnectionSweep;
 mod startup;
 mod startup_hold_work;
 mod startup_holds;
-mod startup_open;
 mod startup_publication;
 mod startup_support;
 mod startup_timing;

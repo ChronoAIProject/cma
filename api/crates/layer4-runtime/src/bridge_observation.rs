@@ -1,4 +1,6 @@
-use super::{stale_turn, OpenDiagnostics, Outbound, OutputRetention, Pending, MAX_FRAME_BYTES};
+use super::{
+    stale_turn, BridgeInput, OpenDiagnostics, Outbound, OutputRetention, Pending, MAX_FRAME_BYTES,
+};
 use layer3_adapter::AgentLaunch;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -108,6 +110,7 @@ pub(super) struct OutputObserver {
     pub(super) stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
     pub(super) diagnostics: Arc<OpenDiagnostics>,
     pub(super) startup: Arc<Startup>,
+    pub(super) input: tokio::sync::mpsc::Sender<BridgeInput>,
 }
 
 pub(super) fn spawn_reader(
@@ -183,6 +186,17 @@ async fn publish(
     observer: &OutputObserver,
 ) {
     observer.diagnostics.output(&frame);
+    if let Some(reply) = observer.startup.observe_sign_in(&frame) {
+        let _ = observer
+            .input
+            .send(BridgeInput {
+                frame: reply,
+                authority: None,
+                stop: None,
+            })
+            .await;
+        return;
+    }
     if let Some((reply, result)) = observer.startup.take_reply(&frame) {
         if let Some(observation) = &observer.native {
             observation.lock().await.output(&frame);
