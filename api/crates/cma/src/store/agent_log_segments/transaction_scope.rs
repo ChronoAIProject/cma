@@ -66,6 +66,7 @@ impl<'session> TransactionScope<'session> {
         store: &crate::store::MongoSandboxStore,
         expected: &layer2_core::sandbox::Sandbox,
         request: crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate<'_>,
+        evidence: Option<&layer2_core::sandbox::Sandbox>,
     ) -> Result<
         (
             layer2_core::sandbox::Sandbox,
@@ -75,7 +76,7 @@ impl<'session> TransactionScope<'session> {
         crate::store::sandbox_transactions::ApplyError,
     > {
         store
-            .stage_active_image_update(self.session, expected, request)
+            .stage_active_image_update(self.session, expected, request, evidence)
             .await
     }
 

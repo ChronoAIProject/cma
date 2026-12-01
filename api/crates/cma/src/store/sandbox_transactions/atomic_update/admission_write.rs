@@ -1,4 +1,8 @@
-use super::{conflict, corrupt, guarded, signed, ApplyError, MongoSandboxStore, Sandbox};
+use super::{
+    conflict, corrupt, guarded, signed, ActiveImageUpdate, ApplyError, ImageUpdateTarget,
+    MongoSandboxStore, Sandbox,
+};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use cma_am_mongo_primitives::guarded::{check_fence, lifecycle_admission_filter, FenceCheck};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -66,4 +70,52 @@ pub(super) fn superseded(status: SandboxStatus) -> ApplyError {
         status,
         reason: SandboxLifecycleBlocker::WorkInProgress,
     })
+}
+
+impl MongoSandboxStore {
+    /// Stage the exact Active admission and child parking in one scope.
+    /// The caller retains the session to write its own receipt before commit.
+    pub(in crate::store) async fn stage_active_image_update_with_agents<'session>(
+        &self,
+        scope: TransactionScope<'session>,
+        expected: &Sandbox,
+        request: ActiveImageUpdate<'_>,
+    ) -> Result<
+        (
+            &'session mut ClientSession,
+            Sandbox,
+            ActiveOpLease,
+            ImageUpdateTarget,
+        ),
+        ApplyError,
+    > {
+        self.stage_active_image_update_with_evidence(scope, expected, request, None)
+            .await
+    }
+
+    /// Stage the maintenance evidence in the same admission as the child parking.
+    pub(in crate::store) async fn stage_active_image_update_with_evidence<'session>(
+        &self,
+        mut scope: TransactionScope<'session>,
+        expected: &Sandbox,
+        request: ActiveImageUpdate<'_>,
+        evidence: Option<&Sandbox>,
+    ) -> Result<
+        (
+            &'session mut ClientSession,
+            Sandbox,
+            ActiveOpLease,
+            ImageUpdateTarget,
+        ),
+        ApplyError,
+    > {
+        let at = request.at;
+        let (next, lease, target) = scope
+            .stage_active_image_update(self, expected, request, evidence)
+            .await?;
+        let session = self
+            .park_idle_retained_update_agents(scope, &next, &lease, at)
+            .await?;
+        Ok((session, next, lease, target))
+    }
 }
