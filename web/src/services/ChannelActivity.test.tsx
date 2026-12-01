@@ -311,11 +311,13 @@ it.each(['activity', 'reset'])(
     expect(screen.getByRole('article')).toBe(receipt);
     expect(screen.getByText('Queued')).toBeVisible();
     expect(screen.queryByText('event-two')).not.toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Live activity disconnected');
+    expect(
+      screen.getByText('Live activity disconnected', { selector: '[role="status"]' }),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
     expect(Feed.instances).toHaveLength(2);
     act(() => Feed.instances[1]!.snapshot({ ...replacement, items: [next] }));
-    expect(screen.getByRole('status')).toHaveTextContent('Live activity');
+    expect(screen.getByText('Live activity', { selector: '[role="status"]' })).toBeVisible();
     expect(screen.getByText('event-two')).toBeVisible();
     expect(screen.queryByText('event-one')).not.toBeInTheDocument();
   },
@@ -351,7 +353,7 @@ it('renders an older snapshot with optional receipt fields omitted', () => {
       ],
     }),
   );
-  expect(screen.getByRole('status')).toHaveTextContent('Live activity');
+  expect(screen.getByText('Live activity', { selector: '[role="status"]' })).toBeVisible();
   expect(screen.getByText('Event received · custom')).toBeVisible();
   expect(screen.getByText('Recipient not reported')).toBeVisible();
 });

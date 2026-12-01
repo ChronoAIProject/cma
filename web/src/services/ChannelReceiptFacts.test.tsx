@@ -182,31 +182,52 @@ it('keeps provider and refusal details available through an expandable disclosur
   expect(screen.getByText('verified_sender_context_unavailable')).toBeVisible();
 });
 
-it('distinguishes absent snapshots, confirmed empty history and limited retained history', () => {
+it('reports the history boundary only from a loaded snapshot', () => {
   const retry = vi.fn();
   const { rerender } = render(
     <ChannelActivityView feed={{ page: undefined, connection: 'disconnected', retry }} />,
   );
+  const boundary = screen.getByRole('status', { name: 'Activity history boundary' });
   expect(screen.getByText(/Activity records haven’t loaded/)).toBeVisible();
-  expect(screen.queryByText(/No events recorded/)).not.toBeInTheDocument();
+  expect(boundary).toBeEmptyDOMElement();
   rerender(
     <ChannelActivityView feed={{ page: { ...page, items: [] }, connection: 'live', retry }} />,
   );
-  expect(screen.getByText('No events recorded in the last 7 days.')).toBeVisible();
+  expect(boundary).toBeVisible();
+  expect(boundary).toHaveTextContent('No events recorded in the last 7 days.');
   rerender(
     <ChannelActivityView
       feed={{ page: { ...page, has_more: true }, connection: 'disconnected', retry }}
     />,
   );
+  expect(boundary).toHaveTextContent('Earlier activity is unavailable in this view.');
   expect(
     screen.getByText('Showing 1 recent events (up to 50; retained for 7 days).'),
   ).toBeVisible();
   expect(screen.getByText('Live activity disconnected')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(retry).toHaveBeenCalledTimes(1);
-  rerender(<ChannelActivityView feed={{ page, connection: 'connecting', retry }} />);
+  rerender(
+    <ChannelActivityView
+      feed={{ page: { ...page, retention_days: 1 }, connection: 'connecting', retry }}
+    />,
+  );
+  expect(boundary).toHaveTextContent(
+    'End of available activity. Activity is retained for up to 1 day.',
+  );
+  expect(
+    screen.queryByText('Earlier activity is unavailable in this view.'),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Refresh activity' })).toBeDisabled();
   expect(screen.getByText('sample-event')).toBeVisible();
+
+  rerender(
+    <ChannelActivityView
+      feed={{ page: { ...page, items: [], has_more: true }, connection: 'live', retry }}
+    />,
+  );
+  expect(boundary).toHaveTextContent('Earlier activity is unavailable in this view.');
+  expect(screen.queryByText(/No events recorded/)).not.toBeInTheDocument();
 });
 
 it('keeps a recorded produced state when its timestamp was not reported', () => {
