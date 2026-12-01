@@ -201,3 +201,95 @@ async fn local_attachment_refusals_release_history_for_fresh_origin() {
     let bytes = runtime_task.await.unwrap();
     assert!(request_text(bytes).starts_with("POST /proxy/3001/runtime/agents/agent-1/purge "));
 }
+
+#[tokio::test]
+async fn http_capacity_refusals_release_attachment_history_at_same_origin() {
+    use super::super::binding::ATTACHMENT_OPERATION_HISTORY;
+    use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeCapacityConfig};
+    use crate::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotReceipt};
+    use tokio::io::AsyncWriteExt as _;
+
+    let provider = listener().await;
+    let runtime = listener().await;
+    let endpoint = format!("{}/proxy/3001", runtime.local_addr().unwrap());
+    let mut transport =
+        ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+            format!("http://{}", provider.local_addr().unwrap()),
+            "fixture",
+        ))
+        .unwrap();
+    transport.runtime_capacity = RuntimeCapacityAuthority::new(RuntimeCapacityConfig {
+        request_limit: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let occupied = transport
+        .runtime_capacity
+        .acquire_request(RuntimeWorkloadClass::Control)
+        .await
+        .unwrap();
+    let handle = RuntimeHandle::new("runtime-one");
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
+    let (open, _) = super::super::open::open_fixture();
+    let provenance = open.provenance.unwrap();
+    let slot = open.request.resources.agent_id;
+    let purge = |rt_op_id| {
+        HostedMutation::PurgeSlot(FencedRequest::new_v4(
+            provenance.originating_fence,
+            PurgeAgentSlotPayload {
+                rt_op_id,
+                slot: slot.clone(),
+                worktree: None,
+            },
+            provenance.clone(),
+        ))
+    };
+    let discovery = tokio::spawn(async move {
+        let reply = json_response(&serde_json::json!({"endpoint": endpoint}));
+        for _ in 0..=ATTACHMENT_OPERATION_HISTORY + 1 {
+            let (mut stream, _) = provider.accept().await.unwrap();
+            read_request(&mut stream).await;
+            stream.write_all(&reply).await.unwrap();
+            stream.shutdown().await.unwrap();
+        }
+    });
+
+    for attempt in 0..=ATTACHMENT_OPERATION_HISTORY {
+        assert!(matches!(
+            transport
+                .exchange_mutation(&handle, &purge(format!("{attempt:064x}")))
+                .await,
+            Err(AdapterError::RuntimeCapacity(_))
+        ));
+    }
+    assert!(transport.state.lock().await.attachment_order.is_empty());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), runtime.accept())
+            .await
+            .is_err()
+    );
+    drop(occupied);
+
+    let rt_op_id = "d".repeat(64);
+    let receipt = FencedReceipt::new(
+        provenance.originating_fence,
+        PurgeAgentSlotReceipt {
+            rt_op_id: rt_op_id.clone(),
+            slot: slot.clone(),
+        },
+    );
+    let runtime_task = spawn_http(runtime, json_response(&receipt));
+    assert_eq!(
+        transport
+            .exchange_mutation(&handle, &purge(rt_op_id))
+            .await
+            .unwrap(),
+        HostedMutationReceipt::PurgeSlot(receipt)
+    );
+    discovery.await.unwrap();
+    let bytes = runtime_task.await.unwrap();
+    assert!(request_text(bytes).starts_with("POST /proxy/3001/runtime/agents/agent-1/purge "));
+}

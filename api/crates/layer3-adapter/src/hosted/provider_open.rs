@@ -2,7 +2,6 @@
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 use crate::wire::FencedReceipt;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 impl ProviderHostedControlTransport {
     pub(in crate::hosted) async fn mutate(
@@ -36,14 +35,14 @@ impl ProviderHostedControlTransport {
         let attachment = self
             .attachment_mutation(handle, mutation, provenance, operation_id)
             .await?;
-        let dispatch_started = AtomicBool::new(false);
+        let dispatch = Arc::new(NativeHttpObservation::default());
         let receipt = match self
-            .mutation_receipt(handle, mutation, provenance, &dispatch_started)
+            .mutation_receipt(handle, mutation, provenance, &dispatch)
             .await
         {
             Ok(receipt) => receipt,
             Err(error) => {
-                if !dispatch_started.load(Ordering::Relaxed)
+                if !dispatch.request_started()
                     || matches!(error, AdapterError::StaleFence { current_fence } if current_fence > fence)
                 {
                     self.forget_unadmitted_attachment(
@@ -78,17 +77,17 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         mutation: &HostedMutation,
         provenance: &crate::wire::v4::MutationProvenance,
-        dispatch_started: &AtomicBool,
+        dispatch: &Arc<NativeHttpObservation>,
     ) -> crate::Result<HostedMutationReceipt> {
         if let Some(router) = &self.owner_router {
             if let Some(request) = mutation.control_request() {
-                dispatch_started.store(true, Ordering::Relaxed);
+                dispatch.record_request_started();
                 if let Some(response) = router.route_v4(handle, &request).await {
                     let receipt = HostedMutationReceipt::from(response?);
                     control_correlation::validate_mutation(mutation, &receipt)?;
                     return Ok(receipt);
                 }
-                dispatch_started.store(false, Ordering::Relaxed);
+                dispatch.clear();
             }
         }
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {
@@ -113,10 +112,7 @@ impl ProviderHostedControlTransport {
                 &endpoint,
                 receiver.as_ref(),
                 authority.as_ref().and(slot),
-                || {
-                    dispatch_started.store(true, Ordering::Relaxed);
-                    self.mutation_http(&endpoint, url, body, mutation)
-                },
+                || self.mutation_http(&endpoint, url, body, mutation, dispatch),
             )
             .await?;
         decode_mutation(&endpoint, mutation, status, &bytes)
@@ -128,6 +124,7 @@ impl ProviderHostedControlTransport {
         url: url::Url,
         body: Vec<u8>,
         mutation: &HostedMutation,
+        dispatch: &Arc<NativeHttpObservation>,
     ) -> crate::Result<(http::StatusCode, Vec<u8>)> {
         use super::super::provider_http::{
             bounded_body, CONTROL_RESPONSE_BYTES, MUTATION_REFUSAL_BYTES,
@@ -158,15 +155,15 @@ impl ProviderHostedControlTransport {
         let exchange = async {
             if endpoint.native_binding().is_some() {
                 let endpoint = endpoint.clone().for_mutation();
-                let reply = self
-                    .native_http_for(
+                let reply = dispatch
+                    .observe(self.native_http_for(
                         &endpoint,
                         http::Method::POST,
                         url,
                         body,
                         CONTROL_RESPONSE_BYTES,
                         (lane, class),
-                    )
+                    ))
                     .await?;
                 let status = reply.status;
                 return Ok((status, reply.recycle().await?));
@@ -190,7 +187,11 @@ impl ProviderHostedControlTransport {
             if let Some(owner) = crate::owner_protocol::current_header()? {
                 request = request.header(crate::owner_protocol::OWNER_HEADER, owner);
             }
-            let response = request.send().await.map_err(|_| {
+            let request = request.build().map_err(|_| {
+                AdapterError::Rejected("runtime mutation request is invalid".into())
+            })?;
+            dispatch.record_request_started();
+            let response = self.http.execute(request).await.map_err(|_| {
                 AdapterError::Unavailable("runtime mutation transport failed".into())
             })?;
             let status = response.status();
