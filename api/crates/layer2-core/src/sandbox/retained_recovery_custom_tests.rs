@@ -98,7 +98,7 @@ fn migrated() -> RetainedRecoverySnapshot {
         class: "restore_failed".into(),
         detail: "runtime process stopped".into(),
     });
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     snapshot.agents[0].conversation.runtime_generation = Some(2);
     snapshot
 }
