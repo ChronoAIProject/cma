@@ -26,7 +26,6 @@ mod capacity;
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 mod cleanup;
-mod cleanup_publication;
 mod cleanup_retry;
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
