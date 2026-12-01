@@ -232,7 +232,7 @@ mod tests {
         let mut control = BufReader::new(control);
         let address: SocketAddr = line(&mut control).await.trim_end().parse().unwrap();
         assert!(address.ip().is_loopback());
-        let (transport, relay) = hosted_transport(address).await;
+        let (transport, relay, lost_stop_reply) = hosted_transport(address).await;
         let handle = RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid");
         transport
             .bind_runtime(&handle, "sandbox-test")
@@ -256,6 +256,7 @@ mod tests {
             scope(first.clone(), transport.request_stale_turn_stop(&request)).await,
             Err(StaleTurnHold::Unconfirmed),
         );
+        assert!(lost_stop_reply.load(std::sync::atomic::Ordering::SeqCst));
         advance(&mut control, "handoff\n", "handoff\n").await;
 
         let mut retry = request.clone();

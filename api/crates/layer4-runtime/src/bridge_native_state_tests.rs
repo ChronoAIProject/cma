@@ -377,15 +377,13 @@ mod hosted_stop {
         let token = token.trim_end();
 
         let root = TestDirectory::new();
-        let mut config = crate::config::RuntimeConfig::for_test(root.path().join("home"));
+        let mut config = root.retained_runtime_config();
         config.home_identity = Some(HOME.into());
         config.process_env.extend([
             (STALE_TURN_SEAL_FLAG.into(), "1".into()),
             ("CHRONO_CODEX_EXACT_TURN_STOP_V1".into(), "1".into()),
             ("CHRONO_CODEX_EXACT_TURN_SEAL_V1".into(), "1".into()),
         ]);
-        std::fs::create_dir_all(&config.home).unwrap();
-        std::fs::create_dir_all(&config.state_root).unwrap();
         let supervisor = crate::supervisor::Supervisor::start(
             config,
             crate::writer_fence::SupervisorBoundary::default(),

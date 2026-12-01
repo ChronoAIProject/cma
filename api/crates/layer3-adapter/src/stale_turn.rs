@@ -256,15 +256,21 @@ pub(crate) mod stop_fixture {
 
     const QUALIFIED_IMAGE: &str =
         "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const STOP_PREFIX: &[u8] = b"POST /runtime/agents/agent-1/stale-turn/stop ";
 
     pub(crate) async fn hosted_transport(
         runtime: SocketAddr,
-    ) -> (ProviderHostedControlTransport, tokio::task::AbortHandle) {
+    ) -> (
+        ProviderHostedControlTransport,
+        tokio::task::AbortHandle,
+        Arc<AtomicBool>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let lost_stop_reply = Arc::new(AtomicBool::new(false));
+        let observed_loss = Arc::clone(&lost_stop_reply);
         let api = tokio::spawn(async move {
             let mut connections = JoinSet::new();
-            let lost_stop_reply = Arc::new(AtomicBool::new(false));
             loop {
                 tokio::select! {
                     accepted = listener.accept() => {
@@ -304,7 +310,7 @@ pub(crate) mod stop_fixture {
         .unwrap()
         .with_qualified_stale_turn_image(QUALIFIED_IMAGE.into())
         .unwrap();
-        (transport, api.abort_handle())
+        (transport, api.abort_handle(), observed_loss)
     }
 
     async fn serve(mut socket: TcpStream, runtime: SocketAddr, lost_stop_reply: Arc<AtomicBool>) {
@@ -389,16 +395,13 @@ pub(crate) mod stop_fixture {
         }
         let mut runtime = TcpStream::connect(runtime).await.unwrap();
         let mut buffer = [0; 8192];
-        let mut drop_reply = false;
+        let mut request_prefix = Vec::with_capacity(STOP_PREFIX.len());
         loop {
             tokio::select! {
                 incoming = websocket.next() => match incoming {
                     Some(Ok(Message::Binary(frame))) if frame.first() == Some(&0) => {
-                        if frame[1..].starts_with(b"POST /runtime/agents/agent-1/stale-turn/stop ")
-                            && !lost_stop_reply.swap(true, Ordering::SeqCst)
-                        {
-                            drop_reply = true;
-                        }
+                        let remaining = STOP_PREFIX.len() - request_prefix.len();
+                        request_prefix.extend_from_slice(&frame[1..1 + remaining.min(frame.len() - 1)]);
                         runtime.write_all(&frame[1..]).await.unwrap();
                     }
                     Some(Ok(Message::Ping(payload))) => websocket.send(Message::Pong(payload)).await.unwrap(),
@@ -406,7 +409,10 @@ pub(crate) mod stop_fixture {
                 },
                 read = runtime.read(&mut buffer) => {
                     let read = read.unwrap();
-                    if read == 0 || drop_reply {
+                    if read == 0 {
+                        return;
+                    }
+                    if request_prefix == STOP_PREFIX && !lost_stop_reply.swap(true, Ordering::SeqCst) {
                         return;
                     }
                     let mut frame = vec![0];

@@ -20,6 +20,20 @@ impl TestDirectory {
     pub(in crate::bridge) fn path(&self) -> &std::path::Path {
         &self.0
     }
+
+    pub(in crate::bridge) fn retained_runtime_config(&self) -> crate::config::RuntimeConfig {
+        let root = self.0.canonicalize().unwrap();
+        let transfer = root.join("transfer");
+        let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
+        config.checkpoint_root = transfer.join("cma-checkpoints");
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        for directory in [&config.home, &config.state_root, &transfer] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        config
+    }
 }
 
 #[cfg(unix)]
