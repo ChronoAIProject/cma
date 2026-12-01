@@ -297,3 +297,28 @@ fn validator_vectors_keep_exact_percentiles_and_independent_caps() {
         Err(Rejection::Contradicted("operation_cap"))
     );
 }
+
+#[test]
+fn each_workspace_and_agent_replay_requires_independent_trials() {
+    use super::assess_replays;
+    use crate::alv2::types::Row;
+    use std::path::Path;
+
+    for (row, expected_variants) in [
+        (Row::Row812, 3),
+        (Row::Row813, 1),
+        (Row::Row814, 2),
+        (Row::Row815, 4),
+    ] {
+        let checks = assess_replays(Path::new("."), &[], &[], row);
+        assert_eq!(checks.len(), expected_variants);
+        for check in checks {
+            assert!(check.variant.starts_with("operation_replay_"));
+            assert!(check.sample_ids.is_empty());
+            assert_eq!(
+                check.verdict,
+                Err(Rejection::Missing("operation_replay_trials"))
+            );
+        }
+    }
+}

@@ -3,6 +3,7 @@
 mod assessment;
 mod catalog;
 mod predicates;
+mod replay;
 mod row_checks;
 
 use super::{
@@ -13,6 +14,7 @@ use super::{
 pub(crate) use assessment::{assess, assess_population};
 pub(crate) use catalog::cases;
 pub(crate) use predicates::Rejection;
+pub(crate) use replay::assess_replays;
 
 /// Import a single independently observed case under its frozen manifest identity.
 pub(crate) async fn run(case: &PlanCase, context: &CaseContext<'_>) -> Result<OperationResult> {
