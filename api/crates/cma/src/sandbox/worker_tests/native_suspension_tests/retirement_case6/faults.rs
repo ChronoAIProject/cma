@@ -12,7 +12,7 @@ use crate::store::outbox_debts::{
 use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
-use mongodb::bson::{doc, DateTime, Document};
+use mongodb::bson::{DateTime, Document};
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
 
@@ -184,7 +184,7 @@ async fn exercise_provider(case: ProviderCase) {
         }
     }
     let before_attempt = native.api.state.lock().unwrap().rows.clone();
-    let (first_claim, first_result) = attempt_home(&fixture, &release, &home, now).await;
+    let (first_claim, first_result, now) = attempt_home(&fixture, &release, &home).await;
     let (claim, result, successful_start, attempts, finished_at) = match case {
         ProviderCase::ObservedAbsence => (first_claim, first_result, before, 1, now),
         _ => {
@@ -273,11 +273,10 @@ async fn exercise_provider(case: ProviderCase) {
                 assert!(removed.is_some());
             }
             let after_failed_attempt = native.api.state.lock().unwrap().calls.len();
-            let retry_now = mongo_retry_time(&fixture.database, retry_at).await;
-            let retry = due_home(&fixture, retry_now).await;
+            let retry = due_home(&fixture, retry_at).await;
             assert_eq!(retry.debt_key, home.debt_key);
             assert_eq!(retry.payload, home.payload);
-            let (claim, result) = attempt_home(&fixture, &release, &retry, retry_now).await;
+            let (claim, result, retry_now) = attempt_home(&fixture, &release, &retry).await;
             (claim, result, after_failed_attempt, 2, retry_now)
         }
     };
@@ -360,21 +359,6 @@ async fn assert_retirement_pending(fixture: &SealedFixture, target: &RetireTarge
     );
 }
 
-async fn mongo_retry_time(database: &mongodb::Database, due_at: i64) -> i64 {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let hello = database.run_command(doc! { "hello": 1 }).await.unwrap();
-            let now = hello.get_datetime("localTime").unwrap().timestamp_millis();
-            if now >= due_at {
-                return now;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("the retry must become due on the MongoDB clock")
-}
-
 async fn due_home(fixture: &SealedFixture, now: i64) -> DebtCandidate {
     let due = fixture
         .store
@@ -391,18 +375,31 @@ async fn attempt_home(
     fixture: &SealedFixture,
     release: &HomeRelease,
     home: &DebtCandidate,
-    now: i64,
-) -> (ClaimToken, Result<AttemptResult, HomeReleaseFailure>) {
+) -> (ClaimToken, Result<AttemptResult, HomeReleaseFailure>, i64) {
     let outbox = fixture.store.outbox_debts();
-    let ClaimOutcome::Claimed(claim) = outbox
-        .claim_in(home, "fixture-home-worker", now, now + 60_000)
-        .await
-        .unwrap()
-    else {
-        panic!("the fixture must hold the original home claim during dispatch");
-    };
+    let claim = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let now = DateTime::now().timestamp_millis();
+            if now >= home.next_attempt_at_ms {
+                match outbox
+                    .claim_in(home, "fixture-home-worker", now, now + 60_000)
+                    .await
+                    .unwrap()
+                {
+                    ClaimOutcome::Claimed(claim) => return claim,
+                    ClaimOutcome::Superseded => {}
+                    ClaimOutcome::Isolated(error) => {
+                        panic!("original home was isolated: {error:?}")
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("MongoDB must grant the original home claim within the deadline");
     let result = settle_claimed_home(release, home, &claim, &|| true).await;
-    (claim, result)
+    (claim, result, DateTime::now().timestamp_millis())
 }
 
 fn assert_final_provider_reads(provider: &RecordingRetirementProvider, start: usize) {
