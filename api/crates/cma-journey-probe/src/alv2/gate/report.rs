@@ -7,6 +7,7 @@ use crate::alv2::{
         Check, CheckOperator, Execution, FactValue, Id, PlanCase, Purpose, Report, ReportCoverage,
         Row, RowReport, Sample, Verdict,
     },
+    workspace_agent,
 };
 use std::{collections::BTreeMap, io::Write, path::Path};
 
@@ -213,6 +214,34 @@ fn assess_row(
                 .into_iter()
                 .filter(|check| check.check_id.as_str() == replay.label()),
         );
+    }
+    if matches!(row, Row::Row812 | Row::Row813 | Row::Row814 | Row::Row815) {
+        let results = plan
+            .iter()
+            .filter(|case| case.class == crate::alv2::types::CaseClass::Conformance)
+            .filter_map(|case| bundle.case_result(&case.case_id))
+            .collect::<Vec<_>>();
+        for assessment in
+            workspace_agent::assess_replays(root, &bundle.manifest.cases, &results, row)
+        {
+            let (verdict, reason) = match assessment.verdict {
+                Ok(()) => (Verdict::Pass, "replay_verified"),
+                Err(workspace_agent::Rejection::Missing(reason)) => (Verdict::Blocked, reason),
+                Err(workspace_agent::Rejection::Contradicted(reason)) => (Verdict::Fail, reason),
+            };
+            let mut check = missing(assessment.variant);
+            check.verdict = verdict;
+            check.observed =
+                (verdict != Verdict::Blocked).then_some(FactValue::Bool(verdict == Verdict::Pass));
+            check.reason_code = timing::id(reason);
+            check.sample_ids = assessment.sample_ids;
+            check.evidence_refs = results
+                .iter()
+                .filter(|result| check.sample_ids.contains(&result.sample.sample_id))
+                .flat_map(|result| result.sample.raw_refs.iter().cloned())
+                .collect();
+            checks.push(check);
+        }
     }
     checks.sort_by(|a, b| a.check_id.cmp(&b.check_id));
     populations.sort_by(|a, b| (&a.population, &a.metric).cmp(&(&b.population, &b.metric)));
