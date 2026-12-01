@@ -206,26 +206,19 @@ fn worktree_may_open(agent: &Agent, tree: &layer2_core::sandbox::Worktree) -> bo
 }
 
 fn parent_may_open(sandbox: &layer2_core::sandbox::Sandbox) -> bool {
-    use layer2_core::sandbox::{
-        SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase, SandboxStatus,
-    };
-    match (sandbox.status, sandbox.lifecycle.operation.as_ref()) {
-        (SandboxStatus::Active, _) => true,
-        (SandboxStatus::Reviving, Some(SandboxLifecycleOperation::Revive { phase, .. })) => {
-            matches!(
-                phase,
-                SandboxRevivePhase::ConversationReopen
-                    | SandboxRevivePhase::QueuedMessageDelivery
-                    | SandboxRevivePhase::PublishActive
-            )
-        }
-        (SandboxStatus::Rotating, Some(SandboxLifecycleOperation::ImageRotation { phase, .. })) => {
-            matches!(
-                phase,
-                SandboxImageRotationPhase::ConversationReopen
-                    | SandboxImageRotationPhase::QueuedMessageDelivery
-                    | SandboxImageRotationPhase::PublishActive
-            )
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::SandboxStatus;
+
+    match sandbox.status {
+        SandboxStatus::Active => true,
+        SandboxStatus::Reviving => {
+            sandbox.in_flight_operation().is_some_and(|lease| {
+                lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+            }) && sandbox.runtime.as_ref().is_some_and(|runtime| {
+                runtime.provision_generation
+                    == Some(sandbox.lifecycle.runtime_generation_high_water)
+                    && runtime.boot_id.is_some()
+            })
         }
         _ => false,
     }
