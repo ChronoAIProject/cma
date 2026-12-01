@@ -4,7 +4,7 @@ use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
 use crate::sandbox::lifecycle::ActiveOpLease;
 
-use super::{Sandbox, SandboxStoreError, Workspace};
+use super::{Agent, Sandbox, SandboxStoreError, Workspace};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
 
@@ -18,6 +18,49 @@ pub struct WorkspacePreparationCompletion {
 /// Durable workspace lifecycle discovery and lease fencing.
 #[async_trait]
 pub trait WorkspaceWorkerStore: Send + Sync {
+    /// Read current custody and the fence that originally admitted the operation.
+    async fn workspace_operation(
+        &self,
+        _workspace: &Workspace,
+    ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace operation custody is unavailable",
+        ))
+    }
+
+    /// Convert an in-flight removal when the persisted parent proves it is offline.
+    async fn settle_offline_workspace_work(
+        &self,
+        _workspace: &Workspace,
+        _at: String,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
+    /// Fence normal completion after the original operation budget expires.
+    async fn fence_expired_workspace_effect(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace rollback is unavailable",
+        ))
+    }
+
+    /// Bind the first effect to one parent incarnation across worker takeovers.
+    async fn pin_workspace_effect_target(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+        _parent: &Sandbox,
+        _removal_agents: &[Agent],
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace effect target custody is unavailable",
+        ))
+    }
+
     /// Publish a verified initialization and its event under the same operation.
     async fn publish_workspace_initialization(
         &self,
@@ -29,6 +72,32 @@ pub trait WorkspaceWorkerStore: Send + Sync {
     ) -> Result<Workspace, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction(
             "fenced Workspace initialization publication is unavailable",
+        ))
+    }
+
+    /// Publish failed initialization after the admitted effect has been cleared.
+    async fn publish_workspace_initialization_discard(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace discard publication is unavailable",
+        ))
+    }
+
+    /// Publish completion after the runtime confirms the requested removal.
+    async fn publish_workspace_removal(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace removal publication is unavailable",
         ))
     }
 
