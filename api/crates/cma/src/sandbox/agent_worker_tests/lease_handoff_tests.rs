@@ -1,322 +1,229 @@
-use super::super::super::agent_worker::same_connection_claim;
-use super::super::super::live_agents::LiveAgentAttachment;
+use super::super::first_message_contention_tests::scoped_startup::Fixture;
 use super::*;
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentLogStore, AgentStore, AgentWorkDiscovery,
-    AgentWorkMutation, AgentWorkPublicationParents, AgentWorkerStore, Page, PageRequest,
-    SandboxStore, SandboxStoreError, WorkspaceStore, WorktreeStore,
-};
-use layer2_core::sandbox::{AgentLogEntry, Worktree};
-use layer2_core::seconds_from_rfc3339;
-use tokio::sync::broadcast;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::AgentCommandStore;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use mongodb::bson::{doc, Document};
+use mongodb::event::{command::CommandEvent, EventHandler};
+use mongodb::options::ClientOptions;
+use mongodb::Client;
 
-struct ScriptedCommitStore {
-    inner: Arc<InMemorySandboxStore>,
-    commit_errors: Mutex<VecDeque<Result<(), SandboxStoreError>>>,
+#[derive(Clone, Copy, Debug)]
+enum PublicationFault {
+    Transient,
+    Exhausted,
+    UnknownCommit,
+    OwnerMetadata,
 }
 
-impl ScriptedCommitStore {
-    fn new(inner: Arc<InMemorySandboxStore>, errors: Vec<Result<(), SandboxStoreError>>) -> Self {
-        Self {
-            inner,
-            commit_errors: Mutex::new(errors.into()),
-        }
-    }
-
-    fn next_commit_override(&self) -> Option<Result<(), SandboxStoreError>> {
-        self.commit_errors.lock().unwrap().pop_front()
-    }
-}
-
-macro_rules! forward_lifecycle {
-    ($trait:ident { $(fn $name:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)* }) => {
-        #[async_trait::async_trait]
-        impl $trait for ScriptedCommitStore {
-            $(async fn $name(&self, $($arg: $ty),*) -> $ret {
-                self.inner.$name($($arg),*).await
-            })*
-        }
-    };
-}
-
-forward_lifecycle!(SandboxStore {
-    fn create_sandbox(sandbox: Sandbox) -> Result<(), SandboxStoreError>;
-    fn get_sandbox(id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError>;
-    fn save_sandbox(expected_revision: u64, sandbox: Sandbox) -> Result<(), SandboxStoreError>;
-    fn list_sandboxes(owner: &SubjectId, page: &PageRequest) -> Result<Page<Sandbox>, SandboxStoreError>;
-});
-forward_lifecycle!(WorkspaceStore {
-    fn create_workspace(workspace: Workspace) -> Result<(), SandboxStoreError>;
-    fn get_workspace(id: &WorkspaceId) -> Result<Option<Workspace>, SandboxStoreError>;
-    fn save_workspace(expected_revision: u64, workspace: Workspace) -> Result<(), SandboxStoreError>;
-    fn list_workspaces(sandbox_id: &SandboxId, page: &PageRequest) -> Result<Page<Workspace>, SandboxStoreError>;
-});
-forward_lifecycle!(WorktreeStore {
-    fn create_worktree(worktree: Worktree) -> Result<(), SandboxStoreError>;
-    fn get_worktree(id: &WorktreeId) -> Result<Option<Worktree>, SandboxStoreError>;
-    fn save_worktree(expected_revision: u64, worktree: Worktree) -> Result<(), SandboxStoreError>;
-    fn list_worktrees(workspace_id: &WorkspaceId, page: &PageRequest) -> Result<Page<Worktree>, SandboxStoreError>;
-});
-forward_lifecycle!(AgentStore {
-    fn create_agent(agent: Agent) -> Result<(), SandboxStoreError>;
-    fn get_agent(id: &AgentId) -> Result<Option<Agent>, SandboxStoreError>;
-    fn save_agent(expected_revision: u64, agent: Agent) -> Result<(), SandboxStoreError>;
-    fn list_agents(owner: &SubjectId, page: &PageRequest) -> Result<Page<Agent>, SandboxStoreError>;
-});
-forward_lifecycle!(AgentLogStore {
-    fn append_agent_log(agent_id: &AgentId, appended_at: String, kind: AgentLogKind) -> Result<AgentLogEntry, SandboxStoreError>;
-    fn agent_log(agent_id: &AgentId, after: u64, limit: u16) -> Result<Vec<AgentLogEntry>, SandboxStoreError>;
-});
-
-#[async_trait::async_trait]
-impl AgentWorkerStore for ScriptedCommitStore {
-    async fn due_agent_work_filtered(
-        &self,
-        now: &str,
-        limit: u16,
-        filter: AgentWorkDiscovery<'_>,
-    ) -> Result<Vec<AgentId>, SandboxStoreError> {
-        self.inner.due_agent_work_filtered(now, limit, filter).await
-    }
-    async fn live_agent_connections(
-        &self,
-        page: &PageRequest,
-    ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
-        self.inner.live_agent_connections(page).await
-    }
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.inner.schedule_agent_connection_recovery(request).await
-    }
-    async fn due_agent_work(
-        &self,
-        now: &str,
-        limit: u16,
-    ) -> Result<Vec<AgentId>, SandboxStoreError> {
-        self.inner.due_agent_work(now, limit).await
-    }
-    async fn claim_agent_work(
-        &self,
-        id: &AgentId,
-        holder: &str,
-        now: String,
-        lease_expires_at: String,
-    ) -> Result<Option<Agent>, SandboxStoreError> {
-        self.inner
-            .claim_agent_work(id, holder, now, lease_expires_at)
-            .await
-    }
-    async fn commit_agent_work(
-        &self,
-        mutation: AgentWorkMutation,
-    ) -> Result<(), SandboxStoreError> {
-        if let Some(result) = self.next_commit_override() {
-            return result;
-        }
-        self.inner.commit_agent_work(mutation).await
-    }
-    async fn commit_agent_connection_work(
-        &self,
-        mutation: AgentWorkMutation,
-        parents: AgentWorkPublicationParents,
-    ) -> Result<(), SandboxStoreError> {
-        if let Some(result) = self.next_commit_override() {
-            return result;
-        }
-        self.inner
-            .commit_agent_connection_work(mutation, parents)
-            .await
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]
+async fn committed_open_hands_off_one_command_through_publication_failures() {
+    for fault in [
+        PublicationFault::Transient,
+        PublicationFault::Exhausted,
+        PublicationFault::UnknownCommit,
+        PublicationFault::OwnerMetadata,
+    ] {
+        verify_publication_handoff(fault).await;
     }
 }
 
-async fn claimed_step(
-    step: AgentWorkStep,
-    errors: Vec<Result<(), SandboxStoreError>>,
-    wake: Option<broadcast::Sender<AgentId>>,
-) -> (Harness, Arc<AgentWorker>, Agent, LiveAgentAttachment) {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    harness.now = SystemTime::now();
-    let agent = harness.admit("lease-handoff", Vec::new()).await;
-    for _ in 0..4 {
-        harness.run(&agent.id, harness.now).await;
+async fn verify_publication_handoff(fault: PublicationFault) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("disposable failpoint-enabled replica set");
+    let app = format!("cma-startup-handoff-{}", uuid::Uuid::new_v4().simple());
+    let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    let ready_writes = Arc::new(Mutex::new(Vec::new()));
+    let commits = Arc::new(Mutex::new(Vec::new()));
+    if matches!(fault, PublicationFault::UnknownCommit) {
+        let ready_writes = Arc::clone(&ready_writes);
+        let commits = Arc::clone(&commits);
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Started(event) = event else {
+                return;
+            };
+            let (Ok(session), Ok(number)) = (
+                event.command.get_document("lsid"),
+                event.command.get_i64("txnNumber"),
+            ) else {
+                return;
+            };
+            if event.command_name == "commitTransaction" {
+                commits.lock().unwrap().push((session.clone(), number));
+            } else if event.command.get_array("updates").is_ok_and(|updates| {
+                updates.iter().any(|update| {
+                    update.as_document().is_some_and(|update| {
+                        update.get_document("u").is_ok_and(|update| {
+                            update
+                                .get_document("$set")
+                                .is_ok_and(|fields| fields.contains_key("startup_ready_receipt"))
+                        })
+                    })
+                })
+            }) {
+                ready_writes.lock().unwrap().push((session.clone(), number));
+            }
+        }));
     }
-    let mut current = harness.stored(&agent.id).await;
-    if current.work.step != step {
-        let rev = current.revision;
-        current.work.schedule(step, rfc3339_at(harness.now));
-        current.revision += 1;
-        harness.store.save_agent(rev, current).await.unwrap();
+    let mut fixture = Fixture::new(Client::with_options(options).unwrap()).await;
+    let harness = &fixture.harness;
+    let agent = harness
+        .admit_with_first_message("startup-handoff", Vec::new(), Some("Run once"))
+        .await;
+    let original_command = fixture.command(&agent).await.unwrap();
+    let admitted = fixture.admitted_lease(&agent.id).await;
+    assert_eq!(admitted.op_kind, MajorOpKind::StartAgent);
+    let key = admitted
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = harness
+        .backend
+        .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
+    let attempt = tokio::time::timeout(Duration::from_secs(10), async {
+        let work = fixture.try_run_startup_if_due(&agent.id);
+        tokio::pin!(work);
+        tokio::select! {
+            settled = settled => settled.expect("the receiver committed Open"),
+            result = &mut work => panic!("startup finished before the Open reply: {result:?}"),
+        }
+        let claimed = fixture.admitted_lease(&agent.id).await;
+        assert_eq!(claimed.op_id, admitted.op_id);
+        assert_eq!(claimed.originating_fence(), admitted.originating_fence());
+        assert!(claimed.lease_until_ms <= claimed.deadline_at_ms);
+        assert!(fixture.wake.is_empty());
+        assert_eq!(fixture.command(&agent).await.unwrap(), original_command);
+        match fault {
+            PublicationFault::OwnerMetadata => {
+                let mut current = harness.stored(&agent.id).await;
+                let revision = current.revision;
+                current.conversation.preferences.title = Some("Renamed".into());
+                current.conversation.preferences.revision += 1;
+                current.revision += 1;
+                harness.store.save_agent(revision, current).await.unwrap();
+            }
+            PublicationFault::Transient | PublicationFault::Exhausted => {
+                let count = match fault {
+                    PublicationFault::Transient => 1_i32,
+                    _ => 64_i32,
+                };
+                admin
+                    .run_command(doc! {
+                        "configureFailPoint": "failCommand", "mode": {"times": count},
+                        "data": {"failCommands": ["update"], "appName": &app,
+                            "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"]},
+                    })
+                    .await
+                    .unwrap();
+            }
+            PublicationFault::UnknownCommit => {
+                admin
+                    .run_command(doc! {
+                        "configureFailPoint": "failCommand", "mode": {"times": 10_i32},
+                        "data": {"failCommands": ["commitTransaction"], "appName": &app,
+                            "writeConcernError": {"code": 50_i32,
+                                "codeName": "MaxTimeMSExpired",
+                                "errmsg": "injected startup acknowledgement loss"}},
+                    })
+                    .await
+                    .unwrap();
+            }
+        }
+        release.send(()).unwrap();
+        work.await
+    })
+    .await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    let attempt = attempt.expect("bounded startup attempt");
+    if matches!(fault, PublicationFault::Exhausted) {
+        assert!(attempt.is_err());
+        assert!(fixture.wake.is_empty());
+        let pending = harness.stored(&agent.id).await;
+        assert_eq!(pending.status, AgentStatus::Starting);
+        assert!(pending.conversation.conversation_id.is_none());
+        assert_eq!(fixture.command(&agent).await.unwrap(), original_command);
+        let remaining = fixture.admitted_lease(&agent.id).await;
+        assert_eq!(remaining.op_id, admitted.op_id);
+        assert_eq!(remaining.originating_fence(), admitted.originating_fence());
+        assert!(remaining.lease_until_ms <= remaining.deadline_at_ms);
     }
-    let stamp = rfc3339_at(harness.now);
-    let claimed = harness
+    let ready = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let current = harness.stored(&agent.id).await;
+            if current.status == AgentStatus::Ready {
+                return current;
+            }
+            fixture.run_startup_if_due(&agent.id).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("original Open reaches Ready");
+    if matches!(fault, PublicationFault::OwnerMetadata) {
+        assert_eq!(
+            ready.conversation.preferences.title.as_deref(),
+            Some("Renamed")
+        );
+    }
+    if matches!(fault, PublicationFault::UnknownCommit) {
+        let ready_writes = ready_writes.lock().unwrap();
+        let [transaction] = ready_writes.as_slice() else {
+            panic!("ambiguous acknowledgement must not repeat Ready");
+        };
+        let commits = commits.lock().unwrap();
+        assert!(
+            commits
+                .iter()
+                .filter(|commit| *commit == transaction)
+                .count()
+                > 1
+        );
+    }
+    assert!(ready.operation_lease().is_none());
+    let row = fixture
+        .database
+        .collection::<Document>("agents")
+        .find_one(doc! {"_id": ready.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = row
+        .get_document("startup_ready_receipt")
+        .unwrap()
+        .get_document("proof")
+        .unwrap();
+    assert_eq!(receipt.get_str("effect_key").unwrap(), key.as_str());
+    let command = fixture.command(&agent).await.unwrap();
+    assert_eq!(command.get("_id"), original_command.get("_id"));
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    assert!(harness.backend.prompt_acceptances().is_empty());
+    assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+    assert!(fixture.wake.is_empty());
+    let command_id = AgentCommandId(command.get_str("_id").unwrap().into());
+    let authority = fixture.authority(&ready).await;
+    let worker = super::super::sdk_conformance_tests::command_worker_for_startup(
+        harness,
+        "startup-handoff-command",
+    )
+    .await;
+    authority
+        .run(worker.run_scheduled(&command_id))
+        .await
+        .unwrap()
+        .unwrap();
+    let dispatched = harness
         .store
-        .claim_agent_work(
-            &agent.id,
-            "agent-worker",
-            stamp.clone(),
-            rfc3339_at(harness.now + Duration::from_secs(18 * 60)),
-        )
+        .get_command(&command_id)
         .await
         .unwrap()
         .unwrap();
-    let lease_secs = seconds_from_rfc3339(&claimed.work.lease.as_ref().unwrap().expires_at)
-        .unwrap()
-        - seconds_from_rfc3339(&stamp).unwrap();
-    assert_eq!(
-        lease_secs, 150,
-        "{step:?} lease must be capped at 150s, got {lease_secs}s"
-    );
-    let target = Harness::target(&claimed);
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let attachment = match harness.registry.staged_attachment(&target, fence).unwrap() {
-        Some(staged) => {
-            harness.registry.publish_and_activate(&staged).unwrap();
-            staged
-        }
-        None => {
-            let (input, updates, _sender) = channels();
-            let att = harness
-                .registry
-                .attach(
-                    claimed.id.clone(),
-                    target.conversation_id,
-                    target.runtime_generation,
-                    fence,
-                    claimed.capabilities.clone(),
-                    input,
-                    updates,
-                    Arc::new(NoopRecorder),
-                )
-                .unwrap();
-            harness.registry.publish_and_activate(&att).unwrap();
-            att
-        }
-    };
-    let store = Arc::new(ScriptedCommitStore::new(harness.store.clone(), errors));
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    if let Some(wake) = wake {
-        config = config.with_command_wake(wake);
-    }
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store,
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
-        },
-        config,
-    );
-    (harness, worker, claimed, attachment)
-}
-
-#[tokio::test(start_paused = true)]
-async fn publish_connection_retries_transient_unavailable_and_wakes_command_scheduler() {
-    let (wake_tx, mut wake_rx) = broadcast::channel(8);
-    let (harness, worker, claimed, attachment) = claimed_step(
-        AgentWorkStep::PublishConnection,
-        vec![
-            Err(SandboxStoreError::Unavailable("transient pool blip".into())),
-            Err(SandboxStoreError::Unavailable(
-                "transient network blip".into(),
-            )),
-        ],
-        Some(wake_tx),
-    )
-    .await;
-    worker
-        .finish_connection_publication(claimed.clone(), &attachment, None, harness.now)
-        .await
-        .unwrap();
-    let after = harness.stored(&claimed.id).await;
-    assert_eq!(after.work.step, AgentWorkStep::None);
-    assert!(after.work.lease.is_none());
-    assert_eq!(wake_rx.try_recv().unwrap(), claimed.id);
-}
-
-#[tokio::test(start_paused = true)]
-async fn publish_connection_releases_lease_on_exhausted_unavailable_instead_of_stranding() {
-    let errors = (0..9)
-        .map(|i| Err(SandboxStoreError::Unavailable(format!("transient-{i}"))))
-        .collect();
-    let (harness, worker, claimed, attachment) =
-        claimed_step(AgentWorkStep::PublishConnection, errors, None).await;
-    worker
-        .finish_connection_publication(claimed.clone(), &attachment, None, harness.now)
-        .await
-        .unwrap();
-    let after = harness.stored(&claimed.id).await;
-    assert_eq!(after.work.step, AgentWorkStep::PublishConnection);
-    assert!(
-        after.work.lease.is_none(),
-        "PublishConnection lease must be explicitly released on exhausted Unavailable"
-    );
-    assert_eq!(after.work.attempts, 1);
-    let ready_secs = seconds_from_rfc3339(&after.work.ready_at).unwrap();
-    let now_secs = seconds_from_rfc3339(&rfc3339_at(harness.now)).unwrap();
-    assert!(ready_secs <= now_secs + 3);
-}
-
-#[tokio::test(start_paused = true)]
-async fn ambiguous_commit_preserves_short_capped_lease_without_starting_second_transaction() {
-    let (harness, worker, claimed, attachment) = claimed_step(
-        AgentWorkStep::PublishConnection,
-        vec![Err(SandboxStoreError::Unavailable(
-            "ambiguous commit: socket reset".into(),
-        ))],
-        None,
-    )
-    .await;
-    let err = worker
-        .finish_connection_publication(claimed.clone(), &attachment, None, harness.now)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, SandboxStoreError::Unavailable(_)));
-    assert_eq!(harness.stored(&claimed.id).await, claimed);
-}
-
-#[tokio::test(start_paused = true)]
-async fn same_connection_claim_tolerates_fence_noops_and_title_preference_updates() {
-    let (harness, _, claimed, _) =
-        claimed_step(AgentWorkStep::PublishConnection, Vec::new(), None).await;
-    assert!(same_connection_claim(
-        &claimed,
-        &claimed,
-        "agent-worker",
-        harness.now
-    ));
-    let mut renamed = claimed.clone();
-    renamed.revision += 1;
-    renamed.conversation.preferences.title = Some("Renamed".into());
-    renamed.conversation.preferences.revision += 1;
-    assert!(same_connection_claim(
-        &claimed,
-        &renamed,
-        "agent-worker",
-        harness.now
-    ));
-    let mut with_first = claimed.clone();
-    with_first.revision += 1;
-    with_first.conversation.first_message = Some(
-        FirstMessageRecord::new(&claimed.creation_key, "hello", rfc3339_at(harness.now)).unwrap(),
-    );
-    assert_eq!(
-        with_first
-            .conversation
-            .first_message
-            .as_ref()
-            .unwrap()
-            .state,
-        FirstMessageDelivery::Queued
-    );
-    assert!(same_connection_claim(
-        &claimed,
-        &with_first,
-        "agent-worker",
-        harness.now
-    ));
+    assert!(dispatched.work.lease.is_none());
+    assert!(dispatched.work.dispatch.is_some());
+    assert_eq!(harness.backend.prompt_acceptances().len(), 1);
+    fixture.database.drop().await.unwrap();
 }
