@@ -10,6 +10,8 @@ jobs:
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09" # v5
+        with:
+          fetch-depth: 2
       -
         uses: "actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1" # v6
         with:
@@ -26,6 +28,14 @@ jobs:
           python3 -B .github/scripts/omarchy-ci-scan-tests.py
           python3 -B .github/scripts/effective_config_reads_tests.py
           python3 -B .github/scripts/effective_config_reads.py
+      -
+        name: "Validate the switch registry"
+        env:
+          SWITCH_REGISTRY_BASE: "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+        run: |
+          python3 -m pip install --disable-pip-version-check -r .github/scripts/switch_registry/requirements.txt
+          python3 -B -m unittest discover -s .github/scripts -p 'switch_registry_tests.py'
+          python3 -B .github/scripts/switch_registry_scan.py --base "$SWITCH_REGISTRY_BASE"
       -
         name: "Usage shadow drill finalization regressions"
         run: "python3 -B .github/scripts/acceptance/test_usage_shadow_drill.py"
@@ -96,7 +106,7 @@ jobs:
       -
         name: "Root contains only permitted entries"
         run: |
-          allowed=".git .github api web CLAUDE.md AGENTS.md CONTRIBUTING.md README.md LICENSE NOTICE .gitignore .dockerignore"
+          allowed=".git .github api config web CLAUDE.md AGENTS.md CONTRIBUTING.md README.md LICENSE NOTICE .gitignore .dockerignore"
           fail=0
           shopt -s dotglob nullglob
           for entry in *; do
