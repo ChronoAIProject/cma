@@ -7,10 +7,13 @@ pub(in crate::store) async fn validate_lineage_transaction(
     session: &mut ClientSession,
     require_runtime: bool,
 ) -> TxResult<AgentProvenanceSnapshot> {
-    let snapshot =
-        crate::store::agent_provenance::read_snapshot(store, &identity.agent_id, session)
-            .await
-            .map_err(provenance_error)?;
+    let snapshot = crate::store::agent_provenance::read_access_grant_snapshot(
+        store,
+        &identity.agent_id,
+        session,
+    )
+    .await
+    .map_err(provenance_error)?;
     let lineage = &snapshot.resource.lineage;
     let agent = lineage.agent.as_ref().ok_or(AgentAccessError::NotFound)?;
     let creation = snapshot

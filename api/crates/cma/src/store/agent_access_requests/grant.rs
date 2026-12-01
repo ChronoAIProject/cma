@@ -7,7 +7,8 @@ use crate::store::sandbox_mongo::{record_bson, signed, unsigned};
 use crate::store::sandboxes::read_sandbox;
 use cma_am_mongo_primitives::guarded::{self, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
-use layer2_core::sandbox::SandboxEventKind;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxEventKind};
 use mongodb::bson::{Bson, Document};
 
 impl MongoSandboxStore {
@@ -183,6 +184,24 @@ pub(super) fn sandbox_operation_fence(row: &Document) -> Result<u64, AgentAccess
         },
         _ => Err(AgentAccessError::Unavailable),
     }
+}
+
+pub(in crate::store) fn read_sandbox_for_access_grant(
+    row: &Document,
+) -> Result<Sandbox, SandboxStoreError> {
+    sandbox_operation_fence(row)
+        .map_err(|_| SandboxStoreError::Corrupt("invalid access grant Sandbox fence".into()))?;
+    if row
+        .get_document("op_lease")
+        .is_ok_and(|lease| lease.len() == 1)
+    {
+        // A settled operation may retain only its counter. The caller reads
+        // the counter from the original row and has no active operation to hydrate.
+        let mut aggregate = row.clone();
+        aggregate.remove("op_lease");
+        return read_sandbox(&aggregate);
+    }
+    read_sandbox(row)
 }
 
 pub(super) fn matches_completed_operation(
