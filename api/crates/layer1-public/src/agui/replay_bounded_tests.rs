@@ -56,6 +56,12 @@ async fn turn_replay_keeps_its_first_terminal_across_pages() {
     let cases = [
         (
             AgentLogKind::TurnCompleted { turn_sequence: 3 },
+            AgentLogKind::Stopped {
+                reason: "owner".into(),
+            },
+        ),
+        (
+            AgentLogKind::TurnCompleted { turn_sequence: 3 },
             AgentLogKind::Deleted,
         ),
         (

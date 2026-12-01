@@ -89,20 +89,18 @@ pub(super) fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxSt
         {
             return Err(SandboxStoreError::SequenceConflict);
         }
-        if matches!(entry.kind, AgentLogKind::TurnStarted { turn_sequence, .. }
-            if ordinal != 1 || Some(turn_sequence) != turn)
-        {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
         match entry.kind {
+            AgentLogKind::TurnStarted { turn_sequence, .. } => {
+                if ordinal != 1 || Some(turn_sequence) != turn {
+                    return Err(SandboxStoreError::SequenceConflict);
+                }
+            }
+            _ if ordinal == 1 => return Err(SandboxStoreError::SequenceConflict),
             AgentLogKind::TurnCompleted { turn_sequence }
             | AgentLogKind::TurnFailed { turn_sequence, .. }
             | AgentLogKind::TurnInterrupted { turn_sequence }
-                if Some(turn_sequence) != turn || ordinal == 1 =>
+                if Some(turn_sequence) != turn =>
             {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            AgentLogKind::Stopped { .. } | AgentLogKind::Deleted if ordinal == 1 => {
                 return Err(SandboxStoreError::SequenceConflict);
             }
             _ => {}
@@ -313,5 +311,8 @@ mod tests {
         row.insert("turn_id", "4");
         row.insert("seq_no", 4_i64);
         assert_eq!(read_entry(&row).unwrap().seq, 7);
+        row.insert("turn_id", "7");
+        row.insert("seq_no", 1_i64);
+        assert_eq!(read_entry(&row), Err(SandboxStoreError::SequenceConflict));
     }
 }
