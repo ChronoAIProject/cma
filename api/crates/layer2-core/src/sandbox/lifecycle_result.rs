@@ -171,10 +171,7 @@ impl SandboxLifecycleResult {
                     authority.operation_id.clone(),
                     authority.requested_at.as_str(),
                 )
-            } else if matches!(
-                sandbox.status,
-                SandboxStatus::Provisioning | SandboxStatus::Installing
-            ) {
+            } else if sandbox.status == SandboxStatus::Provisioning {
                 (
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),
                     sandbox.created_at.as_str(),
