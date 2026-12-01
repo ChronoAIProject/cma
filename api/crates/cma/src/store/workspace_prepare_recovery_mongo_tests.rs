@@ -143,6 +143,7 @@ async fn mongo_prepare_recovery_refuses_any_historical_agent_and_preserves_faile
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard() {
+    use crate::sandbox::binding_lifecycle_test_support::WorkspaceWorker;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
     use layer2_core::sandbox::store::WorkspaceWorkerStore;
     use layer2_core::sandbox::SandboxCredentialAuthority;
@@ -267,6 +268,26 @@ async fn mongo_prepare_recovery_admits_a_successor_only_after_confirmed_discard(
     assert_eq!(successor.op_kind, rollback.op_kind);
     assert_eq!(successor.op_fence, rollback.op_fence + 1);
     assert_eq!(successor.op_id, "second");
+
+    let store = std::sync::Arc::new(store);
+    let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);
+    assert!(worker
+        .run_one(&original.id, SystemTime::now())
+        .await
+        .unwrap());
+    let expected_key = successor
+        .effect_keys(original.id.as_str())
+        .supervisor_operation_key("initialize-workspace")
+        .to_string();
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].request.rt_op_id, expected_key);
+        assert!(requests[0].authority_fence > successor.op_fence);
+    }
+    let pending = store.get_workspace(&original.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, WorkspaceStatus::Preparing);
+    assert_eq!(pending.work.attempts, 1);
     client.database(&name).drop().await.unwrap();
 }
 
