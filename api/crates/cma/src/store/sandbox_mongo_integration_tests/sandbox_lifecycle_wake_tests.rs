@@ -14,6 +14,8 @@ async fn retirement_seal_wakes_after_commit_and_replays_only_for_the_owner() {
     let (_, name) = database("retirement_seal_wake").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut original = sandbox("sbx_retirement_seal_wake");
+    original.credential.current = None;
+    original.credential.delivered = false;
     original.name = "seal-wake".into();
     let mut same_owner = sandbox("sbx_retirement_later");
     same_owner.name = "later".into();
@@ -144,7 +146,9 @@ async fn retirement_seal_wakes_after_confirming_an_ambiguous_commit() {
     options.app_name = Some(name.clone());
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let parent = sandbox("sbx_retirement_ack");
+    let mut parent = sandbox("sbx_retirement_ack");
+    parent.credential.current = None;
+    parent.credential.delivered = false;
     store.create_sandbox(parent.clone()).await.unwrap();
     let before = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
     let request = RetireRequest {
