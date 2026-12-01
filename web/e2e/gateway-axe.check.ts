@@ -1,0 +1,93 @@
+import { expect, test, type Page } from '@playwright/test';
+import axe from 'axe-core';
+import { setupChannelList } from './redesign-channel.fixture';
+
+async function scan(page: Page) {
+  return page.evaluate(async () => {
+    const engine = (window as unknown as { axe: typeof axe }).axe;
+    const { violations, incomplete } = await engine.run({
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
+      },
+    });
+    const summarize = (results: typeof violations) =>
+      results.map(({ id, nodes }) => ({
+        id,
+        nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+      }));
+    return { violations: summarize(violations), incomplete: summarize(incomplete) };
+  });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600]) {
+    test(`LOCAL Event Gateway axe at ${width}px in ${theme} mode`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      const fixture = await setupChannelList(page, baseURL!, theme);
+      expect(await page.locator('body').getAttribute('data-ds-dark-theme')).toBe(
+        theme === 'dark' ? '' : null,
+      );
+      const row = page
+        .getByRole('region', { name: 'Channels', exact: true })
+        .getByRole('treeitem', { name: /^Example team/ });
+      await expect(row).toBeVisible();
+      await page.addScriptTag({ content: axe.source });
+      const channels = await scan(page);
+
+      await fixture.setPhase('selecting channel');
+      await row.click();
+      const map = page.getByRole('region', { name: 'Delivery map' });
+      const settings = map.getByRole('button', { name: /^Channel: Example team/ });
+      await expect(settings).toBeVisible();
+      const deliveryMap = await scan(page);
+
+      await settings.focus();
+      await page.keyboard.press('Enter');
+      const editor = page.getByRole('dialog', { name: 'Channel settings', exact: true });
+      await expect(editor.getByLabel('Channel name', { exact: true })).toHaveValue('Example team');
+      const channelEditor = await scan(page);
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeFocused();
+
+      await fixture.setPhase('opening Activity');
+      const showActivity = map.getByRole('button', { name: 'Activity', exact: true });
+      await showActivity.focus();
+      await page.keyboard.press('Enter');
+      await fixture.setPhase('reading Activity');
+      await expect(page.getByRole('dialog').getByText('demo-event-01')).toBeVisible();
+      const activity = await scan(page);
+
+      await page.keyboard.press('Escape');
+      await expect(showActivity).toBeFocused();
+
+      const results = { channels, deliveryMap, channelEditor, activity };
+      await info.attach('axe.json', {
+        body: JSON.stringify({ version: axe.version, width, theme, results }, null, 2),
+        contentType: 'application/json',
+      });
+      for (const [surface, result] of Object.entries(results)) {
+        const violations = result.violations.flatMap(({ id, nodes }) =>
+          nodes
+            // The shared shell's mobile title and desktop splitter need landmark work.
+            // Keep them in the audit attachment while gating on all other nodes.
+            .filter(
+              ({ target }) =>
+                !(
+                  id === 'region' &&
+                  target.length === 1 &&
+                  (target[0] === '.frame__title' || target[0] === '.frame__handle')
+                ),
+            )
+            .map(({ target, failureSummary }) => ({ id, target, failureSummary })),
+        );
+        expect.soft(violations, surface).toEqual([]);
+      }
+      expect(fixture.state.writes).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+    });
+  }
+}

@@ -6,16 +6,32 @@ set -euo pipefail
 script_directory=$(dirname -- "${BASH_SOURCE[0]}")
 repo_root=$(CDPATH='' cd -- "${script_directory}/../.." && pwd -P)
 unset CMA_AUTHENTICATED_TEST_MONGODB_URI CHRONO_TEST_MONGODB_URI CHRONO_TEST_MONGODB_FAILPOINT_URI
-# shellcheck source=.github/scripts/backend-nextest.sh
-source "$script_directory/backend-nextest.sh"
 # Select product groups before creating a fixture. The default preserves the
 # full local contract for callers outside path-selected CI.
 contract_track=${1:-all}
 case "$contract_track" in am|eg|all) ;; *) echo 'expected am, eg or all' >&2; exit 2 ;; esac
+eg_shard=${CMA_EG_MONGO_SHARD-all}
+case "$contract_track:$eg_shard" in
+  eg:storage-and-ingress|eg:routed-turns|am:all|all:all) ;;
+  eg:all)
+    if [[ "${CI:-false}" == true ]]; then
+      echo 'CI must select an EG Mongo shard' >&2
+      exit 2
+    fi
+    ;;
+  *) echo 'expected storage-and-ingress or routed-turns for the EG Mongo shard' >&2; exit 2 ;;
+esac
+# shellcheck source=.github/scripts/backend-nextest.sh
+source "$script_directory/backend-nextest.sh"
+
+eg_group=storage-and-ingress
 contract_nextest() {
   local owner=$1
   shift
-  if [[ "$contract_track" == all || "$contract_track" == "$owner" ]]; then
+  if [[ "$contract_track" != all && "$contract_track" != "$owner" ]]; then
+    return 0
+  fi
+  if [[ "$owner" != eg || "$eg_shard" == all || "$eg_shard" == "$eg_group" ]]; then
     nextest_build "$@"
   fi
 }
@@ -146,6 +162,7 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 
 # Explicit selection keeps replica delivery tests environmental in normal unit
 # runs while requiring their real authenticated Mongo execution in this gate.
+eg_group=routed-turns
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(=turns::routed::recovery_tests::provider_outcome::live_scope_loss_after_provider_start_counts_one_refused_attempt)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
@@ -164,6 +181,7 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 
 # PR B's replica capability and unresolved-history regressions are outside the
 # broad partition-discovery and delayed-effect selections above.
+eg_group=storage-and-ingress
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~replicas::membership::capability::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
