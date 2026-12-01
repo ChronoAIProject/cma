@@ -256,7 +256,7 @@ impl AgentCommandService {
                         &authorized,
                         &target,
                         request,
-                        super::admission_model_credit::ReservationPolicy {
+                        model_credit::ReservationPolicy {
                             requires_funding,
                             may_refresh,
                             sandbox_fence,
