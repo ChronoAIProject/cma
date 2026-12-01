@@ -1602,12 +1602,10 @@ async fn reads_require_capability_and_hide_another_owner() {
 async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
     let statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
     ];
@@ -1651,6 +1649,15 @@ async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
         assert_eq!(
             service.delete(&deleter, &sandbox.id).await.unwrap(),
             retiring
+        );
+        let foreign = caller("foreign-owner", [Capability::DeleteOwnSandbox]);
+        assert_eq!(
+            service.delete(&foreign, &sandbox.id).await,
+            Err(SandboxServiceError::NotFound)
+        );
+        assert_eq!(
+            store.get_sandbox(&sandbox.id).await.unwrap(),
+            Some(retiring)
         );
     }
 }

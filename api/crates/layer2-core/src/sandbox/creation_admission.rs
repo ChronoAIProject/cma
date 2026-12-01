@@ -1,7 +1,7 @@
 use super::store::WorkspaceAdmissionKind;
 use super::{
     Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery, Sandbox, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxModelError, SandboxReviveCause, SandboxStatus,
+    SandboxModelError, SandboxReviveCause, SandboxStatus,
 };
 
 impl WorkspaceAdmissionKind {
@@ -23,10 +23,11 @@ impl Sandbox {
         self.lifecycle.checkpoint_capture.is_none()
             && (matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
                 || (self.status == SandboxStatus::Reviving
-                    && matches!(
-                        self.lifecycle.operation,
-                        Some(SandboxLifecycleOperation::Revive { .. })
-                    )))
+                    && self
+                        .lifecycle
+                        .operation
+                        .as_ref()
+                        .is_some_and(|operation| operation.expected_status() == self.status)))
     }
 
     /// Persist with the child reservation, after all admission checks succeed.

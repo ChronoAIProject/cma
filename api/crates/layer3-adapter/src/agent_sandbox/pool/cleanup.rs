@@ -20,6 +20,20 @@ pub struct NativePoolMember {
     pub uid: String,
 }
 
+impl NativePoolMember {
+    pub fn new(
+        name: impl Into<String>,
+        uid: impl Into<String>,
+        home_storage_uid: Option<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            uid: uid.into(),
+            pvc_uid: home_storage_uid,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativePoolCleanup {

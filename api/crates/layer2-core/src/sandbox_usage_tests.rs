@@ -19,12 +19,15 @@ fn sandbox_usage_start_pause_resume_terminate_counts_runtime_intervals_once() {
     value.status = SandboxStatus::Provisioning;
     let (created, _) = observe(None, &value, 1, &at(0), false).unwrap().unwrap();
     value.runtime = runtime.clone();
-    value.status = SandboxStatus::Installing;
     let (started, event) = observe(Some(&created), &value, 2, &at(10), false)
         .unwrap()
         .unwrap();
     assert_eq!(event.kind, UsageEventKind::Started);
     assert_eq!(event.quantity.uptime_seconds, 0);
+    assert_eq!(event.status, "provisioning");
+    assert!(observe(Some(&started), &value, 2, &at(10), false)
+        .unwrap()
+        .is_none());
     value.status = SandboxStatus::Pausing;
     let (pausing, _) = observe(Some(&started), &value, 3, &at(50), false)
         .unwrap()
@@ -36,6 +39,9 @@ fn sandbox_usage_start_pause_resume_terminate_counts_runtime_intervals_once() {
         .unwrap();
     assert_eq!(event.kind, UsageEventKind::Paused);
     assert_eq!(paused.totals.uptime_seconds, 60);
+    assert!(observe(Some(&paused), &value, 4, &at(70), false)
+        .unwrap()
+        .is_none());
     assert_eq!(
         paused.totals_at(timestamp(&at(100)).unwrap()).unwrap(),
         paused.totals

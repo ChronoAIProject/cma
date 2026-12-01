@@ -222,6 +222,48 @@ pub enum AgentLogKind {
     Deleted,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentPreparationStage {
+    WaitForWorkspace,
+    AddWorktree,
+    MaterializeHome,
+    InstallSkill,
+    OpenConversation,
+    PublishReady,
+}
+
+impl AgentPreparationStage {
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::WaitForWorkspace => "waiting for the Workspace",
+            Self::AddWorktree => "adding the Worktree",
+            Self::MaterializeHome => "preparing the Agent home",
+            Self::InstallSkill => "installing an Agent skill",
+            Self::OpenConversation => "opening the Agent conversation",
+            Self::PublishReady => "publishing Agent readiness",
+        }
+    }
+}
+
+impl AgentLogKind {
+    /// Project recorded initial preparation evidence for the owner diagnostic.
+    pub fn initial_preparation_failure(&self) -> Option<(AgentPreparationStage, &TypedFailure)> {
+        let Self::WorkStepFailed { step, failure } = self else {
+            return None;
+        };
+        let stage = match step {
+            AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
+            AgentWorkStep::AddWorktree => AgentPreparationStage::AddWorktree,
+            AgentWorkStep::MaterializeHome => AgentPreparationStage::MaterializeHome,
+            AgentWorkStep::InstallSkill => AgentPreparationStage::InstallSkill,
+            AgentWorkStep::OpenConversation => AgentPreparationStage::OpenConversation,
+            AgentWorkStep::PublishReady => AgentPreparationStage::PublishReady,
+            _ => return None,
+        };
+        Some((stage, failure))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentLogEntry {
@@ -315,6 +357,24 @@ pub enum SandboxEventKind {
     },
 }
 
+impl SandboxEventKind {
+    /// Whether an event belongs to the owner-facing lifecycle replay.
+    pub fn is_public_replay_event(&self) -> bool {
+        let retired_status =
+            |status: SandboxStatus| matches!(status.name(), "installing" | "credential_rotating");
+        match self {
+            Self::WorkStepCompleted { .. }
+            | Self::WorkStepFailed { .. }
+            | Self::CheckpointSealed { .. } => false,
+            Self::StatusChanged { from, to } => !retired_status(*from) && !retired_status(*to),
+            Self::RuntimeRecoveryAdmitted {
+                previous_status, ..
+            } => !retired_status(*previous_status),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxEvent {
@@ -322,4 +382,93 @@ pub struct SandboxEvent {
     pub seq: u64,
     pub appended_at: String,
     pub kind: SandboxEventKind,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{AgentLogKind, AgentPreparationStage, SandboxEventKind, TypedFailure};
+
+    #[test]
+    fn historical_sandbox_events_preserve_their_original_payloads() {
+        for document in [
+            json!({"type": "status_changed", "from": "provisioning", "to": "installing"}),
+            json!({"type": "status_changed", "from": "credential_rotating", "to": "active"}),
+            json!({
+                "type": "work_step_completed",
+                "step": {"kind": "create_profile_workspace", "index": 2}
+            }),
+            json!({
+                "type": "work_step_failed",
+                "step": {"kind": "teardown_runtime"},
+                "failure": {"class": "runtime_unavailable", "detail": "runtime did not stop"}
+            }),
+            json!({"type": "checkpoint_sealed", "object_reference": "historical-checkpoint"}),
+        ] {
+            let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(!kind.is_public_replay_event());
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+        for document in [
+            json!({"type": "status_changed", "from": "provisioning", "to": "active"}),
+            json!({
+                "type": "failed",
+                "failure": {"class": "runtime_unavailable", "detail": "runtime did not respond"}
+            }),
+            json!({
+                "type": "home_restored",
+                "restore_id": "restore-1",
+                "backup_id": "backup-1",
+                "restored_to": "home"
+            }),
+        ] {
+            let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert!(kind.is_public_replay_event());
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+    }
+
+    #[test]
+    fn historical_agent_log_steps_preserve_their_original_payloads() {
+        for document in [
+            json!({"type": "work_step_completed", "step": "publish_ready"}),
+            json!({
+                "type": "work_step_failed",
+                "step": "close_process",
+                "failure": {"class": "runtime_unavailable", "detail": "agent did not stop"}
+            }),
+        ] {
+            let kind: AgentLogKind = serde_json::from_value(document.clone()).unwrap();
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+    }
+
+    #[test]
+    fn initial_preparation_diagnostics_keep_the_stage_and_exclude_cleanup() {
+        use AgentPreparationStage::*;
+
+        let failure = TypedFailure {
+            class: "runtime_unavailable".into(),
+            detail: "runtime did not respond".into(),
+        };
+        for (step, expected) in [
+            ("wait_for_workspace", Some(WaitForWorkspace)),
+            ("add_worktree", Some(AddWorktree)),
+            ("materialize_home", Some(MaterializeHome)),
+            ("install_skill", Some(InstallSkill)),
+            ("open_conversation", Some(OpenConversation)),
+            ("publish_ready", Some(PublishReady)),
+            ("close_process", None),
+            ("publish_deleted", None),
+        ] {
+            let document = json!({"type": "work_step_failed", "step": step, "failure": failure});
+            let entry: AgentLogKind = serde_json::from_value(document).unwrap();
+            assert_eq!(
+                entry.initial_preparation_failure(),
+                expected.map(|stage| (stage, &failure)),
+                "{step}"
+            );
+        }
+    }
 }

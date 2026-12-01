@@ -21,6 +21,10 @@ use layer2_core::sandbox::SandboxPolicy;
 mod authority;
 mod credential_rotation;
 mod execute;
+#[path = "execution.rs"]
+pub(crate) mod execution;
+#[path = "fenced_timeout.rs"]
+pub(crate) mod fenced_timeout;
 mod home;
 mod initial_runtime;
 mod install_failure;
@@ -33,6 +37,7 @@ mod retirement;
 mod retirement_credentials;
 mod retry;
 mod scheduling;
+pub(crate) use scheduling::SandboxReceiverCustody;
 mod startup_hold;
 mod support;
 mod teardown;
@@ -240,6 +245,8 @@ impl SandboxWorkerConfig {
 }
 
 pub(crate) struct SandboxWorker {
+    scoped_operations: std::sync::OnceLock<Arc<dyn scheduling::ScopedSandboxOperations>>,
+    scoped_inflight: scheduling::ScopedInFlight,
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
@@ -267,6 +274,8 @@ impl SandboxWorker {
         funding: Arc<dyn SandboxFundingAdapter>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            scoped_operations: std::sync::OnceLock::new(),
+            scoped_inflight: scheduling::ScopedInFlight::default(),
             dependencies,
             config,
             funding,

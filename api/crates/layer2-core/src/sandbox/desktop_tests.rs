@@ -135,7 +135,6 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
     let id = AgentId("agt_test".into());
     for sandbox_status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Reviving,
         SandboxStatus::Paused,

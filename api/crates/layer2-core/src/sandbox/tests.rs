@@ -211,27 +211,20 @@ fn legacy_agent_without_grants_deserializes_fail_closed() {
 fn every_status_pair_is_governed_by_an_explicit_whitelist() {
     let sandbox_statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retired,
     ];
     let expected = [
-        (SandboxStatus::Provisioning, SandboxStatus::Installing),
         (SandboxStatus::Provisioning, SandboxStatus::Reviving),
         (SandboxStatus::Provisioning, SandboxStatus::Retiring),
-        (SandboxStatus::Installing, SandboxStatus::Active),
-        (SandboxStatus::Installing, SandboxStatus::Reviving),
-        (SandboxStatus::Installing, SandboxStatus::Retiring),
         (SandboxStatus::Active, SandboxStatus::Pausing),
         (SandboxStatus::Active, SandboxStatus::Reviving),
-        (SandboxStatus::Active, SandboxStatus::CredentialRotating),
         (SandboxStatus::Active, SandboxStatus::Rotating),
         (SandboxStatus::Active, SandboxStatus::Retiring),
         (SandboxStatus::Pausing, SandboxStatus::Paused),
@@ -244,9 +237,6 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
         (SandboxStatus::Reviving, SandboxStatus::Active),
         (SandboxStatus::Reviving, SandboxStatus::Pausing),
         (SandboxStatus::Reviving, SandboxStatus::Retiring),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Active),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Reviving),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Retiring),
         (SandboxStatus::Rotating, SandboxStatus::Active),
         (SandboxStatus::Rotating, SandboxStatus::Pausing),
         (SandboxStatus::Rotating, SandboxStatus::Paused),
@@ -386,9 +376,10 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     sandbox.status = SandboxStatus::Provisioning;
     sandbox.revision = u64::MAX;
     let original = sandbox.clone();
-    assert!(sandbox
-        .transition(SandboxStatus::Installing, "later".into(), None)
-        .is_err());
+    assert_eq!(
+        sandbox.transition(SandboxStatus::Retiring, "2026-01-02T00:00:00Z".into(), None),
+        Err(SandboxModelError::invalid_value("sandbox.revision"))
+    );
     assert_eq!(sandbox, original);
 
     let mut workspace = workspace();

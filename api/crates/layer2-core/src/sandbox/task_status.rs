@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
+use super::lifecycle::SandboxStatus;
+use super::{
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus as StoredSandboxStatus,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,21 +22,21 @@ pub enum AgentTaskStatus {
 
 impl AgentTaskStatus {
     pub fn in_sandbox(self, sandbox: &super::Sandbox) -> Self {
+        self.for_sandbox_status(project_sandbox_status(sandbox.status))
+    }
+
+    fn for_sandbox_status(self, status: SandboxStatus) -> Self {
         if matches!(self, Self::Failed | Self::Stopped) {
             return self;
         }
-        if let Some(operation) = &sandbox.lifecycle.operation {
-            return match operation {
-                super::SandboxLifecycleOperation::Pause { .. } => Self::Paused,
-                _ => Self::Starting,
-            };
-        }
-        match sandbox.status {
-            super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating => self,
-            super::SandboxStatus::Paused | super::SandboxStatus::Pausing => Self::Paused,
-            super::SandboxStatus::Failed => Self::Failed,
-            super::SandboxStatus::Retiring | super::SandboxStatus::Retired => Self::Stopped,
-            _ => Self::Starting,
+        match status {
+            SandboxStatus::Active => self,
+            SandboxStatus::Paused | SandboxStatus::Pausing => Self::Paused,
+            SandboxStatus::Failed => Self::Failed,
+            SandboxStatus::Retiring | SandboxStatus::Retired => Self::Stopped,
+            SandboxStatus::Provisioning | SandboxStatus::Reviving | SandboxStatus::Rotating => {
+                Self::Starting
+            }
         }
     }
 
@@ -161,6 +164,61 @@ impl AgentTaskStatus {
             AgentLogKind::TurnInterrupted { .. } => Self::Stopped,
             AgentLogKind::TurnStarted { .. } => Self::Working,
             _ => Self::Unknown,
+        }
+    }
+}
+
+// Until the aggregate is promoted, normalize its stored status at the read
+// boundary so the projection only needs the canonical states.
+fn project_sandbox_status(status: StoredSandboxStatus) -> SandboxStatus {
+    match status {
+        StoredSandboxStatus::Provisioning | StoredSandboxStatus::Installing => {
+            SandboxStatus::Provisioning
+        }
+        StoredSandboxStatus::Active | StoredSandboxStatus::CredentialRotating => {
+            SandboxStatus::Active
+        }
+        StoredSandboxStatus::Pausing => SandboxStatus::Pausing,
+        StoredSandboxStatus::Paused => SandboxStatus::Paused,
+        StoredSandboxStatus::Reviving => SandboxStatus::Reviving,
+        StoredSandboxStatus::Rotating => SandboxStatus::Rotating,
+        StoredSandboxStatus::Retiring => SandboxStatus::Retiring,
+        StoredSandboxStatus::Failed => SandboxStatus::Failed,
+        StoredSandboxStatus::Retired => SandboxStatus::Retired,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentTaskStatus, SandboxStatus, StoredSandboxStatus};
+    use crate::sandbox::lifecycle_test_support::sandbox;
+
+    #[test]
+    fn service_credential_refresh_preserves_task_progress() {
+        let mut value = sandbox();
+        value.status = StoredSandboxStatus::CredentialRotating;
+        for status in [AgentTaskStatus::Working, AgentTaskStatus::Completed] {
+            assert_eq!(status.in_sandbox(&value), status);
+        }
+    }
+
+    #[test]
+    fn task_progress_projects_through_canonical_sandbox_status() {
+        use AgentTaskStatus::{Failed, Paused, Starting, Stopped, Working};
+        for (sandbox_status, expected) in [
+            (SandboxStatus::Provisioning, Starting),
+            (SandboxStatus::Active, Working),
+            (SandboxStatus::Pausing, Paused),
+            (SandboxStatus::Paused, Paused),
+            (SandboxStatus::Reviving, Starting),
+            (SandboxStatus::Rotating, Starting),
+            (SandboxStatus::Retiring, Stopped),
+            (SandboxStatus::Failed, Failed),
+            (SandboxStatus::Retired, Stopped),
+        ] {
+            assert_eq!(Working.for_sandbox_status(sandbox_status), expected);
+            assert_eq!(Failed.for_sandbox_status(sandbox_status), Failed);
+            assert_eq!(Stopped.for_sandbox_status(sandbox_status), Stopped);
         }
     }
 }

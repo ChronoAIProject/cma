@@ -1896,7 +1896,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
             source: Default::default(),
             service_grants: Vec::new(),
             service_scope: None,
-            reaches: profiles.sandbox.content.nyxid_services.clone(),
+            reaches: profiles.sandbox.content.service_scopes().to_vec(),
             key_generation: 0,
             delivered: false,
             current: None,
