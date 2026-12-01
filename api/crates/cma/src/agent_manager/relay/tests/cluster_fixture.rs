@@ -34,14 +34,6 @@ pub(super) async fn cluster_with_middleware(
     (store, instances)
 }
 
-pub(crate) async fn cluster_with_store(
-    count: usize,
-    store: Arc<dyn OwnershipStore>,
-    wrap: impl Fn(Router) -> Router,
-) -> Vec<Instance> {
-    spawn_cluster(count, Default::default(), false, wrap, || store.clone()).await
-}
-
 pub(super) async fn audited_cluster(
     count: usize,
     capacity: crate::config::RelayCapacityConfig,
@@ -170,14 +162,6 @@ async fn spawn_cluster(
 
 pub(crate) async fn acquire(
     store: &MemoryOwnershipStore,
-    instances: &[Instance],
-    id: &AgentId,
-) -> (usize, Arc<Authority>) {
-    acquire_for_store(store, instances, id).await
-}
-
-pub(crate) async fn acquire_for_store(
-    store: &dyn OwnershipStore,
     instances: &[Instance],
     id: &AgentId,
 ) -> (usize, Arc<Authority>) {
