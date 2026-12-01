@@ -1,0 +1,7 @@
+.effective-config__table {
+  margin-block: 16px;
+}
+
+.effective-config__table td {
+  overflow-wrap: anywhere;
+}

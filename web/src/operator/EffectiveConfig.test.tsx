@@ -1,0 +1,123 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ApiError } from '@cma/client';
+import { parseEffectiveConfig } from '../api-client/admin/effective-config';
+import { configSnapshot } from '../api-client/tests/effective-config.fixture';
+import { chooseOptionValue } from '../test/select';
+import { EffectiveConfig } from './EffectiveConfig';
+import { Operations } from './Operations';
+import { operatorClient } from './testFixtures';
+
+afterEach(() => window.history.replaceState(null, '', '/'));
+
+describe('Effective configuration', () => {
+  it('only opens from Operations for a settings operator', async () => {
+    const client = operatorClient();
+    window.history.replaceState(null, '', '/operations?tab=effective_config');
+    render(<Operations client={client} capabilities={['read_activity_log']} />);
+    await screen.findByRole('tab', { name: 'Activity', selected: true });
+    expect(screen.queryByRole('tab', { name: 'Effective configuration' })).not.toBeInTheDocument();
+    expect(client.admin.readEffectiveConfig).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to the selected Operations tab when access to the view disappears', async () => {
+    const client = operatorClient();
+    client.admin.readEffectiveConfig.mockResolvedValue(
+      parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager'),
+    );
+    window.history.replaceState(null, '', '/operations?tab=effective_config');
+    const { rerender } = render(
+      <Operations client={client} capabilities={['configure_platform', 'read_activity_log']} />,
+    );
+    await screen.findByText('EXAMPLE_FLAG');
+    screen.getByRole('button', { name: 'Refresh snapshot' }).focus();
+    rerender(<Operations client={client} capabilities={['read_activity_log']} />);
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.queryByText('EXAMPLE_FLAG')).not.toBeInTheDocument();
+  });
+
+  it('shows the available service independently from the missing one', async () => {
+    const client = operatorClient();
+    client.admin.readEffectiveConfig.mockImplementation(async (service) => {
+      if (service === 'agent-manager') throw new ApiError(404, 'unavailable');
+      return parseEffectiveConfig(configSnapshot(service), service);
+    });
+    render(<EffectiveConfig client={client} />);
+    expect(await screen.findByText(/Agent Manager startup snapshot is unavailable/)).toBeVisible();
+
+    const picker = screen.getByRole('button', { name: 'Configuration service' });
+    await chooseOptionValue(userEvent.setup(), picker, 'event-gateway');
+    const table = await screen.findByRole('table', { name: 'Event Gateway settings' });
+    expect(within(table).getByText('false')).toBeVisible();
+    expect(within(table).getByText('Default')).toBeVisible();
+    expect(within(table).getByText('9007199254740993')).toBeVisible();
+    expect(within(table).getByText('Standalone override')).toBeVisible();
+    expect(within(table).getByText('[REDACTED]')).toBeVisible();
+    expect(picker).toHaveFocus();
+  });
+
+  it('keeps keyboard focus on refresh and clears rows when access is refused', async () => {
+    const client = operatorClient();
+    const snapshot = parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager');
+    let refuse!: (error: unknown) => void;
+    client.admin.readEffectiveConfig.mockResolvedValueOnce(snapshot).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    render(<EffectiveConfig client={client} />);
+    await screen.findByText('EXAMPLE_FLAG');
+    const refresh = screen.getByRole('button', { name: 'Refresh snapshot' });
+    refresh.focus();
+    const user = userEvent.setup();
+    await user.keyboard('{Enter}');
+    expect(refresh).toHaveFocus();
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByText('EXAMPLE_FLAG')).not.toBeInTheDocument();
+
+    await act(async () => refuse(new ApiError(403, 'synthetic detail')));
+    expect(screen.getByRole('status')).toHaveTextContent('does not have permission');
+    expect(screen.queryByText('synthetic detail')).not.toBeInTheDocument();
+    expect(refresh).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(client.admin.readEffectiveConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a previous service response after changing selection', async () => {
+    const client = operatorClient();
+    const snapshot = parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager');
+    let finish!: (value: typeof snapshot) => void;
+    client.admin.readEffectiveConfig.mockImplementation(async (service) => {
+      if (service === 'agent-manager')
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return { ...snapshot, service, settings: [] };
+    });
+    render(<EffectiveConfig client={client} />);
+    const previous = client.admin.readEffectiveConfig.mock.calls[0]?.[1]?.signal;
+    await chooseOptionValue(
+      userEvent.setup(),
+      screen.getByRole('button', { name: 'Configuration service' }),
+      'event-gateway',
+    );
+    await screen.findByText('No settings were reported in this snapshot.');
+    expect(previous?.aborted).toBe(true);
+    await act(async () => finish(snapshot));
+    expect(screen.queryByText('EXAMPLE_FLAG')).not.toBeInTheDocument();
+  });
+
+  it('can recover a transient read failure with an explicit refresh', async () => {
+    const client = operatorClient();
+    const snapshot = parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager');
+    client.admin.readEffectiveConfig
+      .mockRejectedValueOnce(new ApiError(503, 'identity unavailable'))
+      .mockResolvedValueOnce({ ...snapshot, hash_complete: false });
+    render(<EffectiveConfig client={client} />);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Could not read'));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh snapshot' }));
+    expect(await screen.findByText('Snapshot coverage is incomplete.')).toBeVisible();
+  });
+});
