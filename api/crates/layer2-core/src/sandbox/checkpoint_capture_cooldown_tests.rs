@@ -1,13 +1,13 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     validate_lifecycle_mutation, SandboxEventStore, SandboxLifecycleAgentScope,
     SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
     SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
 };
-use crate::sandbox::{
-    sandbox_checkpoint_due, InMemorySandboxStore, SandboxEventKind, SandboxRotationIdentity,
-};
+use crate::sandbox::{sandbox_checkpoint_due, InMemorySandboxStore, SandboxEventKind};
 
 const RELEASED: &str = "2026-09-05T00:31:00Z";
 const BEFORE: &str = "2026-09-05T00:32:59Z";
@@ -23,7 +23,10 @@ fn active() -> Sandbox {
 }
 
 fn failed_capture() -> Sandbox {
-    let mut current = active();
+    failed_capture_from(active())
+}
+
+fn failed_capture_from(mut current: Sandbox) -> Sandbox {
     current.begin_checkpoint_capture(NOW.into()).unwrap();
     current
         .claim_checkpoint_capture("capture".into(), NOW.into(), EXPIRES.into())
@@ -130,17 +133,42 @@ fn legacy_without_a_completed_capture_does_not_invent_a_cooldown() {
 
 #[test]
 fn cooldown_does_not_delay_manual_pause_rotation_retirement_or_runtime_loss_recovery() {
-    let current = completed_capture();
+    let mut current = failed_capture_from(crate::sandbox::runtime_update_test_support::native());
+    current
+        .complete_checkpoint_writer_resume("resume", 2, RELEASED.into())
+        .unwrap();
     assert!(!current.checkpoint_capture_cooldown_elapsed(RELEASED));
     let mut paused = current.clone();
-    paused.begin_pause(RELEASED.into(), None).unwrap();
+    let pause = lease(
+        paused.operation_lease(),
+        "pause",
+        MajorOpKind::PauseSandbox,
+        RELEASED,
+    );
+    paused.begin_pause(RELEASED.into(), None, pause).unwrap();
     let mut rotated = current.clone();
-    let identity = SandboxRotationIdentity::capture(&rotated, &[]).unwrap();
+    let update = lease(
+        rotated.operation_lease(),
+        "update",
+        MajorOpKind::UpdateSandboxImage,
+        RELEASED,
+    );
     rotated
-        .begin_image_rotation("image-v2".into(), identity, RELEASED.into())
+        .request_runtime_update("image-v2".into(), false, RELEASED.into())
+        .unwrap();
+    rotated
+        .begin_image_rotation("image-v2".into(), RELEASED.into(), update)
         .unwrap();
     let mut retired = current.clone();
-    retired.begin_retirement(RELEASED.into()).unwrap();
+    let retirement = lease(
+        retired.operation_lease(),
+        "retire",
+        MajorOpKind::RetireSandbox,
+        RELEASED,
+    );
+    retired
+        .begin_retirement(RELEASED.into(), retirement)
+        .unwrap();
     let mut recovered = current.clone();
     recovered
         .recover_runtime_loss(&[], false, RELEASED.into())
@@ -267,7 +295,10 @@ async fn memory_cooldown_rejects_forged_begin_and_generic_timestamp_changes_atom
 
 mod lease_and_retry {
     use super::super::tests::{active, claim, fence, mutation, EXPIRES, HOLDER, LATER};
+    use crate::sandbox::lifecycle::MajorOpKind;
+    use crate::sandbox::lifecycle_execution_tests::seed_pause;
     use crate::sandbox::lifecycle_test_support::{checkpoint, NOW};
+    use crate::sandbox::lifecycle_tests::lease;
     use crate::sandbox::store::{SandboxLifecycleExecutionStore, SandboxStore, SandboxStoreError};
     use crate::sandbox::*;
 
@@ -279,10 +310,20 @@ mod lease_and_retry {
                 if rotation {
                     let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
                     value
-                        .begin_image_rotation("image-v2".into(), identity, NOW.into())
+                        .lifecycle
+                        .start_image_rotation(&value.id, NOW.into(), "image-v2".into(), identity)
                         .unwrap();
+                    value
+                        .transition(SandboxStatus::Rotating, NOW.into(), None)
+                        .unwrap();
+                    value.hydrate_operation_lease(Some(lease(
+                        None,
+                        "phase-rotation",
+                        MajorOpKind::UpdateSandboxImage,
+                        NOW,
+                    )));
                 } else {
-                    value.begin_pause(NOW.into(), None).unwrap();
+                    seed_pause(&mut value, None);
                 }
                 let claim_work = |value: &mut Sandbox| {
                     value

@@ -1,4 +1,6 @@
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, IDLE_AT, NOW};
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     validate_lifecycle_mutation, AgentConversationMutation, AgentConversationStore, AgentStore,
     InMemorySandboxStore, SandboxLifecycleAgentScope, SandboxLifecycleCommand,
@@ -41,8 +43,18 @@ fn native() -> Sandbox {
 fn lost_pause() -> Sandbox {
     let mut value = native();
     value
-        .begin_pause(IDLE_AT.into(), Some("Paused by you.".into()))
+        .lifecycle
+        .start_pause(&value.id, IDLE_AT.into(), Some("Paused by you.".into()))
         .unwrap();
+    value
+        .transition(SandboxStatus::Pausing, IDLE_AT.into(), None)
+        .unwrap();
+    value.hydrate_operation_lease(Some(lease(
+        None,
+        "pause",
+        MajorOpKind::PauseSandbox,
+        IDLE_AT,
+    )));
     value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
     value
 }
@@ -234,9 +246,13 @@ fn repeated_runtime_loss_preserves_pause_but_new_creation_cancels_it() {
         .resume_pause
         .is_some());
     let original = value.clone();
+    assert!(value.in_flight_operation().is_some_and(|lease| {
+        lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+    }));
     value
-        .record_creation_admission(SandboxReviveCause::AgentCreation, NOW.into())
+        .record_creation_admission(SandboxReviveCause::AgentCreation, NOW.into(), None)
         .unwrap();
+    assert_eq!(value.operation_lease(), original.operation_lease());
     assert!(value
         .retained_home_recovery()
         .unwrap()
