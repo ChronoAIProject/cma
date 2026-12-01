@@ -246,13 +246,12 @@ impl AgentCommandStore for MongoSandboxStore {
         scope: &str,
         key_sha256: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn read_control_receipt(
@@ -268,13 +267,12 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         key: &str,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "external_event_key": key })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn get_operation_command(
@@ -305,20 +303,19 @@ impl AgentCommandStore for MongoSandboxStore {
         {
             return Err(CommandLedgerError::Corrupt);
         }
-        first.as_ref().map(records::read).transpose()
+        targeted_control::read_optional_command(self, first).await
     }
 
     async fn get_response_command(
         &self,
         id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "response_id": id.as_str() })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn reserve_command(
@@ -341,13 +338,12 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         id: &AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.agent_commands
+        let row = self
+            .agent_commands
             .find_one(doc! { "_id": id.as_str() })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?
-            .as_ref()
-            .map(records::read)
-            .transpose()
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        targeted_control::read_optional_command(self, row).await
     }
 
     async fn get_command_for_read(
@@ -359,13 +355,10 @@ impl AgentCommandStore for MongoSandboxStore {
             .find_one(doc! {"_id": id.as_str()})
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        row.as_ref()
-            .map(|row| {
-                let command = records::read(row)?;
-                let needs_review = command_requires_review(&command, row);
-                Ok((command, needs_review))
-            })
-            .transpose()
+        let Some(row) = row else { return Ok(None) };
+        let command = targeted_control::read_checked_command(self, &row).await?;
+        let needs_review = command_requires_review(&command, &row);
+        Ok(Some((command, needs_review)))
     }
 
     async fn command_review_page(
