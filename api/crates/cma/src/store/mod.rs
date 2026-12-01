@@ -37,6 +37,7 @@ mod agent_log_integrity;
 mod agent_log_reads;
 pub(crate) mod agent_log_segment_reads;
 pub(crate) mod agent_log_segments;
+use agent_log_segments::startup_failure::MongoAgentStartupCustody;
 mod agent_log_store;
 pub(crate) mod agent_log_telemetry;
 mod agent_log_transcript;
@@ -49,8 +50,6 @@ mod agent_provenance;
 mod agent_provenance_backfill;
 mod agent_provenance_inventory;
 mod agent_reads;
-#[path = "agent_log_segments/startup_failure.rs"]
-mod agent_startup_failure;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
@@ -371,9 +370,7 @@ impl MongoSandboxStore {
         self: &std::sync::Arc<Self>,
     ) -> Option<crate::sandbox::AgentStartupWrites> {
         let ownership = self.agent_ownership.clone()?;
-        let custody = std::sync::Arc::new(
-            agent_startup_failure::MongoAgentStartupWriteCustody::new(self.clone()),
-        );
+        let custody = std::sync::Arc::new(MongoAgentStartupCustody::new(self.clone()));
         Some(crate::sandbox::AgentStartupWrites::new(
             self.client.clone(),
             self.agents.clone(),
