@@ -253,7 +253,11 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         )?;
         (effect.agents, effect.worktrees) = workspace_victims(&state, &next);
         if offline && (!offline_parent(parent) || !victims_are_terminal(&state, &next, &effect)) {
-            return Err(SandboxStoreError::SandboxNotReady);
+            return Err(if parent.status == SandboxStatus::Paused {
+                SandboxStoreError::WorkspaceRemovalSandboxPaused
+            } else {
+                SandboxStoreError::SandboxNotReady
+            });
         }
         let mut candidate = state.clone();
         candidate.workspace_effects.insert(id.clone(), effect);

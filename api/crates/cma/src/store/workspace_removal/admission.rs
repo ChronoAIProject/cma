@@ -123,7 +123,9 @@ pub(in crate::store) async fn prepare_removal(
             if removing {
                 return Ok(PreparedWorkspaceRemoval::Complete(workspace));
             }
-            return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
+            return Err(ApplyError::Domain(
+                SandboxStoreError::WorkspaceRemovalSandboxPaused,
+            ));
         };
         Some(op_fence)
     } else {
@@ -147,10 +149,7 @@ pub(in crate::store) async fn prepare_removal(
         return Ok(PreparedWorkspaceRemoval::Complete(workspace));
     }
     if retired || paused_fence.is_some() {
-        crate::store::workspace_admission::lock_offline_removal_records(
-            store, &workspace, &parent, &children, session,
-        )
-        .await?;
+        lock_offline_removal_records(store, &workspace, &parent, &children, session).await?;
     } else {
         lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
     }
@@ -179,7 +178,14 @@ pub(in crate::store) async fn prepare_removal(
     )
     .await?;
     finish_or_stage_paused(
-        store, session, workspace, lease, parent, paused_fence, children, now,
+        store,
+        session,
+        workspace,
+        lease,
+        parent,
+        paused_fence,
+        children,
+        now,
     )
     .await
 }
@@ -312,4 +318,70 @@ pub(in crate::store) async fn apply_removal(
         at,
     )
     .await
+}
+
+async fn lock_offline_removal_records(
+    store: &MongoSandboxStore,
+    workspace: &Workspace,
+    parent: &Sandbox,
+    children: &RemovalChildren,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let mut parent_filter = doc! {
+        "_id": parent.id.as_str(), "owner": parent.owner.as_str(), "status": parent.status.name(),
+        "revision": signed(parent.revision, "offline removal parent revision")
+            .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+        "ledger_maintenance": {"$exists": false},
+    };
+    if parent.status == SandboxStatus::Paused {
+        parent_filter.insert("channel_reuse_cleanup_execution", doc! {"$exists": false});
+        parent_filter.insert(
+            crate::store::native_retirement_action::FIELD,
+            doc! {"$exists": false},
+        );
+    }
+    lock_removal_record(&store.sandboxes, parent_filter, session).await?;
+    let agent_revisions = children.agents.iter().map(|agent| {
+        (
+            &store.agents,
+            agent.id.as_str(),
+            agent.revision,
+            agent.status.name(),
+        )
+    });
+    let worktree_revisions = children.worktrees.values().map(|worktree| {
+        (
+            &store.worktrees,
+            worktree.id.as_str(),
+            worktree.revision,
+            worktree.status.name(),
+        )
+    });
+    for (collection, id, revision, status) in agent_revisions.chain(worktree_revisions) {
+        let filter = doc! {
+            "_id": id, "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str(),
+            "workspace_id": workspace.id.as_str(),
+            "status": status,
+            "revision": signed(revision, "offline removal child revision")
+                .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+        };
+        lock_removal_record(collection, filter, session).await?;
+    }
+    Ok(())
+}
+
+async fn lock_removal_record(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    filter: mongodb::bson::Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let locked = collection
+        .update_one(filter, doc! {"$inc": {"removal_lock_fence": 1_i64}})
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if locked.matched_count != 1 {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    Ok(())
 }

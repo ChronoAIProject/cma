@@ -283,7 +283,11 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
             store
                 .begin_workspace_removal(&target.id, &target.owner, NOW.into())
                 .await,
-            Err(SandboxStoreError::SandboxNotReady)
+            Err(if status == SandboxStatus::Paused {
+                SandboxStoreError::WorkspaceRemovalSandboxPaused
+            } else {
+                SandboxStoreError::SandboxNotReady
+            })
         );
         assert_eq!(
             store.get_sandbox(&parent.id).await.unwrap(),
