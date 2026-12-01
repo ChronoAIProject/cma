@@ -104,7 +104,7 @@ async fn exchange_observations() {
     let target: SocketAddr = target.parse().unwrap();
     assert!(target.ip().is_loopback());
     let mut stream = BufReader::new(TcpStream::connect(target).await.unwrap());
-    let fixture = Supervisor::opened_slot_fixture().await;
+    let fixture = Supervisor::bootstrapped_slot_fixture().await;
     let supervisor = fixture.supervisor.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     stream

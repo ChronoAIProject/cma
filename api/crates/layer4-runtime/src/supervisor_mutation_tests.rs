@@ -435,14 +435,15 @@ mod slots {
 
         let install_request = request(4, 'e', workspace);
         for _ in 0..2 {
-            let result: ControlResponse = fixture
-                .post("/runtime/control", &install_request)
-                .await
-                .error_for_status()
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
+            let response = fixture.post("/runtime/control", &install_request).await;
+            let status = response.status();
+            let body = response.bytes().await.unwrap();
+            assert!(
+                status.is_success(),
+                "{status}: {}",
+                String::from_utf8_lossy(&body)
+            );
+            let result: ControlResponse = serde_json::from_slice(&body).unwrap();
             assert!(matches!(result, ControlResponse::InstallSkill(reply)
                 if reply.authority_fence == 4 && reply.receipt.rt_op_id == "e".repeat(64)));
         }

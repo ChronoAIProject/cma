@@ -167,13 +167,44 @@ pub(crate) mod v4_slots {
         }
 
         pub(crate) async fn opened(&self) -> OpenAgentCompleteResponse {
-            self.post(OPEN_AGENT_COMPLETE_PATH, &self.open(1, 'a', "1"))
+            self.open_at(1).await
+        }
+
+        pub(crate) async fn open_at(&self, fence: u64) -> OpenAgentCompleteResponse {
+            self.post(OPEN_AGENT_COMPLETE_PATH, &self.open(fence, 'a', "1"))
                 .await
                 .error_for_status()
                 .unwrap()
                 .json()
                 .await
                 .unwrap()
+        }
+
+        pub(crate) async fn bootstrap(&self) {
+            *self.supervisor.phase.write().await = Phase::Provisioned;
+            let provenance = MutationProvenance {
+                workspace_id: None,
+                ..self.provenance(1)
+            };
+            let payload = serde_json::json!({
+                "rt_op_id": "0".repeat(64),
+                "credential": {"value":"fixture-only", "custody_generation":1},
+                "install": {"commands":[], "timeout_s":5, "total_timeout_s":10, "output_limit":1024},
+                "default_workspace": {"workspace_id":"default_id", "name":"default-project",
+                    "source":{"type":"init"}, "clone_depth":1}
+            });
+            let response = self
+                .post(
+                    BOOTSTRAP_RUNTIME_PATH,
+                    &FencedRequest::new_v4(1, payload, provenance),
+                )
+                .await;
+            let status = response.status();
+            assert!(
+                status.is_success(),
+                "{status}: {}",
+                response.text().await.unwrap()
+            );
         }
 
         async fn output_stream(&self) -> uuid::Uuid {
@@ -448,6 +479,13 @@ impl Supervisor {
     pub(crate) async fn opened_slot_fixture() -> v4_slots::SlotFixture {
         let fixture = Self::slot_fixture().await;
         fixture.opened().await;
+        fixture
+    }
+
+    pub(crate) async fn bootstrapped_slot_fixture() -> v4_slots::SlotFixture {
+        let fixture = Self::slot_fixture().await;
+        fixture.bootstrap().await;
+        fixture.open_at(2).await;
         fixture
     }
 }
