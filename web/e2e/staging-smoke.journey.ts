@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { assertPageSafe, readOnlyGuard } from './security';
+import { allowStagingUsageReads } from './staging-smoke-usage';
 
 async function open(page: Page, path: string) {
   const response = await page.goto(path, { waitUntil: 'domcontentloaded' });
@@ -19,7 +20,8 @@ async function agents(page: Page) {
   return (await link.count()) ? link.getAttribute('href') : null;
 }
 
-async function usage(page: Page, admin: boolean) {
+async function smokeUsage(page: Page, baseURL: string, admin: boolean, blocked: string[]) {
+  await allowStagingUsageReads(page, baseURL, admin, blocked);
   await open(page, admin ? '/operations' : '/usage');
   const surface = admin
     ? page.getByRole('region', { name: 'Sandbox resource dashboard', exact: true })
@@ -106,8 +108,10 @@ test('Read-only staging smoke', async ({ context, baseURL }, info) => {
   } else {
     results.push({ step: 'Agent detail', failure: 'An existing Agent in the list is required' });
   }
-  await check('Operations overview', 'operations.png', (page) => usage(page, true));
-  await check('Usage', 'usage.png', (page) => usage(page, false));
+  await check('Operations overview', 'operations.png', (page) =>
+    smokeUsage(page, baseURL, true, blocked),
+  );
+  await check('Usage', 'usage.png', (page) => smokeUsage(page, baseURL, false, blocked));
   await check('Event Gateway channels', 'event-gateway.png', async (page) => {
     await open(page, '/event-gateway');
     const channels = page.getByRole('tree', { name: 'Channels', exact: true });
