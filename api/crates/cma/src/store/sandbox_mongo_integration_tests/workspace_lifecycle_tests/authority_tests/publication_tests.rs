@@ -227,7 +227,7 @@ async fn predecessor_cannot_publish_successor_snapshot_under_original_scope() {
             let after = successor.get_workspace(&before.id).await.unwrap().unwrap();
             assert_eq!(
                 after.work.prepare_observations.unwrap().operation_id,
-                before.operation_id(WorkspaceWorkStep::Prepare)
+                format!("workspace:{}:prepare:v1", before.id)
             );
         }
     }

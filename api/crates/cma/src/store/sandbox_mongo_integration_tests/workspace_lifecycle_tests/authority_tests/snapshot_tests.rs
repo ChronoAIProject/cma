@@ -118,10 +118,8 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
     // A terminal mutation clears this exact lease; preservation must not retain it.
     let revision = workspace.revision;
     let lease = workspace.work.lease.clone().unwrap();
-    workspace
-        .work
-        .advance(&lease.holder, lease.fence, WorkspaceWorkStep::None, at(0))
-        .unwrap();
+    assert!(workspace.work.owns(&lease.holder, lease.fence));
+    workspace.work.reset_schedule(at(0));
     let failure = TypedFailure {
         class: "fixture_failed".into(),
         detail: "test completion".into(),

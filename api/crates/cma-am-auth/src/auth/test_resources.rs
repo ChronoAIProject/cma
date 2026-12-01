@@ -92,7 +92,7 @@ pub fn workspace(id: &str, sandbox_id: &str, owner: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

@@ -1094,7 +1094,7 @@ pub(super) fn workspace_resource(
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "d".repeat(40)),
         status,
-        work: WorkspaceWorkState::settled(stamp(0)),
+        work: WorkspaceWorkState::new(stamp(0)),
         next_worktree_number: 1,
         created_at: stamp(0),
         ready_at: (status == WorkspaceStatus::Ready).then(|| stamp(0)),

@@ -248,7 +248,7 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
     workspace
         .transition(WorkspaceStatus::Removing, NOW.into(), None)
         .unwrap();
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     store
         .save_workspace(revision, workspace.clone())
         .await
@@ -385,12 +385,11 @@ async fn checkpoint_capture_begin_refuses_pending_and_expired_child_writer_work(
             store.save_agent(revision, agent).await.unwrap();
         } else {
             let revision = workspace.revision;
-            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+            workspace.work = WorkspaceWorkState::new(NOW.into());
             workspace.status = WorkspaceStatus::Removing;
             if expired {
                 workspace
-                    .work
-                    .claim("old".into(), NOW, MINUTE.into())
+                    .claim_work("old".into(), NOW, MINUTE.into())
                     .unwrap();
             }
             workspace.revision += 1;

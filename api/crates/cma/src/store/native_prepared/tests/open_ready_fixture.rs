@@ -78,7 +78,7 @@ async fn admit_hierarchy(
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::pending(NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(mut workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -102,7 +102,6 @@ async fn admit_hierarchy(
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
-    workspace.work.step = WorkspaceWorkStep::None;
     workspace.revision += 1;
     store
         .save_workspace(workspace.revision - 1, workspace.clone())

@@ -17,7 +17,7 @@ async fn ordinary_inactivity_fences_workspace_work_after_the_evidence_snapshot()
             .await
             .unwrap();
         let mut working = idle.clone();
-        working.work = WorkspaceWorkState::pending(LATER.into());
+        working.work = WorkspaceWorkState::new(LATER.into());
         if leased {
             working
                 .work

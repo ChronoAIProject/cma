@@ -104,7 +104,7 @@ pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(IDLE_AT.into()),
+        work: WorkspaceWorkState::new(IDLE_AT.into()),
         next_worktree_number: 1,
         created_at: IDLE_AT.into(),
         ready_at: Some(IDLE_AT.into()),
@@ -117,7 +117,7 @@ pub(super) fn workspace(sandbox: &Sandbox) -> Workspace {
 pub(super) fn preparing_workspace(sandbox: &Sandbox) -> Workspace {
     let mut workspace = workspace(sandbox);
     workspace.status = WorkspaceStatus::Preparing;
-    workspace.work = WorkspaceWorkState::pending(IDLE_AT.into());
+    workspace.work = WorkspaceWorkState::new(IDLE_AT.into());
     workspace.resolved_commit = None;
     workspace.ready_at = None;
     workspace

@@ -7,7 +7,7 @@ fn fixture() -> (Sandbox, Workspace, Worktree, Agent) {
     let parent = sandbox("sbx_census");
     let mut workspace = workspace(&parent, "wks_atomic", "project");
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::settled(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let (worktree, mut agent) = worktree_and_agent(&parent.id);
     agent.status = AgentStatus::Failed;
     agent.failure = Some(TypedFailure {

@@ -35,7 +35,7 @@ fn workspace(parent: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(MINUTE.into()),
+        work: WorkspaceWorkState::new(MINUTE.into()),
         next_worktree_number: 1,
         created_at: MINUTE.into(),
         ready_at: None,
@@ -324,7 +324,7 @@ async fn workspace_parent_read_and_write_abort_preserve_fresh_transaction_retry_
         detail: "fixture publication".into(),
     };
     let mut failed = claimed.clone();
-    failed.work.schedule(WorkspaceWorkStep::None, MINUTE.into());
+    failed.work.reset_schedule(MINUTE.into());
     failed
         .transition(
             WorkspaceStatus::Failed,

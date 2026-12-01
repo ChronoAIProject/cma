@@ -426,7 +426,7 @@ async fn insert_hierarchy(store: &MongoSandboxStore, parent: &Sandbox) -> Agent 
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::settled(NOW.into()),
+            work: WorkspaceWorkState::new(NOW.into()),
             next_worktree_number: 2,
             created_at: NOW.into(),
             ready_at: Some(NOW.into()),

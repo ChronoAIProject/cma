@@ -37,7 +37,6 @@ async fn insert(store: &MongoSandboxStore, child: &Workspace) {
 fn removing(parent: &Sandbox, id: &str) -> Workspace {
     let mut child = workspace(parent, id, id);
     child.status = WorkspaceStatus::Removing;
-    child.work.step = WorkspaceWorkStep::Remove;
     child
 }
 
@@ -233,7 +232,7 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(claimed));
 
     let mut newer = child.clone();
-    newer.work.step = WorkspaceWorkStep::Remove;
+    newer.status = WorkspaceStatus::Removing;
     let filter = doc! {"_id": child.id.as_str()};
     peer.workspaces
         .replace_one(filter.clone(), workspace_document(&newer).unwrap())

@@ -116,7 +116,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::pending(NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(mut workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -143,7 +143,6 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
-    workspace.work.step = WorkspaceWorkStep::None;
     workspace.revision += 1;
     store
         .save_workspace(workspace.revision - 1, workspace.clone())

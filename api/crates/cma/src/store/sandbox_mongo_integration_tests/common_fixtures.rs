@@ -267,7 +267,7 @@ pub(super) fn workspace(sandbox: &Sandbox, id: &str, name: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -290,7 +290,7 @@ pub(in crate::store) fn ready_workspace(parent: &Sandbox, id: &str, name: &str) 
     let mut workspace = workspace(parent, id, name);
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::settled(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.ready_at = Some(NOW.into());
     workspace
 }

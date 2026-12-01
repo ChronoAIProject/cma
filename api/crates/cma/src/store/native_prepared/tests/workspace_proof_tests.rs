@@ -267,7 +267,7 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     workspace.source = WorkspaceSource::Empty;
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::pending(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.work.execution = Some(record.payload.plan.execution);
     workspace
         .work
@@ -413,7 +413,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::pending(NOW.into());
+    candidate.work = WorkspaceWorkState::new(NOW.into());
     let WorkspaceAdmissionResult::Created(workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
@@ -490,9 +490,8 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     let expected = claimed.revision;
     let mut next = claimed.clone();
     let fence = next.work.lease.as_ref().unwrap().fence;
-    next.work
-        .advance("proof-worker", fence, WorkspaceWorkStep::None, NOW.into())
-        .unwrap();
+    assert!(next.work.owns("proof-worker", fence));
+    next.work.reset_schedule(NOW.into());
     next.record_resolved_commit(completed.prepare.resolved_commit.clone())
         .unwrap();
     next.transition(WorkspaceStatus::Ready, NOW.into(), None)

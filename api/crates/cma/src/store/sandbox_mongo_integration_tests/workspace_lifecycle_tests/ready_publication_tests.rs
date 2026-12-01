@@ -8,7 +8,7 @@ use probe::{Fixture, Pause};
 pub(super) fn ready(original: &Workspace) -> Workspace {
     let mut next = original.clone();
     next.record_resolved_commit("a".repeat(40)).unwrap();
-    next.work.schedule(WorkspaceWorkStep::None, MINUTE.into());
+    next.work.reset_schedule(MINUTE.into());
     next.transition(WorkspaceStatus::Ready, MINUTE.into(), None)
         .unwrap();
     next
@@ -263,8 +263,7 @@ async fn removal_wins_workspace_revision_and_cleanup_completes_after_parent_reti
             .transition(WorkspaceStatus::Removing, MINUTE.into(), None)
             .unwrap();
         removing
-            .work
-            .schedule(WorkspaceWorkStep::Remove, MINUTE.into());
+            .work.reset_schedule(MINUTE.into());
         f.peer
             .save_workspace(f.original.revision, removing.clone())
             .await
@@ -279,8 +278,7 @@ async fn removal_wins_workspace_revision_and_cleanup_completes_after_parent_reti
             .transition(WorkspaceStatus::Removed, TWO_MINUTES.into(), None)
             .unwrap();
         removed
-            .work
-            .schedule(WorkspaceWorkStep::None, TWO_MINUTES.into());
+            .work.reset_schedule(TWO_MINUTES.into());
         f.store
             .commit(SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: None,

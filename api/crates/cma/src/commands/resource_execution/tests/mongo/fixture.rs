@@ -294,7 +294,7 @@ async fn hierarchy(store: &MongoSandboxStore, parent: &Sandbox, agent: &Agent) {
             source: WorkspaceSource::Empty,
             resolved_commit: Some("a".repeat(40)),
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::settled(at.clone()),
+            work: WorkspaceWorkState::new(at.clone()),
             next_worktree_number: 1,
             created_at: at.clone(),
             ready_at: Some(at),

@@ -429,7 +429,7 @@ fn workspace(
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(created_at.into()),
+        work: WorkspaceWorkState::new(created_at.into()),
         next_worktree_number: 1,
         created_at: created_at.into(),
         ready_at: Some(created_at.into()),

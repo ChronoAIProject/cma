@@ -92,7 +92,7 @@ impl Services {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::settled(now.clone()),
+            work: WorkspaceWorkState::new(now.clone()),
             next_worktree_number: 3,
             created_at: now.clone(),
             ready_at: Some(now.clone()),
