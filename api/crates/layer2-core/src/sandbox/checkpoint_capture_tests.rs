@@ -126,14 +126,7 @@ fn lifecycle_retry_renews_only_confirmed_resumed_tokens_and_preserves_operation_
     assert_eq!(renewed.operation_id, authority.operation_id);
     assert_eq!(renewed.writer_resume_generation, 1);
     assert_ne!(renewed.writer_resume_token, authority.writer_resume_token);
-    let mut mutation = mutation(&current, value);
-    mutation.events = vec![SandboxEventKind::WorkStepFailed {
-        step: SandboxWorkStep::RunLifecycleOperation,
-        failure: TypedFailure {
-            class: "retryable".into(),
-            detail: "checkpoint retry".into(),
-        },
-    }];
+    let mutation = mutation(&current, value);
     crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
 }
 
@@ -183,9 +176,7 @@ async fn begin_and_resume_are_atomic_and_generic_writes_cannot_erase_debt() {
                 expected_revision: next.revision,
                 sandbox: Box::new(erased),
                 event_at: LATER.into(),
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation
-                },
+                event: SandboxEventKind::Created,
             })
             .await,
         Err(SandboxStoreError::Conflict)
@@ -258,8 +249,9 @@ async fn begin_rejects_busy_or_expired_writer_authority_and_blocks_child_claims(
         .append_agent_log(
             &writer.id,
             "2026-09-05T00:28:00Z".into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            AgentLogKind::Created {
+                workspace_id: writer.workspace_id.clone(),
+                worktree_id: writer.worktree_id.clone(),
             },
         )
         .await
@@ -314,8 +306,9 @@ async fn begin_waits_for_pinned_profile_agents_before_fencing_a_ready_workspace(
         .append_agent_log(
             &child.id,
             "2026-09-05T00:28:00Z".into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            AgentLogKind::Created {
+                workspace_id: child.workspace_id.clone(),
+                worktree_id: child.worktree_id.clone(),
             },
         )
         .await
@@ -406,7 +399,7 @@ fn profile_workspace(sandbox: &Sandbox, child: &Agent) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("f".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::settled(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -449,8 +442,6 @@ pub(super) fn mutation(current: &Sandbox, sandbox: Sandbox) -> SandboxLifecycleM
         agents: Vec::new(),
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     }
 }
