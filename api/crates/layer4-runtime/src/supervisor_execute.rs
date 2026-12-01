@@ -6,8 +6,7 @@ impl Supervisor {
     pub(super) async fn execute(&self, request: RequestFrame) -> Result<ResponseFrame> {
         if !matches!(
             request,
-            RequestFrame::Install(_)
-                | RequestFrame::Credential(_)
+            RequestFrame::Credential(_)
                 | RequestFrame::CredentialForReceiver { .. }
                 | RequestFrame::Resources
         ) {
@@ -95,7 +94,6 @@ impl Supervisor {
                     sha256: archive.sha256,
                 })
             }
-            RequestFrame::Install(request) => self.install(request).await,
             RequestFrame::Credential(frame) if frame.github_route.is_none() => {
                 self.credential(frame).await
             }
@@ -124,8 +122,10 @@ impl Supervisor {
             }
             RequestFrame::PrepareWorkspace(_)
             | RequestFrame::WorkspaceSetup(_)
-            | RequestFrame::RemoveWorkspace(_) => unreachable!("workspace requests detach first"),
-            RequestFrame::PrepareAgentResources(_)
+            | RequestFrame::RemoveWorkspace(_)
+            | RequestFrame::WorkspaceRemovalSupport(_)
+            | RequestFrame::ReconcileWorkspaceRemoval(_)
+            | RequestFrame::PrepareAgentResources(_)
             | RequestFrame::AddWorktree(_)
             | RequestFrame::RemoveWorktree(_)
             | RequestFrame::InstallAgentSkill(_)
@@ -152,10 +152,7 @@ impl Supervisor {
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),
             )),
-            RequestFrame::WorkspaceRemovalSupport(_)
-            | RequestFrame::ReconcileWorkspaceRemoval(_)
-            | RequestFrame::RuntimeStatus(_)
-            | RequestFrame::ToolProxyStatus(_) => {
+            RequestFrame::RuntimeStatus(_) | RequestFrame::ToolProxyStatus(_) => {
                 unreachable!("status requests observe without mutation")
             }
         }
