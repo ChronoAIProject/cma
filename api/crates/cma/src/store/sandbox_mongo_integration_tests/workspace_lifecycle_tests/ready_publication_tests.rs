@@ -150,21 +150,38 @@ async fn generic_save_cannot_bypass_ready_parent_fence_or_omit_ready_event() {
             retire(&f.peer, &f.parent.id, true).await;
         }
         let before = f.rows().await;
+        let next = ready(&f.original);
+        let wake = f.store.agent_parent_ready.notified();
+        tokio::pin!(wake);
+        wake.as_mut().enable();
         let result = f
             .store
-            .save_workspace(f.original.revision, ready(&f.original))
+            .save_workspace(f.original.revision, next.clone())
             .await;
         if retired {
             assert_eq!(result, Err(SandboxStoreError::Conflict));
             assert_eq!(f.rows().await, before);
+            assert!(tokio::time::timeout(Duration::from_millis(20), wake)
+                .await
+                .is_err());
         } else {
             result.unwrap();
+            tokio::time::timeout(Duration::from_secs(1), wake)
+                .await
+                .unwrap();
+            assert_eq!(
+                f.peer.get_workspace(&f.original.id).await.unwrap(),
+                Some(next.clone())
+            );
             let events = f.peer.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
             assert_eq!(events.len(), 1);
-            assert!(matches!(
+            assert_eq!(
                 events[0].kind,
-                SandboxEventKind::WorkspaceReady { .. }
-            ));
+                SandboxEventKind::WorkspaceReady {
+                    workspace_id: next.id,
+                    resolved_commit: next.resolved_commit.unwrap(),
+                }
+            );
         }
         f.close().await;
     }
