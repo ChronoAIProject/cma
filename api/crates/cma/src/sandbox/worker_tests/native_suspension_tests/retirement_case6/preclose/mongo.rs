@@ -10,7 +10,7 @@ mod delivery;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) mod process_crash;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) mod reachable_close;
 mod starting_agent_tests;
-pub(in crate::sandbox::worker_tests::native_suspension_tests) use starting_agent_tests::exercise_worktree_intent;
+pub(in crate::sandbox::worker_tests::native_suspension_tests::retirement_case6) use starting_agent_tests::exercise_worktree_intent;
 
 pub(in crate::sandbox::worker_tests::native_suspension_tests) struct SealedFixture {
     pub(in crate::sandbox::worker_tests::native_suspension_tests) database: mongodb::Database,
