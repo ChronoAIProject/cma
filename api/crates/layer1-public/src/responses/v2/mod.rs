@@ -42,6 +42,8 @@ mod routing;
 mod routing_tests;
 pub use routing::{BindingEventRouter, BindingRouteError};
 mod read_cycle;
+mod read_query;
+pub use read_query::validate_response_read_query;
 mod sender_context;
 mod shared_projection;
 mod stream;
@@ -51,7 +53,10 @@ pub(crate) mod tests;
 
 pub use control_receipt::control_receipt_unavailable;
 pub use control_receipt::{bound_control_receipt_request, CONTROL_RECEIPT_PATH};
-pub use error::{missing as resource_not_found, unauthenticated as authentication_required};
+pub use error::{
+    missing as resource_not_found, response_read_authorization_error, response_read_status_error,
+    unauthenticated as authentication_required,
+};
 pub use output::{ActivityItem, V2OutputItem};
 pub use projection::{ResponseConversation, V2ResponseObject, V2ResponseStatus};
 pub use queued_cancellation::QueuedCancellationNeedsOwner;
