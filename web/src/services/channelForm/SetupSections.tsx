@@ -41,6 +41,7 @@ export function SetupPolicy({
     >
       {value.connection_ref !== undefined ? (
         <AdmissionFields
+          restrictNewScope={false}
           path="/connection_admission"
           label="Connection admission"
           value={value.connection_admission}
@@ -52,6 +53,7 @@ export function SetupPolicy({
             <Section key={index} title={`Producer ${index + 1} access`}>
               <ValidationScope value={`/sources/${index}`}>
                 <SourceAdmissionFields
+                  restrictNewScope={false}
                   value={source}
                   onChange={(next) =>
                     onChange({

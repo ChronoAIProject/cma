@@ -38,12 +38,23 @@ async fn personal_sandbox_pages_use_authorized_counts_without_preliminary_child_
     }));
     let client = Client::with_options(options).unwrap();
     let (store, _) = fixture(&client, &name).await;
-    for index in 0..101 {
-        store
-            .create_sandbox(retired_sandbox(&format!("sbx_retired_{index:03}")))
-            .await
-            .unwrap();
+    let retired: Vec<_> = (0..101)
+        .map(|index| {
+            (
+                format!("sbx_page_{index:03}_retired"),
+                SandboxStatus::Retired,
+            )
+        })
+        .collect();
+    for (id, _) in &retired {
+        store.create_sandbox(retired_sandbox(id)).await.unwrap();
     }
+    let mut extra_active = sandbox("sbx_page_010_active");
+    extra_active.name = "Active fixture".into();
+    store.create_sandbox(extra_active.clone()).await.unwrap();
+    let mut provisioning = provisioning_sandbox("sbx_page_075_provisioning");
+    provisioning.name = "Provisioning fixture".into();
+    store.create_sandbox(provisioning.clone()).await.unwrap();
     let mut other = retired_sandbox("sbx_other");
     other.owner = SubjectId::new("other");
     store.create_sandbox(other).await.unwrap();
@@ -72,71 +83,70 @@ async fn personal_sandbox_pages_use_authorized_counts_without_preliminary_child_
         ),
     );
     let router = hierarchy_router(state);
-    let active = "sbx_shares";
-    let retired: Vec<_> = (0..101)
-        .map(|index| format!("sbx_retired_{index:03}"))
-        .collect();
+    let with_children = "sbx_shares";
+    let mut all = retired.clone();
+    let mut active = vec![
+        (extra_active.id.to_string(), SandboxStatus::Active),
+        (with_children.to_owned(), SandboxStatus::Active),
+    ];
+    let mut visible = active.clone();
+    visible.push((provisioning.id.to_string(), SandboxStatus::Provisioning));
+    all.extend(visible.iter().cloned());
+    for inventory in [&mut all, &mut active, &mut visible] {
+        inventory.sort_by(|left, right| left.0.cmp(&right.0));
+    }
     let cases = [
-        ("", retired[..100].to_vec(), Some(retired[99].as_str())),
-        (
-            "?cursor=sbx_retired_099",
-            vec![retired[100].clone(), active.to_owned()],
-            None,
-        ),
-        (
-            "?status=retired&limit=100",
-            retired[..100].to_vec(),
-            Some(retired[99].as_str()),
-        ),
-        (
-            "?status=retired&limit=100&cursor=sbx_retired_099",
-            retired[100..].to_vec(),
-            None,
-        ),
-        (
-            "?status=retired&limit=20",
-            retired[..20].to_vec(),
-            Some(retired[19].as_str()),
-        ),
-        ("?limit=1", retired[..1].to_vec(), Some(retired[0].as_str())),
-        ("?status=active&limit=100", vec![active.to_owned()], None),
-        (
-            "?exclude_retired=true&limit=100",
-            vec![active.to_owned()],
-            None,
-        ),
+        ("", 100, &all),
+        ("limit=100&status=retired", 100, &retired),
+        ("limit=20&status=retired", 20, &retired),
+        ("limit=1", 1, &all),
+        ("limit=1&status=active", 1, &active),
+        ("limit=1&exclude_retired=true", 1, &visible),
     ];
     preliminary_counts.store(0, Ordering::Relaxed);
-    for (query, expected, next) in cases {
-        let mut request = Request::builder()
-            .uri(format!("/api/v1/sandboxes{query}"))
-            .body(Body::empty())
-            .unwrap();
-        request
-            .extensions_mut()
-            .insert(AuthenticatedSubject(SubjectId::new("owner")));
-        request
-            .extensions_mut()
-            .insert(Authorization::new([Capability::UseOwnSandboxes]));
-        let response = router.clone().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "{query}");
-        let body: serde_json::Value =
-            serde_json::from_slice(&to_bytes(response.into_body(), 2_000_000).await.unwrap())
-                .unwrap();
-        let items = body["items"].as_array().unwrap();
-        assert_eq!(
-            items
-                .iter()
-                .map(|row| row["id"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            expected
-        );
-        assert_eq!(body["next"].as_str(), next, "{query}");
-        for row in items {
-            let count = u64::from(row["id"] == active);
-            for key in ["workspace_count", "worktree_count", "agent_count"] {
-                assert_eq!(row[key].as_u64(), Some(count), "{query} {key}");
+    for (filter, limit, expected) in cases {
+        let mut cursor = None;
+        let mut pages = expected.chunks(limit).peekable();
+        while let Some(expected_page) = pages.next() {
+            let mut query = filter.to_owned();
+            if let Some(cursor) = &cursor {
+                if !query.is_empty() {
+                    query.push('&');
+                }
+                query.push_str(&format!("cursor={cursor}"));
             }
+            let uri = if query.is_empty() {
+                "/api/v1/sandboxes".to_owned()
+            } else {
+                format!("/api/v1/sandboxes?{query}")
+            };
+            let mut request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            request
+                .extensions_mut()
+                .insert(AuthenticatedSubject(SubjectId::new("owner")));
+            request
+                .extensions_mut()
+                .insert(Authorization::new([Capability::UseOwnSandboxes]));
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{query}");
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 2_000_000).await.unwrap())
+                    .unwrap();
+            let items = body["items"].as_array().unwrap();
+            assert_eq!(items.len(), expected_page.len(), "{query}");
+            for (row, (id, status)) in items.iter().zip(expected_page) {
+                assert_eq!(row["id"], id.as_str(), "{query}");
+                assert_eq!(row["status"], status.name(), "{query}");
+                let count = u64::from(id == with_children);
+                for key in ["workspace_count", "worktree_count", "agent_count"] {
+                    assert_eq!(row[key].as_u64(), Some(count), "{query} {key}");
+                }
+            }
+            let next = pages
+                .peek()
+                .map(|_| expected_page.last().unwrap().0.as_str());
+            assert_eq!(body["next"].as_str(), next, "{query}");
+            cursor = body["next"].as_str().map(str::to_owned);
         }
     }
     admin.database(&name).drop().await.unwrap();

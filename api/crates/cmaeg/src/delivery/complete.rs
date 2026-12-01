@@ -24,6 +24,7 @@ impl Sender {
     ) -> (IntentReceipt, SendEffects) {
         let mut effects = SendEffects {
             first_send_done: ctx.first_send_done,
+            ..Default::default()
         };
         let ReplyAddress::NyxidRelay {
             platform,
