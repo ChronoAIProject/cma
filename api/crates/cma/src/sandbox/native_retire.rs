@@ -7,7 +7,7 @@ use layer2_core::sandbox::lifecycle::{
     SandboxStatus,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep};
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +161,14 @@ pub(crate) fn terminal_agent(
     next.deleted_at = Some(at.into());
     next.failure = None;
     next.requested_stop_reason = None;
+    let held_fence = next.work.lease.as_ref().map_or(0, |lease| lease.fence);
+    next.work.next_fence = next
+        .work
+        .next_fence
+        .max(held_fence)
+        .checked_add(1)
+        .ok_or(SandboxStoreError::Conflict)?;
+    next.work.schedule(AgentWorkStep::None, at.into());
     next.conversation.turn_timeout = None;
     next.conversation.queued_messages.clear();
     next.conversation.last_seq = logs.last().ok_or(SandboxStoreError::SequenceConflict)?.seq;
@@ -226,5 +234,77 @@ mod tests {
             retirement_time(1_000, Duration::from_secs(3)).unwrap(),
             "1970-01-01T00:00:04Z"
         );
+    }
+
+    #[test]
+    fn retiring_a_starting_agent_clears_claimed_work_and_advances_its_fence() {
+        use layer2_core::profiles::{
+            AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
+        };
+        use layer2_core::sandbox::{AgentOrigin, AgentWorkState, ConversationState};
+        use layer2_core::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
+        let at = "2026-11-01T00:00:00Z";
+        let mut work = AgentWorkState::new(AgentWorkStep::OpenConversation, at.into());
+        let fence = work
+            .claim("test-worker".into(), at, "2026-11-01T00:00:01Z".into())
+            .unwrap();
+        let agent = Agent {
+            id: AgentId("test-agent".into()),
+            workspace_id: WorkspaceId("test-workspace".into()),
+            worktree_id: WorktreeId("test-worktree".into()),
+            sandbox_id: SandboxId("test-sandbox".into()),
+            owner: SubjectId("test-owner".into()),
+            creation_key: "test-creation".into(),
+            creation_fingerprint: "a".repeat(64),
+            profile: AgentProfileSnapshot {
+                id: AgentProfileId("test-profile".into()),
+                revision: 1,
+                digest: "b".repeat(64),
+                content: AgentProfileContent {
+                    isolated_agent: false,
+                    model: None,
+                    thinking_effort: ThinkingEffort::Medium,
+                    permission_level: PermissionLevel::Guarded,
+                    skills: Vec::new(),
+                    system_prompt: String::new(),
+                },
+            },
+            capabilities: Default::default(),
+            status: AgentStatus::Starting,
+            conversation: ConversationState {
+                observations: Default::default(),
+                settings: None,
+                preferences: Default::default(),
+                managed_guidance_revision: 0,
+                conversation_id: None,
+                runtime_generation: None,
+                last_seq: 0,
+                first_message: None,
+                active_turn: None,
+                turn_timeout: None,
+                operation: None,
+                queued_messages: Vec::new(),
+            },
+            work,
+            failure: None,
+            title: None,
+            created_at: at.into(),
+            updated_at: at.into(),
+            ready_at: None,
+            stopped_at: None,
+            requested_stop_reason: None,
+            stop_reason: None,
+            deleted_at: None,
+            origin: AgentOrigin::Manual,
+            revision: 1,
+        };
+        let (terminal, events) = terminal_agent(&agent, at).unwrap();
+        assert_eq!(terminal.status, AgentStatus::Deleted);
+        assert_eq!(terminal.work.step, AgentWorkStep::None);
+        assert!(terminal.work.lease.is_none());
+        assert!(terminal.work.next_fence > fence);
+        assert!(!terminal.work.owns("test-worker", fence));
+        assert_eq!(terminal.conversation.last_seq, events.last().unwrap().seq);
+        assert!(matches!(events.last().unwrap().kind, AgentLogKind::Deleted));
     }
 }
