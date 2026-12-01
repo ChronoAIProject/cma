@@ -358,6 +358,7 @@ async fn catalogue_admission_persists_the_initial_sandbox_operation() {
 
     let store = InMemorySandboxStore::default();
     let mut fresh = sandbox();
+    fresh.profile.digest = crate::profiles::content_digest(&fresh.profile.content).unwrap();
     fresh.status = SandboxStatus::Provisioning;
     fresh.runtime = None;
     fresh.credential.key_generation = 0;
