@@ -9,32 +9,13 @@ export interface ActivityEntry {
   readonly message: string;
 }
 
-const steps: Readonly<Record<string, string>> = {
-  provision_runtime: 'Start sandbox environment',
-  run_install: 'Install software',
-  mint_initial_credential: 'Prepare service access',
-  deliver_initial_credential: 'Connect services',
-  create_profile_workspace: 'Prepare workspace',
-  activate: 'Confirm sandbox is ready',
-  run_lifecycle_operation: 'Sandbox operation stage',
-  stop_agents: 'Stop agents',
-  revoke_retirement_credentials: 'Remove service access',
-  teardown_runtime: 'Remove sandbox environment',
-  mark_retired: 'Confirm deletion',
-  ensure_process_closed: 'Stop agent process',
-  remove_home: 'Remove agent files',
-  remove_worktree: 'Remove worktree',
-  publish_deleted: 'Confirm agent deletion',
-};
 const statuses: Readonly<Record<string, string>> = {
   provisioning: 'Starting',
-  installing: 'Starting',
   active: 'Live',
   pausing: 'Pausing',
   paused: 'Paused',
   reviving: 'Resuming',
-  rotating: 'Resuming',
-  credential_rotating: 'Updating access',
+  rotating: 'Updating runtime',
   failed: 'Needs attention',
   retiring: 'Deleting',
   retired: 'Deleted',
@@ -42,7 +23,10 @@ const statuses: Readonly<Record<string, string>> = {
   ready: 'Ready',
   working: 'Working',
   waiting_approval: 'Needs approval',
+  stopping: 'Stopping',
   stopped: 'Stopped',
+  restarting: 'Restarting',
+  deleting: 'Deleting',
   deleted: 'Deleted',
 };
 const sandboxKinds = new Set([
@@ -56,7 +40,6 @@ const sandboxKinds = new Set([
   'agent_created',
   'agent_deleted',
   'credential_changed',
-  'checkpoint_sealed',
   'runtime_recovery_admitted',
   'runtime_recovery_quiesced',
   'revived',
@@ -77,30 +60,7 @@ export function activityEntry(
   if (!Number.isFinite(timestamp) || !Number.isSafeInteger(event.seq) || event.seq < 1) return;
   const kind = event.kind;
   let message: string | undefined;
-  if (kind.type === 'work_step_completed' || kind.type === 'work_step_failed') {
-    const step =
-      typeof kind.step === 'object' && kind.step !== null
-        ? (kind.step as { kind?: unknown }).kind
-        : kind.step;
-    const label = known(steps, step);
-    if (label !== undefined) {
-      const failure = kind.failure;
-      const provisioningRetry =
-        source === 'sandbox' &&
-        step === 'provision_runtime' &&
-        typeof failure === 'object' &&
-        failure !== null &&
-        'class' in failure &&
-        failure.class === 'retryable_transient';
-      const status =
-        kind.type === 'work_step_completed'
-          ? 'completed'
-          : provisioningRetry
-            ? 'retry scheduled'
-            : 'needs attention';
-      message = `${label}: ${status}`;
-    }
-  } else if (
+  if (
     kind.type === 'status_changed' ||
     (source === 'sandbox' && kind.type === 'agent_status_changed')
   ) {

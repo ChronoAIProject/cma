@@ -5,12 +5,10 @@ import { sandboxVisual } from './sandboxVisual';
 
 const cases = [
   ['provisioning', 'preparing'],
-  ['installing', 'preparing'],
   ['active', 'ready'],
   ['pausing', 'preparing'],
   ['paused', 'rest'],
   ['reviving', 'preparing'],
-  ['credential_rotating', 'preparing'],
   ['rotating', 'preparing'],
   ['failed', 'failed'],
   ['retiring', 'rest'],
@@ -23,24 +21,26 @@ it.each(cases)('presents a fresh %s environment as %s', (status, action) => {
 
 it('follows the current lifecycle operation before the stored status changes', () => {
   expect(
-    sandboxVisual({ status: 'active', lifecycle: { operation: { purpose: 'pause' } } }, false),
+    sandboxVisual(
+      { status: 'active', lifecycle: { operation: { opId: 'pause', opKind: 'pause_sandbox' } } },
+      false,
+    ),
   ).toMatchObject({ action: 'preparing', label: 'Pausing' });
 });
 
 it('shows a parked runtime failure instead of ongoing preparation', () => {
-  const startedAt = '2026-01-01T00:00:00Z';
   expect(
     sandboxVisual(
       {
         status: 'rotating',
         lifecycle: {
-          operation: { purpose: 'image_rotation', startedAt },
+          operation: { opId: 'update', opKind: 'update_sandbox_image' },
           result: {
             state: 'failed',
             code: 'runtime_update_parked',
             continuing: false,
             actions: [],
-            startedAt,
+            operationId: 'update',
           },
         },
       },

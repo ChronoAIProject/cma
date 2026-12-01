@@ -4,12 +4,10 @@ import { sandboxStatusPresentation, type SandboxStatusObservation } from './pres
 
 const actions = {
   provisioning: 'preparing',
-  installing: 'preparing',
   active: 'ready',
   pausing: 'preparing',
   paused: 'rest',
   reviving: 'preparing',
-  credential_rotating: 'preparing',
   rotating: 'preparing',
   failed: 'failed',
   retiring: 'rest',
