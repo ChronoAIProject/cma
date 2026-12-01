@@ -20,7 +20,7 @@ use layer2_core::sandbox::{
     Agent, AgentStatus, WorktreeStatus,
 };
 use layer2_core::AgentId;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use crate::store::sandbox_mongo::{
@@ -193,50 +193,80 @@ impl MongoSandboxStore {
             return Ok(None);
         }
         let epoch = crate::store::sandbox_mongo::record_bson(&receiver_epoch).map_err(invalid)?;
-        let lease = if original.owner_member == agents::STARTUP_UNCLAIMED {
+        let unclaimed = original.owner_member == agents::STARTUP_UNCLAIMED;
+        let lease = if unclaimed {
             // The first assignment keeps the fence written by Phase A.
             if original.op_fence != 1 || original.phase != OpExecPhase::Executing {
                 return Err(invalid("invalid unclaimed startup lease"));
             }
-            let Some(mut lease) = ActiveOpLease::successor(
+            let mut lease = ActiveOpLease::successor(
                 None,
                 original.op_id,
                 MajorOpKind::StartAgent,
                 scope.member_instance_id.to_owned(),
                 now_ms,
-            ) else {
-                return Err(invalid("invalid startup custody"));
-            };
+            )
+            .ok_or_else(|| invalid("invalid startup custody"))?;
             lease.deadline_at_ms = original.deadline_at_ms;
+            lease
+        } else if original.owner_member == scope.member_instance_id {
+            original
+                .reacquire_expired(now_ms)
+                .ok_or_else(|| invalid("invalid startup custody reacquisition"))?
+        } else {
+            original
+                .take_over(scope.member_instance_id.to_owned(), now_ms)
+                .ok_or_else(|| invalid("invalid startup custody takeover"))?
+        };
+        let mut fields = doc! {"startup_receiver_epoch": epoch};
+        if self.agent_inspection_parking {
+            use agent_inspection_park::{ClaimPark, CLAIM_PROOF, FIELD};
+            let proof = match agent_inspection_park::for_claim(
+                self,
+                &row,
+                &agent,
+                &hierarchy.sandbox,
+                &lease,
+                session,
+            )
+            .await
+            .map_err(invalid)?
+            {
+                ClaimPark::Hold => return Ok(None),
+                ClaimPark::Proceed => Bson::Null,
+                ClaimPark::Retry(marker) => {
+                    let id = marker.get_str("id").map_err(invalid)?;
+                    let binding = marker.get_document("binding").map_err(invalid)?;
+                    let proof = doc! {"id": id, "binding": binding};
+                    fields.insert(FIELD, marker);
+                    Bson::Document(proof)
+                }
+            };
+            fields.insert(CLAIM_PROOF, proof);
+        }
+        if unclaimed {
+            fields.insert("op_lease.owner_member", &lease.owner_member);
+            fields.insert("op_lease.lease_until_ms", lease.lease_until_ms);
             let updated = guarded_update!(
                 &self.agents,
                 session,
                 agent.id.as_str(),
                 lease.op_fence,
                 "starting",
-                doc! {"$set": {"op_lease.owner_member": &lease.owner_member,
-                "op_lease.lease_until_ms": lease.lease_until_ms,
-                "startup_receiver_epoch": &epoch}},
+                doc! {"$set": fields},
             )
             .await?;
             if updated != TransitionOutcome::Applied {
                 return Ok(None);
             }
-            lease
         } else {
-            let lease = if original.owner_member == scope.member_instance_id {
-                original.reacquire_expired(now_ms)
-            } else {
-                original.take_over(scope.member_instance_id.to_owned(), now_ms)
-            }
-            .ok_or_else(|| invalid("invalid startup custody takeover"))?;
             let new_lease = mongodb::bson::serialize_to_document(&lease).map_err(invalid)?;
             let updated = preempt_with_fence(
                 &self.agents,
                 session,
                 agent.id.as_str(),
                 new_lease,
-                doc! {"$set": {"startup_receiver_epoch": &epoch}},
+                doc! {"$set": fields},
             )
             .await?;
             if updated
@@ -246,8 +276,9 @@ impl MongoSandboxStore {
             {
                 return Ok(None);
             }
-            lease
-        };
+        }
+        let mut agent = agent;
+        agent.hydrate_operation_lease(Some(lease.clone()));
         Ok(Some(AgentStartupClaim {
             lease,
             receiver_epoch,

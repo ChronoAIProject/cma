@@ -1,331 +1,182 @@
-//! Exercise prepared installation proof across worker restart and runtime takeover.
+//! Recheck retained preparation before transferring it to an owned create.
 use super::*;
-use crate::sandbox::native_prepared::installation_digest;
-use layer3_adapter::wire::v4::{CommandPlan, RotateCredentialRequest};
+use crate::sandbox::native_prepared::prepared_create_request;
+use crate::sandbox::worker::fenced_timeout::{
+    OperationContext, OperationResource, QuiescenceTarget,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::DeterministicKeyTree;
+use layer3_adapter::wire::v4::CredentialPlan;
 
-async fn owned(harness: &Harness) -> (Arc<Pools>, Sandbox, String, SystemTime) {
+async fn prepared(harness: &Harness) -> (Arc<Pools>, WarmSandbox) {
     let pools = pools(harness, &[]);
-    let prepared = ready(harness, &pools, reservation(harness).await).await;
-    let mut sandbox = harness.stored(&prepared.id).await;
-    let revision = sandbox.revision;
-    sandbox.profile = prepared.plan.profile.clone();
-    sandbox.runtime = prepared.runtime.clone();
-    sandbox.lifecycle.home = prepared.home.clone();
-    sandbox.lifecycle.runtime_generation_high_water = 1;
-    sandbox.work.execution = Some(prepared.plan.execution);
-    sandbox.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, sandbox.clone())
-        .await
-        .unwrap();
-    let now = start_time(&sandbox) + Duration::from_secs(1);
-    (
-        pools,
-        sandbox,
-        prepared.installed_request_sha256.unwrap(),
-        now,
+    let record = ready(harness, &pools, reservation(harness).await).await;
+    (pools, record)
+}
+
+async fn verify(
+    harness: &Harness,
+    pools: &Arc<Pools>,
+    record: &WarmSandbox,
+) -> layer3_adapter::Result<WarmSandbox> {
+    prepare_step(
+        adapter(harness, pools.clone()).as_ref(),
+        "test",
+        record,
+        &home_tests::home_policy(),
     )
+    .await
 }
 
-async fn claim(harness: &Harness, sandbox: &Sandbox, holder: &str, now: SystemTime) -> Sandbox {
-    harness
-        .store
-        .claim_sandbox_work(
-            &sandbox.id,
-            holder,
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(60)),
+async fn claim(
+    harness: &Harness,
+    mut record: WarmSandbox,
+) -> (Sandbox, WarmSandbox, OperationContext) {
+    let mut parent = harness.stored(&record.id).await;
+    parent.profile = record.plan.profile.clone();
+    parent.runtime = record.runtime.clone();
+    parent.lifecycle.home = record.home.clone();
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.work.execution = Some(record.plan.execution);
+    parent.work.prepared_installation_digest = record.installed_request_sha256.clone();
+    record.state = WarmSandboxState::Claimed;
+    let ctx = OperationContext {
+        sandbox_id: parent.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-claim".into(),
+            MajorOpKind::ClaimPreparedSandbox,
+            "original".into(),
+            0,
         )
-        .await
-        .unwrap()
-        .unwrap()
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            claim: None,
+            controller: None,
+        },
+    };
+    (parent, record, ctx)
 }
 
-fn rotate_request(sandbox: &Sandbox, action: &str) -> RotateCredentialRequest {
-    let binding = sandbox.runtime.as_ref().unwrap();
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .attachment()
-        .unwrap();
-    super::rotate_request(&sandbox.id, binding, &home, action)
+fn credential() -> CredentialPlan {
+    CredentialPlan {
+        value: layer3_adapter::RuntimeCredential::new("synthetic-credential"),
+        custody_generation: Some(1),
+        github_route: None,
+    }
 }
 
 #[tokio::test]
 async fn installation_transfer_survives_worker_restart_and_checks_again_before_delivery() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    harness.backend.record_credential_requests();
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let original = sandbox.runtime.clone();
-    let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools.clone()));
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
+    let (pools, retained) = prepared(&harness).await;
+    let saved: WarmSandbox =
+        serde_json::from_slice(&serde_json::to_vec(&retained).unwrap()).unwrap();
+    assert_eq!(saved, retained);
     let before = harness.backend.requests().await.len();
-    assert!(worker
-        .adopt_initial_runtime(claimed, Some(&digest), now)
-        .await
-        .unwrap()
-        .is_none());
-    let installed = harness.stored(&sandbox.id).await;
-    assert_eq!(installed.status, SandboxStatus::Provisioning);
-    assert_eq!(installed.runtime, original);
-    assert_eq!(installed.credential, sandbox.credential);
-    assert_eq!(installed.work.attempts, 0);
-    assert!(installed.work.lease.is_none());
-    assert!(harness.actions.snapshot().is_empty());
-    let requests = harness.backend.requests().await;
+    let checked = verify(&harness, &pools, &saved).await.unwrap();
+    assert_eq!(checked.state, WarmSandboxState::Ready);
+    assert_eq!(checked.runtime, retained.runtime);
     assert_eq!(
-        requests[before..]
+        checked.installed_request_sha256,
+        retained.installed_request_sha256
+    );
+    assert_eq!(
+        harness.backend.requests().await[before..]
             .iter()
-            .filter(|(_, r)| matches!(r, RequestFrame::RuntimeStatus(_)))
+            .filter(|(_, request)| matches!(request, RequestFrame::RuntimeStatus(_)))
             .count(),
         1
     );
-    assert!(harness.backend.bootstrap_requests().is_empty());
-    assert!(harness.backend.rotate_credential_requests().is_empty());
-    let persisted: Sandbox =
-        serde_json::from_slice(&serde_json::to_vec(&installed).unwrap()).unwrap();
-    assert_eq!(persisted, installed);
-    drop(worker);
-
-    let restarted = adapter(&harness, pools);
-    let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        restarted.as_ref(),
-        &persisted,
-        "test",
-    )
-    .await
-    .unwrap();
-    let request = rotate_request(&persisted, "fixture-adoption");
-    let receipt = restarted
-        .rotate_credential(&handle, &request)
-        .await
-        .unwrap();
-    assert_eq!(receipt.authority_fence, request.authority_fence);
-    assert_eq!(receipt.receipt.rt_op_id, request.request.rt_op_id);
-    assert!(receipt.receipt.installed);
-    assert!(
-        harness
-            .backend
-            .snapshot(&handle)
-            .await
-            .unwrap()
-            .credential_delivered
-    );
-    assert!(harness.backend.bootstrap_requests().is_empty());
-    assert_eq!(harness.backend.rotate_credential_requests().len(), 1);
-}
-
-#[tokio::test]
-async fn installation_transfer_refuses_a_mismatched_or_missing_digest() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let execution = sandbox.work.execution.unwrap();
-    let different_limits = installation_digest(&CommandPlan {
-        commands: sandbox.profile.content.software_install_commands.clone(),
-        timeout_seconds: execution.command_timeout_seconds + 1,
-        total_timeout_seconds: execution.total_timeout_seconds,
-        output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-    });
-    assert_ne!(different_limits, digest);
-    let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools));
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
-    let forged = "a".repeat(64);
-    let before = harness.backend.requests().await;
-    for proof in [Some(forged.as_str()), Some(different_limits.as_str()), None] {
-        assert!(matches!(
-            worker
-                .adopt_initial_runtime(claimed.clone(), proof, now)
-                .await,
-            Err(SandboxStoreError::Conflict)
-        ));
-        assert_eq!(harness.stored(&sandbox.id).await, claimed);
-    }
-    assert_eq!(harness.backend.requests().await, before);
+    let (parent, reservation, ctx) = claim(&harness, checked).await;
+    let request = prepared_create_request(&parent, &reservation, &ctx, credential()).unwrap();
+    assert_eq!(request.request.credential.custody_generation, Some(1));
     assert!(harness.actions.snapshot().is_empty());
 }
 
 #[tokio::test]
-async fn installation_transfer_missing_runtime_reserves_replacement_before_any_credential() {
+async fn installation_transfer_refuses_mismatched_or_missing_installation_digest() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let runtime_adapter = adapter(&harness, pools);
+    let (_, retained) = prepared(&harness).await;
+    let (mut parent, reservation, ctx) = claim(&harness, retained).await;
+    for digest in [None, Some("d".repeat(64))] {
+        parent.work.prepared_installation_digest = digest;
+        assert!(prepared_create_request(&parent, &reservation, &ctx, credential()).is_err());
+    }
+    assert!(harness.actions.snapshot().is_empty());
+}
+
+#[tokio::test]
+async fn installation_transfer_missing_runtime_cannot_receive_credentials() {
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let (pools, retained) = prepared(&harness).await;
+    let runtime_adapter = adapter(&harness, pools.clone());
+    let (parent, _, _) = claim(&harness, retained.clone()).await;
     crate::sandbox::runtime_attachment::adopt_bound_runtime(
         runtime_adapter.as_ref(),
-        &sandbox,
+        &parent,
         "test",
     )
     .await
     .unwrap();
-    let handle = RuntimeHandle::new(&sandbox.runtime.as_ref().unwrap().runtime_id);
+    let handle = RuntimeHandle::new(&retained.runtime.as_ref().unwrap().runtime_id);
     runtime_adapter.teardown(&handle).await.unwrap();
-    let worker = harness.worker_with_adapter("transfer", runtime_adapter);
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
-    let replacement = worker
-        .adopt_initial_runtime(claimed, Some(&digest), now)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(harness.stored(&sandbox.id).await, replacement);
-    assert_eq!(replacement.status, SandboxStatus::Provisioning);
-    assert!(replacement.runtime.is_none());
-    assert_eq!(replacement.credential, sandbox.credential);
-    assert!(replacement.work.prepared_installation_digest.is_none());
-    assert_eq!(replacement.lifecycle.runtime_generation_high_water, 2);
-    assert_eq!(replacement.lifecycle.home, sandbox.lifecycle.home);
+    assert_eq!(
+        verify(&harness, &pools, &retained).await.unwrap().state,
+        WarmSandboxState::Retiring
+    );
     assert!(harness.actions.snapshot().is_empty());
 }
 
 #[tokio::test]
 async fn installation_transfer_replaced_boot_waits_for_durable_recovery() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let handle = RuntimeHandle::new(&sandbox.runtime.as_ref().unwrap().runtime_id);
+    let (pools, retained) = prepared(&harness).await;
+    let handle = RuntimeHandle::new(&retained.runtime.as_ref().unwrap().runtime_id);
     harness
         .backend
         .restart_persistent_process(&handle)
         .await
         .unwrap();
-    let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools));
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
-    worker
-        .adopt_initial_runtime(claimed, Some(&digest), now)
-        .await
-        .unwrap();
-    let retry = harness.stored(&sandbox.id).await;
-    assert_eq!(retry.status, SandboxStatus::Provisioning);
-    assert_eq!(retry.work.attempts, 1);
-    assert!(retry.work.lease.is_none());
-    assert!(retry.work.ready_at > rfc3339_at(now));
-    assert_eq!(retry.credential, sandbox.credential);
-    assert_eq!(retry.runtime, sandbox.runtime);
-    assert!(retry.failure.is_none());
+    let retry = verify(&harness, &pools, &retained).await.unwrap();
+    assert_eq!(retry.state, WarmSandboxState::Retiring);
+    assert_eq!(retry.runtime, retained.runtime);
+    assert_eq!(retry.home, retained.home);
     assert!(harness.actions.snapshot().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn installation_transfer_lost_inspection_is_retryable_without_minting() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
+    let (pools, retained) = prepared(&harness).await;
     harness
         .backend
         .lose_next_response(WireOperation::RuntimeStatus);
-    let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools.clone()));
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
-    worker
-        .adopt_initial_runtime(claimed, Some(&digest), now)
-        .await
-        .unwrap();
-    let retry = harness.stored(&sandbox.id).await;
-    assert_eq!(retry.status, SandboxStatus::Provisioning);
-    assert_eq!(retry.runtime, sandbox.runtime);
-    assert_eq!(retry.work.attempts, 1);
-    assert!(retry.work.lease.is_none());
-    assert!(retry.work.ready_at > rfc3339_at(now));
-    assert!(harness.actions.snapshot().is_empty());
-    let later = now + Duration::from_secs(10);
-    let restarted = harness.worker_with_adapter("restarted", adapter(&harness, pools));
-    let claimed = claim(&harness, &retry, "restarted", later).await;
-    restarted
-        .adopt_initial_runtime(claimed, Some(&digest), later)
-        .await
-        .unwrap();
-    let installed = harness.stored(&sandbox.id).await;
-    assert_eq!(installed.status, SandboxStatus::Provisioning);
-    assert_eq!(installed.runtime, sandbox.runtime);
-    assert_eq!(installed.credential, sandbox.credential);
-    assert_eq!(installed.work.attempts, 0);
-    assert!(installed.work.lease.is_none());
-    assert!(harness.actions.snapshot().is_empty());
-}
-
-#[tokio::test]
-async fn installation_transfer_stale_worker_cannot_publish_after_takeover() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let worker = harness.worker_with_adapter("stale", adapter(&harness, pools));
-    let stale = claim(&harness, &sandbox, "stale", now).await;
-    let current = claim(
-        &harness,
-        &sandbox,
-        "takeover",
-        now + Duration::from_secs(61),
-    )
-    .await;
-    assert!(matches!(
-        worker
-            .adopt_initial_runtime(stale, Some(&digest), now)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    ));
-    assert_eq!(harness.stored(&sandbox.id).await, current);
+    let started = tokio::time::Instant::now();
+    let verified = verify(&harness, &pools, &retained).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(5));
+    assert_eq!(verified.state, WarmSandboxState::Ready);
+    assert_eq!(verified.runtime, retained.runtime);
+    assert_eq!(
+        verified.installed_request_sha256,
+        retained.installed_request_sha256
+    );
     assert!(harness.actions.snapshot().is_empty());
 }
 
 #[tokio::test]
 async fn installation_transfer_does_not_bypass_delivery_boot_check() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let runtime_adapter = adapter(&harness, pools);
-    let worker = harness.worker_with_adapter("transfer", runtime_adapter.clone());
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
-    worker
-        .adopt_initial_runtime(claimed, Some(&digest), now)
-        .await
-        .unwrap();
-    let installed = harness.stored(&sandbox.id).await;
-    let handle = RuntimeHandle::new(&sandbox.runtime.as_ref().unwrap().runtime_id);
-    harness
-        .backend
-        .restart_persistent_process(&handle)
-        .await
-        .unwrap();
-    assert!(runtime_adapter
-        .rotate_credential(&handle, &rotate_request(&installed, "stale-boot"))
-        .await
-        .is_err());
-    assert_eq!(harness.stored(&sandbox.id).await, installed);
-    assert!(!installed.credential.delivered);
-    assert!(
-        !harness
-            .backend
-            .snapshot(&handle)
-            .await
-            .unwrap()
-            .credential_delivered
-    );
-    assert!(harness.actions.snapshot().is_empty());
-}
-
-#[tokio::test]
-async fn installation_transfer_refuses_unexpected_runtime_credential() {
-    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (pools, sandbox, digest, now) = owned(&harness).await;
-    let runtime_adapter = adapter(&harness, pools);
-    let handle = RuntimeHandle::new(&sandbox.runtime.as_ref().unwrap().runtime_id);
-    let worker = harness.worker_with_adapter("transfer", runtime_adapter.clone());
-    // Attach this fresh replica before deliberately contaminating the fixture.
-    crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        runtime_adapter.as_ref(),
-        &sandbox,
-        "test",
-    )
-    .await
-    .unwrap();
-    runtime_adapter
-        .rotate_credential(&handle, &rotate_request(&sandbox, "fixture-contamination"))
-        .await
-        .unwrap();
-    let claimed = claim(&harness, &sandbox, "transfer", now).await;
-    worker
-        .adopt_initial_runtime(claimed, Some(&digest), now)
-        .await
-        .unwrap();
-    assert_eq!(
-        harness.stored(&sandbox.id).await.status,
-        SandboxStatus::Failed
-    );
+    let (_, retained) = prepared(&harness).await;
+    let (mut parent, reservation, ctx) = claim(&harness, retained).await;
+    let original = prepared_create_request(&parent, &reservation, &ctx, credential()).unwrap();
+    parent.runtime.as_mut().unwrap().boot_id = Some("e".repeat(32));
+    assert!(prepared_create_request(&parent, &reservation, &ctx, credential()).is_err());
+    assert_eq!(original.authority_fence, 1);
     assert!(harness.actions.snapshot().is_empty());
 }

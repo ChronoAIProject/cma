@@ -198,32 +198,11 @@ impl Fixture {
         }
     }
 
-    async fn complete_profile_workspace(
-        &self,
-        worker: &SandboxWorker,
-        holder: &str,
-    ) -> Result<(), SandboxStoreError> {
-        let claimed = self
-            .harness
-            .store
-            .claim_sandbox_work(
-                &self.parent.id,
-                holder,
-                rfc3339_at(self.now),
-                rfc3339_at(self.now + Duration::from_secs(60)),
-            )
-            .await?
-            .expect("profile Workspace claim");
-        worker
-            .create_fixture_profile_workspace(claimed, 0, self.now)
-            .await
-    }
-
     fn alternate_worker(&self) -> Arc<SandboxWorker> {
         let adapter = CodexAdapter::new(self.probe.clone(), CodexSandboxSpec::default())
             .with_home_volumes(self.homes.clone());
         self.harness
-            .worker_with_adapter("alternate", Arc::new(adapter))
+            .worker_with_adapter("parent", Arc::new(adapter))
     }
 
     fn handle(&self) -> RuntimeHandle {
@@ -280,7 +259,7 @@ async fn provision_profile_parent(harness: &Harness, homes: &Arc<home_tests::Hom
     parent.runtime = Some(
         SandboxWorker::bootstrap_fixture_runtime(
             &adapter,
-            &parent,
+            &mut parent,
             material,
             execution,
             rfc3339_at(now),
@@ -293,9 +272,7 @@ async fn provision_profile_parent(harness: &Harness, homes: &Arc<home_tests::Hom
     parent.credential.delivered = true;
     parent.work.execution = Some(execution);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
-    parent
-        .work
-        .schedule(SandboxWorkStep::CreateProfileWorkspace(0), at.clone());
+    parent.work.ready_at = at.clone();
     parent.updated_at = at;
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -306,7 +283,8 @@ async fn provision_profile_parent(harness: &Harness, homes: &Arc<home_tests::Hom
 async fn durable_provisioner_keeps_each_effect_proof_and_removes_only_outer_adoption() {
     let fixture = Fixture::new().await;
     fixture
-        .complete_profile_workspace(&fixture.worker, "parent")
+        .worker
+        .create_fixture_profile_workspace(&fixture.parent.id, 0, fixture.now)
         .await
         .unwrap();
     assert_eq!(fixture.probe.events.snapshot(), ["adopt", "initialize"]);
@@ -374,8 +352,8 @@ async fn alternate_provisioner_retains_outer_adoption_before_invocation() {
                 Some(AdapterError::Rejected("refused".into()));
         }
         let worker = fixture.alternate_worker();
-        fixture
-            .complete_profile_workspace(&worker, "alternate")
+        worker
+            .create_fixture_profile_workspace(&fixture.parent.id, 0, fixture.now)
             .await
             .unwrap();
         assert_eq!(fixture.probe.events.snapshot(), ["adopt"]);
@@ -450,8 +428,8 @@ async fn adoption_failures_keep_parent_categories_and_prevent_workspace_effects(
         let fixture = Fixture::new().await;
         *fixture.probe.rejection.lock().unwrap() = Some(error);
         let alternate = fixture.alternate_worker();
-        fixture
-            .complete_profile_workspace(&alternate, "alternate")
+        alternate
+            .create_fixture_profile_workspace(&fixture.parent.id, 0, fixture.now)
             .await
             .unwrap();
         assert_eq!(fixture.probe.events.snapshot(), ["adopt"]);
@@ -490,7 +468,8 @@ async fn authority_changes_after_initialize_refuse_child_and_parent_publication(
         let fixture = Fixture::new().await;
         *fixture.probe.after_initialize.lock().unwrap() = Some(change);
         let result = fixture
-            .complete_profile_workspace(&fixture.worker, "parent")
+            .worker
+            .create_fixture_profile_workspace(&fixture.parent.id, 0, fixture.now)
             .await;
         assert!(
             matches!(result, Ok(()) | Err(SandboxStoreError::Conflict)),
