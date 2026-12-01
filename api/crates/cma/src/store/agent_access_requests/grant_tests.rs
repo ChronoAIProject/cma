@@ -139,6 +139,42 @@ pub(in crate::store) async fn hot_notifying_fixture() -> (
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_hot_notification_captures_retained_fence_encodings() {
+    for (observed, expected) in [
+        (Bson::Null, 0),
+        (Bson::Document(doc! {"op_fence": 7_i32}), 7),
+        (Bson::Document(doc! {"op_fence": 7_i64}), 7),
+    ] {
+        let (client, name, store, approved) = super::super::tests::approved_fixture().await;
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": approved.requester.sandbox_id.as_str()},
+                doc! {"$set": {"op_lease": observed}},
+            )
+            .await
+            .unwrap();
+        let lease = approved.lease.as_ref().unwrap();
+        let grant = store
+            .grant_live_access_request_services(lease)
+            .await
+            .unwrap();
+
+        assert_eq!(grant.phase, AgentAccessPhase::Updating);
+        assert_eq!(grant.progress.sandbox_operation_fence, Some(expected));
+        assert_eq!(
+            store
+                .grant_live_access_request_services(lease)
+                .await
+                .unwrap(),
+            grant,
+        );
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_captures_the_proved_revive_fence() {
     let (client, name, store, mut record) = super::super::tests::approved_fixture().await;
     let mut current = sandbox(&store, &record).await;
