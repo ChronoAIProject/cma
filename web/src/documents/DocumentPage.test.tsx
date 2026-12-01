@@ -49,7 +49,7 @@ it('opens the document and enables comments after a temporary source failure', a
   );
   expect(screen.queryByRole('heading', { name: 'Document unavailable' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Comments' }));
-  expect(await screen.findByRole('complementary', { name: 'Document comments' })).toBeVisible();
+  expect(await screen.findByRole('region', { name: 'Document comments' })).toBeVisible();
   expect(api.source).toHaveBeenCalledTimes(2);
 });
 

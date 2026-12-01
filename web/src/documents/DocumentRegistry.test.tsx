@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { DocumentQuota } from '@cma/client';
 import type { DocumentPage, DocumentsClient, DocumentView } from '../api/documents';
 import { DocumentRegistry } from './DocumentRegistry';
 
@@ -393,4 +394,74 @@ it('suppresses shared empty-state copy when loading Shared with you fails', asyn
   expect(screen.queryByText(SHARED_EMPTY_TITLE)).not.toBeInTheDocument();
   expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
   expect(screen.queryByText(SEARCH_EMPTY_TITLE)).not.toBeInTheDocument();
+});
+
+it('returns focus after deletion and ignores a stale pending quota read after release', async () => {
+  const item = document('a', 'Retained document');
+  const before: DocumentQuota = {
+    state: 'ready',
+    deletion_available: true,
+    max_document_bytes: 100,
+    document_count: { used: 1, limit: 1 },
+    retained_bytes: { used: 100, limit: 100 },
+    retained_objects: { used: 1, limit: 1 },
+  };
+  let completeStaleRead!: (value: DocumentQuota) => void;
+  const quota = vi
+    .fn<NonNullable<DocumentsClient['quota']>>()
+    .mockResolvedValueOnce(before)
+    .mockResolvedValueOnce({ ...before, reclaim_state: 'pending' })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          completeStaleRead = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      ...before,
+      document_count: { used: 0, limit: 1 },
+      reclaim_state: 'released',
+    });
+  const api = {
+    ...client(
+      vi
+        .fn<DocumentsClient['list']>()
+        .mockResolvedValueOnce({ items: [item], next: null })
+        .mockResolvedValue({ items: [], next: null }),
+    ),
+    quota,
+    delete: vi
+      .fn<DocumentsClient['delete']>()
+      .mockResolvedValue({ id: item.id, revision: 2, deleted_at: item.updated_at }),
+  };
+  mount(api);
+  await advance();
+  const opener = screen.getByRole('button', { name: `Delete ${item.title}` });
+  opener.focus();
+  fireEvent.click(opener);
+  const confirm = within(screen.getByRole('dialog')).getByRole('button', {
+    name: 'Delete document',
+  });
+  confirm.focus();
+  fireEvent.click(confirm);
+  await advance();
+  expect(opener).not.toBeInTheDocument();
+  expect(screen.getByRole('searchbox')).toHaveFocus();
+  expect(
+    screen.getByText('Document deleted. Quota release has yet to be confirmed.'),
+  ).toBeVisible();
+  expect(screen.getByText(/Document slots: 1 of 1/)).toBeVisible();
+
+  const refresh = screen.getByRole('button', { name: 'Refresh document usage' });
+  refresh.focus();
+  fireEvent.click(refresh);
+  await advance();
+  fireEvent.click(refresh);
+  await advance();
+  expect(screen.getByText('Quota for the deleted document was released.')).toBeVisible();
+  await act(async () => completeStaleRead({ ...before, reclaim_state: 'pending' }));
+  expect(screen.getByText(/Document slots: 0 of 1/)).toBeVisible();
+  expect(screen.getByText('Quota for the deleted document was released.')).toBeVisible();
+  expect(refresh).toHaveFocus();
+  expect(api.delete).toHaveBeenCalledTimes(1);
 });
