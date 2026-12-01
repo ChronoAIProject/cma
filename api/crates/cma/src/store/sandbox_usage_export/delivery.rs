@@ -249,6 +249,14 @@ impl CaptureStore {
             "delivery.version":1_i32,"delivery.destination":&attempt.destination,
             "delivery.attempt_id":&attempt.attempt_id,"delivery.generation":attempt.generation,
             "delivery.status":"pending","$expr":{"$and":[
+                {"$eq":[{"$type":"$_id"},"string"]},
+                {"$eq":[{"$type":"$digest"},"string"]},
+                {"$eq":[{"$type":"$delivery"},"object"]},
+                {"$in":[{"$type":"$delivery.version"},["int","long"]]},
+                {"$eq":[{"$type":"$delivery.destination"},"string"]},
+                {"$eq":[{"$type":"$delivery.attempt_id"},"string"]},
+                {"$in":[{"$type":"$delivery.generation"},["int","long"]]},
+                {"$eq":[{"$type":"$delivery.status"},"string"]},
                 {"$eq":[{"$type":"$delivery.lease_until"},"date"]},
                 {"$gt":["$delivery.lease_until","$$NOW"]},
             ]}
@@ -391,10 +399,7 @@ pub(super) async fn exercise_expired_forbidden(capture: &CaptureStore, stream: &
         producer_before
     );
     assert!(!capture.producer_blocked(&destination).await.unwrap());
-    assert!(capture
-        .finish_delivery(&successor, DeliveryOutcome::Hold("fixture_hold"))
-        .await
-        .unwrap());
+    super::producer::exercise_malformed_forbidden(capture, &successor).await;
 }
 
 fn state(row: &Document) -> Result<Option<State>, SandboxStoreError> {
