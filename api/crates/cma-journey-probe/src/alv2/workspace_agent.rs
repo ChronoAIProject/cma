@@ -9,10 +9,10 @@ mod row_checks;
 
 use super::{
     evidence::{Error, Result},
-    types::{CaseClass, CaseContext, ModelMode, OperationResult, PlanCase},
+    types::{CaseClass, CaseContext, OperationResult, PlanCase, SubjectRole},
 };
 
-pub(crate) use assessment::{assess, assess_population};
+pub(crate) use assessment::{assess, assess_manifest, assess_population};
 pub(crate) use catalog::cases;
 pub(crate) use predicates::Rejection;
 pub(crate) use replay::assess_replays;
@@ -45,15 +45,11 @@ pub(crate) async fn run(case: &PlanCase, context: &CaseContext<'_>) -> Result<Op
         .ok_or(Error::Invalid("workspace or Agent fixture"))?;
     let result = context.observe()?;
     if result.sample.subjects.iter().any(|subject| {
-        subject.role != super::types::SubjectRole::Control && subject.owner_ref != fixture.owner_ref
+        subject.role != SubjectRole::Control && subject.owner_ref != fixture.owner_ref
     }) {
         return Err(Error::Invalid("workspace or Agent fixture owner"));
     }
-    if case.class == CaseClass::Realism
-        && (fixture.model_mode != ModelMode::Live
-            || fixture.provider_ref.is_none()
-            || fixture.provider_ref != authority::live_provider_ref(&result))
-    {
+    if case.class == CaseClass::Realism && !authority::live_fixture(fixture, &result) {
         return Err(Error::Invalid("workspace or Agent realism fixture"));
     }
     Ok(result)

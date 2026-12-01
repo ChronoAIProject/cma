@@ -1,4 +1,4 @@
-use super::super::{assess, catalog::rules, Rejection};
+use super::super::{assess, assess_manifest, catalog::rules, Rejection};
 use crate::alv2::{
     evidence::{
         digest, sample_for_case, sample_latency,
@@ -837,6 +837,17 @@ fn realism_requires_nonempty_live_output_from_the_same_operation() {
     );
     d.inventory_event("live_conversation_completed", "conversation", M, Followup);
     d.pass();
+    let mut expected = manifest();
+    expected.clocks = d.clocks.clone();
+    expected.cases = vec![d.plan.clone()];
+    expected.fixtures[0].model_mode = ModelMode::Live;
+    expected.fixtures[0].provider_ref = Some(id("authorized-provider"));
+    assert!(assess_manifest(&expected, &d.plan, &d.data).is_empty());
+    expected.fixtures[0].provider_ref = Some(id("other-provider"));
+    assert_eq!(
+        assess_manifest(&expected, &d.plan, &d.data),
+        [Rejection::Contradicted("authorized_live_model_fixture")]
+    );
     d.inventory(
         "conversation",
         R,

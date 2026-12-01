@@ -220,7 +220,13 @@ pub(super) fn unaffected(evidence: &Evidence<'_>, case: &PlanCase) -> Check {
     Ok(())
 }
 
-pub(super) fn live_provider_ref(result: &OperationResult) -> Option<Id> {
+pub(super) fn live_fixture(fixture: &Fixture, result: &OperationResult) -> bool {
+    fixture.model_mode == ModelMode::Live
+        && fixture.provider_ref.is_some()
+        && fixture.provider_ref == live_provider_ref(result)
+}
+
+fn live_provider_ref(result: &OperationResult) -> Option<Id> {
     let evidence = Evidence {
         result,
         clocks: &[],
@@ -243,6 +249,19 @@ pub(super) fn live_conversation(evidence: &Evidence<'_>) -> Check {
         "live_conversation_operation",
     )?;
     let parent_operation = observe(primary.operation_ref.as_ref(), "primary_operation")?;
+    if evidence.result.sample.row == Row::Row814 {
+        let turn = record(evidence, primary, Domain::M, Stage::Settled)?;
+        require(
+            operation == parent_operation
+                && tuple(turn, "turn_identity")?
+                    == [
+                        parent_operation,
+                        &primary.resource_ref,
+                        &conversation.resource_ref,
+                    ],
+            "live_conversation_scope",
+        )?;
+    }
     let mongo = record(evidence, conversation, Domain::M, Stage::Followup)?;
     let runtime = record(evidence, conversation, Domain::R, Stage::Followup)?;
     let lineage = tuple(mongo, "live_conversation_completed")?;

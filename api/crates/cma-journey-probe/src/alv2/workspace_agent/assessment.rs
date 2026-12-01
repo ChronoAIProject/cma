@@ -194,6 +194,32 @@ pub(crate) fn assess(
     checks.into_iter().filter_map(Result::err).collect()
 }
 
+pub(crate) fn assess_manifest(
+    manifest: &Manifest,
+    case: &PlanCase,
+    result: &OperationResult,
+) -> Vec<Rejection> {
+    let clocks: Vec<_> = manifest
+        .clocks
+        .iter()
+        .chain(&result.sample.observed_clocks)
+        .cloned()
+        .collect();
+    let mut checks = assess(case, result, &clocks);
+    if case.class == CaseClass::Realism {
+        let fixture = manifest
+            .fixtures
+            .iter()
+            .find(|fixture| fixture.fixture_id == case.fixture_id);
+        match fixture {
+            Some(fixture) if authority::live_fixture(fixture, result) => {}
+            Some(_) => checks.push(Rejection::Contradicted("authorized_live_model_fixture")),
+            None => checks.push(Rejection::Missing("authorized_live_model_fixture")),
+        }
+    }
+    checks
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Population {
     pub(crate) p50_ns: u128,
