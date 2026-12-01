@@ -4,6 +4,7 @@ use super::{
     AgentWorker,
 };
 use crate::sandbox::worker::lifecycle::reopen_output;
+use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
 use layer2_core::sandbox::{
     store::{
         owner_restart_ready, AgentReopenGuard, AgentRestartDispatch, AgentWorkPublication,
@@ -13,7 +14,7 @@ use layer2_core::sandbox::{
 };
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction, AgentRestartRuntime};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 impl AgentWorker {
     pub(super) async fn restart_conversation(
@@ -66,12 +67,8 @@ impl AgentWorker {
             .clone()
             .ok_or(SandboxStoreError::Conflict)?;
         let expires = seconds_from_rfc3339(&lease.expires_at).ok_or(SandboxStoreError::Conflict)?;
-        let send_at = seconds_from_rfc3339(&rfc3339_at(now + started.elapsed()))
-            .ok_or(SandboxStoreError::Conflict)?;
-        let remaining = expires.saturating_sub(send_at);
-        if remaining == 0 {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let remaining =
+            restart_time_remaining(&acceptance.accepted_at, expires, now + started.elapsed())?;
 
         let runtime_generation = claimed
             .conversation
@@ -114,10 +111,7 @@ impl AgentWorker {
             }
             Ok(channel)
         };
-        let timeout = self
-            .config
-            .open_timeout
-            .min(std::time::Duration::from_secs(remaining));
+        let timeout = self.config.open_timeout.min(remaining);
         let channel = tokio::time::timeout(
             timeout,
             reopen_output::drain(
@@ -229,5 +223,49 @@ impl AgentWorker {
             now,
         )
         .await
+    }
+}
+
+fn restart_time_remaining(
+    accepted_at: &str,
+    lease_expires_at: u64,
+    now: SystemTime,
+) -> Result<Duration, SandboxStoreError> {
+    let deadline = seconds_from_rfc3339(accepted_at)
+        .and_then(|accepted| {
+            accepted.checked_add(MajorOpKind::RestartAgent.hard_deadline().as_secs())
+        })
+        .ok_or(SandboxStoreError::Conflict)?;
+    let cutoff = deadline.min(lease_expires_at);
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(cutoff))
+        .and_then(|cutoff| cutoff.duration_since(now).ok())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or(SandboxStoreError::Conflict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_retry_cannot_extend_the_original_deadline() {
+        let accepted = "2026-01-01T00:00:00Z";
+        let seconds = seconds_from_rfc3339(accepted).unwrap();
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        let now = start + Duration::from_millis(44_750);
+        assert_eq!(
+            restart_time_remaining(accepted, seconds + 90, now).unwrap(),
+            Duration::from_millis(250),
+        );
+        assert!(
+            restart_time_remaining(accepted, seconds + 90, start + Duration::from_secs(45))
+                .is_err()
+        );
+        assert_eq!(
+            restart_time_remaining(accepted, seconds + 40, start + Duration::from_secs(39))
+                .unwrap(),
+            Duration::from_secs(1),
+        );
     }
 }

@@ -13,6 +13,7 @@ use crate::store::{
     work_publication::FenceError,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
@@ -189,7 +190,7 @@ async fn apply(
                     &store.agents,
                     doc! {
                         "_id": current.agent.id.as_str(),
-                        "$expr": live_lease_expression(),
+                        "$expr": live_restart_expression(),
                     },
                 )
                 .await
@@ -251,7 +252,7 @@ async fn apply(
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
         DISPATCH_FIELD: {"$exists": false},
-        "$expr": live_lease_expression(),
+        "$expr": live_restart_expression(),
     };
     let publication = if crate::store::agent_log_segments::read_format(&current.row)?.is_some() {
         let identity = PublicationIdentity {
@@ -323,6 +324,24 @@ pub(in crate::store) fn live_lease_expression() -> Document {
         }},
         "$$NOW",
     ]}
+}
+
+pub(in crate::store) fn live_restart_expression() -> Document {
+    let budget = MajorOpKind::RestartAgent.hard_deadline().as_secs() as i64;
+    // Use the stored admission time so a renewed worker lease cannot extend
+    // the Open deadline. This expression also runs on the Ready write.
+    doc! {"$and": [live_lease_expression(), {"$gt": [
+        {"$dateAdd": {
+            "startDate": {"$dateFromString": {
+                "dateString": "$control_restart_active_v1.accepted_at",
+                "onError": Bson::Null,
+                "onNull": Bson::Null,
+            }},
+            "unit": "second",
+            "amount": budget,
+        }},
+        "$$NOW",
+    ]}]}
 }
 
 pub(in crate::store) fn read_work(
