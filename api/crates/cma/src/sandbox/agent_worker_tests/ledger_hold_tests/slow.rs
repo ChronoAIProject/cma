@@ -216,8 +216,7 @@ async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_s
             .await
             .unwrap()
             .unwrap();
-        let digest =
-            crate::store::MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+        let digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
         let first_call = receiver.count(effect);
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
             let ready = fixture.candidate(&initial.id).await;
