@@ -3,7 +3,6 @@ use super::{
     AgentWorker,
 };
 use layer2_core::{
-    agent_ownership::execution_authority,
     operation_keys::DeterministicKeyTree,
     rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
@@ -12,7 +11,6 @@ use layer2_core::{
         WorkspaceStatus, WorktreeStatus,
     },
 };
-use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::wire::v4::{
     InstallSkillPayload, InstallSkillRequest, MutationProvenance, RuntimeIdentity,
 };
@@ -34,9 +32,7 @@ impl AgentWorker {
         let fence = self.skill_claim_fence(&agent, now)?;
         let installation = agent
             .work
-            .live_skills
-            .last()
-            .filter(|skill| skill.status == Status::Pending)
+            .pending_skill()
             .cloned()
             .ok_or(SandboxStoreError::Conflict)?;
         let origin = installation
@@ -208,41 +204,8 @@ impl AgentWorker {
         );
         let upgrade = request.request.install.upgrade.is_some();
         let observed = SkillPublication::capture(&agent, &context)?;
-        let store = &self.dependencies.store;
-        let (current, sandbox, workspace, worktree) = tokio::try_join!(
-            store.get_agent(&agent.id),
-            store.get_sandbox(&agent.sandbox_id),
-            store.get_workspace(&agent.workspace_id),
-            store.get_worktree(&agent.worktree_id),
-        )?;
-        let current = current.ok_or(SandboxStoreError::NotFound)?;
-        guard.validate(
-            &current,
-            &sandbox.ok_or(SandboxStoreError::NotFound)?,
-            &workspace.ok_or(SandboxStoreError::NotFound)?,
-            &worktree.ok_or(SandboxStoreError::NotFound)?,
-        )?;
-        if current.work != agent.work
-            || current.work.lease.as_ref().is_none_or(|lease| {
-                layer2_core::seconds_from_rfc3339(&lease.expires_at).is_none_or(|expires| {
-                    now + started.elapsed()
-                        >= SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(expires)
-                })
-            })
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let authority = execution_authority();
-        if self.config.ownership.is_some() {
-            let authority = authority.as_ref().ok_or(SandboxStoreError::Conflict)?;
-            if authority.token.agent_id != agent.id || !authority.is_current() {
-                return Err(SandboxStoreError::Conflict);
-            }
-            authority
-                .check()
-                .await
-                .map_err(|_| SandboxStoreError::Conflict)?;
-        }
+        self.confirm_skill_dispatch(&observed, now + started.elapsed())
+            .await?;
         let error = match self
             .dependencies
             .adapter

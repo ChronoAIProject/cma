@@ -3,9 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::agent_ownership::{execution_authority, Authority};
 use layer2_core::sandbox::store::{AgentSkillResultGuard, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentSkillInstallStatus, AgentStatus, Sandbox, Workspace, Worktree,
-};
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, Workspace, Worktree};
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::owner_protocol::TransportAuthority;
 
@@ -165,11 +163,14 @@ fn same_claim(original: &Agent, current: &Agent, holder: &str, now: SystemTime) 
     if current.status != AgentStatus::Ready
         || current.requested_stop_reason.is_some()
         || current.deleted_at.is_some()
-        || current.work.live_skills.last().is_none_or(|skill| {
-            skill.status != AgentSkillInstallStatus::Pending
-                || skill.material.is_none()
+        || current.operation_lease().is_some()
+        || current.work.pending_skill().is_none_or(|skill| {
+            skill.material.is_none()
                 || skill.origin.as_ref().is_none_or(|origin| {
-                    origin.operation_id.is_empty() || origin.originating_fence == 0
+                    origin.operation_id.is_empty()
+                        || current.work.lease.as_ref().is_none_or(|lease| {
+                            !(1..=lease.fence).contains(&origin.originating_fence)
+                        })
                 })
         })
         || current.revision < original.revision
