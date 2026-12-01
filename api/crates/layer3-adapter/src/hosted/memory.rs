@@ -217,24 +217,7 @@ impl HostedBackend for InMemoryHostedBackend {
                 HostedMutation::InitializeWorkspace(request.clone()),
             ));
         }
-        let trace = self
-            .observations
-            .get()
-            .map(|observations| &observations.initialize_workspace);
-        let entry = trace.map(|trace| trace.record(handle, request));
-        let response = self
-            .mutate(
-                handle,
-                MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
-                "initialize_workspace",
-                request,
-                workspace::initialize,
-            )
-            .await;
-        if let Some((trace, entry)) = trace.zip(entry) {
-            trace.complete(entry, &response);
-        }
-        response
+        self.observe_initialize_workspace(handle, request).await
     }
 
     async fn remove_workspace(
