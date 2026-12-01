@@ -2,7 +2,7 @@
 use super::*;
 use crate::store::sandbox_mongo::transient_retry_delay;
 use layer2_core::agent_ownership::execution_owner;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 pub(in crate::store) async fn confirm(
     store: &MongoSandboxStore,
@@ -25,6 +25,14 @@ pub(in crate::store) async fn confirm(
     let epoch = number(token.epoch, "inspection owner epoch")?;
     let fence = number(lease.op_fence, "inspection operation fence")?;
     let originating_fence = number(origin, "inspection originating fence")?;
+    let mut live = vec![doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}];
+    // Stop and Delete retain cleanup custody beyond their original deadline.
+    if !matches!(
+        lease.op_kind,
+        MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+    ) {
+        live.push(doc! {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]});
+    }
     // The proof is written with this exact claim. An older read cannot say
     // whether this claim consumed a retry, even if ownership still matches.
     let mut exact = doc! {
@@ -38,10 +46,7 @@ pub(in crate::store) async fn confirm(
         "op_lease.owner_member": &lease.owner_member,
         "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase).map_err(unavailable)?,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "$expr": {"$and": [
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-        ]},
+        "$expr": {"$and": live},
     };
     let row = store
         .agents
