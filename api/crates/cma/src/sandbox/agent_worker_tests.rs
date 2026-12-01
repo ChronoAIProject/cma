@@ -36,8 +36,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::wire::WireOperation;
 use layer3_adapter::{
     AdapterError, AgentSkill, AgentSlot, ConversationInput, ConversationInputSender,
-    ConversationUpdate, CredentialFrame, RuntimeCredential, RuntimeHandle, SandboxAdapter,
-    SandboxCapacity, SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
+    ConversationUpdate, RuntimeCredential, RuntimeHandle, SandboxAdapter, SandboxCapacity,
+    SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
 };
 use tokio::sync::mpsc;
 
