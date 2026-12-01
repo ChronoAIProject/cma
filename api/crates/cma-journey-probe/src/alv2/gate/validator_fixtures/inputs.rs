@@ -1,8 +1,10 @@
 use super::fixture;
 use crate::alv2::{
     evidence::{self, source::ClockCalibration, Error, EvidenceBundle, EvidenceSink},
-    types::{Execution, OperationResult, PreflightStatus, Sample},
+    gate::{report, review},
+    types::{Execution, OperationResult, PreflightStatus, Report, Sample, Verdict},
 };
+use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -162,4 +164,104 @@ fn f32_valid_sample_shape_does_not_authorize_another_manifest_or_run() {
             Err(Error::Invalid("sample scope"))
         ));
     }
+}
+
+fn review_packet(directory: &Path, report: &Report) -> Value {
+    let decision = |role, name: &str| {
+        let bytes = name.as_bytes();
+        fs::write(directory.join(name), bytes).unwrap();
+        json!({
+            "role": role,
+            "identity_ref": name,
+            "decision": "APPROVE",
+            "signed_utc": "2026-01-01T00:00:00Z",
+            "approval_ref": {
+                "path": name,
+                "sha256": evidence::digest(bytes),
+                "locator": null
+            },
+            "review_payload_sha256": &report.review_payload_sha256
+        })
+    };
+    json!({
+        "schema_version": report.schema_version,
+        "run_id": &report.run_id,
+        "lane": report.lane,
+        "candidate_commit": &report.candidate_commit,
+        "manifest_sha256": &report.manifest_sha256,
+        "review_payload_sha256": &report.review_payload_sha256,
+        "input_digests": &report.input_digests,
+        "approvals": [
+            decision("CMA Local K8s Manager", "fixture-operator"),
+            decision("CMA Principal Engineer", "fixture-pe")
+        ]
+    })
+}
+
+fn check_review(directory: &Path, report: &Report, approvals: &Value) -> Verdict {
+    fs::write(
+        directory.join("review-approvals.json"),
+        serde_json::to_vec(approvals).unwrap(),
+    )
+    .unwrap();
+    review::verify(directory, report, |decision, bytes| {
+        if decision.identity_ref.as_str().as_bytes() == bytes {
+            Verdict::Pass
+        } else {
+            Verdict::Fail
+        }
+    })
+}
+
+#[test]
+fn f59_approval_rejects_changed_input_payload_digest_and_run() {
+    let frozen = FrozenInput::new();
+    let directory = &frozen.directory;
+    let bundle = EvidenceBundle::read(frozen.refresh_checksums()).unwrap();
+    let report = report::compute(directory, &bundle).unwrap();
+    let packet = review_packet(directory, &report);
+    assert_eq!(check_review(directory, &report, &packet), Verdict::Pass);
+
+    let mut sample = frozen.sample.clone();
+    sample.reason_code = fixture::id("changed-observation");
+    fs::write(
+        directory.join("samples.jsonl"),
+        format!("{}\n", serde_json::to_string(&sample).unwrap()),
+    )
+    .unwrap();
+    let revised = EvidenceBundle::read(frozen.refresh_checksums()).unwrap();
+    let revised = report::compute(directory, &revised).unwrap();
+    assert_ne!(revised.input_digests, report.input_digests);
+    assert_ne!(revised.review_payload_sha256, report.review_payload_sha256);
+    assert_eq!(check_review(directory, &revised, &packet), Verdict::Fail);
+
+    for (field, value) in [
+        (
+            "review_payload_sha256",
+            json!(evidence::digest(b"different review")),
+        ),
+        ("run_id", json!("different-run")),
+    ] {
+        let mut wrong = packet.clone();
+        wrong[field] = value;
+        assert_eq!(check_review(directory, &report, &wrong), Verdict::Fail);
+    }
+}
+
+#[test]
+fn f60_one_role_or_a_pending_decision_cannot_finalize_review() {
+    let frozen = FrozenInput::new();
+    let directory = &frozen.directory;
+    let bundle = EvidenceBundle::read(frozen.refresh_checksums()).unwrap();
+    let report = report::compute(directory, &bundle).unwrap();
+    let packet = review_packet(directory, &report);
+    assert_eq!(check_review(directory, &report, &packet), Verdict::Pass);
+
+    let mut missing = packet.clone();
+    missing["approvals"].as_array_mut().unwrap().pop();
+    assert_eq!(check_review(directory, &report, &missing), Verdict::Blocked);
+
+    let mut pending = packet;
+    pending["approvals"][1]["decision"] = json!("PENDING");
+    assert_eq!(check_review(directory, &report, &pending), Verdict::Blocked);
 }
