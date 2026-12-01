@@ -111,7 +111,7 @@ fn admit_bootstrap(
 async fn v4_hosted_bootstrap_replays_one_effect_in_memory_and_transport() {
     let (adapter, memory, memory_handle, identity) = fixture().await;
     let mut request = bootstrap_request(&identity, "fixture-boot-transport");
-    memory.lose_next_lifecycle_response(&request.request.rt_op_id);
+    memory.lose_next_lifecycle_response(&memory_handle, &request.request.rt_op_id);
     assert!(matches!(
         adapter.bootstrap_runtime(&memory_handle, &request).await,
         Err(AdapterError::Unavailable(_))

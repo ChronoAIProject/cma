@@ -305,6 +305,13 @@ hosted_backend! {
         Ok(None)
     }
 
+    /// Return false only after proving runtime absence for this Sandbox.
+    async fn runtime_exists_for_sandbox(&self, _sandbox_id: &str) -> Result<bool> {
+        Err(crate::AdapterError::Unsupported(
+            "hosted runtime existence checks are not supported".into(),
+        ))
+    }
+
     async fn inventory(&self) -> Result<Vec<RuntimeObservation>> {
         Err(crate::AdapterError::Unsupported(
             "hosted runtime inventory is not supported".into(),
