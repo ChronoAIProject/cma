@@ -55,7 +55,7 @@ impl MongoSandboxStore {
                     {
                         "op_lease": {"$exists": false},
                         "status": "preparing",
-                        "record.work.step": "prepare",
+                        "record.work.lease": Bson::Null,
                         "record.work.next_fence": 1_i64,
                         "record.work.attempts": 0_i64,
                         "record.work.prepare_recovery": Bson::Null,
@@ -110,7 +110,7 @@ impl MongoSandboxStore {
         if scope.protocol != PROTOCOL_VERSION
             || !scope.accepts(candidate)
             || candidate.sandbox_id != candidate.id.sandbox_id
-            || !candidate.id.work.is_due(&now)
+            || !candidate.id.operation_is_due(&now)
         {
             return Ok(None);
         }
@@ -119,8 +119,7 @@ impl MongoSandboxStore {
         claimed.work.authority_protocol =
             Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
         claimed
-            .work
-            .claim(
+            .claim_work(
                 scope.member_instance_id.to_owned(),
                 &now,
                 lease_expires_at.clone(),
