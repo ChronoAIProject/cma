@@ -467,3 +467,10 @@ async fn removal_writer_probe_rejects_symlink_and_fifo_without_hanging_or_reclai
         assert!(!config.home.join("target").exists());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires isolated supervisor process boundary; run explicitly in backend CI"]
+async fn real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling() {
+    super::workspace_removal_tests::exercise_linux_writer_boundary().await;
+}

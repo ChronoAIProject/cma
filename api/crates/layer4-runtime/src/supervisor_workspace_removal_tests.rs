@@ -448,9 +448,7 @@ fn empty_commands() -> Value {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
-#[ignore = "requires isolated supervisor process boundary; run explicitly in backend CI"]
-async fn real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling() {
+pub(super) async fn exercise_linux_writer_boundary() {
     let boundary = SupervisorBoundary::install().unwrap();
     assert!(boundary.root.is_some());
     let fixture = WorkspaceFixture::new("real-writers", boundary).await;
