@@ -57,6 +57,87 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
     dispatched: super::conversations::DispatchedRetainedReopen,
 }
 
+pub(in crate::sandbox) struct RetainedReviveRollback {
+    operation: OperationContext,
+    source: layer2_core::sandbox::RuntimeBinding,
+    home_identity: String,
+    suspended_generation: u64,
+}
+
+impl RetainedReviveRollback {
+    pub(in crate::sandbox) async fn publish(
+        self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
+        failure: layer2_core::sandbox::agent_io::CommandFailure,
+    ) -> std::result::Result<Confirmed<()>, layer2_core::sandbox::store::SandboxStoreError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+        use sha2::{Digest, Sha256};
+
+        if self.operation.sandbox_id != ctx.sandbox_id
+            || self.operation.lease.phase != ctx.lease.phase
+            || self.operation.lease.op_id != ctx.lease.op_id
+            || self.operation.lease.op_fence != ctx.lease.op_fence
+            || self.operation.owner_epoch != ctx.owner_epoch
+            || self.operation.runtime_generation != ctx.runtime_generation
+        {
+            return Ok(Confirmed::StaleFence);
+        }
+        let evidence = serde_json::to_vec(&(
+            &self.source,
+            &self.home_identity,
+            self.suspended_generation,
+            failure.code,
+        ))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let fingerprint = format!("{:x}", Sha256::digest(evidence));
+        let at = failure.at.clone();
+        store
+            .publish_rolled_back_revive(ctx, cause, failure, &fingerprint, |current| {
+                self.prepare_publication(current, &at)
+            })
+            .await
+    }
+
+    fn prepare_publication(
+        self,
+        current: &Sandbox,
+        at: &str,
+    ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        if current.status != SandboxStatus::Reviving
+            || current.runtime.is_some()
+            || current.lifecycle.suspended_runtime.as_deref() != Some(&self.source)
+            || current
+                .retained_home_recovery()
+                .is_none_or(|home| home.home_identity != self.home_identity)
+            || (self.source.provision_generation != Some(self.suspended_generation)
+                && self.suspended_generation != self.operation.runtime_generation)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut next = current.clone();
+        if self.source.provision_generation != Some(self.suspended_generation) {
+            let mut suspended = self.source;
+            suspended.provision_generation = Some(self.suspended_generation);
+            suspended.boot_id = None;
+            next.lifecycle.suspended_runtime = Some(Box::new(suspended));
+            if let Some(home) = next.lifecycle.home_recovery.as_mut() {
+                home.source_generation = self.suspended_generation;
+            }
+        }
+        next.lifecycle.operation = None;
+        next.lifecycle.runtime_provision = None;
+        next.transition(SandboxStatus::Paused, at.to_owned(), None)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        next.validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(next)
+    }
+}
+
 impl RetainedReviveBatch {
     pub(in crate::sandbox) async fn publish(
         self,
@@ -522,7 +603,7 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         sandbox: &Sandbox,
-    ) -> Result<Option<RuntimeAdoptionRequest>> {
+    ) -> Result<Option<RetainedReviveRollback>> {
         if ctx.resource != OperationResource::Sandbox
             || ctx.sandbox_id != sandbox.id
             || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
@@ -537,6 +618,17 @@ impl SandboxWorker {
             .suspended_runtime
             .as_deref()
             .ok_or_else(|| AdapterError::Rejected("Op 7 retained runtime is absent".into()))?;
+        let home = sandbox
+            .retained_home_recovery()
+            .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
+        let proved = |suspended_generation| {
+            Some(RetainedReviveRollback {
+                operation: ctx.clone(),
+                source: binding.clone(),
+                home_identity: home.home_identity.clone(),
+                suspended_generation,
+            })
+        };
         let source = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         let adapter = self.dependencies.adapter.as_ref();
         match store
@@ -549,12 +641,12 @@ impl SandboxWorker {
             }
             Confirmed::Applied(None) | Confirmed::Replayed(None) => {
                 adapter.verify_suspended_runtime(&source).await?;
-                return Ok(Some(source));
+                return Ok(proved(source.generation));
             }
             Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
         }
         if adapter.verify_suspended_runtime(&source).await.is_ok() {
-            return Ok(Some(source));
+            return Ok(proved(source.generation));
         }
 
         let attempted = retained_revive_successor(sandbox, &source, ctx.runtime_generation);
@@ -570,7 +662,7 @@ impl SandboxWorker {
                 .await?;
             adapter.verify_suspended_runtime(&attempted).await?;
         }
-        Ok(Some(attempted))
+        Ok(proved(attempted.generation))
     }
 
     async fn retained_revive_rollback_permit(
