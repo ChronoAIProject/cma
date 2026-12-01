@@ -24,6 +24,11 @@ jobs:
           python3 -B -m unittest discover -s .github/scripts -p 'mongo_flaky_retry_tests.py'
           ruby .github/scripts/ci-tracks-workflow-tests.rb
           python3 -B .github/scripts/omarchy-ci-scan-tests.py
+          python3 -B .github/scripts/effective_config_reads_tests.py
+          python3 -B .github/scripts/effective_config_reads.py
+      -
+        name: "Usage shadow drill finalization regressions"
+        run: "python3 -B .github/scripts/acceptance/test_usage_shadow_drill.py"
       -
         name: "Staging publication and deployment contracts"
         run: |

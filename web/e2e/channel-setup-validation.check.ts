@@ -20,6 +20,57 @@ async function completeRequiredFields(page: Page) {
   await page.getByLabel('Provider agent key', { exact: true }).fill('local-provider-fixture');
 }
 
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL channel identifier corrections at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const writes = await setup(page, baseURL!);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await completeRequiredFields(page);
+      await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
+      await page.getByRole('menuitemradio', { name: 'Custom event', exact: true }).click();
+      const provider = page.getByLabel('Provider', { exact: true });
+      const create = page.getByRole('button', { name: 'Create channel', exact: true });
+      for (const invalid of ['', '   ', 'Invalid.Provider']) {
+        await provider.fill(invalid);
+        await expect(provider).toHaveAccessibleDescription(/lowercase ASCII/);
+        await expect(create).toBeDisabled();
+      }
+      await provider.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath('invalid-provider.png'),
+        animations: 'disabled',
+      });
+      await provider.fill('cma_codex');
+      await expect(provider).not.toHaveAttribute('aria-invalid', 'true');
+      const reference = page.getByLabel('HMAC key ID', { exact: true });
+      for (const invalid of ['', '   ', ' leading']) {
+        await reference.fill(invalid);
+        await expect(reference).toHaveAttribute('aria-invalid', 'true');
+        await create.click();
+        await expect(reference).toBeFocused();
+        expect(writes).toHaveLength(0);
+      }
+      await page.getByRole('button', { name: 'Add HMAC credential', exact: true }).click();
+      await page.getByLabel('HMAC 1 key ID', { exact: true }).fill('events_1');
+      await page.getByLabel('HMAC 1 secret', { exact: true }).fill('Zml4dHVyZQ==');
+      await reference.fill('events_1');
+      await expect(reference).not.toHaveAttribute('aria-invalid', 'true');
+      await create.click();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(JSON.parse(writes[0]!.body!)).toMatchObject({
+        provider: { slug: 'cma_codex' },
+        sources: [{ auth: { type: 'hmac', key_id: 'events_1' } }],
+      });
+    });
+  }
+}
+
 for (const width of [390, 1440]) {
   for (const kind of ['allowlist', 'second producer scoped', 'managed connection'] as const) {
     test(`LOCAL ${width}px ${kind} refusal focuses only its admission policy`, async ({

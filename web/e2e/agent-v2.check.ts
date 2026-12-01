@@ -1,3 +1,4 @@
+import './agent-model-limits.cases';
 import './agent-v2-tool-timing.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
@@ -251,6 +252,12 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toHaveCount(0);
     expect(fixture.writes).toHaveLength(3);
+    expect(fixture.controlReceiptReads).toEqual(
+      [fixture.writes[0], fixture.writes[0]].map((write) => ({
+        ...write,
+        path: `${write!.path}/lookup`,
+      })),
+    );
     clean(fixture);
   } finally {
     await fixture.close(page);

@@ -17,6 +17,7 @@ privacy notice. Without one, both operations answer 404 `legal_terms_not_configu
 | `GET /api/v1/account/legal-consent` | Read the current terms version, its document URLs and when the verified human owner accepted that version (`null` until accepted). |
 | `PUT /api/v1/account/legal-consent` | Accept the exact current `version`; a repeat keeps the original acceptance time, and any other version is refused with 409 `legal_terms_version_mismatch`. An owner without a recorded browser sign-in gets 409 `legal_consent_sign_in_required` and must sign in again. |
 | `GET /api/v1/account/privacy-export` | Page through the verified personal owner's Agent export inventory when account export is enabled. |
+| `GET /api/v1/account/quota` | Read Sandbox slots, daily model budget and configured request rates for the verified signed-in account. |
 | `GET /api/v1/account/privacy-export/agents/{id}/transcript` | Deliver a bounded, verified retained-conversation page with a SHA-256 manifest and source-bound continuation. |
 
 ### Event Worker Profiles
@@ -484,12 +485,14 @@ All report, row, chart and owner-search reads reauthorize current access.
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
 | `GET /api/v1/usage/metrics/view` | - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |
+| `GET /api/v1/usage/metrics/receipts/sandboxes/{sandbox}` | - | at_ms*, revision | 200 UsageReceiptView |
 | `POST /api/v1/usage/metrics/reports` | UsageMetricQuery | - | 200/202 UsageMetricReport |
 | `GET /api/v1/usage/metrics/reports/{report}` | - | - | 200 UsageMetricReport |
 | `GET /api/v1/usage/metrics/reports/{report}/sandboxes` | - | limit, cursor, sort, order | 200 UsageMetricPage |
 | `GET /api/v1/usage/metrics/reports/{report}/series` | - | metric*, group_by, series_id, top | 200 UsageMetricSeries |
 | `GET /api/v1/usage/metrics/reports/{report}/sandboxes/{sandbox}` | - | - | 200 UsageMetricRow |
 | `GET /api/v1/admin/usage/metrics/view` | - | window, from, to, step_seconds, filters, refresh | 200/202 UsageMetricView |
+| `GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}` | - | at_ms*, revision | 200 UsageReceiptView |
 | `POST /api/v1/admin/usage/metrics/reports` | UsageMetricQuery | - | 200/202 UsageMetricReport |
 | `POST /api/v1/admin/usage/metrics/options` | UsageFilterOptionsQuery | - | 200 UsageFilterOptions |
 | `GET /api/v1/admin/usage/metrics/reports/{report}` | - | - | 200 UsageMetricReport |
@@ -901,6 +904,7 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 |---|---|
 | `GET /api/v1/documents` | List/search owned and explicitly shared documents. |
 | `POST /api/v1/documents` | Create owned Markdown document. |
+| `GET /api/v1/documents/quota` | Read the signed-in account's charged document slots, retained bytes and objects. Usage is omitted when accounting is disabled or not ready. An owned deletion can be checked for quota release. |
 | `GET /api/v1/documents/{id}` | Read effective document metadata. |
 | `PATCH /api/v1/documents/{id}` | Owner source/title compare-and-swap. |
 | `DELETE /api/v1/documents/{id}` | Owner logical deletion with expected revision and durable receipt. |
@@ -917,7 +921,7 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 | `POST /api/v1/documents/{id}/comments` | Add comment under current grant. |
 | `DELETE /api/v1/documents/{id}/comments/{comment_id}` | Owner or author comment removal. |
 
-SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). Read/comment options accept an explicit share token only in the header. Full and focused AgentManager OpenAPI documents include all 15 operations.
+SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). TypeScript also exposes `quota`. Read/comment options accept an explicit share token only in the header. Create and update refusals may include `limit_reasons` alongside their existing status and code.
 
 
 

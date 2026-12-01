@@ -198,7 +198,7 @@ export function channelRequest(
   if (!channel && draft.connection_ref !== undefined && !text(draft.connection_ref))
     throw new Error('Choose a ready CMA-managed Telegram connection.');
   const selected = channelCredentials(credentials, draft, !channel);
-  validateHmacCredentials(draft, selected, !channel);
+  validateHmacCredentials(draft, selected, !channel, channel?.definition);
   const patch = credentialsPatch(selected, !channel);
   const provider = object(draft.provider);
   const target = object(provider.target).type;

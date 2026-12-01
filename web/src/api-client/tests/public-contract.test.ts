@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { capacityRecoveryDispatch } from './public-contract/capacity-recovery.js';
 import { documentDispatch } from './public-contract/documents.js';
-import { metricsDispatch } from './public-contract/metrics.js';
+import { isReceiptRead, metricsDispatch } from './public-contract/metrics.js';
 import { usageDispatch } from './public-contract/usage.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -56,6 +56,7 @@ const restOnlyOperations = new Set([
 ]);
 const dispatch: Record<string, Dispatch> = {
   'GET /api/v1/account/deletion': ({ client, options }) => client.accountDeletion.status(options),
+  'GET /api/v1/account/quota': ({ client, options }) => client.accountQuotas.read(options),
   'POST /api/v1/account/deletion': ({ client, body, command }) =>
     client.accountDeletion.request(body, command),
   'GET /api/v1/account/legal-consent': ({ client, options }) => client.legalConsent.status(options),
@@ -290,6 +291,13 @@ describe('shared public contract', () => {
         await expect(invoke()).rejects.toBeInstanceOf(ProtocolError);
         expect(fetch).toHaveBeenCalledTimes(exchange.length);
       } else if (
+        isReceiptRead(fixture) &&
+        fixture.response.status === 501 &&
+        problemBody(fixture).code === 'usage_receipts_disabled'
+      ) {
+        await expect(invoke()).resolves.toBeUndefined();
+        expect(fetch).toHaveBeenCalledTimes(exchange.length);
+      } else if (
         fixture.response.status >= 400 &&
         !(
           fixture.response.status === 409 &&
@@ -310,6 +318,8 @@ describe('shared public contract', () => {
         expect(result).toBeInstanceOf(ApiError);
         expect(result).toMatchObject({ status: fixture.response.status, code: body.code });
         expect((result as ApiError).extensions).toEqual(problemExtensions(fixture));
+        if (isReceiptRead(fixture) && [429, 503].includes(fixture.response.status))
+          expect((result as ApiError).retryAfterMs).toBe(2_000);
         expect(fetch).toHaveBeenCalledTimes(exchange.length);
       } else {
         const result = await invoke();

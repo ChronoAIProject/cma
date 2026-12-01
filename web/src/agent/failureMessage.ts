@@ -1,7 +1,13 @@
+import { modelLimitMessage } from '../vocabulary/limits';
+
 type FailureCategory =
   | 'upstream_unavailable'
   | 'upstream_timeout'
   | 'insufficient_credits'
+  | 'owner_budget_exhausted'
+  | 'turn_budget_exhausted'
+  | 'platform_budget_exhausted'
+  | 'budget_unavailable'
   | 'permission_denied'
   | 'agent_log_capacity_exceeded'
   | 'agent_turn_timeout'
@@ -13,6 +19,7 @@ type FailureCategory =
 export interface FailureMessage {
   readonly detail: string;
   readonly nextStep: string;
+  readonly url?: string;
   readonly technicalDetails?: {
     readonly category: FailureCategory;
     readonly httpStatus?: 402 | 503 | 524;
@@ -24,7 +31,10 @@ const nextStep =
 
 // Only normalized classes select copy. Upstream bodies are never presentation data,
 // even when they contain a recognizable status or appear to be plain text.
-export function failureMessage(category: unknown): FailureMessage {
+export function failureMessage(
+  category: unknown,
+  modelCreditsManagementUrl?: string,
+): FailureMessage {
   switch (category) {
     case 'agent_turn_timeout':
       return {
@@ -70,11 +80,21 @@ export function failureMessage(category: unknown): FailureMessage {
         nextStep,
         technicalDetails: { category, httpStatus: 524 },
       };
+    case 'owner_budget_exhausted':
+    case 'turn_budget_exhausted':
+    case 'platform_budget_exhausted':
+    case 'budget_unavailable':
+      return {
+        detail: `This turn has ended. ${modelLimitMessage(category)}`,
+        nextStep,
+        technicalDetails: { category, httpStatus: 402 },
+      };
     case 'insufficient_credits':
       return {
         detail:
-          'The Agent turn ended because the model billing account has insufficient credits (402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue.',
+          'The Agent turn ended because the model billing account has insufficient credits (402). Earlier work may have produced results. Review the conversation and check credits in NyxID for the account used by this Agent. Ask the Sandbox owner for help if needed. Send a new message once credits are available.',
         nextStep,
+        url: modelCreditsManagementUrl,
         technicalDetails: { category, httpStatus: 402 },
       };
     case 'permission_denied':

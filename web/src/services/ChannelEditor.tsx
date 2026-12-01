@@ -10,7 +10,7 @@ import {
   writeNewChannelDraft,
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
-import { validateConnectorFields } from './channelForm/connectorValidation';
+import { providerSlugMessage, validateConnectorFields } from './channelForm/connectorValidation';
 import { hasInvalidProfile, validateProfile } from './channelForm/profileIdentifiers';
 import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
@@ -94,6 +94,7 @@ export function ChannelEditor({
   const [busy, setBusy] = useState(false);
   const [edited, setEdited] = useState(false);
   const create = !baseline;
+  const hmacValidation = { draft, value: credentials, create, saved: baseline?.definition };
   const canWrite = useChannelWriteGuard(create || writable);
   const isMounted = useChannelWriteGuard(true);
   const profile = object(draft.profile);
@@ -155,7 +156,8 @@ export function ChannelEditor({
   const additional = section.kind === 'consumer' && section.id !== 'default';
   const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
   const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
-  const invalidProfile = editingProfile && hasInvalidProfile(profile, create);
+  const providerError = create && providerSlugMessage(provider.slug);
+  const invalidProfile = !!providerError || (editingProfile && hasInvalidProfile(profile, create));
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
     (section.kind === 'channel' &&
@@ -175,12 +177,7 @@ export function ChannelEditor({
         headers: { 'Idempotency-Key': request.key },
       });
       if (!canWrite()) return;
-      if (
-        baseline &&
-        (hasChannelAddress(value)
-          ? !channelResponseMatches(baseline, value)
-          : request.section.kind === 'producer')
-      )
+      if (baseline && (!hasChannelAddress(value) || !channelResponseMatches(baseline, value)))
         throw new Error(
           'The saved channel identity or version could not be confirmed. Keep the original request and refresh.',
         );
@@ -267,6 +264,7 @@ export function ChannelEditor({
         ? nodeCredentials(credentials, section, projected)
         : channelCredentials(credentials, projected, true);
       if (kind === 'channel') {
+        if (providerError) throw new Error(`/provider/slug: ${providerError}`);
         if (editingProfile) validateProfile(projected, create);
         validateConnectorFields(projected);
         validateReplyFields(projected, baseline ? channelDraft(baseline) : undefined);
@@ -370,7 +368,7 @@ export function ChannelEditor({
             disabled={!writable || pending !== undefined || busy}
           >
             <ValidationMessageScope value={!pending && !busy ? error : undefined}>
-              <HmacCredentialsScope value={credentials} create={create}>
+              <HmacCredentialsScope {...hmacValidation}>
                 <NodeFields
                   active={active}
                   draft={draft}

@@ -215,7 +215,11 @@ impl Client {
         if text.is_empty() || text.len() > 28 * 1024 {
             return Err(Error::Invalid);
         }
-        self.send_content(token, reply, "text", json!({"text":text}))
+        let (kind, content) = crate::delivery::render::lark::content(text, None);
+        if content.to_string().len() > 28 * 1024 {
+            return Err(Error::Invalid);
+        }
+        self.send_content(token, reply, kind.as_str(), content)
             .await
     }
     pub(super) async fn send_content(

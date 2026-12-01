@@ -20,6 +20,7 @@ mod probe;
 mod profile_transfer;
 mod recovery;
 mod registry;
+pub(crate) use registry::valid_provider_slug;
 mod reset;
 mod responses;
 mod sse;

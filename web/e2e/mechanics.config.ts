@@ -10,6 +10,7 @@ export default defineConfig({
     'mechanics.check.ts',
     'connection-journey.check.ts',
     'ready-observation.check.ts',
+    'public-badge-artwork.check.ts',
     'teardown.check.ts',
     'teardown-runner.check.ts',
   ],

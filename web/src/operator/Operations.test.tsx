@@ -12,6 +12,42 @@ afterEach(() => {
 });
 
 describe('operator capabilities and record views', () => {
+  it('clears Activity state and ignores an old response when the account changes', async () => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const base = (await client.admin.listActivitySummary({})).items[0]!;
+    const previous = { ...base, id: 'previous', actor: 'old-actor', actor_name: 'Previous actor' };
+    let resolveOldPage!: (page: { items: (typeof base)[]; next: null }) => void;
+    const oldPage = new Promise<{ items: (typeof base)[]; next: null }>((resolve) => {
+      resolveOldPage = resolve;
+    });
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [previous], next: 'old-next' })
+      .mockReturnValueOnce(oldPage)
+      .mockResolvedValueOnce({ items: [], next: null });
+    const operations = (principal: string) => (
+      <Operations
+        client={client}
+        capabilities={['read_activity_log']}
+        principal={{ principal, cacheKey: principal }}
+      />
+    );
+    const { rerender } = render(operations('first-account'));
+    await screen.findByText('Previous actor');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    const pendingSignal = client.admin.listActivitySummary.mock.lastCall?.[0]?.signal;
+    rerender(operations('second-account'));
+    expect(pendingSignal?.aborted).toBe(true);
+    await screen.findByText('No records to show in the retained history.');
+    await act(async () => resolveOldPage({ items: [previous], next: null }));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('Activity actor'));
+    expect(screen.queryByText('Previous actor')).not.toBeInTheDocument();
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cursor: undefined }),
+    );
+  });
+
   it("shows people by name and keeps another owner's Agents under the right Workspace", async () => {
     const client = operatorClient();
     const user = userEvent.setup();
@@ -228,7 +264,7 @@ describe('operator capabilities and record views', () => {
     const user = userEvent.setup();
     client.admin.listActivitySummary.mockResolvedValueOnce({ items: [], next: 'page-2' });
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByText('No records match these filters.');
+    await screen.findByText('No records to show in the retained history.');
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('cell', { name: 'Morgan Park' });
     expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
@@ -304,12 +340,12 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByText('Refused');
     expect(headers('Activity')).toEqual([
-      'Time (SGT)',
+      'Recorded time (SGT)',
       'Actor',
-      'Channel',
+      'Entry channel',
       'Action',
       'Target',
-      'Outcome',
+      'Request result',
       'Code',
       'Request ID',
     ]);

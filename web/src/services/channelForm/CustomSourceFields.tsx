@@ -2,8 +2,7 @@ import { Button } from '../../ui/Button';
 import { Choice, Section, StringList, TextField, Toggle } from './Fields';
 import { object, optional, strings, type Fields } from './model';
 import { useValidationPath } from './ValidationPath';
-import { useHmacCredentials } from './HmacCredentialsScope';
-import { hmacReferenceMessage } from './hmacCredentials';
+import { useHmacReferenceError } from './HmacCredentialsScope';
 
 export function CustomSourceFields({
   value,
@@ -18,7 +17,7 @@ export function CustomSourceFields({
     attachments = object(value.attachments);
   const set = (key: string, next: unknown) => onChange(optional(value, key, next));
   const schemaPath = useValidationPath('schema');
-  const credentials = useHmacCredentials();
+  const hmacError = useHmacReferenceError('auth/key_id');
   return (
     <>
       <Section
@@ -41,11 +40,7 @@ export function CustomSourceFields({
             path="auth/key_id"
             label="HMAC key ID"
             hint="Use the exact key ID from your HMAC credentials."
-            validationMessage={
-              credentials
-                ? hmacReferenceMessage(auth.key_id, credentials.value, credentials.create)
-                : undefined
-            }
+            validationMessage={hmacError}
             value={auth.key_id}
             onChange={(key_id) => set('auth', { ...auth, key_id })}
             required

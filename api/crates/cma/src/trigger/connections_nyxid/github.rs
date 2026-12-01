@@ -1,8 +1,12 @@
+use layer1_public::rest::repository_connection_facts::{
+    GitHubConnectionSource, GitHubConnectionState, GitHubInventoryStatus,
+};
 use serde::Serialize;
 
 use super::*;
 
 mod account;
+mod projection;
 mod repository;
 use account::GitHubAccount;
 pub(crate) use repository::GitHubRepositoryCheck;
@@ -33,23 +37,29 @@ pub(crate) struct GitHubConnections {
     connections: Option<Vec<GitHubConnection>>,
     #[serde(skip)]
     binding: Binding,
+    #[serde(skip)]
+    inventory_status: GitHubInventoryStatus,
 }
 
 pub(crate) use layer1_public::rest::GitHubRepositoryNeed;
 
-fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
+fn accepted_scopes(need: GitHubRepositoryNeed) -> &'static [&'static str] {
     match need {
-        GitHubRepositoryNeed::PublicRepositoryWrite => "public_repo",
-        GitHubRepositoryNeed::PrivateRepositoryRead => "repo",
+        GitHubRepositoryNeed::PublicRepositoryWrite => &["public_repo", "repo"],
+        GitHubRepositoryNeed::PrivateRepositoryRead => &["repo"],
     }
+}
+
+fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
+    accepted_scopes(need)[0]
 }
 
 fn scope_satisfied<'a>(
     need: GitHubRepositoryNeed,
     mut scopes: impl Iterator<Item = &'a str>,
 ) -> bool {
-    let required = required_scope(need);
-    scopes.any(|scope| matches!(scope, "repo") || scope == required)
+    let accepted = accepted_scopes(need);
+    scopes.any(|scope| accepted.contains(&scope))
 }
 
 #[derive(Serialize)]
@@ -117,6 +127,10 @@ struct GitHubConnection {
     account: Option<GitHubAccount>,
     #[serde(skip)]
     active_oauth: bool,
+    #[serde(skip)]
+    state: GitHubConnectionState,
+    #[serde(skip)]
+    source: GitHubConnectionSource,
 }
 
 #[derive(Deserialize)]
@@ -155,7 +169,7 @@ impl NyxidServiceConnectionBroker {
             .expect("valid HTTPS origin");
         let deadline = Instant::now() + PROVIDER_HTTP_TIMEOUT;
         let credential = self.credential(owner).await;
-        let connections = match credential {
+        let result = match credential {
             Ok(credential) if Instant::now() < deadline => timeout_at(
                 deadline,
                 self.github_inventory(&credential, deadline, observe_accounts),
@@ -164,65 +178,33 @@ impl NyxidServiceConnectionBroker {
             .ok(),
             _ => None,
         };
-        let (binding, connections) = match connections {
-            Some(Ok((binding, connections))) => (binding, Some(connections)),
+        let (binding, connections, inventory_status) = match result {
+            Some(Ok((binding, connections))) => {
+                (binding, Some(connections), GitHubInventoryStatus::Complete)
+            }
+            Some(Err(projection::InventoryError::LimitExceeded)) => {
+                tracing::debug!("Owner GitHub connection inventory exceeded the choice limit");
+                (
+                    Binding::Unverified,
+                    None,
+                    GitHubInventoryStatus::LimitExceeded,
+                )
+            }
             _ => {
                 tracing::debug!("Owner GitHub connection inventory could not be verified");
-                (Binding::Unverified, None)
+                (
+                    Binding::Unverified,
+                    None,
+                    GitHubInventoryStatus::Unavailable,
+                )
             }
         };
         GitHubConnections {
             manage_url: manage_url.to_string(),
             connections,
             binding,
+            inventory_status,
         }
-    }
-
-    async fn github_inventory(
-        &self,
-        credential: &SecretValue,
-        deadline: Instant,
-        observe_accounts: bool,
-    ) -> Result<(Binding, Vec<GitHubConnection>), ServiceConnectionError> {
-        let (catalog_id, rows) = self.github_source(credential, deadline).await?;
-        let catalog_id = &catalog_id;
-        let binding = default_binding(&rows, catalog_id);
-        let choices = rows
-            .iter()
-            .filter(|row| row.is_allowed() && row.catalog_service_id.as_ref() == Some(catalog_id))
-            .collect::<Vec<_>>();
-        if choices.len() > MAX_CHOICES
-            || choices.iter().any(|row| {
-                !valid_browser_id(&row.id)
-                    || rows.iter().filter(|other| other.id == row.id).count() != 1
-            })
-        {
-            return Err(malformed());
-        }
-        let choices = choices
-            .into_iter()
-            .map(|row| (row.id.clone(), row.slug.clone(), row.is_usable()))
-            .collect::<Vec<_>>();
-        let observe_accounts = observe_accounts && valid_browser_id(catalog_id);
-        let results = futures_util::stream::iter(choices)
-            .map(|(id, slug, usable)| async move {
-                let mut connection = self
-                    .github_detail(&id, &slug, catalog_id, credential, deadline)
-                    .await?;
-                connection.active_oauth &= usable;
-                if observe_accounts && connection.active_oauth {
-                    connection.account = self
-                        .github_account(credential, catalog_id, &id, deadline)
-                        .await;
-                }
-                Ok::<_, ServiceConnectionError>(connection)
-            })
-            .buffered(4)
-            .collect::<Vec<_>>()
-            .await;
-        let mut connections = results.into_iter().collect::<Result<Vec<_>, _>>()?;
-        connections.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok((binding, connections))
     }
 
     async fn github_source(
@@ -376,16 +358,23 @@ impl NyxidServiceConnectionBroker {
             .browser_origin
             .join(&format!("/keys/{}", detail.id))
             .expect("validated connection ID");
+        let active_oauth = detail.is_active == Some(true)
+            && detail.credential_type.as_deref() == Some("oauth2")
+            && detail.status.as_deref() == Some("active")
+            && detail.connection_status.as_deref() == Some("active");
         Ok(GitHubConnection {
             id: detail.id,
             label: detail.label,
             granted_scopes: detail.granted_scopes,
             manage_url: manage_url.to_string(),
             account: None,
-            active_oauth: detail.is_active == Some(true)
-                && detail.credential_type.as_deref() == Some("oauth2")
-                && detail.status.as_deref() == Some("active")
-                && detail.connection_status.as_deref() == Some("active"),
+            active_oauth,
+            state: match detail.is_active {
+                Some(false) => GitHubConnectionState::Inactive,
+                Some(true) if active_oauth => GitHubConnectionState::Active,
+                _ => GitHubConnectionState::Unknown,
+            },
+            source: GitHubConnectionSource::Unknown,
         })
     }
 }

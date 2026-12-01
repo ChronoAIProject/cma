@@ -14,12 +14,19 @@ pub(super) fn accounts(
     deletions: Arc<layer2_core::account_deletion::AccountDeletionService>,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     reads: Arc<layer2_core::sandbox::AgentReadService>,
+    sandboxes: Arc<layer2_core::sandbox::SandboxService>,
 ) -> Router {
-    let routes = layer1_public::rest::account_deletion_router(deletions).merge(
-        layer1_public::rest::legal_consent::legal_consent_router(super::legal_consent::service(
-            config, stores,
-        )),
-    );
+    let routes = layer1_public::rest::account_deletion_router(deletions)
+        .merge(layer1_public::rest::legal_consent::legal_consent_router(
+            super::legal_consent::service(config, stores),
+        ))
+        .merge(layer1_public::rest::account_quota::router(Arc::new(
+            super::account_quota::AccountQuotaSource {
+                sandboxes,
+                budgets: stores.sandbox_model.clone(),
+                rates: config.rate_limits,
+            },
+        )));
     if config.features.privacy_export_enabled {
         use layer2_core::sandbox::privacy_export::PrivacyExport;
         routes.merge(layer1_public::rest::privacy_export::router(Arc::new(
@@ -170,8 +177,7 @@ pub(super) fn models(
         crate::agent_models::ChronoAgentModels::new(
             &config.runtime.platform_base_url,
             credentials,
-        )?
-        .with_cache(config.features.agent_model_discovery_cache),
+        )?,
         crate::agent_models::CachedModelSupport::wrap(
             adapter,
             config.features.agent_model_discovery_cache,

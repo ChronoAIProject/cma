@@ -70,7 +70,10 @@ it.each([
   ['succeeded', 'completed', 'ready'],
 ] as const)('preserves setup outcome %s and phase %s as %s', (status, phase, stage) => {
   expect(
-    derivePreparationView({ receipt, operation: { ...operation, status, phase } }),
+    derivePreparationView({
+      receipt,
+      operation: { ...operation, status, phase, agent_id: 'agent' },
+    }),
   ).toMatchObject({ stage, animate: false, started: false });
 });
 

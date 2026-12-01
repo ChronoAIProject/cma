@@ -9,7 +9,7 @@ use super::{
     ExecutionError, FrozenTurn, Lease, ReplayEffect, RoutedDelivery, ToolReplyStatus,
 };
 use crate::delivery::{
-    intents::{DeliveryOutcome, IntentReceipt},
+    intents::{DeliveryOutcome, IntentReceipt, ReplySource},
     retained_receipt::{StoredReceipt, INLINE_LIMIT},
 };
 
@@ -19,6 +19,20 @@ use crate::{
     telemetry::external_outcome::{Attempt, AttemptResult, Observation, Scope, Stage},
     turns::observer::{DeliveryStep, Destination},
 };
+
+pub(super) fn reply_source(
+    frame: &RecoveryEvent,
+    answer_response_id: Option<&str>,
+) -> (ReplySource, Option<String>) {
+    if matches!(
+        frame.event,
+        ResponsesEvent::Failed { .. } | ResponsesEvent::Incomplete { .. }
+    ) {
+        (ReplySource::Failure, None)
+    } else {
+        (ReplySource::Stream, answer_response_id.map(str::to_owned))
+    }
+}
 
 pub(super) fn answer_response_id<'a>(
     frame: &'a RecoveryEvent,

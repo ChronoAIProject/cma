@@ -3,27 +3,105 @@
 use std::collections::BTreeSet;
 
 use cmaeg_core::{
-    channel::{ChannelDefinition, ChannelSecrets, Source},
+    channel::{ChannelDefinition, ChannelSecrets, CustomAuth, Secret, Sink, Source},
     ValidationError,
 };
 
 use super::definition::hash_secret;
-use super::requests::{CredentialsRequest, SourceRequest};
+use super::requests::{ChannelCreateRequest, CredentialsRequest, SourceRequest};
 
-/// Refuse a new or changed GitHub source while GitHub writes are disabled.
-/// Management writes and offline import both apply this policy.
-pub(crate) fn check_github_sources(
-    current: Option<&ChannelDefinition>,
-    next: &ChannelDefinition,
-    enabled: bool,
+pub(super) fn validate_create_identifiers(
+    request: &ChannelCreateRequest,
 ) -> Result<(), ValidationError> {
-    if !enabled
-        && next.sources.iter().any(|source| {
-            matches!(source, Source::Github { .. })
-                && !current.is_some_and(|old| old.sources.contains(source))
+    if !crate::providers::valid_provider_slug(request.provider.slug.as_str()) {
+        return Err(ValidationError::new(
+            "/provider/slug",
+            "must contain 1..=32 lowercase ASCII letters, digits or underscores",
+        ));
+    }
+    let sources = build_sources(&request.sources, None)?;
+    validate_hmac_references(&sources, &request.reply.sinks, None)?;
+    for (index, entry) in request.credentials.hmac_secrets.iter().enumerate() {
+        validate_hmac_id(
+            &entry.key_id,
+            format!("/credentials/hmac_secrets/{index}/key_id"),
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn validate_hmac_identifiers(
+    next: &ChannelDefinition,
+    current: Option<&ChannelDefinition>,
+) -> Result<(), ValidationError> {
+    validate_hmac_references(&next.sources, &next.reply.sinks, current)?;
+    let retained = |id: &str, secret: &Secret| {
+        current.is_some_and(|old| {
+            old.secrets
+                .hmac_secrets
+                .iter()
+                .any(|(old_id, old_secret)| id == old_id && secret.as_str() == old_secret.as_str())
         })
-    {
-        return Err(ValidationError::new("/sources", "github_writes_disabled"));
+    };
+    for (index, (id, secret)) in next.secrets.hmac_secrets.iter().enumerate() {
+        if !retained(id, secret) {
+            validate_hmac_id(id, format!("/credentials/hmac_secrets/{index}/key_id"))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_hmac_references(
+    sources: &[Source],
+    sinks: &[Sink],
+    current: Option<&ChannelDefinition>,
+) -> Result<(), ValidationError> {
+    // Preserve exact references on historical records to permit unrelated edits.
+    for (index, source) in sources.iter().enumerate() {
+        if let Source::Custom {
+            auth: CustomAuth::Hmac { key_id },
+            ..
+        } = source
+        {
+            // A channel has at most one Custom source, even when it moves in the list.
+            let retained = current.is_some_and(|old| old.sources.iter().any(|source| {
+                matches!(source, Source::Custom { auth: CustomAuth::Hmac { key_id: id }, .. } if id == key_id)
+            }));
+            if !retained {
+                validate_hmac_id(key_id, format!("/sources/{index}/auth/key_id"))?;
+            }
+        }
+    }
+    let mut saved_webhooks: Vec<_> = current
+        .into_iter()
+        .flat_map(|old| &old.reply.sinks)
+        .filter(|sink| matches!(sink, Sink::ResultWebhook { .. }))
+        .collect();
+    for (index, sink) in sinks.iter().enumerate() {
+        if let Sink::ResultWebhook { hmac_key_id, .. } = sink {
+            // One saved destination permits one occurrence of the exact URL and key ID.
+            if let Some(saved) = saved_webhooks.iter().position(|old| *old == sink) {
+                saved_webhooks.swap_remove(saved);
+            } else {
+                validate_hmac_id(hmac_key_id, format!("/reply/sinks/{index}/hmac_key_id"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_hmac_id(id: &str, pointer: String) -> Result<(), ValidationError> {
+    if id.is_empty() || id.len() > 512 {
+        return Err(ValidationError::new(
+            pointer,
+            "must contain 1..=512 UTF-8 bytes",
+        ));
+    }
+    if id.trim() != id {
+        return Err(ValidationError::new(
+            pointer,
+            "must not have leading or trailing whitespace",
+        ));
     }
     Ok(())
 }

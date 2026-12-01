@@ -65,6 +65,7 @@ export type * from './agents/lifecycle.js';
 export type * from './agents/reply-preview.js';
 export type * from './agents/original-request.js';
 export type * from './agents/desktop.js';
+export type { AccountQuota } from './account-quota.js';
 export type * from './agents/models.js';
 export type * from './agents/skills.js';
 export type * from './agents/access-requests.js';
@@ -138,7 +139,12 @@ export * from './gateway-records.js';
 
 export * from './provider-bindings.js';
 
-export { Cmaeg, type CmaegConfig } from './cmaeg/index.js';
+export {
+  Cmaeg,
+  type ChannelConfigurationView,
+  type ChannelConfigurationViewOptions,
+  type CmaegConfig,
+} from './cmaeg/index.js';
 export * as cmaeg from './cmaeg/index.js';
 
 export * from './event-worker-profiles.js';
@@ -184,3 +190,10 @@ export * from './account-deletion.js';
 export * from './legal-consent.js';
 export { ResourceRevocations, pendingRevocation } from './resource-revocations.js';
 export type { ResourceRevocationStatus, RevocationRequest } from './resource-revocations.js';
+
+export {
+  githubConnectionFacts,
+  repositoryAccessProjection,
+  type GitHubConnectionFacts,
+  type RepositoryAccessProjection,
+} from './repository-connection-facts.js';

@@ -12,7 +12,7 @@ import { useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
-import { TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
+import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
 import { TaskComposer } from './TaskComposer';
@@ -486,9 +486,7 @@ function TaskHomeContent({
         </p>
       ) : null}
       {failure && !intent ? (
-        <p className="task-home__alert" role="alert">
-          {failure}
-        </p>
+        <TaskCreationFailure message={failure} restoreFocus={lifecycle.failure?.kind === 'quota'} />
       ) : null}
       {connections.error ? (
         <p className="task-home__alert" role="alert">

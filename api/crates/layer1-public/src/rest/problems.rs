@@ -68,6 +68,12 @@ pub enum HttpProblem {
 
 impl IntoResponse for HttpProblem {
     fn into_response(self) -> Response {
+        self.respond(|_| {})
+    }
+}
+
+impl HttpProblem {
+    fn respond(self, annotate: impl FnOnce(&mut serde_json::Value)) -> Response {
         let limited = match self {
             Self::RateLimited { retry_after_seconds } => Some((
                 retry_after_seconds,
@@ -94,10 +100,10 @@ impl IntoResponse for HttpProblem {
             _ => None,
         };
         if let Some((retry_after_seconds, slug, detail, code)) = limited {
-            let mut response = problem_response(
-                StatusCode::TOO_MANY_REQUESTS,
-                problem_document(StatusCode::TOO_MANY_REQUESTS, slug, detail, code),
-            );
+            let status = StatusCode::TOO_MANY_REQUESTS;
+            let mut body = problem_document(status, slug, detail, code);
+            annotate(&mut body);
+            let mut response = problem_response(status, body);
             response.headers_mut().insert(
                 header::RETRY_AFTER,
                 HeaderValue::from_str(&retry_after_seconds.max(1).to_string())
@@ -210,6 +216,13 @@ impl IntoResponse for Problem {
 
 /// Project transient capacity without exposing occupancy or deployment shape.
 pub(crate) fn runtime_capacity(capacity: layer2_core::sandbox::RuntimeCapacityError) -> Response {
+    runtime_capacity_annotated(capacity, |_| {})
+}
+
+pub(crate) fn runtime_capacity_annotated(
+    capacity: layer2_core::sandbox::RuntimeCapacityError,
+    annotate: impl FnOnce(&mut serde_json::Value),
+) -> Response {
     match capacity {
         layer2_core::sandbox::RuntimeCapacityError::Stream => {
             HttpProblem::RuntimeStreamCapacityExhausted
@@ -218,7 +231,7 @@ pub(crate) fn runtime_capacity(capacity: layer2_core::sandbox::RuntimeCapacityEr
             HttpProblem::RuntimeRequestCapacityExhausted
         }
     }
-    .into_response()
+    .respond(annotate)
 }
 
 #[cfg(test)]

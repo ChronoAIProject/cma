@@ -62,7 +62,7 @@ pub(super) struct UserServiceRow {
     #[serde(default)]
     pub(super) is_active: Option<bool>,
     #[serde(default)]
-    credential_source: Option<UserServiceCredentialSource>,
+    pub(super) credential_source: Option<UserServiceCredentialSource>,
 }
 
 impl UserServiceRow {

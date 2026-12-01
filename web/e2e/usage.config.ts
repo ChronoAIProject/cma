@@ -12,6 +12,8 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'account-usage.check.ts',
+    'account-deletion-progress.check.ts',
+    'account-quota.check.ts',
     'operations-usage.check.ts',
     'binding-holds.check.ts',
     'usage-settings.check.ts',
@@ -22,6 +24,7 @@ export default defineConfig({
     'usage-history.check.ts',
     'usage-coverage.check.ts',
     'usage-evidence.check.ts',
+    'usage-receipt.check.ts',
     'usage-backoff.check.ts',
     'usage-ranges.check.ts',
     'usage-sign-in.check.ts',

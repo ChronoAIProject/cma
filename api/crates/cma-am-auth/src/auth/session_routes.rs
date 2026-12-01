@@ -70,6 +70,16 @@ pub(super) async fn read(
                 "capabilities": auth.session_entitlements(&caller, authority.as_ref().map(|Extension(authority)| authority)),
                 "visitor": is_visitor(&caller.authorization),
             });
+            if !erasing
+                && caller.authorization.allows(Capability::UseOwnSandboxes)
+                && authority
+                    .as_ref()
+                    .is_some_and(|Extension(value)| value.subject() == &caller.subject)
+            {
+                if let Some(url) = auth.model_credits_management_url() {
+                    body["model_credits_management_url"] = url.as_str().into();
+                }
+            }
             if !erasing && authority.is_some() && auth.service_authorization_enabled() {
                 body["service_authorization"] = true.into();
             }

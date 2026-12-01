@@ -1,6 +1,7 @@
 //! Reader-first native Discord activation, separate from source authoring.
 use super::{routing::RoutingConfig, ConfigError};
-use std::{collections::BTreeSet, env};
+use crate::effective_config::{self as capture, registry};
+use std::{collections::BTreeSet, env::VarError};
 
 const AUTHORITY_BACKOFF: &str = "CMAEG_NATIVE_DISCORD_AUTHORITY_REFUSED_BACKOFF_ENABLED";
 
@@ -17,10 +18,10 @@ pub struct NativeDiscordConfig {
     pub records: BTreeSet<String>,
 }
 pub(super) fn config_from_env(routing: &RoutingConfig) -> Result<NativeDiscordConfig, ConfigError> {
-    let value = env::var("CMAEG_NATIVE_DISCORD_CHANNEL_RECORDS")
+    let value = capture::protected(&registry::CMAEG_NATIVE_DISCORD_CHANNEL_RECORDS)
         .map(Some)
         .or_else(|error| match error {
-            env::VarError::NotPresent => Ok(None),
+            VarError::NotPresent => Ok(None),
             _ => Err(ConfigError::Routing(
                 "CMAEG_NATIVE_DISCORD_CHANNEL_RECORDS must be UTF-8".into(),
             )),
@@ -84,19 +85,19 @@ mod tests {
 
     #[test]
     fn authority_refused_backoff_requires_explicit_opt_in() {
-        let read = |value: Result<&str, env::VarError>| {
+        let read = |value: Result<&str, VarError>| {
             super::super::graduated::flag(AUTHORITY_BACKOFF, &mut |_| {
                 value.clone().map(str::to_owned)
             })
         };
         assert!(!NativeDiscordConfig::default().authority_refused_backoff_enabled);
-        assert!(!read(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!read(Err(VarError::NotPresent)).unwrap());
         assert!(!read(Ok("false")).unwrap());
         assert!(read(Ok("true")).unwrap());
         for invalid in ["", "TRUE", " true ", "1"] {
             assert!(read(Ok(invalid)).is_err());
         }
-        assert!(read(Err(env::VarError::NotUnicode("invalid".into()))).is_err());
+        assert!(read(Err(VarError::NotUnicode("invalid".into()))).is_err());
     }
     #[test]
     fn forward_writer_is_independent_and_requires_native_recovery() {

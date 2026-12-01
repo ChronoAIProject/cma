@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { TriggerPreview } from '@cma/client';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError, type TriggerPreview } from '@cma/client';
 import { readSignupOptions, type SignupOptions } from '../auth/signup';
 import { Button } from '../ui/Button';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { limitMessage, retryDeadline } from '../vocabulary/limits';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
 import { buttonNames, publicCopy, signupSentence } from '../vocabulary/needs';
@@ -25,19 +28,47 @@ export function Landing({
   readonly onRegister: () => void;
 }) {
   const [signup, setSignup] = useState<SignupOptions | 'unavailable'>();
+  const [throttle, setThrottle] = useState<{ message: string; retryAt?: number }>();
+  const [attempt, retry] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const recheckButton = useRef<HTMLButtonElement>(null);
+  const registerButton = useRef<HTMLButtonElement>(null);
+  const signupMessage = useRef<HTMLParagraphElement>(null);
+  const restoreFocus = useRef(false);
+  const signupCoolingDown = useRetryCooldown(throttle?.retryAt);
+  const recheckDisabled = busy || signupCoolingDown || checking;
+  useLayoutEffect(() => {
+    if (checking || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const register = registerButton.current;
+    focusWhenUnclaimed(register && !register.disabled ? register : signupMessage.current);
+  }, [checking]);
   useEffect(() => {
     if (!anonymous) return;
     const controller = new AbortController();
+    const finish = (keepRecheck: boolean) => {
+      restoreFocus.current = !keepRecheck && recheckButton.current === document.activeElement;
+      setChecking(false);
+    };
     void readSignupOptions(controller.signal).then(
       (value) => {
-        if (!controller.signal.aborted) setSignup(value);
+        if (!controller.signal.aborted) {
+          finish(false);
+          setThrottle(undefined);
+          setSignup(value);
+        }
       },
-      () => {
-        if (!controller.signal.aborted) setSignup('unavailable');
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        const retryAt = error instanceof ApiError ? retryDeadline(error.retryAfterMs) : undefined;
+        const message = error instanceof ApiError ? limitMessage(error, retryAt) : undefined;
+        finish(message !== undefined);
+        setThrottle(message === undefined ? undefined : { message, retryAt });
+        setSignup('unavailable');
       },
     );
     return () => controller.abort();
-  }, [anonymous]);
+  }, [anonymous, attempt]);
   return (
     <>
       <header className="public-heading">
@@ -51,18 +82,40 @@ export function Landing({
         <>
           <WhatHappensNext sentences={preview.what_happens} />
           <div className="public-actions">
-            <Button variant="primary" disabled={busy} onClick={onStart}>
+            <Button
+              variant="primary"
+              disabled={busy || (anonymous && (signupCoolingDown || checking))}
+              onClick={onStart}
+            >
               {buttonNames[preview.button_label]}
             </Button>
           </div>
           {anonymous && signup !== undefined ? (
             <div className="public-signup">
-              <p>
-                {signup === 'unavailable' ? publicCopy.signupUnavailable : signupSentence(signup)}
-              </p>
+              {throttle ? (
+                <>
+                  <p role="alert">Account options could not be checked. {throttle.message}</p>
+                  <Button
+                    ref={recheckButton}
+                    aria-disabled={recheckDisabled || undefined}
+                    onClick={() => {
+                      if (recheckDisabled) return;
+                      setChecking(true);
+                      retry((previous) => previous + 1);
+                    }}
+                  >
+                    Check account options
+                  </Button>
+                  <p role="status">{checking ? 'Checking account options…' : null}</p>
+                </>
+              ) : (
+                <p ref={signupMessage} tabIndex={-1}>
+                  {signup === 'unavailable' ? publicCopy.signupUnavailable : signupSentence(signup)}
+                </p>
+              )}
               {signup !== 'unavailable' && signup.registerAvailable ? (
                 <>
-                  <Button onClick={onRegister} disabled={busy}>
+                  <Button ref={registerButton} onClick={onRegister} disabled={busy}>
                     {publicCopy.createAccount}
                   </Button>
                   {preview.signup_hint === undefined ? null : <p>{preview.signup_hint}</p>}

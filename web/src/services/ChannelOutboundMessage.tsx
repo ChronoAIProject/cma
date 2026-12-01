@@ -47,6 +47,18 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const active = useRef<AbortController | undefined>(undefined);
+  const statusElement = useRef<HTMLParagraphElement>(null);
+  const fromAction = useRef<{ focus: Element | null; message?: string }>(undefined);
+  useEffect(() => {
+    if (pending || !fromAction.current) return;
+    const before = fromAction.current;
+    fromAction.current = undefined;
+    if (
+      before.message !== status?.message &&
+      (document.activeElement === before.focus || document.activeElement === document.body)
+    )
+      statusElement.current?.focus();
+  }, [pending, status?.message]);
   useEffect(() => () => active.current?.abort(), []);
   const source =
     selection.kind === 'producer' ? object(channel.definition.sources[selection.index]) : {};
@@ -106,6 +118,7 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
       return;
     const abort = new AbortController();
     active.current = abort;
+    fromAction.current = { focus: document.activeElement, message: status?.message };
     setPending(true);
     setError('');
     const timeout =
@@ -248,7 +261,11 @@ function Composer({ owner, channel, selection, denied, onAvailability, writable 
       <Presence>
         {journal.error || error ? <Alert tone="warning">{journal.error ?? error}</Alert> : null}
       </Presence>
-      {status ? <p role="status">{status.message}</p> : null}
+      {status ? (
+        <p ref={statusElement} role="status" tabIndex={-1}>
+          {status.message}
+        </p>
+      ) : null}
       {status?.separateMessage && enabled && outboundSeparateMessageEnabled() ? (
         <Toggle
           label="I understand that the previous message may have been sent and another message could duplicate it."

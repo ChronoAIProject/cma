@@ -52,6 +52,8 @@ pub enum DeliveryStep {
     Answer,
     /// A reply the agent sent through its reply tool.
     ToolReply,
+    /// Provider text sent independently of the answer.
+    SideMessage,
     /// The failure notice of a failed or incomplete turn.
     Failure,
     /// A notice sent to the channel's default reply destination.

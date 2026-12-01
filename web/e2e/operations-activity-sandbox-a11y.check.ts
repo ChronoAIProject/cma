@@ -44,6 +44,10 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   await page.goto('/operations?tab=activity');
 
   const activity = page.getByRole('region', { name: 'Operator activity' });
+  for (const label of ['Entry channel', 'Request result']) {
+    await expect(activity.locator('form').getByText(label, { exact: true })).toBeVisible();
+    await expect(activity.getByRole('button', { name: label, exact: true })).toBeVisible();
+  }
   const liveStatus = activity.locator(
     'p.sr-only[role="status"][aria-live="polite"][aria-atomic="true"]',
   );

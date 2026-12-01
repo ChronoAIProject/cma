@@ -1,5 +1,5 @@
 import { ProtocolError, type Cma } from '@cma/client';
-import { DocumentError } from '../documents';
+import { DocumentError, readDocumentLimitReasons } from '../documents';
 import type {
   DocumentsClient,
   DocumentReadOptions,
@@ -40,13 +40,14 @@ async function request(
   });
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const problem = value as { detail?: unknown; code?: unknown } | null;
+    const problem = value as { detail?: unknown; code?: unknown; limit_reasons?: unknown } | null;
     throw new DocumentError(
       typeof problem?.detail === 'string'
         ? problem.detail
         : 'This document could not be loaded. Try again.',
       response.status,
       typeof problem?.code === 'string' ? problem.code : undefined,
+      readDocumentLimitReasons(problem?.limit_reasons),
     );
   }
   return value;
@@ -89,12 +90,21 @@ function page<T>(value: unknown, decode: (item: unknown) => T): DocumentPage<T> 
     throw new ProtocolError('CMA returned an invalid document page.');
   return { items: value.items.map(decode), next: value.next };
 }
+function revocation(value: unknown, id: string, expectedRevision: number): DocumentView {
+  const result = view(value);
+  if (result.id !== id || result.revision !== expectedRevision + 1 || result.access !== 'owner')
+    throw new ProtocolError('CMA returned an invalid document revocation receipt.');
+  return result;
+}
 function mutation(value: unknown): DocumentMutation {
   if (!record(value)) throw new ProtocolError('CMA did not confirm this document update.');
   return { ...value, document: view(value.document) } as unknown as DocumentMutation;
 }
-export function documentsClient(sdk: Pick<Cma['documents'], 'shareRecipients'>): DocumentsClient {
+export function documentsClient(
+  sdk: Pick<Cma['documents'], 'shareRecipients' | 'quota'>,
+): DocumentsClient {
   return {
+    quota: (options) => sdk.quota(options),
     async list(options) {
       return page(
         await request(
@@ -137,6 +147,21 @@ export function documentsClient(sdk: Pick<Cma['documents'], 'shareRecipients'>):
     async update(id, input, options) {
       return view(await request(path(id), options, 'PATCH', input));
     },
+    async delete(id, expectedRevision, options) {
+      const receipt = await request(path(id), options, 'DELETE', {
+        expected_revision: expectedRevision,
+      });
+      if (
+        !record(receipt) ||
+        receipt.id !== id ||
+        !Number.isSafeInteger(receipt.revision) ||
+        receipt.revision !== expectedRevision + 1 ||
+        typeof receipt.deleted_at !== 'string' ||
+        !Number.isFinite(Date.parse(receipt.deleted_at))
+      )
+        throw new ProtocolError('CMA did not confirm this document deletion.');
+      return { id, revision: Number(receipt.revision), deleted_at: receipt.deleted_at };
+    },
     async revisions(id, options) {
       return page(
         await request(
@@ -166,10 +191,12 @@ export function documentsClient(sdk: Pick<Cma['documents'], 'shareRecipients'>):
       );
     },
     async revoke(id, subject, expectedRevision, options) {
-      return view(
+      return revocation(
         await request(path(id, `/shares/${encodeURIComponent(subject)}`), options, 'DELETE', {
           expected_revision: expectedRevision,
         }),
+        id,
+        expectedRevision,
       );
     },
     async links(id, options) {
@@ -181,10 +208,12 @@ export function documentsClient(sdk: Pick<Cma['documents'], 'shareRecipients'>):
       return mutation(await request(path(id, '/share-links'), options, 'POST', input));
     },
     async revokeLink(id, linkId, expectedRevision, options) {
-      return view(
+      return revocation(
         await request(path(id, `/share-links/${encodeURIComponent(linkId)}`), options, 'DELETE', {
           expected_revision: expectedRevision,
         }),
+        id,
+        expectedRevision,
       );
     },
     async comments(id, options) {
