@@ -4,8 +4,12 @@ use serde::{Deserialize, Serialize};
 use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
-    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxStatus,
+    runtime_update_agents_are_idle, Agent, RuntimeBinding, RuntimeMigrationIdentity, Sandbox,
+    SandboxCustomRuntimeMigration, SandboxEventKind, SandboxReviveCause, SandboxRotationIdentity,
+    SandboxStatus,
 };
+
+const MAX_RETAINED_REQUEST_KEYS: usize = 128;
 
 /// A Paused admission still checks every current child, command and session.
 /// Running admission additionally carries qualified, complete quiet evidence.
@@ -128,22 +132,123 @@ pub fn matching_custom_runtime_replay(
     Ok(false)
 }
 
-/// Resolve an existing operator migration receipt. New image updates require
-/// guarded admission so an accepted request always has a persisted operation.
+/// Plan an operator migration under the store's exact activity and write guard.
 #[doc(hidden)]
 pub fn apply_custom_runtime_migration(
     current: &Sandbox,
-    _agents: &[Agent],
+    agents: &[Agent],
     admission: &SandboxCustomRuntimeMigrationAdmission,
+    issue_lease: impl FnOnce(MajorOpKind) -> Result<ActiveOpLease, SandboxStoreError>,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     if admission.is_replay(current)? {
         return Ok(SandboxMaintenanceApplication::Complete(
             super::SandboxMaintenanceOutcome::AlreadyScheduled,
         ));
     }
-    Err(SandboxStoreError::Unavailable(
-        "guarded custom runtime migration admission is unavailable".into(),
-    ))
+    let mut basis = admission.basis.clone();
+    basis.validate_at(runtime_migration_now_ms()?)?;
+    if current.revision != admission.expected_current_revision
+        || admission.sandbox_id() != &current.id
+        || basis.identity != RuntimeMigrationIdentity::capture(current)?
+        || basis.request_key != admission.migration.request_key
+        || basis.approved_target != admission.migration.target_image
+        || !valid_label(&basis.authority_id)
+        || !valid_label(&basis.policy_id)
+        || crate::seconds_from_rfc3339(&basis.admitted_at).is_none()
+        || current.retained_runtime_binding() != basis.source_runtime.as_ref()
+        || !runtime_update_agents_are_idle(agents)
+        || SandboxRotationIdentity::capture(current, agents).is_err()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if matches!(basis.clearance, RuntimeMigrationClearance::Paused)
+        && (current.status != SandboxStatus::Paused || admission.restart_failed)
+    {
+        return Err(invalid());
+    }
+    let existing = current.lifecycle.custom_runtime.as_ref();
+    if admission.restart_failed
+        && existing.is_none_or(|state| {
+            state.migration != admission.migration
+                || state.completed_at.is_some()
+                || current
+                    .runtime_update_request()
+                    .is_none_or(|request| request.failure.is_none())
+        })
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let previous_basis = existing.and_then(|state| state.admission_basis.as_deref());
+    basis.earlier_admissions.clear();
+    if admission.restart_failed {
+        let previous = previous_basis.ok_or_else(invalid)?;
+        basis.earlier_admissions = previous.earlier_admissions.clone();
+        let mut original = previous.clone();
+        original.earlier_admissions.clear();
+        basis.earlier_admissions.push(original);
+        if basis.earlier_admissions.len() > 8 {
+            return Err(invalid());
+        }
+    }
+    basis.previous_request_keys = previous_basis
+        .map(|previous| previous.previous_request_keys.clone())
+        .unwrap_or_default();
+    if let Some(state) = existing {
+        if state.migration.request_key != admission.migration.request_key {
+            basis
+                .previous_request_keys
+                .push(state.migration.request_key.clone());
+        }
+    }
+    if basis.previous_request_keys.len() > MAX_RETAINED_REQUEST_KEYS
+        || basis
+            .previous_request_keys
+            .contains(&admission.migration.request_key)
+        || serde_json::to_vec(&basis).map_err(|_| invalid())?.len() > 4 * 1024 * 1024
+    {
+        return Err(invalid());
+    }
+
+    let mut next = current.clone();
+    let target = basis.approved_target.clone();
+    let at = basis.admitted_at.clone();
+    if !next
+        .request_custom_runtime_migration(admission.migration.clone(), &target, at.clone())
+        .map_err(|_| invalid())?
+    {
+        return Err(invalid());
+    }
+    next.lifecycle
+        .custom_runtime
+        .as_mut()
+        .ok_or_else(invalid)?
+        .admission_basis = Some(Box::new(basis));
+    match current.status {
+        SandboxStatus::Paused => {
+            let lease = issue_lease(MajorOpKind::ReviveSandbox)?;
+            next.begin_revive(SandboxReviveCause::ExplicitRequest, at, lease)
+                .map_err(|_| invalid())?;
+            next.hydrate_pending_followup_update(Some(target))
+                .map_err(|_| invalid())?;
+        }
+        SandboxStatus::Active => {
+            let lease = issue_lease(MajorOpKind::UpdateSandboxImage)?;
+            next.begin_image_rotation(target, at, lease)
+                .map_err(|_| invalid())?;
+        }
+        _ => return Err(SandboxStoreError::Conflict),
+    }
+    // The request and the first numbered operation are one visible admission.
+    next.revision = current.revision.checked_add(1).ok_or_else(invalid)?;
+    next.validate().map_err(|_| invalid())?;
+    Ok(SandboxMaintenanceApplication::Persist {
+        expected_revision: current.revision,
+        event: SandboxEventKind::StatusChanged {
+            from: current.status,
+            to: next.status,
+        },
+        sandbox: Box::new(next),
+    })
 }
 
 pub(crate) fn valid_label(value: &str) -> bool {
@@ -209,22 +314,18 @@ impl RuntimeMigrationAdmissionBasis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::custom_runtime::test_support::{custom, queue, request};
+    use crate::sandbox::custom_runtime::test_support::{custom, pause, queue, request};
     use crate::sandbox::lifecycle_test_support::NOW;
-    use crate::sandbox::RuntimeMigrationIdentity;
 
-    #[test]
-    fn custom_migration_preserves_exact_replay_without_starting_legacy_rotation() {
-        let current = custom();
-        let migration = request(&current, 'b', "migration");
-        let issued_at = crate::seconds_from_rfc3339(NOW).unwrap() as i64 * 1000;
-        let admission = SandboxCustomRuntimeMigrationAdmission {
+    fn admission(current: &Sandbox, issued_at: i64) -> SandboxCustomRuntimeMigrationAdmission {
+        let migration = request(current, 'b', "migration");
+        SandboxCustomRuntimeMigrationAdmission {
             expected_current_revision: current.revision,
             basis: RuntimeMigrationAdmissionBasis {
                 authority_id: "fixture-authority".into(),
                 policy_id: "fixture-policy".into(),
                 request_key: migration.request_key.clone(),
-                identity: RuntimeMigrationIdentity::capture(&current).unwrap(),
+                identity: RuntimeMigrationIdentity::capture(current).unwrap(),
                 authority_issued_at_ms: issued_at,
                 authority_expires_at_ms: issued_at + 30_000,
                 approved_target: migration.target_image.clone(),
@@ -236,10 +337,18 @@ mod tests {
             },
             migration,
             restart_failed: false,
-        };
+        }
+    }
+
+    #[test]
+    fn custom_migration_replays_before_validating_live_admission() {
+        let current = custom();
+        let issued_at = crate::seconds_from_rfc3339(NOW).unwrap() as i64 * 1000;
+        let admission = admission(&current, issued_at);
+        let issue = |_| panic!("expired admission and replay must not issue a lease");
         assert!(matches!(
-            apply_custom_runtime_migration(&current, &[], &admission),
-            Err(SandboxStoreError::Unavailable(_))
+            apply_custom_runtime_migration(&current, &[], &admission, issue),
+            Err(SandboxStoreError::InvalidTransaction(_))
         ));
         assert!(current.lifecycle.custom_runtime.is_none());
         assert!(current.operation_lease().is_none());
@@ -256,7 +365,7 @@ mod tests {
             .unwrap()
             .admission_basis = Some(Box::new(admission.basis.clone()));
         assert!(matches!(
-            apply_custom_runtime_migration(&historical, &[], &admission),
+            apply_custom_runtime_migration(&historical, &[], &admission, issue),
             Ok(SandboxMaintenanceApplication::Complete(
                 super::super::SandboxMaintenanceOutcome::AlreadyScheduled
             ))
@@ -266,9 +375,60 @@ mod tests {
             ..admission
         };
         assert!(matches!(
-            apply_custom_runtime_migration(&historical, &[], &retry),
-            Err(SandboxStoreError::Unavailable(_))
+            apply_custom_runtime_migration(&historical, &[], &retry, issue),
+            Err(SandboxStoreError::InvalidTransaction(_))
         ));
         assert!(historical.operation_lease().is_none());
+    }
+
+    #[test]
+    fn paused_custom_migration_reserves_same_image_revival_and_exact_target() {
+        let mut current = custom();
+        pause(&mut current);
+        let issued_at = runtime_migration_now_ms().unwrap();
+        let admission = admission(&current, issued_at);
+        let lease = ActiveOpLease::successor(
+            current.operation_lease(),
+            "fixture-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            "fixture-member".into(),
+            issued_at,
+        )
+        .unwrap();
+        let application = apply_custom_runtime_migration(&current, &[], &admission, |kind| {
+            assert_eq!(kind, MajorOpKind::ReviveSandbox);
+            Ok(lease.clone())
+        })
+        .unwrap();
+        let SandboxMaintenanceApplication::Persist {
+            expected_revision,
+            sandbox,
+            event,
+        } = application
+        else {
+            panic!("qualified admission must persist the first operation");
+        };
+        assert_eq!(expected_revision, current.revision);
+        assert_eq!(sandbox.revision, current.revision + 1);
+        assert_eq!(sandbox.status, SandboxStatus::Reviving);
+        assert_eq!(
+            event,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Paused,
+                to: SandboxStatus::Reviving,
+            }
+        );
+        assert_eq!(sandbox.in_flight_operation(), Some(&lease));
+        assert_eq!(sandbox.lifecycle.home, current.lifecycle.home);
+        assert_eq!(
+            sandbox.retained_runtime_binding(),
+            current.retained_runtime_binding()
+        );
+        assert_eq!(
+            sandbox.pending_followup_update(),
+            Some(admission.migration.target_image.as_str())
+        );
+        assert!(sandbox.admitted_runtime_update_target().is_none());
+        assert!(admission.is_replay(&sandbox).unwrap());
     }
 }
