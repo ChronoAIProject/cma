@@ -4,6 +4,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 use mongodb::bson::{Bson, Document, Timestamp};
+use mongodb::options::ReadConcern;
 
 use super::*;
 use crate::store::sandbox_mongo::{commit_checkpoint, record_bson};

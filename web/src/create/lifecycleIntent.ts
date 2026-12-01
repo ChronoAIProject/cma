@@ -5,6 +5,7 @@ import { ProtocolError } from '@cma/client';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
+import { recordPreparationObservation } from '../preparation/preparationObservation';
 import { discardSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
 import type {
@@ -121,6 +122,7 @@ export function useLifecycleIntent(
     let phase: string | undefined;
     let phaseStartedAt = Date.now();
     let retryDelay = 500;
+    let previousObservation: AgentLifecycleOperationView | undefined;
     const gate = readGate(client, JSON.stringify(['lifecycle', scope, receipt.id]));
     const poll = async () => {
       inFlight = true;
@@ -141,6 +143,8 @@ export function useLifecycleIntent(
           phaseStartedAt = Date.now();
         }
         interruption.current = undefined;
+        recordPreparationObservation(value, previousObservation);
+        previousObservation = value;
         setOperation(value);
         observedWait.current =
           version === submitVersion.current &&
@@ -171,6 +175,7 @@ export function useLifecycleIntent(
           // Lost access or identity invalidates the visible observation, but
           // never erases the retained command or submits a replacement.
           setOperation(undefined);
+          previousObservation = undefined;
           setConnection(undefined);
           if (
             boundAgentId !== undefined &&

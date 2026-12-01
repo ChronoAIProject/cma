@@ -1,3 +1,4 @@
+import type { MouseEventHandler } from 'react';
 import { Button } from './Button';
 import './InlineConfirm.css';
 
@@ -10,10 +11,11 @@ import './InlineConfirm.css';
 interface ConfirmProps {
   readonly question: string;
   readonly confirmLabel: string;
-  readonly onConfirm: () => void;
+  readonly onConfirm: MouseEventHandler<HTMLButtonElement>;
   readonly onCancel: () => void;
   readonly busy?: boolean;
   readonly cancelDisabled?: boolean;
+  readonly autoFocusCancel?: boolean;
 }
 
 export function InlineConfirm({
@@ -23,11 +25,12 @@ export function InlineConfirm({
   onCancel,
   busy = false,
   cancelDisabled = false,
+  autoFocusCancel = false,
 }: ConfirmProps) {
   return (
     <div className="confirm" role="group">
       <span className="confirm__question">{question}</span>
-      <Button size="sm" disabled={cancelDisabled} onClick={onCancel}>
+      <Button size="sm" disabled={cancelDisabled} autoFocus={autoFocusCancel} onClick={onCancel}>
         Keep it
       </Button>
       <Button size="sm" variant="primary" disabled={busy} onClick={onConfirm}>

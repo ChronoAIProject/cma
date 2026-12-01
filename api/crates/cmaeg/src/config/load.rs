@@ -82,21 +82,11 @@ impl Config {
             management,
             cma_service_account: ServiceAccountConfig::from_env()?,
             channel_cache: ChannelCacheConfig::from_env()?,
-            github_enabled: github_writes_enabled()?,
-            native_bot_mentions_writes_enabled: routing::write_flag(
-                "CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED",
-            )?,
             thread_contract_writes_enabled: routing::write_flag(
                 "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
             )?,
             profile_revisions_enabled: routing::write_flag(
                 "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
-            )?,
-            multi_consumer_writes_enabled: routing::write_flag(
-                "CMAEG_MULTI_CONSUMER_WRITES_ENABLED",
-            )?,
-            dynamic_sources_writes_enabled: routing::write_flag(
-                "CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED",
             )?,
             native_telegram_topic_lifecycle_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",

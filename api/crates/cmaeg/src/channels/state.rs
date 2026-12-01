@@ -21,7 +21,6 @@ use tokio::sync::Mutex;
 pub struct ManagementState {
     pub(crate) effective_config: Arc<cma_effective_config::StartupSnapshotCell>,
     pub managed_telegram_setup_enabled: bool,
-    pub github_enabled: bool,
     pub github: Arc<OnceLock<Arc<crate::github::Gateway>>>,
     pub native_lark_writes_enabled: bool,
     pub native_lark_admission_enabled: bool,
@@ -44,7 +43,6 @@ pub struct ManagementState {
     pub telegram: Option<Arc<crate::telegram::TelegramClient>>,
     /// Allows new native bot mention opt-ins once every reader and consumer
     /// supports the policy. Does not disable execution of retained opt-ins.
-    pub native_bot_mentions_writes_enabled: bool,
     /// Allows new thread contracts only after every reader supports them.
     pub thread_contract_writes_enabled: bool,
     /// Inbound media switch. Off, a custom source's attachments setting is
@@ -55,9 +53,7 @@ pub struct ManagementState {
     pub routed_custom_sync_enabled: bool,
     /// Providers whose existing-Agent original-media continuation path is ready.
     pub custom_existing_agent_media_providers: BTreeSet<String>,
-    pub multi_consumer_writes_enabled: bool,
     pub profile_revisions_enabled: bool,
-    pub dynamic_sources_writes_enabled: bool,
     pub relay_raw_verification_writes_enabled: bool,
     pub native_whatsapp_groups_writes_enabled: bool,
     pub native_whatsapp_message_events_enabled: bool,
@@ -128,18 +124,13 @@ impl ManagementState {
     }
 
     pub(crate) fn telegram_member_join_authoring(&self) -> bool {
-        self.native_telegram_member_joins_enabled
-            && self.native_telegram_durable_admission_enabled
-            && self.multi_consumer_writes_enabled
+        self.native_telegram_member_joins_enabled && self.native_telegram_durable_admission_enabled
     }
     pub(crate) fn relay_telegram_member_join_authoring(&self) -> bool {
-        self.relay_telegram_member_joins_enabled
-            && self.native_telegram_durable_admission_enabled
-            && self.multi_consumer_writes_enabled
+        self.relay_telegram_member_joins_enabled && self.native_telegram_durable_admission_enabled
     }
     pub(crate) fn write_flags(&self) -> super::write_gate::WriteFlags {
         super::write_gate::WriteFlags {
-            github: self.github_enabled,
             durable_custom_execution: self.custom_durable_execution_enabled,
             native_lark: self.native_lark_writes_enabled,
             native_whatsapp_message_events: self.native_whatsapp_message_events_enabled
@@ -147,10 +138,7 @@ impl ManagementState {
             native_whatsapp_forms: self.native_whatsapp_forms_enabled
                 && self.native_whatsapp_flow_writes_enabled
                 && self.native_whatsapp_admission_enabled,
-            native_bot_mentions: self.native_bot_mentions_writes_enabled,
             thread_contract: self.thread_contract_writes_enabled,
-            multi_consumer: self.multi_consumer_writes_enabled,
-            dynamic_sources: self.dynamic_sources_writes_enabled,
             relay_raw_verification: self.relay_raw_verification_writes_enabled,
             native_whatsapp_groups: self.native_whatsapp_groups_writes_enabled,
             native_whatsapp: self.native_whatsapp_writes_enabled,
@@ -216,7 +204,6 @@ impl ManagementState {
         Self {
             effective_config: Arc::default(),
             github: Arc::new(OnceLock::new()),
-            github_enabled: false,
             activity: Arc::new(crate::activity::ActivityStore::new(
                 (*records).clone(),
                 config.master_keys.clone(),
@@ -237,15 +224,12 @@ impl ManagementState {
             cma_service_token: config.cma_service_token,
             telegram: None,
             managed_telegram_setup_enabled: false,
-            native_bot_mentions_writes_enabled: false,
             thread_contract_writes_enabled: false,
             media_enabled: false,
             custom_durable_execution_enabled: false,
             routed_custom_sync_enabled: false,
             custom_existing_agent_media_providers: BTreeSet::new(),
-            multi_consumer_writes_enabled: false,
             profile_revisions_enabled: false,
-            dynamic_sources_writes_enabled: false,
             relay_raw_verification_writes_enabled: false,
             native_lark_writes_enabled: false,
             native_lark_admission_enabled: false,
