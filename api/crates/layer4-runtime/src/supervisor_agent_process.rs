@@ -94,8 +94,8 @@ impl Supervisor {
 
         #[cfg(target_os = "linux")]
         let custody = match bridge
-            .writer_session_root()
-            .map(|root| SlotProcessGroup::capture(root, cgroup.clone()))
+            .writer_session_identity()
+            .map(|identity| SlotProcessGroup::capture(identity, cgroup.clone()))
         {
             Some(Ok(group)) => SlotCustody::Verified(group),
             _ => SlotCustody::Unconfirmed(cgroup),

@@ -162,18 +162,27 @@ pub(crate) struct SlotProcessGroup {
     cgroup: Option<Arc<SlotCgroup>>,
 }
 
+/// Capture the session while its original child handle is still held.
+pub(crate) fn capture_slot_leader(pid: i32) -> Option<(i32, u64)> {
+    if pid <= 1 {
+        return None;
+    }
+    let record = read_process(pid).ok()??;
+    (record.session == pid
+        && record.group == pid
+        && record.parent == std::process::id() as i32
+        && is_live(record))
+    .then_some((pid, record.started))
+}
+
 impl SlotProcessGroup {
-    pub(crate) fn capture(root: i32, cgroup: Option<Arc<SlotCgroup>>) -> Result<Self, String> {
-        if root <= 1 {
-            return Err("invalid slot process identity".into());
-        }
-        let record = read_process(root)?.ok_or("slot leader exited before custody")?;
-        if record.session != root
-            || record.group != root
-            || record.parent != std::process::id() as i32
-            || !is_live(record)
-        {
-            return Err("slot leader did not establish its own session".into());
+    pub(crate) fn capture(
+        identity: (i32, u64),
+        cgroup: Option<Arc<SlotCgroup>>,
+    ) -> Result<Self, String> {
+        let (root, start) = identity;
+        if capture_slot_leader(root) != Some(identity) {
+            return Err("slot leader no longer has its spawn-time identity".into());
         }
         if let Some(group) = &cgroup {
             if !group.populated().map_err(|error| error.to_string())? {
@@ -190,7 +199,7 @@ impl SlotProcessGroup {
         }
         Ok(Self {
             root,
-            start: record.started,
+            start,
             cgroup,
         })
     }
@@ -422,7 +431,8 @@ mod tests {
             }
             let child = command.spawn().unwrap();
             let root = i32::try_from(child.id().unwrap()).unwrap();
-            let group = SlotProcessGroup::capture(root, cgroup.map(Arc::new)).unwrap();
+            let identity = capture_slot_leader(root).unwrap();
+            let group = SlotProcessGroup::capture(identity, cgroup.map(Arc::new)).unwrap();
             Self { child, group, home }
         }
 
