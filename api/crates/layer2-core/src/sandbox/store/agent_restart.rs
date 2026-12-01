@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::Agent;
+use crate::sandbox::{lifecycle::ActiveOpLease, Agent};
 use crate::{AgentId, Caller, OperationClaim, SandboxId, WorkspaceId, WorktreeId};
 use layer3_adapter::AgentOpenRequest;
 
@@ -25,7 +25,9 @@ pub struct AgentRestartAcceptance {
     pub worktree_id: WorktreeId,
     pub revision: u64,
     pub accepted_at: String,
-    pub source: AgentRestartSource,
+    /// Historical acceptance can be replayed without qualifying a new Stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AgentRestartSource>,
     pub next_incarnation: u64,
     pub predecessor_stop_operation: String,
 }
@@ -69,6 +71,7 @@ pub struct AgentRestartSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRestartWork {
     pub acceptance: AgentRestartAcceptance,
+    pub lease: ActiveOpLease,
     pub dispatched_open: Option<AgentOpenRequest>,
 }
 
@@ -84,6 +87,7 @@ pub struct AgentRestartDispatch {
 pub struct AgentRestartTeardown {
     pub operation_id: String,
     pub acceptance: AgentRestartAcceptance,
+    pub lease: ActiveOpLease,
     pub open: AgentOpenRequest,
 }
 
