@@ -77,10 +77,21 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
         let after = cursor
             .as_ref()
             .filter(|cursor| scope.accepts_cursor(cursor));
-        let page = self
+        let result = self
             .store
             .due_sandbox_operations(&scope, now_ms, after, super::WORK_BATCH_SIZE)
-            .await?;
+            .await;
+        let outcome = match &result {
+            Ok(page) => {
+                metrics::counter!("cma_worker_discovery_rows_total", "worker" => "sandbox")
+                    .increment(page.candidates.len() as u64);
+                "ok"
+            }
+            Err(_) => "error",
+        };
+        metrics::counter!("cma_worker_discovery_total", "worker" => "sandbox", "outcome" => outcome)
+            .increment(1);
+        let page = result?;
         if !routing
             .snapshot(tokio::time::Instant::now())
             .is_some_and(|view| {
