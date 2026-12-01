@@ -60,6 +60,31 @@ pub struct WorkspaceWorkState {
 }
 
 impl WorkspaceWorkState {
+    /// Seed a newly admitted Workspace at the recorded due time.
+    pub fn pending(ready_at: String) -> Self {
+        Self::new(WorkspaceWorkStep::Prepare, ready_at)
+    }
+
+    /// Seed a settled Workspace at the recorded timestamp.
+    pub fn settled(ready_at: String) -> Self {
+        Self::new(WorkspaceWorkStep::None, ready_at)
+    }
+
+    /// Retained work is settled once the operation and its holder have cleared.
+    pub fn is_settled(&self) -> bool {
+        !self.step.is_pending() && self.lease.is_none()
+    }
+
+    /// Whether the initial preparation is still pending without a claim.
+    pub fn is_unclaimed_initial_prepare(&self) -> bool {
+        self.step == WorkspaceWorkStep::Prepare && self.lease.is_none()
+    }
+
+    /// Return the last allocated fence, including on a terminal Workspace.
+    pub fn last_fence(&self) -> Option<u64> {
+        self.next_fence.checked_sub(1).filter(|fence| *fence > 0)
+    }
+
     pub fn new(step: WorkspaceWorkStep, ready_at: String) -> Self {
         Self {
             authority_protocol: None,
