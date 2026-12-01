@@ -140,6 +140,7 @@ impl Fixture {
             },
             config,
         );
+        self.harness.install_numbered_fixture(&worker);
         let progressed = worker.run_one(sandbox, now).await.unwrap();
         let stored = self.harness.stored(sandbox).await;
         assert!(
