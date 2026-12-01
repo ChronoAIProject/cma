@@ -206,7 +206,7 @@ impl ShardRouter {
         published.draining = true;
         published.withdraw();
     }
-
+    #[cfg_attr(not(test), expect(dead_code, reason = "published routing API"))]
     pub(crate) fn is_local(&self, sandbox: &SandboxId, now: Instant) -> bool {
         let bucket = sandbox_shard_id(sandbox.as_str());
         self.snapshot(now)
