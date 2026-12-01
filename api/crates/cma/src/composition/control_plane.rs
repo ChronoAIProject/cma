@@ -85,6 +85,9 @@ impl ControlPlaneComposition {
             &stores.sandbox_model,
         )?;
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
+        stores
+            .sandbox_model
+            .install_sandbox_admission_routing(routing.clone())?;
         let agent_page_origin = layer1_public::agent_page::AgentPageOrigin::new(&config.public_url)
             .map_err(|error| error.to_string())?;
         let projections = AgentProjectionServices::new(
