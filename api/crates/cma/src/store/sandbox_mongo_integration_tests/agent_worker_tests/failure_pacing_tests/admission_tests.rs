@@ -32,7 +32,7 @@ async fn establish_hold(store: &MongoSandboxStore, agent: &Agent) {
     }
     assert_eq!(until(store, &agent.id).await, stamp(750));
     assert!(matches!(
-        helpers::admission(store, &agent.id, 451).await,
+        helpers::connection_retry_admission(store, &agent.id, 451).await,
         ConnectionRetryAdmission::Held
     ));
 }
@@ -48,7 +48,7 @@ async fn failure_pacing_new_command_wakes_maximum_hold_and_resets_after_restart(
     drop(store);
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert!(matches!(
-        helpers::admission(&reopened, &agent.id, 451).await,
+        helpers::connection_retry_admission(&reopened, &agent.id, 451).await,
         ConnectionRetryAdmission::Due(_)
     ));
     assert_eq!(
@@ -85,7 +85,7 @@ async fn failure_pacing_new_command_wakes_maximum_hold_and_resets_after_restart(
         Some(1)
     );
     assert!(matches!(
-        helpers::admission(&reopened, &agent.id, 452).await,
+        helpers::connection_retry_admission(&reopened, &agent.id, 452).await,
         ConnectionRetryAdmission::Held
     ));
     assert_eq!(
