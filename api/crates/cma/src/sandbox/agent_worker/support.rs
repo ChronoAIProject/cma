@@ -19,9 +19,7 @@ mod context;
 pub(in crate::sandbox) mod effects;
 mod failures;
 pub(in crate::sandbox) mod lifecycle_failure;
-pub(super) use failures::{
-    adapter_failure, cleanup_failure, receiver_close_failure, skill_failure,
-};
+pub(super) use failures::{adapter_failure, cleanup_failure, skill_failure};
 use failures::{missing_parent, parent_store_failure};
 #[cfg(test)]
 mod ledger_hold_tests;
