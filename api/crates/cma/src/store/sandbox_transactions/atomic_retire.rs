@@ -149,16 +149,19 @@ pub(in crate::store) async fn seal_in_transaction(
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
+            let sandbox =
+                crate::store::sandboxes::read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
             let receipt =
                 Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
-            return Ok(if parent.status == SandboxStatus::Retired {
-                RetirementOutcome::Retired {
+            if parent.status == SandboxStatus::Retired {
+                return Ok(RetirementOutcome::Retired {
                     receipt,
-                    purge_after: parent.row.get_str("purge_after").map_err(corrupt)?.into(),
-                }
-            } else {
-                RetirementOutcome::Replayed(receipt)
-            });
+                    purge_after: sandbox
+                        .purge_after
+                        .ok_or_else(|| corrupt("retirement deadline is missing"))?,
+                });
+            }
+            return Ok(RetirementOutcome::Replayed(receipt));
         }
     };
 

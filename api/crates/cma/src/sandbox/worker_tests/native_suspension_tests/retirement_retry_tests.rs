@@ -126,7 +126,10 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                     .unwrap(),
                 None,
             );
-            assert_unqualified_retirement_readback(&store, &parents, &reviewed, &replayed).await;
+            assert_unqualified_retirement_readback(
+                &store, &parents, &request, &reviewed, &replayed,
+            )
+            .await;
             let target = RetireTarget {
                 sandbox_id: &sandbox.id,
                 owner: &sandbox.owner,
@@ -154,7 +157,10 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                     .unwrap(),
                 Some(RetirementOutcome::Retired { .. })
             ));
-            assert_unqualified_retirement_readback(&store, &parents, &reviewed, &replayed).await;
+            assert_unqualified_retirement_readback(
+                &store, &parents, &request, &reviewed, &replayed,
+            )
+            .await;
         } else {
             assert!(result.is_err());
             assert!(wakes.is_empty());
@@ -167,6 +173,7 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
 async fn assert_unqualified_retirement_readback(
     store: &crate::store::MongoSandboxStore,
     parents: &mongodb::Collection<mongodb::bson::Document>,
+    request: &crate::sandbox::native_retire::RetireRequest<'_>,
     reviewed: &layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt,
     outcome: &crate::sandbox::native_retire::RetirementOutcome,
 ) {
@@ -210,11 +217,25 @@ async fn assert_unqualified_retirement_readback(
             .await
             .is_err());
     }
+    let updated_at = parent.get_str("updated_at").unwrap();
+    parents
+        .update_one(
+            filter.clone(),
+            doc! { "$set": { "record.status": status, "updated_at": format!("{updated_at}-invalid") } },
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .seal_retirement_with_wake(request, |_, _| panic!(
+            "corrupt retirement replay woke outbox"
+        ))
+        .await
+        .is_err());
     parents
         .update_one(
             filter,
             doc! {
-                "$set": { "record.status": status }
+                "$set": { "updated_at": updated_at }
             },
         )
         .await
