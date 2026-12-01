@@ -38,8 +38,8 @@ async fn claim_provisioning(store: &crate::store::MongoSandboxStore) -> Sandbox 
         "fixture-launch",
     );
     sandbox.origin = SandboxOrigin::Manual;
-    sandbox.work.ready_at = layer2_core::now_rfc3339();
     let now = layer2_core::now_rfc3339();
+    sandbox.work.ready_at.clone_from(&now);
     let id = sandbox.id.clone();
     store.create_sandbox(sandbox).await.unwrap();
     store
