@@ -1,28 +1,23 @@
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime},
-};
+use std::{sync::Arc, time::Duration};
 
-use crate::ids::{AgentCommandId, AgentResponseId};
 use crate::resource_access::{
-    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
-    ResourceAccessService, ResourceCapability, ResourceTarget,
+    AccessError, AuthorizedResource, CallerContext, ResourceAccessError, ResourceAccessService,
+    ResourceCapability, ResourceTarget,
 };
-use crate::sandbox::{
-    store::SandboxMutationGuard, task_acceptance::permits_admission, AgentOperationError,
-};
-use crate::{rfc3339_at, AgentId};
+use crate::sandbox::{task_acceptance::permits_admission, AgentOperationError};
+use crate::AgentId;
 
 use super::*;
 
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
-const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 const ADMISSION_ATTEMPTS: usize = 3;
 
 #[path = "admission_authority.rs"]
 mod authority;
 #[path = "admission_ownership.rs"]
 mod ownership;
+#[path = "admission_prepare.rs"]
+mod prepare;
 
 #[path = "admission_model_credit.rs"]
 mod model_credit;
@@ -368,136 +363,6 @@ impl AgentCommandService {
             return Err(CommandLedgerError::Corrupt.into());
         };
         Ok(Some(CommandStatusView::from_record(&record)))
-    }
-
-    pub(super) async fn prepare(
-        &self,
-        context: &CallerContext,
-        credential: &str,
-        source: CommandSubmissionSource,
-        submission: CommandSubmission,
-    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        let started_at = SystemTime::now();
-        if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
-            return Err(ResourceAccessError::Access(AccessError::NotFound).into());
-        }
-        if matches!(
-            &context.actor,
-            AgentActor::Api {
-                delegation_id: Some(_),
-                ..
-            }
-        ) && !matches!(source, CommandSubmissionSource::Api)
-        {
-            return Err(ResourceAccessError::Access(AccessError::NotFound).into());
-        }
-        let command = submission.command.canonical()?;
-        // Current runtime content support must not silently discard attachments.
-        if let AgentCommand::Message { input, .. } | AgentCommand::Steer { input } = &command {
-            input.clone().into_text()?;
-        }
-        let key_sha256 = command_key_digest(&submission.idempotency_key)?;
-        if submission.expected_agent_revision == Some(0) {
-            return Err(CommandLedgerError::Invalid.into());
-        }
-        let capability = command_capability(&command);
-        let target = ResourceTarget::Agent {
-            agent_id: submission.agent_id.clone(),
-        };
-        let authorized = bounded(self.access.authorize(
-            context,
-            Some(credential),
-            &target,
-            capability,
-            AccessPurpose::Mutation { started_at },
-        ))
-        .await??;
-        let owner = authorized
-            .snapshot
-            .scope(&target)
-            .map_err(ResourceAccessError::from)?
-            .owner;
-        let authority = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.authority
-                    .command_admission_authority(context, credential, &owner),
-            )
-            .await;
-        // Fence authority failures too, so a concurrent policy change cannot be
-        // hidden by the result of unrelated provider IO.
-        self.fence(&authorized, &target, capability).await?;
-        let authority = authority??;
-        let agent = authorized
-            .snapshot
-            .lineage
-            .agent
-            .as_ref()
-            .ok_or(CommandLedgerError::Corrupt)?;
-        if submission
-            .requested_model
-            .as_ref()
-            .is_some_and(|requested| agent.selected_model().as_ref() != Some(requested))
-        {
-            return Err(CommandAdmissionError::ModelMismatch);
-        }
-        let command_id = AgentCommandId::generate();
-        let queue_lifetime = if matches!(command, AgentCommand::Message { .. }) {
-            authorized
-                .binding_authority()
-                .map_or(QUEUE_LIFETIME, |authority| {
-                    Duration::from_secs(u64::from(
-                        authority.binding.profile.effective_queue_lifetime_seconds(),
-                    ))
-                })
-        } else {
-            QUEUE_LIFETIME
-        };
-        let request = CommandReservation {
-            binding: authorized.binding_authority().cloned(),
-            envelope: AgentCommandEnvelope {
-                continuation: None,
-                schema_version: AGENT_IO_SCHEMA_VERSION,
-                command_id: command_id.clone(),
-                agent_id: agent.id.clone(),
-                owner,
-                actor: context.actor.clone(),
-                source: AgentCommandSource {
-                    kind: match source {
-                        CommandSubmissionSource::UserInterface => AgentSourceKind::UserInterface,
-                        CommandSubmissionSource::Api => AgentSourceKind::Api,
-                    },
-                    reference: command_id.to_string(),
-                },
-                correlation_id: command_id.to_string(),
-                request_fingerprint: command.fingerprint()?,
-                authorization: authority,
-                command: command.clone(),
-            },
-            key_sha256,
-            response_id: matches!(command, AgentCommand::Message { .. })
-                .then(AgentResponseId::generate),
-            admitted_at: rfc3339_at(started_at),
-            queue_deadline: rfc3339_at(started_at + queue_lifetime),
-            queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
-            expected_agent_revision: submission.expected_agent_revision.unwrap_or(agent.revision),
-            parent: SandboxMutationGuard::capture(&authorized.snapshot.lineage.sandbox),
-            policy: authorized.snapshot.fence(),
-            authority_deadline: match (
-                authorized.decision.revalidation_deadline(capability),
-                context.credential_deadline(),
-            ) {
-                (Some(left), Some(right)) => Some(left.min(right)),
-                (left, right) => left.or(right),
-            },
-            admission_audit: Some(authorized.authorization_audit(
-                &context.actor,
-                &target,
-                capability,
-            )?),
-        };
-        Ok((authorized, request))
     }
 }
 

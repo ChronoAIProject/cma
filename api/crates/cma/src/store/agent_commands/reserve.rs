@@ -7,7 +7,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::lifecycle::{
     admit, AdmissionDecision, AdmissionRequest, AdmissionState, AgentStatus, SandboxStatus,
 };
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::doc;
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::{
@@ -19,6 +19,9 @@ use super::super::sandbox_mongo::{
 };
 use super::super::sandboxes::read_sandbox;
 use super::{records, ApplyError};
+use fences::{require_admission_fence, require_sandbox_fence};
+
+mod fences;
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -104,7 +107,7 @@ async fn apply_reservation(
         .await?
     {
         if pending_startup {
-            super::binding::verify_startup_replay(store, agent_id, &existing, session).await?;
+            super::startup::verify_startup_replay(store, agent_id, &existing, session).await?;
         }
         return Ok(request.replay(records::read(&existing)?)?);
     }
@@ -157,20 +160,7 @@ async fn apply_reservation(
         .session(&mut *session)
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
-    if let Some(expected) = sandbox_fence {
-        let current = match parent_row.get("op_lease") {
-            None | Some(Bson::Null) => 0,
-            Some(Bson::Document(lease)) => match lease.get("op_fence") {
-                Some(Bson::Int32(value)) if *value > 0 => *value as u64,
-                Some(Bson::Int64(value)) if *value > 0 => *value as u64,
-                _ => return Err(CommandLedgerError::Corrupt.into()),
-            },
-            _ => return Err(CommandLedgerError::Corrupt.into()),
-        };
-        if current != expected {
-            return Err(CommandLedgerError::StaleClaim.into());
-        }
-    }
+    require_sandbox_fence(&parent_row, sandbox_fence)?;
     let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation(request, &agent, &parent)?;
     if matches!(request.envelope.command, AgentCommand::Message { .. }) {
@@ -497,34 +487,4 @@ fn map_integrity_error(error: TransactionLogError) -> ApplyError {
         TransactionLogError::Driver(error) => ApplyError::Driver(error),
         TransactionLogError::Domain(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
     }
-}
-
-fn require_admission_fence(
-    result: mongodb::error::Result<mongodb::results::UpdateResult>,
-    condition: &'static str,
-    request: &CommandReservation,
-    agent_revision: u64,
-    sandbox_revision: u64,
-) -> Result<(), ApplyError> {
-    let (matched, driver_code) = match &result {
-        Ok(update) if update.matched_count == 1 => return Ok(()),
-        Ok(_) => (Some(false), None),
-        Err(error) => (
-            None,
-            crate::store::member_write_diagnostics::driver_code(error),
-        ),
-    };
-    tracing::info!(
-        agent_hash = %request.admission_agent_hash(),
-        condition,
-        expected_agent_revision = request.expected_agent_revision,
-        observed_agent_revision = agent_revision,
-        expected_sandbox_revision = request.parent.expected_revision,
-        observed_sandbox_revision = sandbox_revision,
-        fence_matched = matched,
-        driver_code,
-        "Command admission write fence refused"
-    );
-    result?;
-    Err(CommandLedgerError::Conflict.into())
 }

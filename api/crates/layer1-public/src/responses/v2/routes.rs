@@ -165,11 +165,8 @@ async fn submit(
     };
     let binding_generation = binding_policy.as_ref().map(|policy| policy.generation);
     // A binding's URL and body may use different aliases of the same Agent.
-    let parse_alias = if binding && body.get("conversation").is_some() {
-        None
-    } else {
-        alias.clone()
-    };
+    let use_body_alias = binding && body.get("conversation").is_some();
+    let parse_alias = alias.as_ref().filter(|_| !use_body_alias).cloned();
     let mut submission = match super::parse::parse(body, parse_alias, key) {
         Ok(value) => value,
         Err(error) => return *error,
