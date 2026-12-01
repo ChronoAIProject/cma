@@ -8,18 +8,19 @@ use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{
-    valid_admission_fingerprint, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay,
-    SandboxStore, SandboxStoreError, MAX_PAGE_SIZE,
+    MAX_PAGE_SIZE, Page, PageRequest, SandboxAdmissionName, SandboxAdmissionReplay, SandboxStore,
+    SandboxStoreError, valid_admission_fingerprint,
 };
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
-use mongodb::bson::{self, doc, Bson, Document};
+use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 
 use super::sandbox_mongo::{
-    i64_field_matches, is_duplicate_key, nullable, record_bson, signed, string_field_matches,
-    wait_for_reconciliation, MongoSandboxStore,
+    MongoSandboxStore, i64_field_matches, is_duplicate_key, nullable, record_bson, signed,
+    string_field_matches, wait_for_reconciliation,
 };
+use super::work_schema::{add_runtime_generation, runtime_generation_matches};
 
 impl MongoSandboxStore {
     /// A commit can take effect before it becomes majority-visible. Wait for a
@@ -56,8 +57,7 @@ impl MongoSandboxStore {
         &self,
         id: &SandboxId,
         shard_id: u16,
-    ) -> Result<Option<crate::sandbox::worker::fenced_timeout::OperationContext>, SandboxStoreError>
-    {
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if shard_id != layer2_core::sandbox_shard_id(id.as_str()) {
             return Err(SandboxStoreError::Conflict);
         }
@@ -340,7 +340,7 @@ fn raw_sandbox_document(
     })?;
     let (origin_type, origin_launch_id, origin_operation_id) = sandbox_origin_fields(sandbox)?;
     let lease_expires_at = sandbox.work.lease.as_ref().map(|lease| &lease.expires_at);
-    Ok(doc! {
+    let mut document = doc! {
         "_id": sandbox.id.as_str(),
         "document_schema_version": super::work_schema::sandbox_version(sandbox),
         "owner": sandbox.owner.as_str(),
@@ -365,7 +365,9 @@ fn raw_sandbox_document(
         "last_seq": signed(last_seq, "sandbox event sequence")
             .map_err(SandboxStoreError::Corrupt)?,
         "record": record_bson(sandbox).map_err(SandboxStoreError::Corrupt)?,
-    })
+    };
+    add_runtime_generation(sandbox, &mut document)?;
+    Ok(document)
 }
 
 pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -397,6 +399,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
         || document.get("origin_operation_id").unwrap_or(&Bson::Null) != &origin_operation_id
         || document.get("status") != Some(&status)
         || document.get("runtime_version") != Some(&runtime_version)
+        || !runtime_generation_matches(&sandbox, document)?
         || !string_field_matches(document, "updated_at", &sandbox.updated_at)
         || !i64_field_matches(document, "revision", revision)
         || document.get("retired_at") != Some(&nullable(sandbox.retired_at.as_ref()))

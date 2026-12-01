@@ -1,13 +1,13 @@
 //! Cross-collection transactions required by the sandbox store contract.
 use super::agents::{agent_document, read_agent};
 use super::sandbox_events::{
-    append_in_transaction, event_document, reconcile_event_with_snapshot_session,
-    TransactionEventError,
+    TransactionEventError, append_in_transaction, event_document,
+    reconcile_event_with_snapshot_session,
 };
 use super::sandbox_mongo::{
+    CommitOutcome, DOCUMENT_SCHEMA_VERSION, MongoSandboxStore, TRANSACTION_ATTEMPTS,
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, unsigned,
-    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    wait_for_reconciliation,
 };
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
@@ -16,7 +16,7 @@ use crate::sandbox::worker::fenced_timeout::Confirmed;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
-use mongodb::bson::{doc, Timestamp};
+use mongodb::bson::{Timestamp, doc};
 use mongodb::options::ReadConcern;
 
 mod channel_reuse;
@@ -26,7 +26,8 @@ mod missing_runtime_stop_wake;
 mod repository_failure;
 mod sandbox_save;
 mod workspace_ready;
-pub(super) enum ApplyError {
+#[derive(Debug)]
+pub(crate) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -42,11 +43,11 @@ impl From<TransitionOutcome> for Confirmed<()> {
 }
 
 mod operation_renewal {
-    use super::sandbox_save::operation_phase::{guarded_error, unavailable, MongoSandboxPhases};
+    use super::sandbox_save::operation_phase::{MongoSandboxPhases, guarded_error, unavailable};
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
     use crate::store::transaction_terminal::GuardedTerminal;
-    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+    use cma_am_mongo_primitives::guarded::{FenceCheck, check_fence};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
     impl MongoSandboxPhases<'_> {

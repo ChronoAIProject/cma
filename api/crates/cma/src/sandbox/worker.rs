@@ -7,13 +7,13 @@ use std::time::Duration;
 #[cfg(test)]
 use std::time::SystemTime;
 
+use layer2_core::SandboxId;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{
     AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource,
 };
-use layer2_core::SandboxId;
 #[cfg(test)]
 use layer2_core::{rfc3339_at, sandbox::SandboxWorkStep};
 use layer3_adapter::{RuntimeHandle, SandboxAdapter};
@@ -25,8 +25,6 @@ use super::live_agents::LiveAgentRegistry;
 #[cfg(test)]
 use layer2_core::sandbox::SandboxPolicy;
 
-#[cfg(test)]
-mod authority;
 mod execute;
 #[path = "execution.rs"]
 pub(crate) mod execution;
@@ -39,7 +37,6 @@ mod installing_publication;
 pub(super) mod lifecycle;
 mod provision_timing;
 mod provisioning;
-mod retained_retirement;
 mod retirement;
 mod retirement_credentials;
 mod retry;
@@ -311,7 +308,48 @@ impl SandboxWorker {
         assert!(self.reopen_agents.set(agents).is_ok());
         assert!(self.reopen_relay.set(Arc::downgrade(relay)).is_ok());
     }
-}
 
-#[cfg(test)]
-mod diagnostics;
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn run_renewable_claim_for_test(
+        &self,
+        _sandbox: Sandbox,
+        _now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "legacy fixture execution was removed; use the admitted dispatcher",
+        ))
+    }
+
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn resume_claim_for_test(
+        &self,
+        _sandbox: Sandbox,
+        _now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "legacy fixture execution was removed; use the admitted dispatcher",
+        ))
+    }
+
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn run_claimed_for_test(
+        &self,
+        _sandbox: Sandbox,
+        _now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "legacy fixture execution was removed; use the admitted dispatcher",
+        ))
+    }
+
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn execute_claimed_for_test(
+        &self,
+        _sandbox: Sandbox,
+        _now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "legacy fixture execution was removed; use the admitted dispatcher",
+        ))
+    }
+}
