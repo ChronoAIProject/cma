@@ -120,8 +120,8 @@ pub(super) async fn assert_rank_zero_inventory() {
     finish(&successor).await.unwrap();
     assert_eq!(homes.listed.load(Ordering::Acquire), 2);
     assert_eq!(
-        *homes.removed.lock().unwrap(),
-        [homes.orphan.request.volume_id.clone()]
+        homes.removed.lock().unwrap().as_slice(),
+        std::slice::from_ref(&homes.orphan.request.volume_id)
     );
     let committed = rows.find_one(selector).await.unwrap().unwrap();
     assert_eq!(committed.get_str("member").unwrap(), "fixture-b");

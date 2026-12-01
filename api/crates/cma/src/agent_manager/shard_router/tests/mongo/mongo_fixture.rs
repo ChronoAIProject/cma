@@ -78,15 +78,30 @@ impl Fixture {
             }
             let command = execution_stats_command(query);
             let plan = self.db.run_command(command.clone()).await.unwrap();
-            let stats = plan.get_document("executionStats").unwrap();
-            let planner = plan.get_document("queryPlanner").unwrap();
-            assert!(stats.get("nReturned").and_then(integer).is_some());
+            let (root, final_stage) = if let Ok(stages) = plan.get_array("stages") {
+                let cursor = stages
+                    .first()
+                    .and_then(Bson::as_document)
+                    .and_then(|stage| stage.get_document("$cursor").ok())
+                    .expect("aggregation explain has an input cursor");
+                let final_stage = stages.last().and_then(Bson::as_document);
+                (cursor, final_stage)
+            } else {
+                (&plan, None)
+            };
+            let stats = root.get_document("executionStats").unwrap();
+            let planner = root.get_document("queryPlanner").unwrap();
+            let returned = final_stage
+                .filter(|stage| !stage.contains_key("$cursor"))
+                .unwrap_or(stats)
+                .get("nReturned")
+                .and_then(integer)
+                .expect("explain reports returned rows");
             println!(
-                "{lane} members={members} scopes={} keys={:?} documents={:?} rows={:?}\nquery={command:?}\nwinning_plan={:?}",
+                "{lane} members={members} scopes={} keys={:?} documents={:?} rows={returned}\nquery={command:?}\nwinning_plan={:?}",
                 buckets.len(),
                 stats.get("totalKeysExamined"),
                 stats.get("totalDocsExamined"),
-                stats.get("nReturned"),
                 planner.get("winningPlan"),
             );
         }

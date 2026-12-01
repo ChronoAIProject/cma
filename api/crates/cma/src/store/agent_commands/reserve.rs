@@ -1,7 +1,11 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::work_claim_authority::without_ledger_maintenance;
 use layer2_core::sandbox::agent_io::{
-    validate_command_reservation, CommandLedgerError, CommandReservation, CommandReservationResult,
+    validate_command_reservation, AgentCommand, CommandLedgerError, CommandReservation,
+    CommandReservationResult,
+};
+use layer2_core::sandbox::lifecycle::{
+    admit, AdmissionDecision, AdmissionRequest, AdmissionState, AgentStatus, SandboxStatus,
 };
 use mongodb::bson::doc;
 use mongodb::ClientSession;
@@ -34,6 +38,33 @@ pub(in crate::store) async fn apply_with_cause(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     cause: layer2_core::admission::AdmissionCause,
+    session: &mut ClientSession,
+) -> Result<CommandReservationResult, ApplyError> {
+    apply_reservation(store, request, cause, false, session).await
+}
+
+impl MongoSandboxStore {
+    /// Stage the first prompt in the session that creates the Starting Agent.
+    #[allow(dead_code, reason = "Published before the C3b startup transaction")]
+    pub async fn reserve_startup(
+        &self,
+        tx: &mut ClientSession,
+        request: &CommandReservation,
+        cause: layer2_core::admission::AdmissionCause,
+    ) -> Result<CommandReservationResult, ApplyError> {
+        request.validate()?;
+        if !matches!(request.envelope.command, AgentCommand::Message { .. }) {
+            return Err(CommandLedgerError::Invalid.into());
+        }
+        apply_reservation(self, request, cause, true, tx).await
+    }
+}
+
+async fn apply_reservation(
+    store: &MongoSandboxStore,
+    request: &CommandReservation,
+    cause: layer2_core::admission::AdmissionCause,
+    pending_startup: bool,
     session: &mut ClientSession,
 ) -> Result<CommandReservationResult, ApplyError> {
     store
@@ -83,17 +114,50 @@ pub(in crate::store) async fn apply_with_cause(
         return Err(CommandLedgerError::NotAdmissible.into());
     }
     let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let parent = store
+    if pending_startup {
+        if agent_row.get_str("status").ok() != Some(AgentStatus::Starting.as_str()) {
+            return Err(CommandLedgerError::NotAdmissible.into());
+        }
+        if store
+            .agent_commands
+            .find_one(doc! {
+                "agent_id": agent.id.as_str(), "status": records::PENDING_STARTUP,
+            })
+            .projection(doc! {"_id": 1})
+            .session(&mut *session)
+            .await?
+            .is_some()
+        {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+    }
+    let parent_row = store
         .sandboxes
         .find_one(doc! { "_id": agent.sandbox_id.as_str() })
         .session(&mut *session)
         .await?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
+    let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
     validate_command_reservation(request, &agent, &parent)?;
+    if matches!(request.envelope.command, AgentCommand::Message { .. }) {
+        let status = |row: &mongodb::bson::Document| {
+            row.get("status")
+                .cloned()
+                .ok_or(CommandLedgerError::Corrupt)
+        };
+        let parent_status: SandboxStatus =
+            mongodb::bson::deserialize_from_bson(status(&parent_row)?)
+                .map_err(|_| CommandLedgerError::NotAdmissible)?;
+        let agent_status: AgentStatus = mongodb::bson::deserialize_from_bson(status(&agent_row)?)
+            .map_err(|_| CommandLedgerError::Corrupt)?;
+        if admit(
+            AdmissionState::new(parent_status),
+            AdmissionRequest::Turn(agent_status),
+        ) != AdmissionDecision::Admit
+        {
+            return Err(CommandLedgerError::NotAdmissible.into());
+        }
+    }
     if agent.bootstrap_operation(&parent).is_some() {
         let workspace = store
             .workspaces
@@ -381,9 +445,13 @@ pub(in crate::store) async fn apply_with_cause(
         )?;
         super::audit::append(store, &audit, session).await?;
     }
+    let mut document = records::document(&record)?;
+    if pending_startup {
+        records::set_status(&mut document, records::PENDING_STARTUP)?;
+    }
     store
         .agent_commands
-        .insert_one(records::document(&record)?)
+        .insert_one(document)
         .session(session)
         .await?;
     Ok(CommandReservationResult::Created(Box::new(record)))
