@@ -70,34 +70,24 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     assert_eq!(settle.await, Err(SandboxStoreError::Conflict));
     assert_eq!(fixture.harness.stored(&admitted.id).await, winning_claim);
 
+    let winner = winning_claim.clone();
+    fixture.backend.nonexecuting.store(true, Ordering::SeqCst);
+    assert_eq!(provider_suspends(&fixture), 0);
     successor
         .quiesce_unpublished_runtime_for_test(winning_claim, takeover_at)
         .await
         .unwrap();
-    let parked = fixture.harness.stored(&admitted.id).await;
-    assert!(parked.runtime_update_request().unwrap().failure.is_some());
-    assert!(parked.work.lease.is_none());
-    assert_eq!(parked.lifecycle.operation, admitted.lifecycle.operation);
+    let quiesced = fixture.harness.stored(&admitted.id).await;
+    assert_same_recovery_operation(&admitted, &quiesced, OpExecPhase::Executing);
+    assert!(quiesced.runtime_update_request().unwrap().failure.is_none());
+    assert!(quiesced.work.lease.is_none());
+    assert_eq!(quiesced.lifecycle.home, admitted.lifecycle.home);
     assert_eq!(
-        parked.lifecycle.unpublished_recovery,
-        admitted.lifecycle.unpublished_recovery
-    );
-    assert_eq!(parked.lifecycle.home, admitted.lifecycle.home);
-    assert_eq!(
-        parked.lifecycle.suspended_runtime,
+        quiesced.lifecycle.suspended_runtime,
         admitted.lifecycle.suspended_runtime
     );
-    fixture.backend.nonexecuting.store(true, Ordering::SeqCst);
-    now = takeover_at + Duration::from_secs(61);
-    assert!(!successor.run_one(&admitted.id, now).await.unwrap());
-    assert_eq!(fixture.harness.stored(&admitted.id).await, parked);
-    assert_eq!(provider_suspends(&fixture), 0);
-
-    let retried = retry_parked_update(&fixture, &parked).await;
-    assert_eq!(retried.lifecycle.operation, parked.lifecycle.operation);
-    now = now.max(stamp_time(&retried.work.ready_at));
-    assert!(successor.run_one(&admitted.id, now).await.unwrap());
-    let quiesced = fixture.harness.stored(&admitted.id).await;
+    assert_eq!(quiesced.operation_lease(), winner.operation_lease());
+    now = takeover_at;
     let state = quiesced.lifecycle.unpublished_recovery.as_ref().unwrap();
     let admitted_state = admitted.lifecycle.unpublished_recovery.as_ref().unwrap();
     assert_eq!(state.proof, admitted_state.proof);
@@ -115,10 +105,7 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     now = now.max(stamp_time(&quiesced.work.ready_at));
     assert!(successor.run_one(&admitted.id, now).await.unwrap());
     let awaiting_suspend_receipt = fixture.harness.stored(&admitted.id).await;
-    assert_eq!(
-        awaiting_suspend_receipt.lifecycle.operation,
-        quiesced.lifecycle.operation
-    );
+    assert_same_recovery_operation(&quiesced, &awaiting_suspend_receipt, OpExecPhase::Executing);
     assert_eq!(
         awaiting_suspend_receipt.lifecycle.unpublished_recovery,
         quiesced.lifecycle.unpublished_recovery
@@ -131,7 +118,7 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
     assert_eq!(restored.lifecycle.home, admitted.lifecycle.home);
     assert_eq!(
         restored.runtime.as_ref().unwrap().runtime_id,
-        parked
+        admitted
             .lifecycle
             .suspended_runtime
             .as_ref()

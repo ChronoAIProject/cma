@@ -1026,7 +1026,7 @@ pub(super) fn sandbox_resource(
     status: SandboxStatus,
     origin: SandboxOrigin,
 ) -> Sandbox {
-    Sandbox {
+    let mut sandbox = Sandbox {
         id,
         owner,
         name: "launch-sandbox".into(),
@@ -1061,17 +1061,16 @@ pub(super) fn sandbox_resource(
             max_workspaces: context.sandbox.content.max_workspaces,
             max_agents_per_workspace: context.sandbox.content.max_agents_per_workspace,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: u64::from(status == SandboxStatus::Active),
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: stamp(0),
         created_at: stamp(0),
         updated_at: stamp(0),
         retired_at: (status == SandboxStatus::Retired).then(|| stamp(0)),
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = u64::from(status == SandboxStatus::Active);
+    sandbox
 }
 
 pub(super) fn workspace_resource(

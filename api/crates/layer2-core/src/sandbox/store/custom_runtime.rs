@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
-    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxEventKind, SandboxStatus,
+    Agent, RuntimeBinding, Sandbox, SandboxCustomRuntimeMigration, SandboxStatus,
 };
 
 /// A Paused admission still checks every current child, command and session.
@@ -16,7 +16,7 @@ pub enum RuntimeMigrationClearance {
     Observed { proof: Box<RuntimeActivityProof> },
 }
 
-/// Retained in the same aggregate write that starts ImageRotation. This is
+/// Retained in the same aggregate write that starts a manual image update. This is
 /// permanent replay authority, not a reusable permission to start future work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -242,7 +242,7 @@ mod tests {
             Err(SandboxStoreError::Unavailable(_))
         ));
         assert!(current.lifecycle.custom_runtime.is_none());
-        assert!(current.lifecycle.operation.is_none());
+        assert!(current.operation_lease().is_none());
 
         let mut historical = current;
         assert_eq!(
@@ -269,6 +269,6 @@ mod tests {
             apply_custom_runtime_migration(&historical, &[], &retry),
             Err(SandboxStoreError::Unavailable(_))
         ));
-        assert!(historical.lifecycle.operation.is_none());
+        assert!(historical.operation_lease().is_none());
     }
 }

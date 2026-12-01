@@ -91,7 +91,6 @@ pub mod binding;
 pub mod channel_usage;
 mod checkpoint;
 mod checkpoint_capture;
-mod checkpoint_writer_recovery;
 pub mod colors;
 pub mod control;
 mod conversation;
@@ -159,8 +158,8 @@ pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod interruption;
 mod launch_recovery;
 mod launch_service;
-mod legacy_lifecycle;
 pub mod lifecycle;
+mod lifecycle_metadata;
 mod lifecycle_result;
 pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
@@ -376,19 +375,14 @@ pub use inactivity::{
     SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
-pub use legacy_lifecycle::{
-    SandboxImageRotationPhase, SandboxLifecycleAuthority, SandboxLifecycleOperation,
-    SandboxLifecycleState, SandboxPausePhase,
-};
+pub use lifecycle_metadata::SandboxLifecycleMetadata;
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
 pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
-pub use revive::{
-    SandboxReviveCause, SandboxReviveFailureClass, SandboxRevivePhase, SANDBOX_REVIVE_PHASE_ORDER,
-};
+pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,
     SandboxRotationAgentIdentity, SandboxRotationIdentity,

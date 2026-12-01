@@ -5,7 +5,7 @@ use crate::profiles::SandboxProfileSnapshot;
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
-    SandboxCredentialState, SandboxLifecycleState, SandboxModelError, SandboxOrigin,
+    SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
     SandboxReviveCause, SandboxStatus, SandboxWorkState,
 };
 
@@ -62,7 +62,7 @@ pub struct Sandbox {
     pub work: SandboxWorkState,
     pub limits: SandboxLimits,
     #[serde(default)]
-    pub lifecycle: SandboxLifecycleState,
+    pub lifecycle: SandboxLifecycleMetadata,
     pub last_activity_at: String,
     pub created_at: String,
     pub updated_at: String,
@@ -250,7 +250,6 @@ impl Sandbox {
         }
         self.validate_operation_successor(&lease, MajorOpKind::RetireSandbox)?;
         let mut next = self.clone();
-        next.preserve_lifecycle_checkpoint_debt(at.clone())?;
         next.lifecycle.cancel_operation();
         next.hydrate_pending_followup_update(None)?;
         next.work.settle(at.clone());

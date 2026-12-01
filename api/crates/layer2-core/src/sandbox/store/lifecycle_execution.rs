@@ -1,12 +1,12 @@
 mod agents;
-use agents::validate_agent_change;
+use agents::{validate_agent_change, validate_checkpoint_agents};
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
     SandboxStatus,
@@ -247,20 +247,66 @@ pub fn validate_checkpoint_mutation(
     mutation: &SandboxCheckpointMutation,
 ) -> Result<(), SandboxStoreError> {
     validate_guard(current, &mutation.guard)?;
-    if !mutation.nonblocking || !agents.is_empty() || !mutation.agents.is_empty() {
-        return Err(SandboxStoreError::Conflict);
-    }
     validate_next_sandbox(current, &mutation.sandbox, &mutation.appended_at)?;
     mutation
         .checkpoint
         .validate()
         .map_err(|_| invalid("checkpoint reference is invalid"))?;
-    if !checkpoint_sandbox_advanced(
-        current,
-        &mutation.sandbox,
-        &mutation.checkpoint,
-        &mutation.appended_at,
-    ) {
+    let advanced = if mutation.nonblocking {
+        if !agents.is_empty() || !mutation.agents.is_empty() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        checkpoint_sandbox_advanced(
+            current,
+            &mutation.sandbox,
+            &mutation.checkpoint,
+            &mutation.appended_at,
+        )
+    } else {
+        let capture = current
+            .lifecycle
+            .checkpoint_capture
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let custody = capture
+            .work
+            .lease
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let live = agents.iter().filter(|(agent, _)| agent.status.is_live());
+        let expected = live
+            .clone()
+            .map(|(agent, _)| SandboxCheckpointAgentGuard::capture(agent))
+            .collect::<BTreeSet<_>>();
+        let supplied = mutation.agents.iter().cloned().collect::<BTreeSet<_>>();
+        if live.count() != expected.len()
+            || supplied.len() != mutation.agents.len()
+            || supplied != expected
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if agents.iter().any(|(agent, last_seq)| {
+            agent.status.is_live() && agent.conversation.last_seq != *last_seq
+        }) {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        let rows = agents
+            .iter()
+            .map(|(agent, _)| agent.clone())
+            .collect::<Vec<_>>();
+        validate_checkpoint_agents(current, &rows, &mutation.checkpoint)?;
+        let mut expected = current.clone();
+        expected
+            .publish_captured_checkpoint(
+                mutation.checkpoint.clone(),
+                &custody.holder,
+                custody.fence,
+                mutation.appended_at.clone(),
+            )
+            .is_ok()
+            && expected == mutation.sandbox
+    };
+    if !advanced {
         return Err(invalid(
             "checkpoint publication changed unrelated sandbox state",
         ));
@@ -284,7 +330,7 @@ pub fn validate_lifecycle_mutation(
     if current.lifecycle.checkpoint_capture.is_some()
         || mutation.sandbox.lifecycle.checkpoint_capture.is_some()
     {
-        return Err(SandboxStoreError::Conflict);
+        return super::checkpoint_capture::validate_capture_mutation(current, agents, mutation);
     }
     validate_next_sandbox(current, &mutation.sandbox, &mutation.appended_at)?;
     if mutation.agents.len() > MAX_SANDBOX_LIFECYCLE_AGENTS
@@ -418,12 +464,18 @@ fn keeps_operation_custody(current: &Sandbox, next: &Sandbox) -> bool {
     if current.operation_lease() == next.operation_lease() {
         return true;
     }
-    matches!(
-        current.status,
-        SandboxStatus::Reviving | SandboxStatus::Rotating
-    ) && current.in_flight_operation().is_some()
+    if let Some(lease) = current.in_flight_operation().filter(|lease| {
+        lease.op_kind == MajorOpKind::UpdateSandboxImage
+            && lease.phase == OpExecPhase::Executing
+            && next.status == SandboxStatus::Rotating
+    }) {
+        let mut rollback = lease.clone();
+        rollback.phase = OpExecPhase::FencingRollback;
+        return next.in_flight_operation() == Some(&rollback);
+    }
+    current.status == SandboxStatus::Active
         && next.status == SandboxStatus::Pausing
-        && next.operation_lease().is_some_and(|lease| {
+        && next.in_flight_operation().is_some_and(|lease| {
             current
                 .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
                 .is_ok()

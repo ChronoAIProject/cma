@@ -73,7 +73,7 @@ impl AgentFileService {
             self.finish(&authorized, agent_id, capability).await?;
             return Err(ResourceAccessError::Access(AccessError::Forbidden).into());
         }
-        if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+        if !sandbox.status.accepts_work() {
             return Ok(BrowserObservationView {
                 agent_id: agent_id.to_string(),
                 runtime_incarnation: incarnation,

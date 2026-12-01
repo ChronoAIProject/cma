@@ -97,10 +97,7 @@ pub(super) fn sandbox(
             max_workspaces: 4,
             max_agents_per_workspace: 4,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
@@ -108,6 +105,7 @@ pub(super) fn sandbox(
         purge_after: None,
         revision: 1,
     };
+    value.lifecycle.runtime_generation_high_water = 1;
     if status == SandboxStatus::Paused {
         value.runtime = None;
         value.lifecycle.checkpoints.latest = Some(

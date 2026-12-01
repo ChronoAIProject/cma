@@ -14,8 +14,8 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     inactivity_pause_notice, Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus,
     AgentWorkState, ConversationState, RuntimeBinding, Sandbox, SandboxEvent, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState,
+    SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use mongodb::options::ClientOptions;
 use mongodb::Client;

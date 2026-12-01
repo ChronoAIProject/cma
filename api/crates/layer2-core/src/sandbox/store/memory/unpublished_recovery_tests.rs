@@ -79,25 +79,33 @@ fn proof(snapshot: &SandboxUnpublishedRecoverySnapshot) -> SandboxUnpublishedRec
 }
 
 fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
-    use crate::sandbox::{SandboxLifecycleOperation, SandboxReviveCause, SandboxRevivePhase};
+    use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use crate::sandbox::runtime_update_lifecycle_tests::{pause, provision, successor};
+    use crate::sandbox::SandboxReviveCause;
     let (store, id) = fixture();
     {
         let mut state = store.lock();
         let sandbox = state.sandboxes.get_mut(&id).unwrap();
-        sandbox
-            .lifecycle
-            .start_revive(&id, NOW.into(), SandboxReviveCause::RuntimeLost)
-            .unwrap();
-        sandbox.status = SandboxStatus::Reviving;
+        sandbox.status = SandboxStatus::Active;
         sandbox.failure = None;
-        let Some(SandboxLifecycleOperation::Revive { phase, .. }) =
-            &mut sandbox.lifecycle.operation
-        else {
-            panic!()
-        };
-        *phase = SandboxRevivePhase::ConversationReopen;
-        sandbox.lifecycle.runtime_generation_high_water = 16;
-        sandbox.runtime.as_mut().unwrap().provision_generation = Some(16);
+        sandbox.lifecycle.runtime_generation_high_water = 15;
+        sandbox.runtime.as_mut().unwrap().provision_generation = Some(15);
+        pause(sandbox);
+        let lease = successor(sandbox, MajorOpKind::ReviveSandbox);
+        sandbox
+            .begin_revive(SandboxReviveCause::RuntimeLost, NOW.into(), lease.clone())
+            .unwrap();
+        provision(sandbox);
+        assert_eq!(sandbox.in_flight_operation(), Some(&lease));
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert_eq!(
+            sandbox.runtime.as_ref().unwrap().provision_generation,
+            Some(16)
+        );
+        assert_eq!(
+            sandbox.retained_home_recovery().unwrap().source_generation,
+            15
+        );
         sandbox.lifecycle.runtime_update = Some(crate::sandbox::SandboxRuntimeUpdateState {
             checked_at: NOW.into(),
             observed_version: "image-queued".into(),
@@ -111,24 +119,6 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
                 retained_transition: None,
             }),
         });
-        let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
-        let operation_id = sandbox
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority()
-            .operation_id
-            .clone();
-        let lease = crate::sandbox::lifecycle::ActiveOpLease::successor(
-            sandbox.operation_lease(),
-            operation_id,
-            crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox,
-            "fixture-member".into(),
-            now_ms,
-        )
-        .unwrap();
-        sandbox.hydrate_operation_lease(Some(lease));
         sandbox.work.attempts = 4036;
         sandbox.validate().unwrap();
         let agent = state.agents.values_mut().next().unwrap();

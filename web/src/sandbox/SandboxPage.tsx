@@ -292,7 +292,7 @@ export function SandboxPage({
   const childReason = sandboxCreateReason(sandbox, actionContext);
   const createReason = permissions.createAgent ? childReason : undefined;
   if (firstTab === undefined)
-    setFirstTab(['provisioning', 'installing'].includes(sandbox.status) ? 'activity' : 'overview');
+    setFirstTab(sandbox.status === 'provisioning' ? 'activity' : 'overview');
   const tab = chosenTab ?? firstTab ?? 'overview';
   const selectTab = (next: SandboxTab) => {
     setChosenTab(next);

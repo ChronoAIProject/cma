@@ -154,6 +154,8 @@ async fn stale_content_saves_preserve_independent_renewal_and_complete_normally(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
+    use layer2_core::sandbox::store::SandboxEventStore;
+
     let (client, name) = database("work_snapshot_transaction").await;
     let first = MongoSandboxStore::open(&client, &name).await.unwrap();
     let second = peer(&name).await;
@@ -177,6 +179,8 @@ async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
     let revision = sandbox.revision;
     sandbox.name = "transaction-renamed".into();
     sandbox.revision += 1;
+    let events_before = first.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
+    let event = SandboxEventKind::Created;
     first
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
@@ -184,15 +188,17 @@ async fn transactional_snapshot_save_preserves_renewal_and_literal_data() {
             expected_revision: revision,
             sandbox: Box::new(sandbox.clone()),
             event_at: at(0),
-            event: SandboxEventKind::WorkStepCompleted {
-                step: sandbox.work.step,
-            },
+            event: event.clone(),
         })
         .await
         .unwrap();
     let observed = second.get_sandbox(&sandbox.id).await.unwrap().unwrap();
     assert_eq!(observed.work.lease.as_ref().unwrap().expires_at, until);
     assert_eq!(observed.name, sandbox.name);
+    let events = second.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
+    assert_eq!(events.len(), events_before.len() + 1);
+    assert_eq!(&events[..events_before.len()], events_before.as_slice());
+    assert_eq!(events.last().unwrap().kind, event);
 
     let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&sandbox).unwrap();
     let literal = doc! {"value":"$record.owner","nested":{"$add":[1_i32,2_i32]}};

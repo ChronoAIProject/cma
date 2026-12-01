@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::{SandboxInterruptionCause, SandboxLifecycleState};
+use crate::sandbox::{SandboxInterruptionCause, SandboxLifecycleMetadata};
 
 #[tokio::test]
 async fn interruption_cause_is_committed_with_recovery_and_stale_retry_cannot_replace_it() {
@@ -15,16 +15,15 @@ async fn interruption_cause_is_committed_with_recovery_and_stale_retry_cannot_re
         interruption.memory_limit_mib,
         original.profile.content.memory_mib
     );
+    let recovery = recovered.in_flight_operation().unwrap();
     assert_eq!(
-        recovered
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority()
-            .requested_at,
-        interruption.detected_at
+        recovery.op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox
     );
+    let admitted_ms =
+        i64::try_from(crate::seconds_from_rfc3339(&interruption.detected_at).unwrap()).unwrap()
+            * 1_000;
+    assert_eq!(recovery.deadline_at_ms, admitted_ms + 90_000);
     request.interruption_cause = SandboxInterruptionCause::RuntimeUnavailable;
     assert_eq!(
         store.recover_runtime_loss(request).await.unwrap(),
@@ -44,11 +43,11 @@ async fn interruption_cause_is_committed_with_recovery_and_stale_retry_cannot_re
 
 #[test]
 fn old_lifecycle_records_remain_readable_and_optional_interruption_round_trips() {
-    let state = SandboxLifecycleState::default();
+    let state = SandboxLifecycleMetadata::default();
     let old = serde_json::to_value(&state).unwrap();
     assert!(old.get("interruption").is_none());
     assert_eq!(
-        serde_json::from_value::<SandboxLifecycleState>(old).unwrap(),
+        serde_json::from_value::<SandboxLifecycleMetadata>(old).unwrap(),
         state
     );
 }

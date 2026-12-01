@@ -1,6 +1,6 @@
-use super::background_checkpoint_tests::{export_dependencies, fixture};
+use super::background_checkpoint_tests::{begin_export_source_pause, export_dependencies, fixture};
 use super::*;
-use crate::sandbox::checkpoint_maintenance::OfflineSnapshotExport;
+use crate::sandbox::offline_snapshot_export::OfflineSnapshotExport;
 use layer3_adapter::HomeSnapshotStore as _;
 
 #[tokio::test]
@@ -29,9 +29,7 @@ async fn replacing_export_source_cancels_the_capture_without_publishing_an_archi
 
     let parent = harness.stored(&original.id).await;
     let mut replacing = parent.clone();
-    replacing
-        .begin_pause(rfc3339_at(now + Duration::from_secs(2)), None)
-        .unwrap();
+    begin_export_source_pause(&mut replacing, now + Duration::from_secs(2));
     harness
         .store
         .save_sandbox(parent.revision, replacing)

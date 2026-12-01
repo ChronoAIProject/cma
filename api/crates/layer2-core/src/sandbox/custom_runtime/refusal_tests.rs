@@ -57,7 +57,6 @@ fn custom_runtime_never_enters_managed_daily_owner_or_unadmitted_rotation_paths(
     let mut value = custom();
     let original = value.clone();
     assert!(!value.supports_retained_runtime_update());
-    assert!(!value.check_daily_runtime_update(&image('b'), NOW).unwrap());
     assert!(value
         .request_runtime_update(image('b'), false, NOW.into())
         .is_err());
@@ -133,12 +132,14 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
                 crate::sandbox::lifecycle_execution_tests::seed_pause(&mut value, None);
             }
             1 => {
-                value.work.lease = Some(SandboxWorkLease {
-                    holder: HOLDER.into(),
-                    fence: 1,
-                    expires_at: END.into(),
-                });
-                value.work.next_fence = 2;
+                value
+                    .work
+                    .claim(
+                        "fixture-maintenance".into(),
+                        NOW,
+                        "2026-09-05T00:31:00Z".into(),
+                    )
+                    .unwrap();
             }
             2 => {
                 let mut pending = value.credential.current.clone().unwrap();

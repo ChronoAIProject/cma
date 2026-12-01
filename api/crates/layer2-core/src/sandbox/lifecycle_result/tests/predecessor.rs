@@ -1,4 +1,4 @@
-// Frozen lifecycle reader/writer from 02cde5df6, before #2393.
+// Frozen settled lifecycle reader/writer from 02cde5df6, before #2393.
 use crate::sandbox::*;
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +31,6 @@ pub(super) struct PredecessorLifecycle {
     pub checkpoint_epoch_high_water: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_capture_completed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation: Option<SandboxLifecycleOperation>,
     #[serde(default)]
     pub checkpoints: SandboxCheckpointHistory,
     #[serde(default, skip_serializing_if = "Option::is_none")]
