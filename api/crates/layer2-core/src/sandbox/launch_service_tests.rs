@@ -251,13 +251,15 @@ async fn run_launch_revival(stopped: bool) {
         SandboxLaunchCommandDisposition::Scheduled
     );
     assert_eq!(outcome.sandbox.status, SandboxStatus::Reviving);
-    assert!(matches!(
-        outcome.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::TriggerLaunch,
-            ..
-        })
-    ));
+    let operation = outcome.sandbox.in_flight_operation().unwrap();
+    created
+        .validate_operation_successor(operation, MajorOpKind::ReviveSandbox)
+        .unwrap();
+    assert_eq!(operation.phase, OpExecPhase::Executing);
+    assert_eq!(
+        outcome.sandbox.retained_runtime_binding(),
+        created.retained_runtime_binding()
+    );
     let replay = service
         .revive_for_launch(&owner, &created.id, "launch-created", false)
         .await
@@ -266,6 +268,8 @@ async fn run_launch_revival(stopped: bool) {
         replay.disposition,
         SandboxLaunchCommandDisposition::AlreadyScheduled
     );
+
+    assert_eq!(replay.sandbox.in_flight_operation(), Some(operation));
 
     let manual = manual_paused("manual");
     store.create_sandbox(manual.clone()).await.unwrap();
