@@ -463,10 +463,10 @@ async fn apply_publication_observed(
     if let (Some(adoption), Some(event)) = (guards.adoption, &event) {
         adoption.bind_sandbox_event(store, event, session).await?;
     }
-    let retirement_woken = match &event {
-        Some(event) => super::retirement_stop_wake::after_agent_stop(store, session, event).await?,
-        None => false,
-    };
+    // The retired StopAgents wake registration was removed from the assembly.
+    // Keep the receipt field for the publication transaction's compatibility
+    // path while no longer calling the deleted module.
+    let retirement_woken = false;
     Ok(PublicationReceipt {
         segmented,
         agent: final_agent,

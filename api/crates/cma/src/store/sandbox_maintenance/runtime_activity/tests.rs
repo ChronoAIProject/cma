@@ -6,7 +6,8 @@ use mongodb::bson::Bson;
 #[test]
 fn projected_authority_preserves_absence_and_refuses_inconsistent_envelopes() {
     let sandbox = active_sandbox("sbx_projection");
-    let root = sandbox_document(&sandbox, 0).unwrap();
+    let mut root = sandbox_document(&sandbox, 0).unwrap();
+    root.insert("work_pending", false);
     let first = records::aggregate(&root, &sandbox.id, false).unwrap();
     assert!(!first.active);
     assert_eq!(first.counters[&RuntimeActivityCounter::Desktop], None);
@@ -15,9 +16,16 @@ fn projected_authority_preserves_absence_and_refuses_inconsistent_envelopes() {
     let zero = records::aggregate(&changed, &sandbox.id, false).unwrap();
     assert_ne!(first, zero);
     assert_eq!(zero.counters[&RuntimeActivityCounter::Desktop], Some(0));
+    let mut pending = root.clone();
+    pending.insert("work_pending", true);
+    assert!(
+        records::aggregate(&pending, &sandbox.id, false)
+            .unwrap()
+            .active
+    );
     for (key, value) in [
         ("revision", Bson::Int64(2)),
-        ("work_pending", Bson::Boolean(false)),
+        ("work_pending", Bson::Null),
         (
             "work_lease_expires_at",
             Bson::String("2026-11-15T00:00:00Z".into()),
