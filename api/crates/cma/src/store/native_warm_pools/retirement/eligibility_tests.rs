@@ -270,6 +270,8 @@ fn upgraded_home_with_template_networking_allows_drain_but_keeps_definitions() {
 
 #[test]
 fn upgraded_active_and_paused_users_retain_exact_original_home() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     let (mut sandbox, target, image) = upgraded();
     let expected = sandbox
         .lifecycle
@@ -282,6 +284,22 @@ fn upgraded_active_and_paused_users_retain_exact_original_home() {
         panic!("upgraded active user must retain original home")
     };
     assert_eq!(*home, expected);
+
+    let pause = ActiveOpLease::successor(
+        None,
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        1_000,
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(pause.clone()));
+    sandbox.status = SandboxStatus::Pausing;
+    assert!(matches!(
+        owned_home(&sandbox, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
+
     sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
     sandbox.status = SandboxStatus::Paused;
     sandbox.lifecycle.home_recovery = Some(Box::new(layer2_core::sandbox::SandboxHomeRecovery {
@@ -290,6 +308,7 @@ fn upgraded_active_and_paused_users_retain_exact_original_home() {
         resume_pause: None,
     }));
     sandbox.validate().unwrap();
+    assert_eq!(sandbox.operation_lease(), Some(&pause));
     let Owned::Retained(home) = owned_home(&sandbox, &target, &image).unwrap() else {
         panic!("upgraded paused user must retain original home")
     };

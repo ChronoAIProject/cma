@@ -118,7 +118,7 @@ fn classify(
         sandbox_status: sandbox.status.name(),
         deferral_subreason,
         runtime_transition_pending: eligibility::runtime_transition_pending(sandbox.status),
-        has_operation: sandbox.lifecycle.operation.is_some(),
+        has_operation: sandbox.in_flight_operation().is_some(),
         native_cleaned: native.is_some_and(|n| n.cleaned),
         has_cleanup: native.is_some_and(|n| n.cleanup.is_some()),
         has_runtime_update: sandbox
