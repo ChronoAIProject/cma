@@ -2,16 +2,22 @@ use std::time::{Duration, SystemTime};
 
 use tokio::time::Instant;
 
-use layer2_core::agent_ownership::ForeignReconciliationOwners;
+use layer2_core::agent_ownership::{
+    AgentPlacementTarget, ForeignReconciliationOwners, ScopedCandidate, ScopedCursor, WorkScope,
+};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, PageRequest,
+    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, Page, PageRequest,
     SandboxStoreError, MAX_PAGE_SIZE,
 };
 
 use super::{AgentWorker, ReconnectAction};
 use crate::sandbox::live_agents::LiveAgentTarget;
+use crate::store::MongoSandboxStore;
+use layer2_core::AgentId;
+
+type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 mod maintenance;
 pub(super) use maintenance::MaintenanceChecks;
@@ -28,6 +34,7 @@ const MAX_STALLED_ADMISSIONS: u8 = 2;
 #[derive(Default)]
 pub(crate) struct ConnectionSweep {
     cursor: Option<String>,
+    placement: Option<(String, u32, u64)>,
     started: Option<Instant>,
     pages: u64,
     candidates: u64,
@@ -40,6 +47,20 @@ impl ConnectionSweep {
     #[cfg(test)]
     pub(crate) fn visited(&self) -> (u64, u64) {
         (self.pages, self.candidates)
+    }
+
+    fn enter_scope(&mut self, scope: &WorkScope<'_>) {
+        let key = (
+            scope.member_instance_id.to_owned(),
+            scope.protocol,
+            scope.placement_revision,
+        );
+        if self.placement.as_ref() != Some(&key) {
+            *self = Self {
+                placement: Some(key),
+                ..Self::default()
+            };
+        }
     }
 
     fn start_slice(&mut self) {
@@ -83,18 +104,20 @@ impl ConnectionSweep {
 
 impl AgentWorker {
     /// Reconcile every durable live conversation into the process-local registry.
+    #[cfg(test)]
     pub(crate) async fn reconcile_connections(
         &self,
         now: SystemTime,
     ) -> Result<usize, SandboxStoreError> {
         let mut sweep = ConnectionSweep::default();
         while !self
-            .reconcile_page(now, &mut sweep, MAX_PAGE_SIZE, None)
+            .reconcile_page(now, &mut sweep, MAX_PAGE_SIZE, None, None)
             .await?
         {}
         Ok(sweep.finish())
     }
 
+    #[cfg(test)]
     pub(crate) async fn reconcile_connection_slice(
         &self,
         now: SystemTime,
@@ -102,7 +125,54 @@ impl AgentWorker {
     ) -> Result<bool, SandboxStoreError> {
         sweep.start_slice();
         if self
-            .reconcile_page(now, sweep, SLICE_PAGE_SIZE, Some(SLICE_BUDGET))
+            .reconcile_page(now, sweep, SLICE_PAGE_SIZE, Some(SLICE_BUDGET), None)
+            .await?
+        {
+            sweep.finish();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(super) async fn reconcile_scoped_connections(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        if scope.buckets.is_empty() {
+            return Ok(0);
+        }
+        let mut sweep = ConnectionSweep::default();
+        sweep.enter_scope(scope);
+        while !self
+            .reconcile_page(now, &mut sweep, MAX_PAGE_SIZE, None, Some((store, scope)))
+            .await?
+        {}
+        Ok(sweep.finish())
+    }
+
+    pub(super) async fn reconcile_scoped_connection_slice(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        if scope.buckets.is_empty() {
+            *sweep = ConnectionSweep::default();
+            return Ok(true);
+        }
+        sweep.enter_scope(scope);
+        sweep.start_slice();
+        if self
+            .reconcile_page(
+                now,
+                sweep,
+                SLICE_PAGE_SIZE,
+                Some(SLICE_BUDGET),
+                Some((store, scope)),
+            )
             .await?
         {
             sweep.finish();
@@ -117,17 +187,52 @@ impl AgentWorker {
         sweep: &mut ConnectionSweep,
         limit: u16,
         budget: Option<Duration>,
+        scope: Option<ConnectionScope<'_>>,
     ) -> Result<bool, SandboxStoreError> {
         let started = Instant::now();
         sweep.started.get_or_insert(started);
-        let page = self
-            .dependencies
-            .store
-            .live_agent_connections(
-                &PageRequest::new(limit, sweep.cursor.clone())
-                    .expect("valid reconciliation page size"),
-            )
-            .await?;
+        let page = if let Some((_, scope)) = scope {
+            let after = sweep.cursor.as_ref().map(|id| ScopedCursor {
+                placement_revision: scope.placement_revision,
+                after: AgentId(id.clone()),
+            });
+            let page = self
+                .dependencies
+                .store
+                .live_agent_connections_in(scope, after.as_ref(), limit)
+                .await?;
+            if page.candidates.len() > usize::from(limit)
+                || page.candidates.iter().any(|candidate| {
+                    !scope.accepts(candidate) || candidate.sandbox_id != candidate.id.sandbox_id
+                })
+                || page.next.as_ref().is_some_and(|next| {
+                    !scope.accepts_cursor(next)
+                        || after
+                            .as_ref()
+                            .is_some_and(|after| next.after <= after.after)
+                })
+            {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Invalid scoped Agent connection page",
+                ));
+            }
+            Page {
+                items: page
+                    .candidates
+                    .into_iter()
+                    .map(|candidate| candidate.id)
+                    .collect(),
+                next: page.next.map(|cursor| cursor.after.to_string()),
+            }
+        } else {
+            self.dependencies
+                .store
+                .live_agent_connections(
+                    &PageRequest::new(limit, sweep.cursor.clone())
+                        .expect("valid reconciliation page size"),
+                )
+                .await?
+        };
         sweep.pages += 1;
         let mut owners = match &self.config.ownership {
             Some(coordinator) if self.config.defer_foreign_reconciliation => {
@@ -150,8 +255,14 @@ impl AgentWorker {
         while let Some(candidate) = candidates.next() {
             sweep.candidates += 1;
             let cursor = budget.map(|_| candidate.agent_id.to_string());
-            self.reconcile_candidate_with_ownership(candidate, now, &mut sweep.counts, &mut owners)
-                .await?;
+            self.reconcile_candidate_with_ownership(
+                candidate,
+                now,
+                &mut sweep.counts,
+                &mut owners,
+                scope,
+            )
+            .await?;
             // Resume from the last settled item, including after timeout or cancellation.
             if let Some(cursor) = cursor {
                 sweep.cursor = Some(cursor);
@@ -193,11 +304,15 @@ impl AgentWorker {
         now: SystemTime,
         counts: &mut ReconcileCounts,
         owners: &mut ForeignReconciliationOwners,
+        scope: Option<ConnectionScope<'_>>,
     ) -> Result<(), SandboxStoreError> {
         let target = Self::reconciliation_target(&candidate);
         let Some(coordinator) = &self.config.ownership else {
+            if scope.is_some() {
+                return Err(SandboxStoreError::Conflict);
+            }
             return self
-                .reconcile_candidate(candidate, &target, now, counts)
+                .reconcile_candidate(candidate, &target, now, counts, None)
                 .await;
         };
         if self.skip_reconciliation_ownership(&candidate, &target) {
@@ -219,15 +334,35 @@ impl AgentWorker {
             return Ok(());
         }
         counts.ownership_attempted += 1;
-        let Some(authority) = coordinator
-            .acquire(&candidate.agent_id)
-            .await
-            .map_err(|_| SandboxStoreError::Conflict)?
-        else {
+        if let Some((store, scope)) = scope.filter(|_| {
+            self.capacity_restart.get().is_none()
+                && !self.dependencies.registry.target_is_attached(&target)
+        }) {
+            return self
+                .attach_scoped_candidate(store, scope, candidate, counts)
+                .await;
+        }
+        let placement = AgentPlacementTarget {
+            agent_id: candidate.agent_id.clone(),
+            sandbox_id: candidate.sandbox_id.clone(),
+        };
+        let authority = match scope {
+            Some(_) => coordinator.acquire_target(&placement).await,
+            None => coordinator.acquire(&candidate.agent_id).await,
+        }
+        .map_err(|_| SandboxStoreError::Conflict)?;
+        let Some(authority) = authority else {
             return Ok(());
         };
+        if scope.is_some_and(|(_, scope)| {
+            authority.placement_target() != Some(&placement)
+                || authority.token.instance_id != scope.member_instance_id
+                || authority.token.protocol != scope.protocol
+        }) {
+            return Ok(());
+        }
         authority
-            .run(self.reconcile_candidate(candidate, &target, now, counts))
+            .run(self.reconcile_candidate(candidate, &target, now, counts, scope))
             .await
             .map_err(|_| SandboxStoreError::Conflict)?
     }
@@ -238,6 +373,7 @@ impl AgentWorker {
         target: &LiveAgentTarget,
         now: SystemTime,
         counts: &mut ReconcileCounts,
+        scope: Option<ConnectionScope<'_>>,
     ) -> Result<(), SandboxStoreError> {
         if self.dependencies.registry.target_is_attached(target) {
             // The scan already validated this monotonic applied revision.
@@ -376,12 +512,39 @@ impl AgentWorker {
                 }
             }
         }
+        let scheduled = if let Some((store, scope)) = scope {
+            return self
+                .attach_scoped_candidate(store, scope, candidate, counts)
+                .await;
+        } else {
+            self.dependencies
+                .store
+                .schedule_agent_connection_recovery(candidate.restart_request(rfc3339_at(now)))
+                .await?
+                == AgentConnectionRecoveryOutcome::Scheduled
+        };
+        if scheduled {
+            counts.scheduled += 1;
+        }
+        Ok(())
+    }
+
+    async fn attach_scoped_candidate(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &WorkScope<'_>,
+        candidate: AgentConnectionRecoveryCandidate,
+        counts: &mut ReconcileCounts,
+    ) -> Result<(), SandboxStoreError> {
+        let candidate = ScopedCandidate {
+            shard_id: layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+            sandbox_id: candidate.sandbox_id.clone(),
+            placement_revision: scope.placement_revision,
+            id: candidate,
+        };
         if self
-            .dependencies
-            .store
-            .schedule_agent_connection_recovery(candidate.restart_request(rfc3339_at(now)))
+            .reconcile_retained_connection(store, scope, &candidate)
             .await?
-            == AgentConnectionRecoveryOutcome::Scheduled
         {
             counts.scheduled += 1;
         }

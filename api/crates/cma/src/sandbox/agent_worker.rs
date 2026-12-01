@@ -66,7 +66,6 @@ pub(crate) use reconcile::ConnectionSweep;
 mod startup;
 mod startup_hold_work;
 mod startup_holds;
-#[cfg(test)]
 mod startup_open;
 #[cfg(test)]
 mod startup_publication;
@@ -485,20 +484,9 @@ impl AgentWorker {
             AgentWorkStep::DispatchFirstMessage => {
                 self.box_step(agent, now, Self::dispatch_first_message)
             }
-            AgentWorkStep::FenceInteraction => self.box_step(agent, now, Self::fence_interaction),
-            AgentWorkStep::CloseProcess => self.box_step(agent, now, Self::close_process),
             AgentWorkStep::PublishStopped => self.box_step(agent, now, Self::publish_stopped),
-            AgentWorkStep::EnsureProcessClosed => {
-                self.box_step(agent, now, Self::ensure_process_closed)
-            }
-            AgentWorkStep::RemoveHome => self.box_step(agent, now, Self::remove_home),
-            AgentWorkStep::RemoveWorktree => self.box_step(agent, now, Self::remove_worktree),
             AgentWorkStep::PublishDeleted => self.box_step(agent, now, Self::publish_deleted),
-            AgentWorkStep::RestartConversation => {
-                self.box_step(agent, now, Self::restart_conversation)
-            }
-            AgentWorkStep::RestartTeardown => self.box_step(agent, now, Self::restart_teardown),
-            AgentWorkStep::None => Box::pin(async { Err(SandboxStoreError::Conflict) }),
+            _ => Box::pin(async { Err(SandboxStoreError::Conflict) }),
         }
     }
 
