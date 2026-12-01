@@ -290,6 +290,10 @@ async fn assert_receipt_bound_attachment(fixture: &Fixture, receipt: &OpenAgentC
         connect(boot, &receipt.rt_op_id, None, &first).await,
         Err(Error::Http(response)) if response.status().as_u16() == 400
     ));
+    assert!(matches!(
+        connect(boot, &receipt.rt_op_id, None, &successor).await,
+        Err(Error::Http(response)) if response.status().as_u16() == 409
+    ));
     let (mut socket, _) = connect(boot, &receipt.rt_op_id, Some(stream), &successor)
         .await
         .unwrap();

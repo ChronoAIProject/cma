@@ -85,6 +85,13 @@ pub(super) async fn conversation(
                 )
                 .await
             {
+                Ok(evidence)
+                    if query.stream_id.is_none() && evidence.boundary.acknowledged_through > 0 =>
+                {
+                    return reattachment_failure(
+                        "reattachment after an acknowledgement requires the retained stream ID",
+                    );
+                }
                 Ok(evidence) => Some(ReattachedOutput {
                     boundary: evidence.boundary,
                     acknowledged_payload_sha256: evidence
