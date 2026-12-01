@@ -627,3 +627,6 @@ async fn capacity_recovery_proof_uses_the_selected_authenticated_native_transpor
         fixture.drained().await;
     }
 }
+
+#[path = "provider_transport_checkpoint_tests.rs"]
+mod checkpoint;
