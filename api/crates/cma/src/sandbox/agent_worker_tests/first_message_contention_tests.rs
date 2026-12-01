@@ -106,6 +106,44 @@ async fn first_message_write_conflicts_retry_without_retaining_eighteen_minute_l
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum StartupControl {
+    Stop,
+    Delete,
+}
+
+impl StartupControl {
+    pub(super) async fn admit(self, fixture: &scoped_startup::Fixture, agent: &Agent) {
+        use layer2_core::sandbox::store::{
+            AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
+        };
+
+        let target = AgentControlTarget::from(agent);
+        let requested_at = rfc3339_at(SystemTime::now());
+        match self {
+            Self::Stop => fixture
+                .harness
+                .store
+                .schedule_agent_stop(AgentStopRequest {
+                    target,
+                    reason: AgentStopReason::Owner,
+                    requested_at,
+                })
+                .await
+                .unwrap(),
+            Self::Delete => fixture
+                .harness
+                .store
+                .schedule_agent_delete(AgentDeleteRequest {
+                    target,
+                    requested_at,
+                })
+                .await
+                .unwrap(),
+        };
+    }
+}
+
 pub(super) mod scoped_startup {
     use super::*;
     use crate::agent_manager::shard_router::DispatchRouting;

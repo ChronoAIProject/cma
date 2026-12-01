@@ -73,7 +73,7 @@ pub(in crate::sandbox::agent_worker_tests) async fn startup_hold(
 
 pub(in crate::sandbox::agent_worker_tests) async fn lose_ready_commit_reply(
     pause_readback: bool,
-    preempt: Option<super::super::first_message_publication_tests::StartupControl>,
+    preempt: Option<super::super::first_message_contention_tests::StartupControl>,
 ) -> LostReadyReply {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
     let app = format!("cma-startup-commit-reply-{}", uuid::Uuid::new_v4().simple());

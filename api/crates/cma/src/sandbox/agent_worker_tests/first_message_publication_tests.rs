@@ -1,356 +1,108 @@
+use super::first_message_cases::memory_ready_first_message;
 use super::*;
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{AgentWorkAuthority, FirstMessageDispatchOutcome};
-
-async fn claimed_dispatch(harness: &mut Harness, prompt: Option<&str>) -> Agent {
-    let initial = harness.now;
-    let started = tokio::time::Instant::now();
-    let admitted = harness
-        .admit_with_first_message("dispatch-publication", vec![], prompt)
-        .await;
-    for _ in 0..5 {
-        // Worker publication includes elapsed execution time in ready_at. Carry
-        // the same monotonic clock forward before claiming the following step.
-        harness.now = initial + started.elapsed();
-        assert!(harness
-            .worker
-            .run_one(&admitted.id, harness.now)
-            .await
-            .unwrap());
-    }
-    harness.now = initial + started.elapsed();
-    let mut current = harness.stored(&admitted.id).await;
-    if current.work.step == AgentWorkStep::None {
-        let revision = current.revision;
-        current
-            .work
-            .schedule(AgentWorkStep::DispatchFirstMessage, rfc3339_at(harness.now));
-        current.revision += 1;
-        harness.store.save_agent(revision, current).await.unwrap();
-    }
-    harness
-        .store
-        .claim_agent_work(
-            &admitted.id,
-            "agent-worker",
-            rfc3339_at(harness.now),
-            rfc3339_at(harness.now + Duration::from_secs(18 * 60)),
-        )
-        .await
-        .unwrap()
-        .unwrap()
-}
+use layer2_core::sandbox::agent_io::{
+    AgentCommandStore, AgentCommandWorkerStore, CommandClaimRequest, CommandLedgerError,
+};
 
 #[tokio::test]
-async fn dispatch_fixture_advances_across_a_durable_timestamp_boundary() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let seconds = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    // Any worker execution time crosses the persisted whole-second boundary.
-    // Reusing this original instant for the next claim would make it too early.
-    harness.now =
-        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds) + Duration::from_nanos(999_999_999);
-    let original = rfc3339_at(harness.now);
-    let claimed = claimed_dispatch(&mut harness, None).await;
-    assert!(claimed.work.ready_at > original);
-    assert_eq!(claimed.work.step, AgentWorkStep::DispatchFirstMessage);
-    assert!(claimed.work.lease.is_some());
-}
-
-#[tokio::test]
-async fn completed_first_dispatch_retries_revision_contention_without_resending() {
-    for prompt in [None, Some("Run once")] {
-        let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        harness.now = SystemTime::now();
-        let claimed = claimed_dispatch(&mut harness, prompt).await;
-        let authority = AgentWorkAuthority::new(
-            "agent-worker".into(),
-            claimed.work.lease.as_ref().unwrap().fence,
-        )
-        .unwrap();
-        let outcome = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
-            .dispatch_queued_first_message(&claimed.id, authority)
-            .await
-            .unwrap();
-        let calls = AtomicUsize::new(0);
-        harness
-            .worker
-            .retry_dispatch_publication(&claimed, &outcome, harness.now, |candidate, at| {
-                let attempt = calls.fetch_add(1, Ordering::SeqCst);
-                let harness = &harness;
-                async move {
-                    if attempt < 3 {
-                        let mut concurrent = candidate.clone();
-                        concurrent.title = Some("Owner title during first turn".into());
-                        concurrent.revision += 1;
-                        harness
-                            .store
-                            .save_agent(candidate.revision, concurrent)
-                            .await
-                            .unwrap();
-                    }
-                    harness
-                        .worker
-                        .finish_dispatch_publication(candidate, at)
-                        .await
-                }
-            })
-            .await
-            .unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), 4);
-        let completed = harness.stored(&claimed.id).await;
-        assert_eq!(completed.work.step, AgentWorkStep::None);
-        assert!(completed.work.lease.is_none());
-        assert_eq!(
-            completed.title.as_deref(),
-            Some("Owner title during first turn")
-        );
-        assert_eq!(
-            harness
-                .store
-                .agent_log(&claimed.id, 0, 100)
-                .await
-                .unwrap()
-                .iter()
-                .filter(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
-                .count(),
-            usize::from(prompt.is_some())
-        );
-        if let Some(record) = completed.conversation.first_message {
-            assert_eq!(record.attempt, 1);
-            assert_eq!(record.state, FirstMessageDelivery::WriteConfirmed);
-        }
-    }
-}
-
-#[tokio::test]
-async fn completed_dispatch_refuses_replaced_authority_and_new_prompt() {
-    for changed in ["holder", "fence", "step", "runtime", "stop", "prompt"] {
-        let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        harness.now = SystemTime::now();
-        let claimed = claimed_dispatch(&mut harness, None).await;
-        let calls = AtomicUsize::new(0);
-        let result = harness
-            .worker
-            .retry_dispatch_publication(
-                &claimed,
-                &FirstMessageDispatchOutcome::NotConfigured,
-                harness.now,
-                |mut candidate, _| {
-                    calls.fetch_add(1, Ordering::SeqCst);
-                    let store = harness.store.clone();
-                    async move {
-                        let revision = candidate.revision;
-                        candidate.revision += 1;
-                        match changed {
-                            "holder" => {
-                                candidate.work.lease.as_mut().unwrap().holder = "replacement".into()
-                            }
-                            "fence" => {
-                                candidate.work.lease.as_mut().unwrap().fence += 1;
-                                candidate.work.next_fence += 1;
-                            }
-                            "step" => candidate.work.step = AgentWorkStep::PublishConnection,
-                            "runtime" => candidate.conversation.runtime_generation = Some(99),
-                            "stop" => {
-                                candidate.requested_stop_reason = Some(AgentStopReason::Owner)
-                            }
-                            "prompt" => {
-                                candidate.conversation.first_message = Some(
-                                    FirstMessageRecord::new(
-                                        "late-prompt",
-                                        "Do not discard this prompt",
-                                        candidate.updated_at.clone(),
-                                    )
-                                    .unwrap(),
-                                )
-                            }
-                            _ => unreachable!(),
-                        }
-                        store.save_agent(revision, candidate).await.unwrap();
-                        Err(SandboxStoreError::Conflict)
-                    }
-                },
-            )
-            .await;
-        assert_eq!(result, Err(SandboxStoreError::Conflict), "{changed}");
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "{changed}");
-        assert!(harness.stored(&claimed.id).await.work.lease.is_some());
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn completed_dispatch_bounds_contention_and_respects_lease_expiry() {
-    for expire in [false, true] {
-        let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        harness.now = SystemTime::now();
-        let claimed = claimed_dispatch(&mut harness, None).await;
-        let calls = AtomicUsize::new(0);
-        let result = harness
-            .worker
-            .retry_dispatch_publication(
-                &claimed,
-                &FirstMessageDispatchOutcome::NotConfigured,
-                harness.now,
-                |_, _| {
-                    calls.fetch_add(1, Ordering::SeqCst);
-                    async move {
-                        if expire {
-                            tokio::time::sleep(Duration::from_secs(18 * 60)).await;
-                        }
-                        Err(SandboxStoreError::Conflict)
-                    }
-                },
-            )
-            .await;
-        assert_eq!(result, Err(SandboxStoreError::Conflict));
-        assert_eq!(calls.load(Ordering::SeqCst), if expire { 1 } else { 8 });
-        assert_eq!(harness.stored(&claimed.id).await.work, claimed.work);
-    }
-}
-
-#[tokio::test]
-async fn completed_dispatch_cannot_retire_a_different_prompt_attempt() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    harness.now = SystemTime::now();
-    let claimed = claimed_dispatch(&mut harness, Some("Run once")).await;
-    let authority = AgentWorkAuthority::new(
-        "agent-worker".into(),
-        claimed.work.lease.as_ref().unwrap().fence,
-    )
-    .unwrap();
-    let outcome = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
-        .dispatch_queued_first_message(&claimed.id, authority)
-        .await
-        .unwrap();
-    let mut current = harness.stored(&claimed.id).await;
-    let revision = current.revision;
-    current.conversation.first_message.as_mut().unwrap().attempt += 1;
-    current.revision += 1;
-    harness
-        .store
-        .save_agent(revision, current.clone())
-        .await
-        .unwrap();
-    let calls = AtomicUsize::new(0);
-    let result = harness
-        .worker
-        .retry_dispatch_publication(&claimed, &outcome, harness.now, |_, _| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            async { Ok(()) }
-        })
-        .await;
-    assert_eq!(result, Err(SandboxStoreError::Conflict));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(harness.stored(&claimed.id).await, current);
-}
-
-#[tokio::test(start_paused = true)]
-async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let (wake_tx, mut wake_rx) = tokio::sync::broadcast::channel(8);
-    let config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID).with_command_wake(wake_tx);
-    harness.worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: harness.registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
-        },
-        config,
-    );
-    harness.now = SystemTime::now();
-    let claimed = claimed_dispatch(&mut harness, Some("Run once")).await;
-    // Verify 150s durable lease cap on DispatchFirstMessage even when 18m was requested.
-    let claimed_at = layer2_core::seconds_from_rfc3339(&rfc3339_at(harness.now)).unwrap();
-    let lease_expiry =
-        layer2_core::seconds_from_rfc3339(&claimed.work.lease.as_ref().unwrap().expires_at)
-            .unwrap();
-    assert_eq!(lease_expiry.saturating_sub(claimed_at), 150);
-
-    let authority = AgentWorkAuthority::new(
-        "agent-worker".into(),
-        claimed.work.lease.as_ref().unwrap().fence,
-    )
-    .unwrap();
-    let outcome = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
-        .dispatch_queued_first_message(&claimed.id, authority)
-        .await
-        .unwrap();
-    let calls = AtomicUsize::new(0);
-    harness
-        .worker
-        .retry_dispatch_publication(&claimed, &outcome, harness.now, |candidate, at| {
-            let attempt = calls.fetch_add(1, Ordering::SeqCst);
-            let harness = &harness;
+async fn completed_first_dispatch_preserves_concurrent_agent_metadata_without_resending() {
+    let (harness, ready, original, fence) = memory_ready_first_message("Run once").await;
+    let sends = Arc::new(AtomicUsize::new(0));
+    let input = ConversationInputSender::spawn(1, {
+        let store = harness.store.clone();
+        let sends = sends.clone();
+        let id = ready.id.clone();
+        move |_| {
+            let store = store.clone();
+            let sends = sends.clone();
+            let id = id.clone();
             async move {
-                if attempt < 2 {
-                    return Err(SandboxStoreError::Unavailable(
-                        "transient store blip".into(),
-                    ));
+                sends.fetch_add(1, Ordering::SeqCst);
+                for title in [
+                    "Draft title",
+                    "Edited title",
+                    "Owner title during first turn",
+                ] {
+                    let mut current = store.get_agent(&id).await.unwrap().unwrap();
+                    let revision = current.revision;
+                    current.revision += 1;
+                    current.title = Some(title.into());
+                    store.save_agent(revision, current).await.unwrap();
                 }
-                harness
-                    .worker
-                    .finish_dispatch_publication(candidate, at)
-                    .await
+                Ok(())
             }
-        })
-        .await
-        .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    let completed = harness.stored(&claimed.id).await;
-    assert_eq!(completed.work.step, AgentWorkStep::None);
-    assert!(completed.work.lease.is_none());
-    assert_eq!(wake_rx.try_recv().unwrap(), claimed.id);
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum StartupControl {
-    Stop,
-    Delete,
-}
-
-impl StartupControl {
-    pub(super) async fn admit(
-        self,
-        fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
-        agent: &Agent,
-    ) {
-        use layer2_core::sandbox::store::{
-            AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
-        };
-
-        let target = AgentControlTarget::from(agent);
-        let requested_at = rfc3339_at(SystemTime::now());
-        match self {
-            Self::Stop => fixture
-                .harness
-                .store
-                .schedule_agent_stop(AgentStopRequest {
-                    target,
-                    reason: AgentStopReason::Owner,
-                    requested_at,
-                })
-                .await
-                .unwrap(),
-            Self::Delete => fixture
-                .harness
-                .store
-                .schedule_agent_delete(AgentDeleteRequest {
-                    target,
-                    requested_at,
-                })
-                .await
-                .unwrap(),
-        };
+        }
+    });
+    let _updates = harness.replace_input(&ready, fence, input);
+    let id = &original.envelope.command_id;
+    for holder in ["initial-command-worker", "replacement-command-worker"] {
+        let worker =
+            super::sdk_conformance_tests::command_worker_for_startup(&harness, holder).await;
+        worker.run_scheduled(id).await.unwrap();
     }
+    let current = harness.stored(&ready.id).await;
+    assert_eq!(
+        current.title.as_deref(),
+        Some("Owner title during first turn")
+    );
+    let completed = harness.store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(completed.receipt, original);
+    assert!(completed.work.lease.is_none());
+    assert_eq!(
+        completed.work.dispatch.unwrap().turn_sequence,
+        current.conversation.active_turn.unwrap()
+    );
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn expired_command_claim_cannot_release_its_successor_across_timestamp_boundary() {
+    let (harness, ready, original, _) = memory_ready_first_message("Run once").await;
+    let request = |holder: &str, at: SystemTime| CommandClaimRequest {
+        agent_id: ready.id.clone(),
+        holder: holder.into(),
+        now: rfc3339_at(at),
+        expires_at: rfc3339_at(at + Duration::from_secs(30)),
+    };
+    let old = harness
+        .store
+        .claim_next_command(request("expired-worker", harness.now))
+        .await
+        .unwrap()
+        .unwrap();
+    let renewed_at = harness.now + Duration::from_secs(31);
+    let current = harness
+        .store
+        .claim_next_command(request("successor", renewed_at))
+        .await
+        .unwrap()
+        .unwrap();
+    let old_lease = old.work.lease.as_ref().unwrap();
+    let current_lease = current.work.lease.as_ref().unwrap();
+    assert_ne!(old_lease.claim, current_lease.claim);
+    assert_eq!(old.receipt, original);
+    assert_eq!(current.receipt, original);
+    assert_eq!(
+        harness
+            .store
+            .release_command_claim(&old_lease.claim, rfc3339_at(renewed_at))
+            .await,
+        Err(CommandLedgerError::StaleClaim)
+    );
+    assert_eq!(
+        harness
+            .store
+            .get_command(&original.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        current
+    );
+    assert_eq!(harness.stored(&ready.id).await, ready);
 }
 
 pub(super) async fn preempt_ready_replay() {
+    use super::first_message_contention_tests::StartupControl;
     use super::startup_publication_tests::aborted::{lose_ready_commit_reply, LostReadyReply};
     use layer2_core::ids::AgentCommandId;
 
@@ -396,7 +148,6 @@ pub(super) async fn preempt_ready_replay() {
 
 pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     use super::startup_publication_tests::aborted::{lose_ready_commit_reply, LostReadyReply};
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
 
     let LostReadyReply {
         mut fixture,
@@ -454,7 +205,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
             super::sdk_conformance_tests::command_worker_for_startup(&fixture.harness, holder)
                 .await;
         authority
-            .run(worker.run_one(&command_id))
+            .run(worker.run_scheduled(&command_id))
             .await
             .unwrap()
             .unwrap();
@@ -467,6 +218,12 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         );
     };
     let current = fixture.harness.stored(&agent.id).await;
+    let operation = current.conversation.operation.as_ref().unwrap();
+    assert_eq!(
+        operation.state,
+        layer2_core::sandbox::AgentOperationDelivery::RecoveryRequired,
+        "the accepted native prompt lost its separate acknowledgement"
+    );
     let turn = current.conversation.active_turn.unwrap();
     let generation = ready.conversation.runtime_generation.unwrap();
     let command = fixture

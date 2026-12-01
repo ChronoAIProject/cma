@@ -1,5 +1,47 @@
 use super::*;
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
+
+pub(super) async fn claim_memory_startup(harness: &Harness, agent: &Agent) -> AgentStartupClaim {
+    let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "fixture-startup-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard_id),
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
+    harness
+        .store
+        .claim_in(&scope, &candidate, SystemTime::now(), None)
+        .await
+        .unwrap()
+        .expect("admitted startup should be claimable")
+}
+
+pub(super) fn memory_startup_receipt(claim: &AgentStartupClaim) -> AgentStartupReady {
+    let key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete")
+        .to_string();
+    AgentStartupReady {
+        agent_id: claim.agent.id.clone(),
+        open_request_sha256: "a".repeat(64),
+        authority_fence: claim.lease.op_fence,
+        runtime_generation: 1,
+        conversation_id: "memory-startup-conversation".into(),
+        worktree_path: claim.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{key}", claim.worktree.name),
+        worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
+        effect_key: key,
+    }
+}
 
 #[tokio::test]
 async fn worker_dispatch_fits_the_default_tokio_stack() {
@@ -101,4 +143,104 @@ async fn startup_drain_stops_at_retry_deadline_and_resumes_without_repeating_wor
     let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert_eq!(snapshot.worktrees.len(), 1);
     assert_eq!(snapshot.homes.len(), 1);
+}
+
+#[tokio::test]
+async fn worker_dispatches_the_original_command_released_by_ready() {
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use layer2_core::sandbox::store::AgentStartupPublication;
+
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    harness.now = SystemTime::now();
+    let agent = harness
+        .admit_with_first_message("first-message", Vec::new(), Some("Inspect the workspace"))
+        .await;
+    let claim = claim_memory_startup(&harness, &agent).await;
+    let receipt = claim.first_command.as_ref().unwrap();
+    let proof = memory_startup_receipt(&claim);
+    assert_eq!(
+        harness
+            .store
+            .publish_startup_ready(&claim, &proof, &rfc3339_at(harness.now))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    let ready = harness.stored(&agent.id).await;
+    let writes = Arc::new(AtomicUsize::new(0));
+    let input = ConversationInputSender::spawn(1, {
+        let writes = writes.clone();
+        move |input| {
+            assert!(matches!(input, ConversationInput::RecoverablePrompt { .. }));
+            writes.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        }
+    });
+    let _updates = harness.replace_input(&ready, proof.authority_fence, input);
+    let worker =
+        super::sdk_conformance_tests::command_worker_for_startup(&harness, "first-message").await;
+    worker
+        .run_scheduled(&receipt.envelope.command_id)
+        .await
+        .unwrap();
+    let persisted = harness
+        .store
+        .get_command(&receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&persisted.receipt, receipt);
+    assert!(persisted.work.lease.is_none());
+    assert_eq!(
+        persisted.work.dispatch.unwrap().turn_sequence,
+        harness
+            .stored(&agent.id)
+            .await
+            .conversation
+            .active_turn
+            .unwrap()
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        harness
+            .store
+            .agent_log(&agent.id, 0, 40)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
+            .count(),
+        1,
+    );
+}
+
+#[tokio::test]
+async fn startup_without_a_first_prompt_releases_no_command() {
+    use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
+    use layer2_core::sandbox::store::{AgentStartupPublication, PageRequest};
+
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    harness.now = SystemTime::now();
+    let agent = harness
+        .admit("startup-without-first-prompt", Vec::new())
+        .await;
+    let claim = claim_memory_startup(&harness, &agent).await;
+    assert!(claim.first_command.is_none());
+    let proof = memory_startup_receipt(&claim);
+    assert_eq!(
+        harness
+            .store
+            .publish_startup_ready(&claim, &proof, &rfc3339_at(harness.now))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
+    assert!(harness
+        .store
+        .command_work_page(&PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
 }
