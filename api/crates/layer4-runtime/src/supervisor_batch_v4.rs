@@ -221,11 +221,13 @@ fn apply_tombstones(
             }
         }
     }
-    // Children can be explicitly tombstoned along with their parent. Check
-    // every lineage before any rename, and publish child moves first.
+    // Child entries must move while their validated parent paths still exist.
     owned.sort_by_key(|(path, _)| std::cmp::Reverse(path.components().count()));
     for (_, target) in owned {
         atomic_move_to_trash(&config.home, &target, operation)?;
+    }
+    if !tombstones.is_empty() && directory_present(&config.home, Path::new(".trash"))? {
+        crate::fs_durability::sync_directory(&config.home.join(".trash")).map_err(tombstone_io)?;
     }
     tracing::info!(
         operation,
@@ -242,16 +244,22 @@ fn directory_present(root: &Path, relative: &Path) -> Result<bool> {
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() => {}
             Ok(_) => return Err(invalid_batch("tombstone traverses a non-directory")),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => {
-                return Err(RuntimeError::unavailable(
-                    "retained_tombstone_unavailable",
-                    format!("inspect retained tombstone: {error}"),
-                ));
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A previous attempt may have lost its reply after rename.
+                crate::fs_durability::sync_parent(&path).map_err(tombstone_io)?;
+                return Ok(false);
             }
+            Err(error) => return Err(tombstone_io(error)),
         }
     }
     Ok(true)
+}
+
+fn tombstone_io(error: std::io::Error) -> RuntimeError {
+    RuntimeError::unavailable(
+        "retained_tombstone_unavailable",
+        format!("retained directory I/O: {error}"),
+    )
 }
 
 fn invalid_batch(detail: &'static str) -> RuntimeError {
