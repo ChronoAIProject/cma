@@ -255,6 +255,8 @@ impl MongoSandboxStore {
                 "epoch": epoch_bson,
                 "revision": "$revision",
                 "write_fence": fence,
+                "runtime": "$record.runtime",
+                "lease": { "$ifNull": ["$op_lease", null] },
                 "expires_at_ms": { "$add": [{ "$toLong": "$$NOW" }, ACTIVE_RECEIVER_GRANT_MS] },
             },
         } }]).await;
@@ -296,6 +298,8 @@ impl MongoSandboxStore {
             "$and",
             [doc! { "$expr": { "$and": [
                 { "$eq": ["$active_credential_receiver.revision", "$revision"] },
+                { "$eq": ["$active_credential_receiver.runtime", "$record.runtime"] },
+                { "$eq": ["$active_credential_receiver.lease", { "$ifNull": ["$op_lease", null] }] },
                 { "$gt": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
             ] } }],
         );

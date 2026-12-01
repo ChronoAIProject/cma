@@ -30,24 +30,38 @@ pub(super) async fn assert_historical_receiver_reservation(
         .unwrap();
     assert_eq!(replay.owner_epoch, initial.owner_epoch);
     assert_eq!(replay.expires_at_ms, initial.expires_at_ms);
-
-    let mut wrong_boot = sandbox.clone();
-    wrong_boot.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
-    assert!(store
-        .read_active_credential_receiver(&incumbent, &wrong_boot, initial.owner_epoch)
-        .await
-        .unwrap()
-        .is_none());
     assert!(store
         .reserve_active_credential_receiver(scope, sandbox, initial.owner_epoch)
         .await
         .unwrap()
         .is_none());
+
+    let mut wrong_boot = sandbox.clone();
+    let wrong_boot_id = "c".repeat(32);
+    wrong_boot.runtime.as_mut().unwrap().boot_id = Some(wrong_boot_id.clone());
+    let id = doc! { "_id": sandbox.id.as_str() };
     fixture
         .rows
         .update_one(
-            doc! { "_id": sandbox.id.as_str() },
-            doc! { "$set": { "active_credential_receiver.expires_at_ms": 0_i64 } },
+            id.clone(),
+            doc! { "$set": { "record.runtime.boot_id": wrong_boot_id } },
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .read_active_credential_receiver(&incumbent, &wrong_boot, initial.owner_epoch)
+        .await
+        .unwrap()
+        .is_none());
+    let original = sandbox.runtime.as_ref().unwrap().boot_id.as_ref().unwrap();
+    fixture
+        .rows
+        .update_one(
+            id,
+            doc! { "$set": {
+                "record.runtime.boot_id": original,
+                "active_credential_receiver.expires_at_ms": 0_i64,
+            } },
         )
         .await
         .unwrap();
