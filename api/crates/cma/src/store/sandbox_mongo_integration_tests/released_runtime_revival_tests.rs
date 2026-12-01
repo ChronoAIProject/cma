@@ -279,26 +279,31 @@ impl MongoSandboxStore {
         id: &str,
     ) -> layer2_core::sandbox::Sandbox {
         use layer2_core::sandbox::store::SandboxStore;
-        use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
-
-        let mut sandbox = retained_sandbox(id);
-        sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
-        sandbox.status = SandboxStatus::Paused;
-        let attachment = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .attachment()
-            .unwrap();
-        sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
-            home_identity: attachment.identity().unwrap(),
-            source_generation: 1,
-            resume_pause: None,
-        }));
+        let sandbox = paused_retained_sandbox(id);
         self.create_sandbox(sandbox.clone()).await.unwrap();
         sandbox
     }
+}
+
+fn paused_retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
+    use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
+
+    let mut sandbox = retained_sandbox(id);
+    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+    sandbox.status = SandboxStatus::Paused;
+    let attachment = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: attachment.identity().unwrap(),
+        source_generation: 1,
+        resume_pause: None,
+    }));
+    sandbox
 }
 
 async fn verify_op6_admission_keeps_the_running_generation_and_home() {
@@ -412,9 +417,12 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     let store = MongoSandboxStore::open(&client, &database_name)
         .await
         .unwrap();
-    let paused = store
-        .seed_retained_paused_sandbox("sandbox-paused-update")
-        .await;
+    let mut paused = paused_retained_sandbox("sandbox-paused-update");
+    let authority = paused.credential.current.as_mut().unwrap();
+    let expired = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+    authority.issued_at = layer2_core::rfc3339_at(expired - std::time::Duration::from_secs(3_600));
+    authority.expires_at = layer2_core::rfc3339_at(expired);
+    store.create_sandbox(paused.clone()).await.unwrap();
     let retained_image = &paused.retained_runtime_binding().unwrap().runtime_version;
     let target = release(1, 'b').agent;
     let at = layer2_core::now_rfc3339();
@@ -457,23 +465,12 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
         .unwrap();
     assert_eq!(row.get_str("runtime_image").unwrap(), retained_image);
     assert_eq!(row.get_str("pending_followup_update").unwrap(), target);
-    let authority = paused.credential.current.as_ref().unwrap();
-    let expires_at_ms =
-        i64::try_from(layer2_core::seconds_from_rfc3339(&authority.expires_at).unwrap()).unwrap()
-            * 1_000;
-    if expires_at_ms <= lease.deadline_at_ms {
-        let renewed = row.get_document("op_revive_credential_renewal").unwrap();
-        assert_eq!(
-            renewed.get_i64("generation").unwrap() as u64,
-            paused.credential.next_generation().unwrap(),
-        );
-        assert_eq!(renewed.get_str("scope_sha256").unwrap().len(), 64);
-    } else {
-        assert_eq!(
-            row.get("op_revive_credential_renewal"),
-            Some(&mongodb::bson::Bson::Null)
-        );
-    }
+    let renewed = row.get_document("op_revive_credential_renewal").unwrap();
+    assert_eq!(
+        renewed.get_i64("generation").unwrap() as u64,
+        paused.credential.next_generation().unwrap(),
+    );
+    assert_eq!(renewed.get_str("scope_sha256").unwrap().len(), 64);
     assert_eq!(reviving.credential, paused.credential);
     assert_eq!(
         row.get_i64("runtime_generation").unwrap() as u64,
@@ -593,6 +590,7 @@ pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     };
 
     let mut sandbox = active_sandbox(id);
+    sandbox.credential.current.as_mut().unwrap().expires_at = "2099-01-01T00:00:00Z".into();
     let image = release(1, 'a').agent;
     let binding = sandbox.runtime.as_mut().unwrap();
     binding.runtime_id = "agent-sandbox:member:controller-fixture".into();

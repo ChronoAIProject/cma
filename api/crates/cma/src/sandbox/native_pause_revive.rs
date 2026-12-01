@@ -2,7 +2,9 @@
 
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{Sandbox, SandboxCredentialState, SandboxStatus};
+use layer2_core::sandbox::{
+    Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxStatus,
+};
 use layer3_adapter::{
     AdapterError, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
     RuntimeStatus, RuntimeTransitionAction, RuntimeTransitionPermit,
@@ -54,6 +56,7 @@ impl RetainedPauseReceipt {
 pub(in crate::sandbox) struct RetainedReviveBatch {
     payload_sha256: String,
     credential: SandboxCredentialState,
+    renewed_credential: Option<SandboxCredentialAuthority>,
     dispatched: super::conversations::DispatchedRetainedReopen,
 }
 
@@ -199,7 +202,13 @@ impl RetainedReviveBatch {
         let result = format!("{:x}", Sha256::digest(encoded));
         store
             .publish_retained_revive(ctx, &self.payload_sha256, &result, |current| {
-                if current.sandbox.credential != self.credential {
+                if current.sandbox.credential != self.credential
+                    || current.credential_renewal
+                        != self
+                            .renewed_credential
+                            .as_ref()
+                            .map(|authority| authority.generation)
+                {
                     return Err(SandboxStoreError::Conflict);
                 }
                 let authority = super::reopen_owned::ReopenAuthority {
@@ -219,6 +228,7 @@ impl RetainedReviveBatch {
                     agents: current.agents,
                     runtime: authority.runtime,
                     handle: current.runtime,
+                    renewed_credential: self.renewed_credential,
                     verified,
                 };
                 let mutation = reopen.prepare_publication(at)?;
@@ -233,6 +243,7 @@ pub(super) struct VerifiedReviveBatch {
     pub(super) agents: Vec<layer2_core::sandbox::Agent>,
     pub(super) runtime: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(super) handle: RuntimeHandle,
+    renewed_credential: Option<SandboxCredentialAuthority>,
     pub(super) verified: super::publish_active::VerifiedRetainedReopen,
 }
 
@@ -251,6 +262,8 @@ impl SandboxWorker {
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
+        managed: &crate::sandbox::credential::ManagedSandboxCredentials,
+        custody: &crate::store::MongoSandboxCredentialStore,
     ) -> std::result::Result<RetainedReviveBatch, PhaseBError> {
         use std::time::{Duration, SystemTime};
 
@@ -260,6 +273,7 @@ impl SandboxWorker {
         use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
 
         use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
+        use crate::sandbox::credential::CredentialError;
         use crate::sandbox::runtime_mapping::runtime_options;
         use crate::sandbox::worker::support::material_matches;
 
@@ -280,25 +294,6 @@ impl SandboxWorker {
             .require_lifecycle_restore(sandbox)
             .await
             .map_err(|_| PhaseBError::Fatal)?;
-        let authority = sandbox
-            .credential
-            .current
-            .as_ref()
-            .filter(|_| sandbox.credential.pending.is_none())
-            .ok_or(PhaseBError::Fatal)?;
-        let credential = self
-            .dependencies
-            .credentials
-            .material(&sandbox.id, authority.generation)
-            .await
-            .map_err(|_| retry())?
-            .filter(|material| material_matches(sandbox, authority, material))
-            .ok_or(PhaseBError::Fatal)?;
-        let credential = CredentialPlan {
-            value: RuntimeCredential::new(credential.value.expose()),
-            custody_generation: Some(authority.generation),
-            github_route: credential.github_route,
-        };
         let now_ms = store
             .sandbox_phases("reviving")
             .server_time_ms()
@@ -308,6 +303,47 @@ impl SandboxWorker {
             .ok()
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
             .ok_or(PhaseBError::Fatal)?;
+        let (material, renewed_credential) = if let Some(generation) = inputs.credential_renewal {
+            let material = managed
+                .issue_for_revive(store, custody, sandbox, ctx, generation, now)
+                .await
+                .map_err(|error| match error {
+                    CredentialError::Uncertain | CredentialError::Unavailable(_) => retry(),
+                    _ => PhaseBError::Fatal,
+                })?;
+            let authority = &material.authority;
+            if authority.generation != generation
+                || !material_matches(sandbox, authority, &material)
+                || layer2_core::seconds_from_rfc3339(&authority.expires_at)
+                    .zip(u64::try_from(ctx.lease.deadline_at_ms.div_euclid(1_000)).ok())
+                    .is_none_or(|(expires, deadline)| expires <= deadline)
+            {
+                return Err(PhaseBError::Fatal);
+            }
+            let authority = authority.clone();
+            (material, Some(authority))
+        } else {
+            let authority = sandbox
+                .credential
+                .current
+                .as_ref()
+                .filter(|_| sandbox.credential.pending.is_none())
+                .ok_or(PhaseBError::Fatal)?;
+            let material = self
+                .dependencies
+                .credentials
+                .material(&sandbox.id, authority.generation)
+                .await
+                .map_err(|_| retry())?
+                .filter(|material| material_matches(sandbox, authority, material))
+                .ok_or(PhaseBError::Fatal)?;
+            (material, None)
+        };
+        let credential = CredentialPlan {
+            value: RuntimeCredential::new(material.value.expose()),
+            custody_generation: Some(material.authority.generation),
+            github_route: material.github_route,
+        };
         let funded_until = self
             .funding
             .ensure_coverage(sandbox, now)
@@ -372,9 +408,12 @@ impl SandboxWorker {
             slots,
         )
         .map_err(retained_phase_b_error)?;
-        self.dispatch_retained_reopen(store, ctx, sandbox, &handle, &observed, batch)
+        let mut dispatched = self
+            .dispatch_retained_reopen(store, ctx, sandbox, &handle, &observed, batch)
             .await
-            .map_err(retained_phase_b_error)
+            .map_err(retained_phase_b_error)?;
+        dispatched.renewed_credential = renewed_credential;
+        Ok(dispatched)
     }
 
     pub(in crate::sandbox) async fn execute_retained_pause(
@@ -873,6 +912,7 @@ impl SandboxWorker {
                 Ok(RetainedReviveBatch {
                     payload_sha256: dispatch.payload_sha256,
                     credential: sandbox.credential.clone(),
+                    renewed_credential: None,
                     dispatched,
                 })
             }
@@ -957,6 +997,17 @@ impl VerifiedReviveBatch {
         next.lifecycle.operation = None;
         next.lifecycle.paused_notice = None;
         next.lifecycle.interruption = None;
+        if let Some(authority) = &self.renewed_credential {
+            if let Some(previous) = next.credential.current.take() {
+                if previous.provider_key_id == authority.provider_key_id {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                next.credential
+                    .queue_revoke(previous.provider_key_id, at.to_owned());
+            }
+            next.credential.key_generation = authority.generation;
+            next.credential.current = Some(authority.clone());
+        }
         next.credential.delivered = true;
         next.transition(SandboxStatus::Active, at.to_owned(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

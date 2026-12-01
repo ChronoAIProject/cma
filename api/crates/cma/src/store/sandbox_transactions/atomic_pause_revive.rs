@@ -69,6 +69,23 @@ struct ReviveCredentialRenewal {
 }
 
 impl ReviveCredentialRenewal {
+    fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, ApplyError> {
+        let Some(value) = row
+            .get("op_revive_credential_renewal")
+            .filter(|value| *value != &Bson::Null)
+        else {
+            return Ok(None);
+        };
+        let renewal: Self = bson::deserialize_from_bson(value.clone())
+            .map_err(|error| corrupt(error.to_string()))?;
+        if sandbox.credential.next_generation() != Some(renewal.generation)
+            || renewal.scope_sha256 != Self::scope_fingerprint(sandbox)?
+        {
+            return Err(conflict());
+        }
+        Ok(Some(renewal.generation))
+    }
+
     fn capture(sandbox: &Sandbox, deadline_at_ms: i64) -> Result<Option<Self>, ApplyError> {
         let credential = &sandbox.credential;
         if !credential.source.is_managed() {
@@ -106,6 +123,7 @@ pub(crate) struct RetainedReviveInputs {
     pub(crate) sandbox: Sandbox,
     pub(crate) slots: Vec<(Agent, Worktree)>,
     pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
+    pub(crate) credential_renewal: Option<u64>,
 }
 
 pub(crate) struct CurrentRevivePublication {
@@ -114,6 +132,7 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) agents: Vec<layer2_core::sandbox::Agent>,
     pub(crate) runtime: layer3_adapter::RuntimeHandle,
     pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
+    pub(crate) credential_renewal: Option<u64>,
 }
 
 enum RetainedPermit {
@@ -548,20 +567,7 @@ impl MongoSandboxStore {
             let lease =
                 bson::deserialize_from_bson(row.get("op_lease").ok_or_else(conflict)?.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
-            let credential_renewal: Option<ReviveCredentialRenewal> = row
-                .get("op_revive_credential_renewal")
-                .filter(|value| *value != &Bson::Null)
-                .cloned()
-                .map(bson::deserialize_from_bson)
-                .transpose()
-                .map_err(|error| corrupt(error.to_string()))?;
-            if let Some(renewal) = credential_renewal {
-                if sandbox.credential.next_generation() != Some(renewal.generation)
-                    || renewal.scope_sha256 != ReviveCredentialRenewal::scope_fingerprint(&sandbox)?
-                {
-                    return Err(conflict());
-                }
-            }
+            let credential_renewal = ReviveCredentialRenewal::admitted(&row, &sandbox)?;
             let tombstones = match row.get("op_revive_dispatch") {
                 Some(value) => {
                     bson::deserialize_from_bson::<ReviveBatchDispatch>(value.clone())
@@ -613,6 +619,7 @@ impl MongoSandboxStore {
                 sandbox,
                 slots,
                 tombstones,
+                credential_renewal,
             }))
         }
         .await;
@@ -1134,6 +1141,7 @@ impl MongoSandboxStore {
                 .map_err(|error| corrupt(error.to_string()))?,
                 sandbox: current.clone(),
                 agents: agents.clone(),
+                credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)?,
                 runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
                 receiver: layer3_adapter::wire::v4::RuntimeIdentity {
                     sandbox_id: id.to_owned(),
