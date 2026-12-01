@@ -13,7 +13,7 @@ mod prepared;
 #[path = "command_delivery_refresh_tests.rs"]
 mod delivery;
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum Progress {
     Parent,
     Agent,
@@ -435,6 +435,7 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
             )
             .await
             .unwrap_err();
+        println!("refresh progress {progress:?} returned {error:?}");
         match progress {
             Progress::Stop => assert!(matches!(
                 error,
