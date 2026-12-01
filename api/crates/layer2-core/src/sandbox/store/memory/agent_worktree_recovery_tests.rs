@@ -92,10 +92,18 @@ async fn recovery_keeps_agent_history_provenance_and_failed_worktree_while_alloc
     assert_eq!(next.status, AgentStatus::Starting);
     assert_eq!(next.work.step, AgentWorkStep::AddWorktree);
     assert!(next.work.cleanup_debt.is_empty());
+    let retained = &next.work.worktree_recoveries[0];
+    let mut stored = serde_json::to_value(retained).unwrap();
     assert_eq!(
-        next.work.worktree_recoveries[0].original_cleanup_debt,
-        original.work.cleanup_debt[0]
+        stored["original_cleanup_debt"],
+        serde_json::to_value(&original.work.cleanup_debt[0]).unwrap()
     );
+    assert_eq!(
+        serde_json::from_value::<crate::sandbox::AgentWorktreeRecovery>(stored.clone()).unwrap(),
+        *retained
+    );
+    stored["original_cleanup_debt"]["step"] = serde_json::json!("remove_worktree");
+    assert!(serde_json::from_value::<crate::sandbox::AgentWorktreeRecovery>(stored).is_err());
     assert_eq!(
         next.work.worktree_recoveries[0].original_failure,
         original.failure.unwrap()
