@@ -1,7 +1,8 @@
 use axum::http::StatusCode;
 use layer3_adapter::wire::v4::{
-    MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchResponse,
-    INITIALIZE_WORKSPACE_PATH, REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
+    CredentialPlan, MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchPayload,
+    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, INITIALIZE_WORKSPACE_PATH,
+    REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
 use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
@@ -40,27 +41,47 @@ fn begin(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {
     .unwrap()
 }
 
-fn tombstone(fixture: &WorkspaceFixture, incarnation: &str, path: &std::path::Path) -> Value {
-    json!({"home_identity": fixture.config.home_identity, "incarnation_id":incarnation, "path":path})
+fn tombstone(
+    fixture: &WorkspaceFixture,
+    incarnation: &str,
+    path: &std::path::Path,
+) -> RetainedDirectoryTombstone {
+    RetainedDirectoryTombstone {
+        home_identity: fixture.config.home_identity.clone().unwrap(),
+        incarnation_id: incarnation.into(),
+        path: path.to_str().unwrap().into(),
+    }
 }
 
 fn restore_request(
     fixture: &WorkspaceFixture,
     fence: u64,
     key: char,
-    tombstones: Vec<Value>,
+    tombstones: Vec<RetainedDirectoryTombstone>,
 ) -> Value {
     fixture.request(
         fence,
         None,
-        json!({
-            "rt_op_id":key.to_string().repeat(64), "credential":{"value":"fixture-only","custody_generation":1},
-            "pending_dir_tombstones":tombstones, "agents":[]
-        }),
+        serde_json::to_value(RestoreAndReopenBatchPayload {
+            rt_op_id: key.to_string().repeat(64),
+            credential: CredentialPlan {
+                value: "fixture-only".into(),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            pending_dir_tombstones: tombstones,
+            agents: Vec::new(),
+        })
+        .unwrap(),
     )
 }
 
-async fn restore(fixture: &WorkspaceFixture, fence: u64, key: char, tombstones: Vec<Value>) {
+async fn restore(
+    fixture: &WorkspaceFixture,
+    fence: u64,
+    key: char,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+) {
     let response: RestoreAndReopenBatchResponse = fixture
         .receipt(
             RESTORE_AND_REOPEN_BATCH_PATH,
@@ -374,32 +395,35 @@ async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_after_child_home() {
-    let original = WorkspaceFixture::new("reconcile-source", SupervisorBoundary::default()).await;
-    original.bootstrap().await;
-    let target = original.initialize(2, 'b', "target_id", "target").await;
-    original.open(3, 'c', &target, "agent-target").await;
-    original.stop(4, 'd', &target, "agent-target").await;
-    let source = &original.config;
+    let mut replacement =
+        WorkspaceFixture::new("reconcile-source", SupervisorBoundary::default()).await;
+    replacement.bootstrap().await;
+    let target = replacement.initialize(2, 'b', "target_id", "target").await;
+    replacement.open(3, 'c', &target, "agent-target").await;
+    replacement.stop(4, 'd', &target, "agent-target").await;
+    let original_boot = replacement.supervisor().boot_id().to_owned();
+    let source = replacement.config.clone();
     let retained = source.home.join("retained-sibling");
     std::fs::create_dir(&retained).unwrap();
     std::fs::write(retained.join("history"), b"retain me").unwrap();
     let archive =
         crate::checkpoint_archive::seal(&source.home, &source.checkpoint_root, &[]).unwrap();
-    let _: RemoveWorkspaceResponse = original
+    let _: RemoveWorkspaceResponse = replacement
         .receipt(
             REMOVE_WORKSPACE_PATH,
-            original.removal(5, 'e', &["agent-target"]),
+            replacement.removal(5, 'e', &["agent-target"]),
         )
         .await;
 
-    let replacement =
-        WorkspaceFixture::at_generation("reconcile-replacement", 2, SupervisorBoundary::default())
-            .await;
-    replacement.bootstrap().await;
-    let config = &replacement.config;
-    let unpacked = config.checkpoint_root.join("captured-home");
+    // The retained Slot and Git records refer to the original absolute Home path.
+    let unpacked = source.checkpoint_root.join("captured-home");
     crate::checkpoint_archive::extract(&archive.path, &archive.sha256, &source.home, &unpacked)
         .unwrap();
+    replacement.replace_without_old_journal().await;
+    replacement.bootstrap().await;
+    let config = &replacement.config;
+    assert_eq!(config.home, source.home);
+    assert_ne!(config.state_root, source.state_root);
     for path in ["target", "retained-sibling", ".cma/agents/agent-target"] {
         let destination = config.home.join(path);
         std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
@@ -409,10 +433,7 @@ async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_a
     let agent_home = config.agent_home("agent-target");
     assert!(target.exists());
     assert!(agent_home.exists());
-    assert_ne!(
-        replacement.supervisor().boot_id(),
-        original.supervisor().boot_id()
-    );
+    assert_ne!(replacement.supervisor().boot_id(), original_boot);
     assert_eq!(config.generation, source.generation + 1);
     restore(
         &replacement,
