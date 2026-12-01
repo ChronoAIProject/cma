@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -22,6 +23,7 @@ const config = readFileSync(
 );
 const invocation =
   "node node_modules/playwright/cli.js test --config e2e/channel-setup.config.ts";
+const axeCheck = "gateway-axe.check.ts";
 
 function verify(workflow, suite) {
   const job = jobRunning(workflow, "Local channel setup validation");
@@ -29,13 +31,10 @@ function verify(workflow, suite) {
     .split('name: "Local channel setup validation"')[1]
     ?.split("\n      -")[0];
   assert.ok(
-    step?.includes(invocation),
+    step?.split("\n").includes(`        run: "${invocation}"`),
     "Web must execute the channel setup browser contracts",
   );
-  assert.doesNotMatch(
-    step,
-    /--grep|--project|--shard|--retries|--list|--pass-with-no-tests|continue-on-error|\bif:|CMA_E2E_BROWSER_PATH|\|\|/,
-  );
+  assert.doesNotMatch(step, /continue-on-error|\bif:|CMA_E2E_BROWSER_PATH/);
   assert.match(step, /timeout-minutes: 5/);
   for (const prerequisite of [
     "Install pinned local browser",
@@ -49,7 +48,7 @@ function verify(workflow, suite) {
     /failure\(\) && steps\.channel_setup\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',?\s*\]/,
+    /testMatch: \[\s*'channel-setup\.check\.ts',\s*'channel-setup-validation\.check\.ts',\s*'channel-profile-revision\.check\.ts',\s*'gateway-axe\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -60,10 +59,28 @@ function verify(workflow, suite) {
     /screenshot: 'only-on-failure'/,
   ])
     assert.match(suite, contract);
+  assert.doesNotMatch(suite, /\b(?:grep|grepInvert|testIgnore):/);
 }
 
 test("CI runs the complete channel setup suite with owned preview and failure evidence", () =>
   verify(workflow, config));
+test("the Event Gateway axe regression is present and selected", () => {
+  assert.ok(existsSync(new URL(`../../web/e2e/${axeCheck}`, import.meta.url)));
+  for (const replacement of ["", "'unrelated.check.ts',"]) {
+    assert.throws(() =>
+      verify(workflow, config.replace(`'${axeCheck}',`, replacement)),
+    );
+  }
+  for (const filter of [
+    "grep: /setup/",
+    "grepInvert: /axe/",
+    "testIgnore: /axe/",
+  ]) {
+    assert.throws(() =>
+      verify(workflow, config.replace("testDir:", `${filter}, testDir:`)),
+    );
+  }
+});
 test("omitted execution, filtered tests, retries and reused previews fail the contract", () => {
   assert.throws(() => verify(workflow.replace(invocation, ""), config));
   assert.throws(() =>
