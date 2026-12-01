@@ -353,7 +353,8 @@ fn record_agent_fields(fields: &mut Vec<&'static str>, previous: &Agent, next: &
     let (previous_work, next_work) = (&previous.work, &next.work);
     let before = fields.len();
     changed_fields!(fields, previous_work, next_work, "agent.work.";
-        worktree_recoveries, live_skills, warm_conversation_id, step, ready_at, next_fence,
+        worktree_recoveries, live_skills, warm_conversation_id, op_lease, operation_fence,
+        ready_at, next_fence,
         pre_restart_command_order, attempts, lease, receipts, cleanup_debt, cleanup_not_before,
         resolved_skills);
     if fields.len() == before && previous_work != next_work {
