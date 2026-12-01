@@ -93,7 +93,7 @@ pub(super) fn sandbox(
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -111,7 +111,6 @@ pub(super) fn sandbox(
     };
     if status == SandboxStatus::Paused {
         value.runtime = None;
-        value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
         value.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
                 &CheckpointReceipt {
