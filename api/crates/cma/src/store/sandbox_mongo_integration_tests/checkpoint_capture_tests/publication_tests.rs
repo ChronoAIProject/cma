@@ -76,7 +76,8 @@ async fn active_checkpoint_publication_preserves_the_exact_writer_resume_debt() 
     );
     assert_eq!(next.lifecycle.checkpoints.latest, Some(checkpoint));
     let release = next.lifecycle.checkpoint_capture.as_ref().unwrap();
-    assert_eq!(release.authority, debt.authority);
+    assert_eq!(release.capture_id, debt.capture_id);
+    assert_eq!(release.started_at, debt.started_at);
     assert_eq!(
         release.phase,
         layer2_core::sandbox::SandboxCheckpointCapturePhase::ResumeWriters
@@ -87,37 +88,40 @@ async fn active_checkpoint_publication_preserves_the_exact_writer_resume_debt() 
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retirement_transfers_held_lifecycle_writer_authority_without_unblocking_claims() {
+async fn retirement_preserves_checkpoint_custody_without_unblocking_claims() {
     let (client, name) = database("capture_retirement_transfer").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     for transactional in [false, true] {
         let (parent, workspace, agent) =
             capture_fixture(&store, &format!("retire_{transactional}")).await;
-        let mut pausing = parent.clone();
-        pausing.begin_pause(NOW.into(), None).unwrap();
+        let mut capturing = parent.clone();
+        capturing.begin_checkpoint_capture(NOW.into()).unwrap();
         store
-            .save_sandbox(parent.revision, pausing.clone())
+            .commit_sandbox_lifecycle(begin(&parent))
             .await
             .unwrap();
-        let authority = pausing
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority()
-            .clone();
-        let mut retiring = pausing.clone();
-        retiring.begin_retirement(NOW.into()).unwrap();
+        let mut retiring = capturing.clone();
+        let retire = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+            capturing.operation_lease(),
+            format!("retire-{}", capturing.id),
+            layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+            "capture-retirement".into(),
+            i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+        )
+        .unwrap();
+        retiring
+            .begin_retirement(NOW.into(), retire.clone())
+            .unwrap();
         if transactional {
             store
                 .commit(SandboxTransaction::SaveSandboxAndAppend {
                     command_revival: None,
                     released_runtime: None,
-                    expected_revision: pausing.revision,
+                    expected_revision: capturing.revision,
                     sandbox: Box::new(retiring.clone()),
                     event_at: NOW.into(),
                     event: SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Pausing,
+                        from: SandboxStatus::Active,
                         to: SandboxStatus::Retiring,
                     },
                 })
@@ -125,7 +129,7 @@ async fn retirement_transfers_held_lifecycle_writer_authority_without_unblocking
                 .unwrap();
         } else {
             store
-                .save_sandbox(pausing.revision, retiring.clone())
+                .save_sandbox(capturing.revision, retiring.clone())
                 .await
                 .unwrap();
         }
@@ -133,14 +137,10 @@ async fn retirement_transfers_held_lifecycle_writer_authority_without_unblocking
             store.get_sandbox(&parent.id).await.unwrap(),
             Some(retiring.clone())
         );
+        assert_eq!(retiring.in_flight_operation(), Some(&retire));
         assert_eq!(
-            retiring
-                .lifecycle
-                .checkpoint_capture
-                .as_ref()
-                .unwrap()
-                .authority,
-            authority
+            retiring.lifecycle.checkpoint_capture,
+            capturing.lifecycle.checkpoint_capture
         );
         assert_no_writer_claims(&store, &retiring, &workspace, &agent).await;
     }

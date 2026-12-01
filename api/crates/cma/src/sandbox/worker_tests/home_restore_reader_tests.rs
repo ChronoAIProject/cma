@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::funding::{FundingError, SandboxFundingAdapter};
-use layer2_core::sandbox::{SandboxHomeRestore, SandboxLifecycleOperation, SandboxRevivePhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::SandboxHomeRestore;
 
 struct FundingRecorder(ActionLog);
 
@@ -27,10 +28,10 @@ impl SandboxFundingAdapter for FundingRecorder {
 }
 
 fn pin(sandbox: &Sandbox, now: SystemTime) -> SandboxHomeRestore {
-    let operation = sandbox.lifecycle.operation.as_ref().unwrap().authority();
+    let operation = sandbox.operation_lease().unwrap();
     serde_json::from_value(serde_json::json!({
         "restore_id": "restore-example", "backup_id": "hb-example-1",
-        "operation_id": operation.operation_id, "requested_at": rfc3339_at(now),
+        "operation_id": operation.op_id, "requested_at": rfc3339_at(now),
         "requested_by": "operator-example", "key_sha256": "a".repeat(64),
         "evidence": {"kind": "gone", "observed_at": rfc3339_at(now)}
     }))
@@ -38,34 +39,28 @@ fn pin(sandbox: &Sandbox, now: SystemTime) -> SandboxHomeRestore {
 }
 
 #[tokio::test]
-async fn home_restore_pin_waits_before_effects_at_every_revive_phase() {
-    for phase in layer2_core::sandbox::SANDBOX_REVIVE_PHASE_ORDER {
+async fn home_restore_pin_waits_before_revive_execution_and_rollback_effects() {
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         for completed in [false, true] {
-            assert_phase_waits(phase, completed).await;
+            assert_revive_waits(phase, completed).await;
         }
     }
 }
 
-async fn assert_phase_waits(phase: SandboxRevivePhase, completed: bool) {
+async fn assert_revive_waits(phase: OpExecPhase, completed: bool) {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);
     harness.drive_active(&created.id, now).await;
     let at = now + Duration::from_secs(1);
-    super::lifecycle_queue_tests::begin_queue_phase(&harness, &created.id, at).await;
+    super::lifecycle_queue_tests::admit_revive_fixture(&harness, &created.id, at).await;
     let current = harness.stored(&created.id).await;
     let mut pinned = current.clone();
-    if let Some(SandboxLifecycleOperation::Revive { phase: p, .. }) =
-        &mut pinned.lifecycle.operation
-    {
-        *p = phase;
-    }
-    if matches!(
-        phase,
-        SandboxRevivePhase::CheckpointVerification | SandboxRevivePhase::RuntimeProvisioning
-    ) {
-        pinned.runtime = None;
-    }
+    let mut lease = pinned.in_flight_operation().unwrap().clone();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    lease.phase = phase;
+    pinned.hydrate_operation_lease(Some(lease.clone()));
+    assert!(pinned.runtime.is_none());
     let mut restore = pin(&pinned, at);
     if completed {
         restore.receipt = Some(completion(at));
@@ -81,6 +76,12 @@ async fn assert_phase_waits(phase: SandboxRevivePhase, completed: bool) {
         .unwrap();
     let requests = harness.backend.requests().await;
     let actions = harness.actions.snapshot();
+    let before_events = harness
+        .store
+        .sandbox_events(&created.id, 0, 100)
+        .await
+        .unwrap();
+    let after_seq = before_events.last().map_or(0, |event| event.seq);
     let mut probe_at = at;
     for _ in 0..2 {
         let worker = super::funding_tests::worker_with_funding(
@@ -89,7 +90,16 @@ async fn assert_phase_waits(phase: SandboxRevivePhase, completed: bool) {
         );
         assert!(worker.run_one(&created.id, probe_at).await.unwrap());
         let waited = harness.stored(&created.id).await;
-        assert_eq!(waited.lifecycle, pinned.lifecycle, "{phase:?}");
+        let retained = waited.in_flight_operation().unwrap();
+        assert_eq!(retained.op_id, lease.op_id);
+        assert_eq!(retained.originating_fence(), lease.originating_fence());
+        assert_eq!(retained.deadline_at_ms, lease.deadline_at_ms);
+        assert_eq!(retained.phase, phase);
+        assert_eq!(
+            waited.lifecycle.home_restore, pinned.lifecycle.home_restore,
+            "{phase:?}"
+        );
+        assert_eq!(waited.lifecycle.home, pinned.lifecycle.home);
         assert_eq!(waited.runtime, pinned.runtime);
         assert_eq!(waited.credential, pinned.credential);
         assert_eq!(waited.status, SandboxStatus::Reviving);
@@ -102,12 +112,17 @@ async fn assert_phase_waits(phase: SandboxRevivePhase, completed: bool) {
         assert_eq!(harness.actions.snapshot(), actions);
         let events = harness
             .store
-            .sandbox_events(&created.id, 0, 100)
+            .sandbox_events(&created.id, after_seq, 100)
             .await
             .unwrap();
-        assert!(events.iter().any(|event| matches!(&event.kind,
-            SandboxEventKind::WorkStepFailed { failure, .. }
-                if failure.class == "home_restore_wait_for_compatible_worker")));
+        assert!(!events.iter().any(|event| matches!(
+            &event.kind,
+            SandboxEventKind::StatusChanged {
+                to: SandboxStatus::Active,
+                ..
+            }
+        )));
+
         probe_at = SystemTime::UNIX_EPOCH
             + Duration::from_secs(seconds_from_rfc3339(&waited.work.ready_at).unwrap());
     }
@@ -120,7 +135,7 @@ async fn ordinary_revive_without_a_pin_continues() {
     let now = start_time(&created);
     harness.drive_active(&created.id, now).await;
     let at = now + Duration::from_secs(1);
-    super::lifecycle_queue_tests::begin_queue_phase(&harness, &created.id, at).await;
+    super::lifecycle_queue_tests::admit_revive_fixture(&harness, &created.id, at).await;
     let worker = super::funding_tests::worker_with_funding(
         &harness,
         Arc::new(FundingRecorder(harness.actions.clone())),
@@ -157,13 +172,13 @@ async fn receipt_waits_for_its_own_operation_but_does_not_block_a_later_ordinary
         let now = start_time(&created);
         harness.drive_active(&created.id, now).await;
         let at = now + Duration::from_secs(1);
-        super::lifecycle_queue_tests::begin_queue_phase(&harness, &created.id, at).await;
+        super::lifecycle_queue_tests::admit_revive_fixture(&harness, &created.id, at).await;
         let current = harness.stored(&created.id).await;
         let mut next = current.clone();
         let mut restore = pin(&next, at);
         restore.receipt = Some(completion(at));
         if !original_operation {
-            restore.operation_id = "sandbox-lifecycle-v1:older:1".into();
+            restore.operation_id = "older-revive-operation".into();
         }
         next.lifecycle.home_restore = Some(Box::new(restore));
         next.revision += 1;

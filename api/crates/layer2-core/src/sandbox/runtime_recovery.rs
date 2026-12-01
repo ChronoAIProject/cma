@@ -2,9 +2,8 @@
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
-    Agent, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
-    SandboxPausePhase, SandboxReviveCause, SandboxReviveFailureClass, SandboxRotationIdentity,
-    SandboxStatus, SandboxWorkState,
+    Agent, Sandbox, SandboxModelError, SandboxRecoveryPause, SandboxReviveFailureClass,
+    SandboxRotationIdentity, SandboxStatus, SandboxWorkState,
 };
 
 impl Sandbox {
@@ -87,29 +86,6 @@ impl Sandbox {
                     Some(Box::new(self.runtime.clone().ok_or_else(invalid_recovery)?));
             }
             next.recover_retained_home(self, recovered_agents, &at)?;
-            let operation = next
-                .lifecycle
-                .operation
-                .as_ref()
-                .ok_or_else(invalid_recovery)?;
-            let kind = if next.status == SandboxStatus::Rotating {
-                MajorOpKind::UpdateSandboxImage
-            } else {
-                MajorOpKind::ReviveSandbox
-            };
-            let admitted_at_ms = crate::seconds_from_rfc3339(&at)
-                .and_then(|seconds| i64::try_from(seconds).ok())
-                .and_then(|seconds| seconds.checked_mul(1000))
-                .ok_or_else(invalid_recovery)?;
-            let lease = ActiveOpLease::successor(
-                self.operation_lease(),
-                operation.authority().operation_id.clone(),
-                kind,
-                "unclaimed".into(),
-                admitted_at_ms,
-            )
-            .ok_or_else(invalid_recovery)?;
-            next.hydrate_operation_lease(Some(lease));
         } else {
             // Keep archive metadata for historical reads. Only a verified retained
             // home can provide authority for a new runtime.
@@ -137,70 +113,56 @@ impl Sandbox {
         agents: &[Agent],
         at: &str,
     ) -> Result<(), SandboxModelError> {
-        match &previous.lifecycle.operation {
-            Some(SandboxLifecycleOperation::ImageRotation {
-                target_runtime_version,
-                ..
-            }) => {
-                let identity = SandboxRotationIdentity::capture(self, agents)?;
-                let resume_pause = previous
+        let in_flight = previous.in_flight_operation();
+        let mut home = self
+            .lifecycle
+            .select_home_recovery()?
+            .ok_or_else(invalid_recovery)?;
+        home.resume_pause =
+            if in_flight.is_some_and(|lease| lease.op_kind == MajorOpKind::PauseSandbox) {
+                Some(SandboxRecoveryPause {
+                    notice: previous.lifecycle.paused_notice.clone(),
+                })
+            } else {
+                previous
                     .retained_home_recovery()
-                    .and_then(|source| source.resume_pause.clone());
-                self.lifecycle.start_image_rotation(
-                    &self.id,
-                    at.into(),
-                    target_runtime_version.clone(),
-                    identity,
-                )?;
-                if let Some(SandboxLifecycleOperation::ImageRotation {
-                    phase,
-                    checkpoint_epoch,
-                    ..
-                }) = self.lifecycle.operation.as_mut()
-                {
-                    *phase = SandboxImageRotationPhase::CheckpointVerification;
-                    *checkpoint_epoch = previous
-                        .lifecycle
-                        .checkpoints
-                        .latest
-                        .as_ref()
-                        .map(|checkpoint| checkpoint.epoch);
-                }
-                self.sync_rotation_request_start(at, target_runtime_version);
-                if let Some(source) = &mut self.lifecycle.home_recovery {
-                    source.resume_pause = resume_pause;
-                }
+                    .and_then(|source| source.resume_pause.clone())
+            };
+        let kind = if previous.status == SandboxStatus::Rotating {
+            let target = previous
+                .admitted_runtime_update_target()
+                .ok_or_else(invalid_recovery)?;
+            SandboxRotationIdentity::capture(previous, agents)?;
+            self.sync_rotation_request_start(at, target);
+            MajorOpKind::UpdateSandboxImage
+        } else {
+            if self.status != SandboxStatus::Reviving {
+                self.transition(SandboxStatus::Reviving, at.into(), None)?;
             }
-            _ => {
-                let resume_pause = match &previous.lifecycle.operation {
-                    Some(SandboxLifecycleOperation::Pause { phase, .. })
-                        if *phase != SandboxPausePhase::ResumeWriters =>
-                    {
-                        Some(super::SandboxRecoveryPause {
-                            notice: previous.lifecycle.paused_notice.clone(),
-                        })
-                    }
-                    _ => previous
-                        .lifecycle
-                        .home_recovery
-                        .as_ref()
-                        .and_then(|source| source.resume_pause.clone()),
-                };
-                self.lifecycle.start_revive(
-                    &self.id,
-                    at.into(),
-                    SandboxReviveCause::RuntimeLost,
-                )?;
-                self.lifecycle
-                    .home_recovery
-                    .as_mut()
-                    .ok_or_else(invalid_recovery)?
-                    .resume_pause = resume_pause;
-                if self.status != SandboxStatus::Reviving {
-                    self.transition(SandboxStatus::Reviving, at.into(), None)?;
-                }
-            }
+            MajorOpKind::ReviveSandbox
+        };
+        let admitted_at_ms = crate::seconds_from_rfc3339(at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .ok_or_else(invalid_recovery)?;
+        let next_revision = previous
+            .revision
+            .checked_add(1)
+            .ok_or_else(invalid_recovery)?;
+        let mut lease = ActiveOpLease::successor(
+            previous.operation_lease(),
+            format!("runtime-loss:{}:{next_revision}", self.id),
+            kind,
+            "unclaimed".into(),
+            admitted_at_ms,
+        )
+        .ok_or_else(invalid_recovery)?;
+        if let Some(previous) = in_flight.filter(|previous| previous.op_kind == kind) {
+            lease.phase = previous.phase;
         }
+        self.lifecycle.cancel_operation();
+        self.lifecycle.home_recovery = Some(home);
+        self.hydrate_operation_lease(Some(lease));
         self.lifecycle.paused_notice = Some(
             "Your sandbox runtime was interrupted. Your saved environment and original conversations are being reconnected.".into(),
         );

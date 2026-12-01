@@ -18,9 +18,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(['provisioning', 'installing'] as const)(
+it.each(['claim_prepared_sandbox', 'provision_sandbox'] as const)(
   'permits only v2 bootstrap input from fresh exact Agent and %s parent evidence',
-  async (status) => {
+  async (opKind) => {
     const parent = deferred<SandboxDetail>();
     const detail = deferred<AgentDetail>();
     const readAgent = vi.fn(() => detail.promise);
@@ -34,11 +34,20 @@ it.each(['provisioning', 'installing'] as const)(
     expect(view.result.current.inputAvailability.allowed).toBe(false);
     await act(async () => detail.resolve(BOOTSTRAP_AGENT));
     expect(view.result.current.inputAvailability.allowed).toBe(false);
-    await act(async () => parent.resolve(bootstrapSandbox(status)));
+    const sandbox = bootstrapSandbox();
+    await act(async () =>
+      parent.resolve({
+        ...sandbox,
+        lifecycle: {
+          ...sandbox.lifecycle!,
+          operation: { opId: 'parent-operation', opKind, phase: 'executing' },
+        },
+      }),
+    );
     expect(view.result.current.inputAvailability).toEqual({ allowed: true });
     expect(view.result.current.resourceAvailability.state).toBe('inactive');
     expect(view.result.current.progressObservation).toMatchObject({
-      sandbox: { status },
+      sandbox: { status: 'provisioning' },
       stale: false,
     });
   },
@@ -124,34 +133,22 @@ it.each([
       lifecycle: {
         ...bootstrapSandbox().lifecycle!,
         operation: {
-          purpose: 'pause',
-          phase: 'pause_agents',
-          startedAt: BOOTSTRAP_AGENT.createdAt,
+          opKind: 'pause_sandbox',
+          phase: 'executing',
+          opId: 'pause-operation',
         },
       },
     },
     'alice',
   ],
   [
-    'parent checkpoint',
+    'provision rollback',
     BOOTSTRAP_AGENT,
     {
       ...bootstrapSandbox(),
       lifecycle: {
         ...bootstrapSandbox().lifecycle!,
-        checkpoint: { phase: 'capture', epoch: 1, startedAt: BOOTSTRAP_AGENT.createdAt },
-      },
-    },
-    'alice',
-  ],
-  [
-    'checkpoint refusal',
-    BOOTSTRAP_AGENT,
-    {
-      ...bootstrapSandbox(),
-      lifecycle: {
-        ...bootstrapSandbox().lifecycle!,
-        pause: { allowed: false, reason: 'checkpoint_in_progress' },
+        operation: { opId: 'rollback', opKind: 'provision_sandbox', phase: 'fencing_rollback' },
       },
     },
     'alice',

@@ -1,9 +1,9 @@
 //! Preserve the exact retained home and all child records during failed-open recovery.
-use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
-    Agent, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
-    SandboxRotationIdentity, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
-    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState, SandboxWorkState,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    Agent, Sandbox, SandboxModelError, SandboxRotationIdentity, SandboxRuntimeUpdateRequest,
+    SandboxRuntimeUpdateState, SandboxStatus, SandboxUnpublishedRecoveryProof,
+    SandboxUnpublishedRecoveryState,
 };
 
 impl Sandbox {
@@ -14,6 +14,7 @@ impl Sandbox {
         target: &str,
         automatic: bool,
         at: &str,
+        lease: ActiveOpLease,
     ) -> Result<Self, SandboxModelError> {
         let invalid = || SandboxModelError::invalid_value("sandbox.unpublished_runtime_recovery");
         // Explicit scoped restart needs a new activity admission. Existing
@@ -21,6 +22,7 @@ impl Sandbox {
         if !automatic && self.lifecycle.runtime_migration_admission.is_some() {
             return Err(invalid());
         }
+        self.validate_operation_successor(&lease, MajorOpKind::UpdateSandboxImage)?;
         self.validate_custom_recovery_target(target)?;
         let mut next = self.clone();
         let previous = next
@@ -43,19 +45,27 @@ impl Sandbox {
                     .map(|failed| &failed.home)
             })
             .and_then(|source| source.resume_pause.clone());
-        next.lifecycle.suspended_runtime = Some(Box::new(previous));
         let identity = SandboxRotationIdentity::capture(&next, agents)?;
-        next.lifecycle
-            .start_image_rotation(&next.id, at.into(), target.into(), identity)?;
-        let Some(SandboxLifecycleOperation::ImageRotation {
-            phase, authority, ..
-        }) = &mut next.lifecycle.operation
-        else {
-            return Err(invalid());
+        let reserved_predecessor = if let Some(reservation) = &proof.reserved_provision {
+            let predecessor = self
+                .operation_lease()
+                .filter(|previous| previous.op_id == reservation.operation_id)
+                .ok_or_else(invalid)?;
+            Some(predecessor.clone())
+        } else {
+            None
         };
-        *phase = SandboxImageRotationPhase::CheckpointVerification;
+        next.lifecycle.rollback_image = Some(previous.runtime_version.clone());
+        next.lifecycle.suspended_runtime = Some(Box::new(previous));
+        next.lifecycle.home_recovery = next.lifecycle.select_home_recovery()?;
+        next.lifecycle.runtime_provision = None;
+        next.lifecycle.failed_provision = None;
+        next.hydrate_operation_lease(Some(lease.clone()));
         next.lifecycle.unpublished_recovery = Some(Box::new(SandboxUnpublishedRecoveryState {
-            operation_id: authority.operation_id.clone(),
+            operation_id: lease.op_id,
+            admitted_at: at.into(),
+            identity,
+            reserved_predecessor,
             proof: Box::new(proof.clone()),
             quiescence: None,
         }));
@@ -86,33 +96,7 @@ impl Sandbox {
             }),
         });
         next.preserve_custom_recovery_request(self)?;
-        let operation_id = next
-            .lifecycle
-            .unpublished_recovery
-            .as_ref()
-            .ok_or_else(invalid)?
-            .operation_id
-            .clone();
-        let admitted_at_ms = crate::seconds_from_rfc3339(at)
-            .and_then(|seconds| i64::try_from(seconds).ok())
-            .and_then(|seconds| seconds.checked_mul(1000))
-            .ok_or_else(invalid)?;
-        let lease = ActiveOpLease::successor(
-            self.operation_lease(),
-            operation_id,
-            MajorOpKind::UpdateSandboxImage,
-            "unclaimed".into(),
-            admitted_at_ms,
-        )
-        .ok_or_else(invalid)?;
-        next.hydrate_operation_lease(Some(lease));
-        next.work = SandboxWorkState {
-            authority_protocol: self.work.authority_protocol,
-            execution: self.work.execution,
-            prepared_installation_digest: self.work.prepared_installation_digest.clone(),
-            next_fence: self.work.next_fence,
-            ..SandboxWorkState::settled(at.into())
-        };
+        next.work.reset_schedule(at.into());
         next.updated_at = at.into();
         next.revision = next.revision.checked_add(1).ok_or_else(invalid)?;
         next.validate()?;

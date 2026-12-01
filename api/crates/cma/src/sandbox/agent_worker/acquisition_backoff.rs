@@ -75,7 +75,8 @@ impl Backoff {
         };
         if !delay.is_zero() {
             tracing::debug!(
-                step = work.step.operation_name(),
+                status = ?work.status,
+                operation = ?work.operation.as_ref().map(|(kind, _, _, _)| kind),
                 delay_ms = delay.as_millis() as u64,
                 "Delayed repeated stale Agent ownership acquisition"
             );

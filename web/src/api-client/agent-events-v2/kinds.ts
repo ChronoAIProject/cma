@@ -1,4 +1,4 @@
-import { agentOperationDelivery, agentOperationKind, agentWorkStep } from '../agents/events.js';
+import { agentOperationDelivery, agentOperationKind } from '../agents/events.js';
 import { firstMessageDelivery, agentRuntimeMetadata } from '../agents/types.js';
 import { agentStatus } from '../instances/types.js';
 import {
@@ -32,8 +32,6 @@ export const v2AgentEventKind = tagged({
   created: kind('created', { workspace_id: text, worktree_id: text }),
   conversation_available: kind('conversation_available', {}),
   runtime_changed: kind('runtime_changed', {}),
-  work_completed: kind('work_completed', { step: agentWorkStep }),
-  work_failed: kind('work_failed', { step: agentWorkStep, failure }),
   skill_installation_changed: kind('skill_installation_changed', {
     skill_id: text,
     status: enumeration('pending', 'installed', 'failed'),
