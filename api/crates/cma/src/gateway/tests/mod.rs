@@ -8,6 +8,7 @@ mod fixture;
 mod key_expiry;
 mod lifecycle;
 mod nyxid_fixture;
+mod outbox_unbind;
 mod provider_fixture;
 mod rest;
 mod route_inventory;
@@ -139,11 +140,20 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
         server.remote.provider_keys.lock().unwrap()[&rotated.channel.binding_id],
         replacement.agent.expose()
     );
-    assert!(
-        client.delete("owner-token", &attached).await.is_err(),
-        "stale delete must fail"
-    );
-    client.delete("owner-token", &rotated).await.unwrap();
+    let delete = |current: &BotChannelObservation| {
+        let client = &client;
+        let owner = bot.resource_owner();
+        let channel = current.channel.channel_id.clone();
+        let version = current.channel.version;
+        async move {
+            let response = client
+                .delete_channel("owner-token", &owner, &channel, version)
+                .await?;
+            unbind::interactive_delete(&response)
+        }
+    };
+    assert!(delete(&attached).await.is_err(), "stale delete must fail");
+    delete(&rotated).await.unwrap();
     assert!(client.channel("owner-token", &bot).await.unwrap().is_none());
     assert!(server.remote.provider_keys.lock().unwrap().is_empty());
     assert!(server.remote.records.lock().unwrap().is_empty());
