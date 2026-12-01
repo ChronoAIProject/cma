@@ -1,25 +1,23 @@
 use super::*;
 use futures_util::TryStreamExt;
+use mongodb::bson::{doc, Document};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct RetirementSnapshot {
-    pub parent: mongodb::bson::Document,
-    pub quota: Option<mongodb::bson::Document>,
-    pub debts: Vec<mongodb::bson::Document>,
-    pub hierarchy: BTreeMap<&'static str, Vec<mongodb::bson::Document>>,
+    pub parent: Document,
+    pub quota: Option<Document>,
+    pub debts: Vec<Document>,
+    pub hierarchy: BTreeMap<&'static str, Vec<Document>>,
 }
 
 pub(super) async fn retirement_snapshot(
     database: &mongodb::Database,
     sandbox: &Sandbox,
 ) -> RetirementSnapshot {
-    use mongodb::bson::{doc, Document};
-    use mongodb::options::ReadConcern;
-
     let mut session = database.client().start_session().await.unwrap();
     session
         .start_transaction()
-        .read_concern(ReadConcern::snapshot())
+        .read_concern(mongodb::options::ReadConcern::snapshot())
         .await
         .unwrap();
 
@@ -63,12 +61,11 @@ pub(super) async fn retirement_snapshot(
         let rows = cursor.stream(&mut session).try_collect().await.unwrap();
         hierarchy.insert(collection, rows);
     }
-    let debts = hierarchy.remove("outbox_debts").unwrap();
     session.abort_transaction().await.unwrap();
     RetirementSnapshot {
         parent,
         quota,
-        debts,
+        debts: hierarchy.remove("outbox_debts").unwrap(),
         hierarchy,
     }
 }
