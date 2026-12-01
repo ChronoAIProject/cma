@@ -11,13 +11,14 @@ use layer2_core::sandbox::store::{
     SandboxMutationGuard,
 };
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, SandboxBackgroundCheckpointPlan, SandboxCheckpointRef, SandboxReviveCause,
+    Agent, AgentLogKind, RuntimeBinding, SandboxBackgroundCheckpointPlan, SandboxCheckpointRef,
+    SandboxReviveCause,
 };
 use layer3_adapter::{
     CheckpointReceipt, HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
-    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportReceipt,
-    HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeSnapshotViewObservation,
-    HomeSnapshotViewReceipt, WriterState,
+    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobReceipt,
+    HomeSnapshotExportReceipt, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest,
+    HomeSnapshotViewObservation, HomeSnapshotViewReceipt, WriterState,
 };
 use mongodb::ClientSession;
 
@@ -465,7 +466,12 @@ async fn save_export_progress(store: &MongoSandboxStore, current: &Sandbox, next
 async fn retirement_result_uses_atomic_admission_on_every_replica_after_retry_and_restart() {
     use layer2_core::sandbox::SandboxLifecycleResult;
     let (client, name) = database("retirement_result").await;
-    let first = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let first = MongoSandboxStore::open(&client, &name)
+        .await
+        .unwrap()
+        .enable_agent_ownership("fixture-retirement".into())
+        .await
+        .unwrap();
     let before = sandbox("sbx_result");
     first.create_sandbox(before.clone()).await.unwrap();
     assert!(first
@@ -473,41 +479,32 @@ async fn retirement_result_uses_atomic_admission_on_every_replica_after_retry_an
         .await
         .unwrap()
         .is_none());
-    let mut retiring = before.clone();
-    retiring.begin_retirement(MINUTE.into()).unwrap();
-    first
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision: before.revision,
-            sandbox: Box::new(retiring.clone()),
-            event_at: MINUTE.into(),
-            event: SandboxEventKind::StatusChanged {
-                from: before.status,
-                to: SandboxStatus::Retiring,
-            },
-        })
+    let retiring = first
+        .admit_operator_retirement(&before, MINUTE)
         .await
         .unwrap();
     let now = std::time::UNIX_EPOCH
         + std::time::Duration::from_secs(layer2_core::seconds_from_rfc3339(MINUTE).unwrap() + 90);
     let original = SandboxLifecycleResult::observe(&retiring, Some(MINUTE), now, true).unwrap();
-    let claimed = first
-        .claim_sandbox_work(
-            &before.id,
-            "retirement-worker",
-            TWO_MINUTES.into(),
-            work_lease_deadline(),
-        )
-        .await
-        .unwrap()
+    let lease = retiring.in_flight_operation().unwrap();
+    let takeover = lease
+        .take_over("fixture-retirement-retry".into(), lease.lease_until_ms)
         .unwrap();
-    assert!(claimed.work.lease.is_some());
+    let update = first.sandboxes.update_one(
+        doc! {
+            "_id": before.id.as_str(),
+            "status": "retiring",
+            "op_lease": mongodb::bson::serialize_to_document(lease).unwrap(),
+        },
+        doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&takeover).unwrap() } },
+    ).await.unwrap();
+    assert_eq!(update.modified_count, 1);
     for _ in 0..2 {
         let replica = MongoSandboxStore::open(&client, &name).await.unwrap();
         let timestamp = replica.retirement_admitted_at(&before.id).await.unwrap();
         assert_eq!(timestamp.as_deref(), Some(MINUTE));
         let stored = replica.get_sandbox(&before.id).await.unwrap().unwrap();
+        assert_eq!(stored.in_flight_operation(), Some(&takeover));
         assert_eq!(
             SandboxLifecycleResult::observe(&stored, timestamp.as_deref(), now, true).unwrap(),
             original

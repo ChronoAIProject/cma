@@ -136,17 +136,15 @@ impl MongoBindingCredentials {
             return Err(conflict());
         }
         self.fence(&binding, session).await?;
-        let sandbox = self
+        let sandbox_row = self
             .store
             .sandboxes
             .find_one(doc! {"_id": binding.sandbox_id.as_str()})
             .session(&mut *session)
             .await
             .map_err(unavailable)?
-            .map(|value| crate::store::sandboxes::read_sandbox(&value))
-            .transpose()
-            .map_err(unavailable)?
             .ok_or_else(conflict)?;
+        let sandbox = crate::store::sandboxes::read_sandbox(&sandbox_row).map_err(unavailable)?;
         let workspace = self
             .store
             .workspaces
@@ -192,7 +190,8 @@ impl MongoBindingCredentials {
                 return Err(conflict());
             }
         }
-        self.require_terminal_children(&binding, session).await?;
+        self.require_terminal_children(&binding, &sandbox_row, session)
+            .await?;
         // This immutable receipt archives the original generation. Its unique
         // index prevents distinct events reserving the same lineage twice.
         self.store

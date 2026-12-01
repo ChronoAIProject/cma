@@ -53,8 +53,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
     let enabled_store = Arc::new(
         InMemorySandboxStore::default().with_managed_machine_runtime_version(machine_v2.clone()),
     );
-    let enabled = SandboxRuntimeUpdateService::with_released(enabled_store, releases.clone())
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+    let enabled = SandboxRuntimeUpdateService::with_released(enabled_store, releases.clone());
 
     // Outdated Shared Desktop with ManagedMachine origin -> available update on Machine lane.
     let outdated = shared_desktop_sandbox(&machine_v1, Some(ManagedMachine));
@@ -93,8 +92,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
             .with_managed_machine_runtime_version(machine_v2.clone())
             .with_machine_runtime_update_scope_blocked(true),
     );
-    let scoped_off = SandboxRuntimeUpdateService::with_released(scoped_off_store, releases)
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+    let scoped_off = SandboxRuntimeUpdateService::with_released(scoped_off_store, releases);
     let view =
         serde_json::to_value(SandboxRuntimeUpdateView::new(&outdated, &scoped_off).await).unwrap();
     assert_eq!(view["image_origin"], "managed_machine");
@@ -167,10 +165,10 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
         agent_v2,
         Some(machine_v2.clone()),
     ));
-    let service = Arc::new(
-        SandboxRuntimeUpdateService::with_released(f.store.clone(), releases)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default())),
-    );
+    let service = Arc::new(SandboxRuntimeUpdateService::with_released(
+        f.store.clone(),
+        releases,
+    ));
     f.state = HierarchyState::new(
         SandboxService::new(
             f.store.clone(),

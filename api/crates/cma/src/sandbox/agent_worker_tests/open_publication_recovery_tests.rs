@@ -2,12 +2,12 @@
 use super::cleanup_scheduling_tests::ScopedDeleteFixture;
 use super::connection_recovery_cases::{settled_agent_fence, RetainedConnectionFixture};
 use super::ledger_hold_tests::expire_custody_for_takeover;
+use super::lifecycle_connection_tests::admit_fixture_pause;
 use super::startup_failure_tests::pending_startup_command;
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore as _};
 use mongodb::{
     bson::{doc, Document},
     options::ClientOptions,
@@ -307,16 +307,8 @@ async fn completed_open_receipt_never_bypasses_a_paused_parents_readiness_check(
         attempt,
         ..
     } = Opening::hold(&fixture, agent).await;
-    harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            agent.sandbox_id.clone(),
-            agent.owner.clone(),
-            layer2_core::now_rfc3339(),
-            None,
-        ))
-        .await
-        .unwrap();
+    let pausing = admit_fixture_pause(&harness.store, &agent).await;
+    assert_eq!(pausing.status, SandboxStatus::Pausing);
     release.send(()).unwrap();
     assert!(!matches!(
         attempt.await.unwrap(),

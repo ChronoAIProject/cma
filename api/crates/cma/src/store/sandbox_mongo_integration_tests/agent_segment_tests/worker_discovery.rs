@@ -1,42 +1,60 @@
 //! Actual gated adoption must not hide an Agent from restart discovery.
 use super::retained_assessment::{fixture, ready_source};
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
 pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: Agent) -> Agent {
-    assert_eq!(agent.status, AgentStatus::Ready);
-    assert!(agent.work.is_due(NOW));
-    let mut claimed = store
-        .claim_agent_work(&agent.id, "worker", NOW.into(), MINUTE.into())
+    let collection = &store.agents;
+    let row = collection
+        .find_one(
+            doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
+        )
         .await
         .unwrap()
         .unwrap();
-    let expected_agent_revision = claimed.revision;
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    claimed
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkState::settled(NOW.into()).step,
-            NOW.into(),
+    let current = crate::store::agents::read_agent(&row).unwrap();
+    assert_eq!(current.status, AgentStatus::Ready);
+    let lease = current.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_fence, current.operation_fence());
+    assert!(!current.work.is_settled());
+    assert!(current.work.ready_at.as_str() <= NOW);
+
+    let mut agent = current.clone();
+    agent.work.settle(NOW.into());
+    agent.updated_at = NOW.into();
+    agent.revision += 1;
+    let mut finished = crate::store::agents::agent_replacement_fields(&agent).unwrap();
+    crate::store::agent_log_integrity::carry_integrity_for_revision(
+        &row,
+        &current,
+        &agent,
+        &mut finished,
+    )
+    .unwrap();
+    finished.insert(
+        "op_lease",
+        doc! {"op_fence": i64::try_from(lease.op_fence).unwrap()},
+    );
+    // The retained fixture already has the open evidence. Settle its exact
+    // startup envelope without adding another ConversationOpened event.
+    let result = collection
+        .update_one(
+            doc! {
+                "_id": agent.id.as_str(),
+                "revision": i64::try_from(current.revision).unwrap(),
+                "op_lease": row.get_document("op_lease").unwrap(),
+            },
+            doc! {"$set": finished},
         )
-        .unwrap();
-    claimed.updated_at = NOW.into();
-    claimed.revision = expected_agent_revision + 1;
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision,
-            holder: "worker".into(),
-            fence,
-            agent: claimed,
-            worktree: None,
-            appended_at: NOW.into(),
-            sandbox_event: None,
-            agent_logs: vec![],
-        })
         .await
         .unwrap();
-    store.get_agent(&agent.id).await.unwrap().unwrap()
+    assert_eq!(result.modified_count, 1);
+    let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(ready, agent);
+    assert!(ready.work.is_settled());
+    ready
 }
 
 #[tokio::test]

@@ -1,4 +1,6 @@
+use super::super::lifecycle_command::memory_lifecycle_lease;
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::{
     apply_unpublished_runtime_recovery, SandboxUnpublishedRecoveryRequest,
     SandboxUnpublishedRecoverySnapshot,
@@ -94,7 +96,12 @@ pub(super) fn admit(
     request: SandboxUnpublishedRecoveryRequest,
 ) -> Result<Sandbox, SandboxStoreError> {
     let current = snapshot(state, &request.snapshot.sandbox.id)?;
-    let mutation = apply_unpublished_runtime_recovery(&current, &request)?;
+    let lease = memory_lifecycle_lease(
+        &current.sandbox,
+        MajorOpKind::UpdateSandboxImage,
+        &request.requested_at,
+    )?;
+    let mutation = apply_unpublished_runtime_recovery(&current, &request, lease)?;
     super::maintenance::validate_event_stream(state, &current.sandbox.id)?;
     let mut candidate = state.clone();
     let sandbox = mutation.sandbox;

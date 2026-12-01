@@ -1,9 +1,7 @@
-use super::retirement_retry_tests::confirmed_home;
+use super::retirement_tests::{retirement_fixture_lease, seed_retained_retirement_predecessor};
 use super::*;
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{
-    SandboxLifecycleAction, SandboxLifecycleResult, SandboxRotationIdentity,
-};
+use layer2_core::sandbox::{SandboxLifecycleAction, SandboxLifecycleResult};
 
 #[tokio::test]
 async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_kind() {
@@ -20,34 +18,38 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
         Retired,
     ];
     for status in statuses {
-        for kind in ["none", "pause", "revive", "image_rotation"] {
+        for kind in [
+            None,
+            Some(MajorOpKind::PauseSandbox),
+            Some(MajorOpKind::ReviveSandbox),
+            Some(MajorOpKind::UpdateSandboxImage),
+        ] {
             let fixture = Fixture::new().await;
             let created = fixture.harness.create().await;
             let now = start_time(&created);
             let at = rfc3339_at(now);
             let mut candidate = created.clone();
-            candidate.status = Active;
-            settle_fixture_sandbox_work(at.clone(), &mut candidate);
-            candidate.lifecycle.home = Some(confirmed_home(&candidate.id, "fixture-action-matrix"));
-            candidate.lifecycle.runtime_generation_high_water = 1;
-            match kind {
-                "pause" => candidate.begin_pause(at.clone(), None).unwrap(),
-                "revive" => {
-                    candidate.begin_pause(at.clone(), None).unwrap();
-                    candidate.transition(Paused, at.clone(), None).unwrap();
-                    candidate.lifecycle.operation = None;
-                    settle_fixture_sandbox_work(at.clone(), &mut candidate);
-                    candidate
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, at.clone())
-                        .unwrap();
-                }
-                "image_rotation" => {
-                    let identity = SandboxRotationIdentity::capture(&candidate, &[]).unwrap();
-                    candidate
-                        .begin_image_rotation("image-v2".into(), identity, at.clone())
-                        .unwrap();
-                }
-                _ => {}
+            let now_ms = i64::try_from(
+                now.duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap();
+            let predecessor_status = match kind {
+                Some(MajorOpKind::PauseSandbox) => Pausing,
+                Some(MajorOpKind::ReviveSandbox) => Reviving,
+                Some(MajorOpKind::UpdateSandboxImage) => Rotating,
+                None => Paused,
+                _ => unreachable!(),
+            };
+            seed_retained_retirement_predecessor(
+                &mut candidate,
+                predecessor_status,
+                "fixture-predecessor",
+                now_ms,
+            );
+            if kind.is_none() {
+                candidate.hydrate_operation_lease(None);
             }
             candidate.status = status;
             candidate.failure = (status == Failed).then(|| layer2_core::sandbox::TypedFailure {
@@ -63,9 +65,16 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
             let advertised =
                 result.is_some_and(|value| value.actions.contains(&SandboxLifecycleAction::Retire));
             let mut proposed = candidate.clone();
-            let admitted =
-                valid && proposed.begin_retirement(at).is_ok() && proposed.validate().is_ok();
-            assert_eq!(advertised, visible && admitted, "{status:?}/{kind}");
+            let retirement = retirement_fixture_lease(
+                &candidate,
+                MajorOpKind::RetireSandbox,
+                "fixture-retirer",
+                now_ms,
+            );
+            let admitted = valid
+                && proposed.begin_retirement(at, retirement.clone()).is_ok()
+                && proposed.validate().is_ok();
+            assert_eq!(advertised, visible && admitted, "{status:?}/{kind:?}");
             if !advertised {
                 continue;
             }
@@ -83,8 +92,13 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
                 .delete(&owner, &candidate.id)
                 .await
                 .unwrap();
-            assert_eq!(deleting.status, Retiring, "{status:?}/{kind}");
-            assert!(deleting.lifecycle.operation.is_none());
+            assert_eq!(deleting.status, Retiring, "{status:?}/{kind:?}");
+            let lease = deleting.in_flight_operation().unwrap();
+            assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+            assert_eq!(lease.op_fence, retirement.op_fence);
+            assert!(candidate
+                .operation_lease()
+                .is_none_or(|previous| previous.op_id != lease.op_id));
             assert!(deleting.work.lease.is_none());
             assert_eq!(deleting.lifecycle.home, candidate.lifecycle.home);
             assert_eq!(

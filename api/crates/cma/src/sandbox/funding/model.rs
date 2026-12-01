@@ -191,15 +191,7 @@ fn source_operation(sandbox: &Sandbox) -> (String, u64) {
     if let Some(lease) = sandbox.operation_lease() {
         return (lease.op_id.clone(), lease.originating_fence());
     }
-    sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(|op| {
-            let authority = op.authority();
-            (authority.operation_id.clone(), authority.generation)
-        })
-        .unwrap_or_else(|| (format!("{}:initial", sandbox.id), 1))
+    (format!("{}:initial", sandbox.id), 1)
 }
 
 fn provider_uuid(key: DerivedOpKey) -> String {

@@ -14,6 +14,19 @@ fn observe(version: RetirementAuthorityVersion) -> RetirementAuthorityObservatio
     }
 }
 
+fn begin_retirement(sandbox: &mut Sandbox) {
+    let now = SystemTime::now();
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "fixture-retirement".into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-member".into(),
+        mongodb::bson::DateTime::from_system_time(now).timestamp_millis(),
+    )
+    .unwrap();
+    sandbox.begin_retirement(rfc3339_at(now), lease).unwrap();
+}
+
 #[async_trait::async_trait]
 impl OwnerTokenSource for ScopedTokens {
     async fn retirement_baseline(
@@ -146,7 +159,7 @@ async fn paused_retirement_keeps_rotated_and_legacy_keys_with_no_issuance_author
     .with_retirement_reauthorization(true);
     let mut row = sandbox();
     row.status = SandboxStatus::Paused;
-    row.begin_retirement(rfc3339_at(SystemTime::now())).unwrap();
+    begin_retirement(&mut row);
     row.credential.key_generation = 2;
     let original = material(row.owner.clone(), "legacy-key");
     custody.seed_retained(original).unwrap();
@@ -218,7 +231,7 @@ async fn retirement_revalidates_a_legacy_admission_before_revoking_its_key() {
     )
     .with_retirement_reauthorization(true);
     let mut row = sandbox();
-    row.begin_retirement(rfc3339_at(SystemTime::now())).unwrap();
+    begin_retirement(&mut row);
     row.credential
         .queue_revoke("original-key".into(), row.updated_at.clone());
     row.work.retirement_credential_recovery = Some(RetirementCredentialRecovery {

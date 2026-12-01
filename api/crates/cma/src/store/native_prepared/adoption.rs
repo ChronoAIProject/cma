@@ -5,6 +5,7 @@ use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
     AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace,
@@ -376,7 +377,11 @@ pub(super) fn workspace_completion(
             sandbox.status,
             SandboxStatus::Provisioning | SandboxStatus::Active
         )
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+                || lease.phase != OpExecPhase::Executing
+                || lease.op_id != format!("create:{}", sandbox.id)
+        })
         || sandbox.lifecycle.checkpoint_capture.is_some()
     {
         return Ok(None);

@@ -1,4 +1,6 @@
 use super::*;
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxTransaction;
 use layer3_adapter::{CheckpointReceipt, WriterState};
 
@@ -55,7 +57,19 @@ async fn grant_view_share(
 async fn binding_revival_with_shares(share_count: usize) {
     for retire in [false, true] {
         let (client, name) = database("binding_command_revival").await;
-        let (store, agent, mut parent, execution, _, sends) = composed(&client, &name).await;
+        let mut parent = active_sandbox("sbx_commands");
+        parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+        runtime.boot_id = Some("b".repeat(32));
+        let (store, agent, mut parent, execution, _, sends) = composed_with_history(
+            &client,
+            &name,
+            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+            parent,
+            None,
+        )
+        .await;
         let (binding, mut conversation, _) = binding_for(&store, &agent).await;
         let target = ResourceTarget::Agent {
             agent_id: agent.id.clone(),
@@ -84,7 +98,7 @@ async fn binding_revival_with_shares(share_count: usize) {
         let command = record(store.reserve_command(request).await.unwrap());
         let revision = parent.revision;
         parent.status = SandboxStatus::Paused;
-        parent.runtime = None;
+        parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
         parent.work = SandboxWorkState::settled(NOW.into());
         parent.lifecycle.checkpoints.latest = Some(
             SandboxCheckpointRef::seal(
@@ -135,7 +149,17 @@ async fn binding_revival_with_shares(share_count: usize) {
                 .unwrap();
             let mut next = parent.clone();
             let at = layer2_core::now_rfc3339();
-            next.begin_revive(SandboxReviveCause::AgentMessage, at.clone())
+            let admitted_at_ms =
+                i64::try_from(layer2_core::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
+            let lease = ActiveOpLease::successor(
+                parent.operation_lease(),
+                format!("{}:command-revival:{}", parent.id, parent.revision),
+                MajorOpKind::ReviveSandbox,
+                "unclaimed".into(),
+                admitted_at_ms,
+            )
+            .unwrap();
+            next.begin_revive(SandboxReviveCause::AgentMessage, at.clone(), lease)
                 .unwrap();
             let transaction = SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: Some(proof),

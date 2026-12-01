@@ -323,7 +323,6 @@ async fn cold_retirement_sweep_counts_both_missing_lanes_without_double_counting
 #[ignore = "requires disposable MongoDB replica set"]
 async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_authorized() {
     use crate::store::{native_pool_admission::MongoNativePoolAdmission, RetiredCheckpointStorage};
-    use layer2_core::sandbox::SandboxPolicy;
     use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
     use mongodb::bson::DateTime;
 
@@ -427,7 +426,6 @@ async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_aut
             config,
             &stores,
             adapter.clone(),
-            Arc::new(SandboxPolicy::default()),
             Some(admission.clone()),
         )
         .unwrap()

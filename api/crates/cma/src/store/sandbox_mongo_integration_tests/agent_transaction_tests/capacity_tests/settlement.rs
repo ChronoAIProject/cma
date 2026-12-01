@@ -58,7 +58,8 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
             AGENT_LOG_CAPACITY_FAILURE
         );
         assert!(failed.work.is_settled());
-        assert!(!failed.work.is_due(TWO_MINUTES));
+        assert!(failed.operation_lease().is_none());
+        assert!(!failed.work.skill_is_due(TWO_MINUTES));
         assert_eq!(failed.work.receipts, current.work.receipts);
         assert_eq!(failed.work.cleanup_debt, current.work.cleanup_debt);
         assert_eq!(failed.work.next_fence, current.work.next_fence);

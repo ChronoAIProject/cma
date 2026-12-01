@@ -9,15 +9,12 @@ use super::{
 };
 
 impl Sandbox {
-    /// The store must validate and consume the scoped grant and fence the complete
-    /// Agent and Workspace sets in the transaction that persists this successor.
-    pub fn begin_retained_runtime_transition(
-        &mut self,
-        request: RetainedRuntimeTransitionRequest,
+    /// Validate a retained-runtime proposal without allocating operation custody.
+    pub fn validate_retained_runtime_transition(
+        &self,
+        request: &RetainedRuntimeTransitionRequest,
         agents: &[Agent],
-        at: String,
-        lease: ActiveOpLease,
-    ) -> Result<RetainedRuntimeTransition, SandboxModelError> {
+    ) -> Result<u64, SandboxModelError> {
         self.validate()?;
         let binding = self
             .lifecycle
@@ -69,12 +66,21 @@ impl Sandbox {
             return Err(invalid());
         }
 
-        self.validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)?;
         SandboxRotationIdentity::capture(self, agents)?;
-        let successor_generation = next_replacement_runtime_generation(
-            self.lifecycle.runtime_generation_high_water,
-            agents,
-        )?;
+        next_replacement_runtime_generation(self.lifecycle.runtime_generation_high_water, agents)
+    }
+
+    /// The store must validate and consume the scoped grant and fence the complete
+    /// Agent and Workspace sets in the transaction that persists this successor.
+    pub fn begin_retained_runtime_transition(
+        &mut self,
+        request: RetainedRuntimeTransitionRequest,
+        agents: &[Agent],
+        at: String,
+        lease: ActiveOpLease,
+    ) -> Result<RetainedRuntimeTransition, SandboxModelError> {
+        let successor_generation = self.validate_retained_runtime_transition(&request, agents)?;
+        self.validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)?;
         let transition = RetainedRuntimeTransition {
             request,
             successor_generation,

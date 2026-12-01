@@ -345,11 +345,11 @@ impl MongoSandboxStore {
                 }
             };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(receipt.result()),
+                CommitOutcome::Committed => return Ok(receipt.committed_result(self)),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
                     return if reconcile_admission(self, &receipt).await? {
-                        Ok(receipt.result())
+                        Ok(receipt.committed_result(self))
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
                             "workspace admission commit remained unknown: {error}"

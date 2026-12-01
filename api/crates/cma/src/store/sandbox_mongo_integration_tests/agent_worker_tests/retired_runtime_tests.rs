@@ -83,7 +83,10 @@ async fn retired_delete_cleanup_is_parent_fenced_and_rejects_unsafe_parent_evide
         let fence = lease.op_fence;
         let mut next = claimed.clone();
         next.work.settle(NOW.into());
-        next.interrupt_active_turn();
+        assert_eq!(
+            next.conversation.interrupt_active_turn(),
+            Some(AgentLogKind::TurnInterrupted { turn_sequence: 9 })
+        );
         next.transition(AgentStatus::Deleted, NOW.into(), None)
             .unwrap();
         next.conversation.last_seq += 1;

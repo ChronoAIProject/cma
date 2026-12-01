@@ -56,6 +56,8 @@ async fn unchanged_agent_conflicts_remain_bounded_without_releasing_claim() {
 
 #[tokio::test]
 async fn unchanged_agent_conflict_still_checks_parent_retirement() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
     let (current, parent) = claimed_startup(&harness).await;
     let calls = AtomicUsize::new(0);
@@ -67,7 +69,21 @@ async fn unchanged_agent_conflict_still_checks_parent_retirement() {
             let mut retired = parent.clone();
             async move {
                 let expected = retired.revision;
-                retired.begin_retirement(rfc3339_at(at)).unwrap();
+                let admitted_ms = i64::try_from(
+                    at.duration_since(SystemTime::UNIX_EPOCH)
+                        .unwrap()
+                        .as_millis(),
+                )
+                .unwrap();
+                let lease = ActiveOpLease::successor(
+                    retired.operation_lease(),
+                    format!("retire:{}", retired.id),
+                    MajorOpKind::RetireSandbox,
+                    "retirement-fixture".into(),
+                    admitted_ms,
+                )
+                .unwrap();
+                retired.begin_retirement(rfc3339_at(at), lease).unwrap();
                 store.save_sandbox(expected, retired).await.unwrap();
                 Err::<(), _>(SandboxStoreError::Conflict)
             }
