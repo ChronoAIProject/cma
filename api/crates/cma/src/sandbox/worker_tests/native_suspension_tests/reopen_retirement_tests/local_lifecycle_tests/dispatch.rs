@@ -8,7 +8,7 @@ use mongodb::bson::{doc, Document};
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
-    use layer2_core::sandbox::store::AgentStore;
+    use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
@@ -39,6 +39,10 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
         .await
         .unwrap()
         .unwrap();
+    // Dispatch must use the same retained snapshot as the shortened lease.
+    let reviving = readback.get_sandbox(&reviving.id).await.unwrap().unwrap();
+    assert_eq!(ctx.lease.lease_until_ms, expires);
+    assert_eq!(reviving.operation_lease(), Some(&ctx.lease));
     let runtime = RuntimeIdentity {
         sandbox_id: reviving.id.to_string(),
         generation: ctx.runtime_generation,
@@ -61,7 +65,12 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
     );
     let (dispatched, published_at_ms) = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(
-            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch),
+            async {
+                worker
+                    .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch)
+                    .await
+                    .expect("the fresh retained snapshot must admit the reopen")
+            },
             adapter.before_releasing_reply(async {
                 let renewed_at = phases.server_time_ms().await.unwrap();
                 let Confirmed::Applied(renewed) = phases
@@ -87,7 +96,6 @@ async fn peer_reopen_observes_renewal_of_a_short_initial_lease() {
 
     assert!(matches!(
         dispatched
-            .unwrap()
             .publish(&store, &ctx, published_at_ms, &layer2_core::now_rfc3339())
             .await
             .unwrap(),
