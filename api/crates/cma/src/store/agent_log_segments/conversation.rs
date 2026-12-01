@@ -19,7 +19,7 @@ use layer2_core::sandbox::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
         SandboxStoreError,
     },
-    Agent, AgentLogEntry,
+    Agent, AgentLogEntry, AgentStatus,
 };
 use mongodb::bson::doc;
 
@@ -53,8 +53,7 @@ pub(in crate::store) async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    if !matches!(source, PublicationSource::Checkpoint)
-        && current.work.step.fences_conversation_output()
+    if !matches!(source, PublicationSource::Checkpoint) && current.status == AgentStatus::Restarting
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }

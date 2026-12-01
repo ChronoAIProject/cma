@@ -316,6 +316,19 @@ pub(super) fn response(open: Following) -> Response {
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {
                         evidence.terminal_frame();
                     }
+                    if let (Some(turn), Some(sequence)) = (open.run, event.seq) {
+                        tracing::debug!(
+                            turn_id = turn,
+                            sequence,
+                            seq_no = sequence.saturating_sub(turn - 1),
+                            head_lag = open
+                                .header
+                                .as_ref()
+                                .map(|header| header.head.saturating_sub(sequence)),
+                            terminal = matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR"),
+                            "Delivered durable turn replay event"
+                        );
+                    }
                     return Some((Ok::<_, std::io::Error>(event.sse()), open));
                 }
                 if open.ended {

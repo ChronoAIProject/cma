@@ -267,6 +267,15 @@ async fn begin(
         }
         return read_failure(error, "thread_not_found");
     }
+    if let Some(run) = run.filter(|run| run.resume) {
+        tracing::debug!(
+            turn_id = run.sequence,
+            request_after = after,
+            request_seq_no = after.saturating_sub(run.sequence - 1),
+            head = open.header.as_ref().map(|header| header.head),
+            "Opened turn replay"
+        );
+    }
     response(open)
 }
 
