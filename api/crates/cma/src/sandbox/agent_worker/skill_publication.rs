@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use layer2_core::agent_ownership::{execution_authority, Authority};
 use layer2_core::sandbox::store::{AgentSkillResultGuard, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, AgentSkillInstallStatus, AgentStatus, AgentWorkStep, Sandbox, Workspace, Worktree,
+    Agent, AgentSkillInstallStatus, AgentStatus, Sandbox, Workspace, Worktree,
 };
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::owner_protocol::TransportAuthority;
@@ -163,11 +163,14 @@ impl AgentWorker {
 
 fn same_claim(original: &Agent, current: &Agent, holder: &str, now: SystemTime) -> bool {
     if current.status != AgentStatus::Ready
-        || current.work.step != AgentWorkStep::InstallSkill
         || current.requested_stop_reason.is_some()
         || current.deleted_at.is_some()
         || current.work.live_skills.last().is_none_or(|skill| {
-            skill.status != AgentSkillInstallStatus::Pending || skill.material.is_none()
+            skill.status != AgentSkillInstallStatus::Pending
+                || skill.material.is_none()
+                || skill.origin.as_ref().is_none_or(|origin| {
+                    origin.operation_id.is_empty() || origin.originating_fence == 0
+                })
         })
         || current.revision < original.revision
         || (current.revision == original.revision && current != original)
