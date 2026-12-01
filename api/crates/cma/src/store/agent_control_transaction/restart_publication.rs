@@ -437,6 +437,7 @@ impl MongoSandboxStore {
                 (super::restart_dispatch::DISPATCH_FIELD): "",
                 (super::restart::plan::PINNED_RESTART_DISPATCH): "",
                 RESTART_ROLLBACK_RESERVATION: "", (super::restart::plan::ACTIVE_RESTART_STREAM): "",
+                (super::restart::plan::ACTIVE_RESTART_RELAY_PREDECESSOR): "",
             }},
         ).await.map_err(guard_failure)?;
         if result != TransitionOutcome::Applied {

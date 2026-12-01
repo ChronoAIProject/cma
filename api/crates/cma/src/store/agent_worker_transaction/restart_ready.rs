@@ -6,8 +6,8 @@ use crate::store::{
     agent_control_transaction::{
         restart::{
             plan::{
-                PinnedRestartDispatch, ACTIVE_RESTART_STREAM, PINNED_RESTART_DISPATCH,
-                SETTLED_RESTART_DISPATCH,
+                PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
+                PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
             },
             ACTIVE_RESTART_FIELD,
         },
@@ -291,6 +291,7 @@ impl MongoSandboxStore {
             doc! {"$set": fields, "$unset": {
                 ACTIVE_RESTART_FIELD: "", DISPATCH_FIELD: "", PINNED_RESTART_DISPATCH: "",
                 (ACTIVE_RESTART_STREAM): "",
+                (ACTIVE_RESTART_RELAY_PREDECESSOR): "",
             }},
         ).await.map_err(guard_error)?;
         if outcome != TransitionOutcome::Applied {

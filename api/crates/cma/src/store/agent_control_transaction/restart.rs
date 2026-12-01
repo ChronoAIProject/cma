@@ -239,6 +239,18 @@ async fn apply(
             .map_err(AgentControlStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
+    let source = acceptance.source.as_ref().ok_or(ApplyError::Domain(
+        AgentControlStoreError::RestartEvidenceRequired,
+    ))?;
+    let predecessor = receipts::relay_predecessor(row, &current.agent, &current.worktree, source)
+        .map_err(store_error)
+        .map_err(ApplyError::Domain)?;
+    fields.insert(
+        plan::ACTIVE_RESTART_RELAY_PREDECESSOR,
+        record_bson(&predecessor)
+            .map_err(AgentControlStoreError::Corrupt)
+            .map_err(ApplyError::Domain)?,
+    );
     crate::store::agent_conversation_store::carry_checkpoint_fields(
         row,
         &current.agent,
