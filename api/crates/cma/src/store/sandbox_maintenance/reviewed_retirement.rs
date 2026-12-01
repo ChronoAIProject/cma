@@ -4,7 +4,6 @@ use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
 use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::reviewed_retirement::{
     ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
-    ReviewedRetirementStore,
 };
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus};
@@ -436,20 +435,20 @@ impl MongoSandboxStore {
             "reviewed retirement retries exhausted".into(),
         ))
     }
-}
 
-#[async_trait::async_trait]
-impl ReviewedRetirementStore for MongoSandboxStore {
+    #[cfg(test)]
     async fn admit_reviewed_retirement(
         &self,
         member: &ReviewedRetirementMember,
         now: &str,
     ) -> Result<ReviewedRetirementOutcome, SandboxStoreError> {
-        self.admit_reviewed_retirement_with_wake(member, now, |_, _| {})
+        std::sync::Arc::new(self.clone())
+            .reviewed_retirement_with_wake(|_, _| {})
+            .admit_reviewed_retirement(member, now)
             .await
     }
 
-    async fn reviewed_retirement_receipt(
+    pub(crate) async fn reviewed_retirement_receipt(
         &self,
         id: &SandboxId,
         batch: &str,
