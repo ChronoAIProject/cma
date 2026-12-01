@@ -1,8 +1,6 @@
 //! Report observed provisioning gates without waiting for the whole Agent.
 use super::*;
-use layer2_core::sandbox::{
-    store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep,
-};
+use layer2_core::sandbox::{store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 
 #[path = "agent_lifecycle_readiness.rs"]
 mod readiness;
@@ -227,13 +225,19 @@ fn preparation_diagnostic(
     entry: &AgentLogEntry,
     operation_updated_ms: i64,
 ) -> Option<String> {
-    let AgentLogKind::WorkStepFailed { step, failure } = &entry.kind else {
+    if !matches!(
+        entry.kind,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Failed,
+        }
+    ) {
         return None;
-    };
+    }
+    let failure = agent.failure.as_ref()?;
     let occurred = layer2_core::seconds_from_rfc3339(&entry.appended_at)?;
     if agent.status != AgentStatus::Failed
         || agent.ready_at.is_some()
-        || agent.failure.as_ref() != Some(failure)
         || agent.id != entry.agent_id
         || agent.conversation.last_seq != entry.seq
         || entry.seq == 0
@@ -242,25 +246,16 @@ fn preparation_diagnostic(
     {
         return None;
     }
-    let action = match step {
-        AgentWorkStep::WaitForWorkspace => "waiting for the Workspace",
-        AgentWorkStep::AddWorktree => "adding the Worktree",
-        AgentWorkStep::MaterializeHome => "preparing the Agent home",
-        AgentWorkStep::InstallSkill => "installing an Agent skill",
-        AgentWorkStep::OpenConversation => "opening the Agent conversation",
-        AgentWorkStep::PublishReady => "publishing Agent readiness",
+    let diagnostic = match failure.class.as_str() {
+        "agent_startup_deadline" => {
+            "agent_startup_deadline: The admitted Agent startup deadline elapsed."
+        }
+        "agent_startup_refused" => {
+            "agent_startup_refused: The receiver refused the admitted Agent startup."
+        }
         _ => return None,
     };
-    let category = match failure.class.as_str() {
-        "agent_runtime_rejected" => "agent_runtime_rejected",
-        "agent_runtime_unsupported" => "agent_runtime_unsupported",
-        "agent_runtime_unavailable" => "agent_runtime_unavailable",
-        "agent_runtime_contract_mismatch" => "agent_runtime_contract_mismatch",
-        _ => "agent_preparation_failed",
-    };
-    Some(format!(
-        "{category}: Agent preparation failed while {action}."
-    ))
+    Some(diagnostic.to_owned())
 }
 
 #[cfg(test)]

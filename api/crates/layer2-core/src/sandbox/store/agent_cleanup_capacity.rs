@@ -1,6 +1,7 @@
 //! Bound pending-work diagnostics without losing retry timing or effect authority.
 
 use super::{AgentWorkMutation, SandboxStoreError, AGENT_LOG_CAPACITY_FAILURE};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkStep, TypedFailure,
 };
@@ -38,6 +39,39 @@ impl MarkerKind {
 }
 
 const DETAIL: &str = "Cleanup publication reached the normal Agent history limit. The original cleanup request remains pending; no process or filesystem effect is claimed complete. Inspect runtime access and retained recovery evidence. Further retries retain timing and attempt counts without appending duplicate capacity diagnostics.";
+
+impl AgentWorkMutation {
+    /// Plan a scoped retry after the owner observed a bounded capacity
+    /// refusal. The exact observation must still match the durable tail.
+    pub fn plan_scoped_capacity_retry(
+        current: &Agent,
+        lease: &ActiveOpLease,
+        tails: (Option<&AgentLogEntry>, Option<&AgentLogEntry>),
+        failure: &TypedFailure,
+        at: &str,
+        ready_at: &str,
+    ) -> Result<Self, SandboxStoreError> {
+        let control = matches!(
+            lease.op_kind,
+            MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+        );
+        let startup = lease.op_kind == MajorOpKind::StartAgent;
+        let allowed = match failure.class.as_str() {
+            AGENT_LOG_CAPACITY_FAILURE => control && failure.detail == DETAIL,
+            AGENT_RUNTIME_LEDGER_HOLD => {
+                (control || startup) && failure.detail == AGENT_RUNTIME_LEDGER_HOLD_DETAIL
+            }
+            AGENT_RUNTIME_STARTUP_HOLD => {
+                startup && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
+            }
+            _ => false,
+        };
+        if !allowed {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Self::plan_scoped_retry(current, lease, tails.0, tails.1, at, ready_at)
+    }
+}
 
 /// Select cleanup/runtime hold markers and ordinary zero-entry retries. The store
 /// separately proves the retained marker; this shape alone grants no authority.
@@ -240,8 +274,7 @@ fn plan_retry(
     let logs = if retained_marker(current, last_log, kind) {
         Vec::new()
     } else {
-        vec![AgentLogKind::WorkStepFailed {
-            step: current.work.step,
+        vec![AgentLogKind::LifecycleCapacityExhausted {
             failure: TypedFailure {
                 class: kind.diagnostic().0.into(),
                 detail: kind.diagnostic().1.into(),
@@ -285,8 +318,14 @@ fn retained_marker(agent: &Agent, entry: Option<&AgentLogEntry>, kind: MarkerKin
 
 fn marker(logs: &[AgentLogKind], step: AgentWorkStep, kind: MarkerKind) -> bool {
     let (class, detail) = kind.diagnostic();
-    matches!(logs, [AgentLogKind::WorkStepFailed { step: logged, failure }]
-        if *logged == step && failure.class == class && failure.detail == detail)
+    match logs {
+        [AgentLogKind::LifecycleCapacityExhausted { failure }] => {
+            failure.class == class && failure.detail == detail
+        }
+        [entry] => super::agent_repeated_failure::retained_step_failure(entry, step)
+            .is_some_and(|failure| failure.class == class && failure.detail == detail),
+        _ => false,
+    }
 }
 
 fn cleanup_step(agent: &Agent) -> bool {

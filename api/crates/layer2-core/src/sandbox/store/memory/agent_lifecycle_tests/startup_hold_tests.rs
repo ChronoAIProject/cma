@@ -12,6 +12,8 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
     let creation = created(store.admit_agent(admission("startup-hold")).await.unwrap());
     {
         let mut state = store.lock();
+        // This fixture exercises retry for Agents with persisted step-based startup.
+        state.agent_startup.remove(&creation.agent.id);
         let logs = state.agent_logs.get_mut(&creation.agent.id).unwrap();
         for seq in logs.len() as u64 + 1..=10_000 {
             logs.push(AgentLogEntry {
@@ -65,7 +67,9 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
         store.commit_agent_work(mutation).await.unwrap();
         let held = store.get_agent(&current.id).await.unwrap().unwrap();
         assert_eq!(held.status, AgentStatus::Starting);
-        assert_eq!(held.work.step, creation.agent.work.step);
+        assert_eq!(held.work.ready_at, due);
+        assert_eq!(held.work.cleanup_debt, creation.agent.work.cleanup_debt);
+        assert_eq!(held.work.original_open, creation.agent.work.original_open);
         assert!(held.failure.is_none());
         let logs = &store.lock().agent_logs[&held.id];
         assert_eq!(logs.len(), 10_001);

@@ -1,146 +1,187 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{
-    agent_cleanup_capacity_retry, plan_agent_repeated_failure,
-    plan_agent_runtime_ledger_hold_retry, plan_agent_runtime_startup_hold_retry,
-    validate_agent_cleanup_capacity_log, AGENT_RUNTIME_STARTUP_HOLD,
+    AGENT_RUNTIME_LEDGER_HOLD, AGENT_RUNTIME_LEDGER_HOLD_DETAIL, AGENT_RUNTIME_STARTUP_HOLD,
     AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
 };
 use crate::sandbox::AgentLogEntry;
 
 #[test]
-fn startup_hold_keeps_each_supported_step_pending_and_reuses_only_its_exact_tail() {
-    for step in [
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::DispatchFirstMessage,
-        AgentWorkStep::PublishConnection,
-        AgentWorkStep::InstallSkill,
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::RemoveHome,
+fn scoped_hold_keeps_numbered_authority_and_reuses_only_the_exact_tail() {
+    for (kind, status) in [
+        (MajorOpKind::StartAgent, AgentStatus::Starting),
+        (MajorOpKind::StopAgent, AgentStatus::Stopping),
+        (MajorOpKind::DeleteAgent, AgentStatus::Deleting),
     ] {
-        let status = if step == AgentWorkStep::RemoveHome {
-            AgentStatus::Stopped
-        } else {
-            AgentStatus::Starting
-        };
-        let (mut current, _) = claimed(step, status, WorktreeStatus::Creating);
-        if step == AgentWorkStep::CloseProcess {
-            current.requested_stop_reason = Some(AgentStopReason::Owner);
-        }
+        let (mut current, _) = claimed_operation(kind, status, WorktreeStatus::Creating);
         current.conversation.last_seq = 10_000;
-        let plan = |last| {
-            plan_agent_runtime_startup_hold_retry(
-                &current,
-                last,
-                "worker",
-                fence(&current),
-                AT,
-                RETRY_AT,
-            )
-            .unwrap()
+        let lease = current.operation_lease().unwrap();
+        let failure = if kind == MajorOpKind::StartAgent {
+            TypedFailure {
+                class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+                detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+            }
+        } else {
+            TypedFailure {
+                class: AGENT_RUNTIME_LEDGER_HOLD.into(),
+                detail: AGENT_RUNTIME_LEDGER_HOLD_DETAIL.into(),
+            }
         };
-        let first = plan(None);
-        assert!(agent_cleanup_capacity_retry(&current, &first));
-        assert_eq!(first.agent.status, current.status);
-        assert_eq!(first.agent.work.step, step);
-        assert_eq!(first.agent.work.attempts, current.work.attempts + 1);
-        assert_eq!(first.agent.conversation.last_seq, 10_001);
-        assert!(
-            matches!(&first.agent_logs[..], [AgentLogKind::LifecycleCapacityExhausted { failure }]
-            if failure.class == AGENT_RUNTIME_STARTUP_HOLD && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL)
-        );
-        validate_agent_cleanup_capacity_log(&current, &first, None).unwrap();
         let tail = AgentLogEntry {
             agent_id: current.id.clone(),
             seq: current.conversation.last_seq,
             appended_at: NOW.into(),
-            kind: first.agent_logs[0].clone(),
+            kind: AgentLogKind::LifecycleCapacityExhausted {
+                failure: failure.clone(),
+            },
         };
-        let retry = plan(Some(&tail));
-        assert!(retry.agent_logs.is_empty());
-        assert_eq!(retry.agent.conversation.last_seq, 10_000);
-        validate_agent_cleanup_capacity_log(&current, &retry, Some(&tail)).unwrap();
-        // Skill preparation also permits ordinary metadata-only retries.
-        if step != AgentWorkStep::InstallSkill {
-            assert!(validate_agent_cleanup_capacity_log(&current, &retry, None).is_err());
-        }
-        let mut wrong = tail.clone();
-        wrong.seq -= 1;
-        assert_eq!(plan(Some(&wrong)).agent_logs.len(), 1);
-        if step != AgentWorkStep::InstallSkill {
-            assert!(validate_agent_cleanup_capacity_log(&current, &retry, Some(&wrong)).is_err());
-        }
-        assert!(plan_agent_repeated_failure(
+        let retry = AgentWorkMutation::plan_scoped_capacity_retry(
             &current,
-            Some(&tail),
-            AGENT_RUNTIME_STARTUP_HOLD,
-            "worker",
-            fence(&current),
+            lease,
+            (Some(&tail), Some(&tail)),
+            &failure,
             AT,
             RETRY_AT,
         )
-        .unwrap()
-        .is_none());
+        .unwrap();
+        let mut malformed = failure.clone();
+        malformed.detail.push('!');
+        assert!(matches!(
+            AgentWorkMutation::plan_scoped_capacity_retry(
+                &current,
+                lease,
+                (Some(&tail), Some(&tail)),
+                &malformed,
+                AT,
+                RETRY_AT
+            ),
+            Err(SandboxStoreError::Conflict)
+        ));
+        if kind != MajorOpKind::StartAgent {
+            let startup_hold = TypedFailure {
+                class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+                detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+            };
+            assert!(matches!(
+                AgentWorkMutation::plan_scoped_capacity_retry(
+                    &current,
+                    lease,
+                    (Some(&tail), Some(&tail)),
+                    &startup_hold,
+                    AT,
+                    RETRY_AT
+                ),
+                Err(SandboxStoreError::Conflict)
+            ));
+        }
+        assert_eq!(retry.agent.status, current.status);
+        assert_eq!(retry.agent.operation_lease(), Some(lease));
+        assert_eq!(retry.agent.work.attempts, current.work.attempts + 1);
+        assert_eq!(retry.agent.work.ready_at, RETRY_AT);
+        assert_eq!(retry.agent.conversation.last_seq, 10_000);
+        assert!(retry.agent_logs.is_empty());
+        assert!(retry.sandbox_event.is_none());
+        assert!(retry.worktree.is_none());
+
+        let mut wrong = tail.clone();
+        wrong.seq -= 1;
+        assert!(matches!(
+            AgentWorkMutation::plan_scoped_retry(
+                &current,
+                lease,
+                Some(&wrong),
+                Some(&wrong),
+                AT,
+                RETRY_AT
+            ),
+            Err(SandboxStoreError::SequenceConflict)
+        ));
+        assert!(matches!(
+            AgentWorkMutation::plan_scoped_retry(&current, lease, Some(&tail), None, AT, RETRY_AT),
+            Err(SandboxStoreError::SequenceConflict)
+        ));
     }
 }
 
 #[test]
-fn changing_hold_class_appends_one_marker_in_both_directions() {
-    let (current, _) = claimed(
-        AgentWorkStep::OpenConversation,
+fn changing_hold_class_or_startup_stage_requires_a_fresh_tail_observation() {
+    let (mut current, _) = claimed_operation(
+        MajorOpKind::StartAgent,
         AgentStatus::Starting,
         WorktreeStatus::Creating,
     );
-    type Planner = fn(
-        &Agent,
-        Option<&AgentLogEntry>,
-        &str,
-        u64,
-        &str,
-        &str,
-    ) -> Result<AgentWorkMutation, SandboxStoreError>;
-    let planners: [(Planner, Planner); 2] = [
-        (
-            plan_agent_runtime_ledger_hold_retry,
-            plan_agent_runtime_startup_hold_retry,
-        ),
-        (
-            plan_agent_runtime_startup_hold_retry,
-            plan_agent_runtime_ledger_hold_retry,
-        ),
-    ];
-    for (previous, next) in planners {
-        let first = previous(&current, None, "worker", fence(&current), AT, RETRY_AT).unwrap();
-        let tail = AgentLogEntry {
-            agent_id: current.id.clone(),
-            seq: current.conversation.last_seq,
-            appended_at: NOW.into(),
-            kind: first.agent_logs[0].clone(),
-        };
-        let changed = next(
+    current.conversation.last_seq = 10_000;
+    let lease = current.operation_lease().unwrap();
+    let startup = marker(
+        &current,
+        AgentPreparationStage::OpenConversation,
+        AGENT_RUNTIME_STARTUP_HOLD,
+    );
+    let ledger = marker(
+        &current,
+        AgentPreparationStage::OpenConversation,
+        AGENT_RUNTIME_LEDGER_HOLD,
+    );
+    let other_stage = marker(
+        &current,
+        AgentPreparationStage::MaterializeHome,
+        AGENT_RUNTIME_STARTUP_HOLD,
+    );
+    for (observed, actual) in [
+        (&startup, &ledger),
+        (&ledger, &startup),
+        (&startup, &other_stage),
+    ] {
+        assert!(matches!(
+            AgentWorkMutation::plan_scoped_retry(
+                &current,
+                lease,
+                Some(observed),
+                Some(actual),
+                AT,
+                RETRY_AT
+            ),
+            Err(SandboxStoreError::SequenceConflict)
+        ));
+        let retry = AgentWorkMutation::plan_scoped_retry(
             &current,
-            Some(&tail),
-            "worker",
-            fence(&current),
+            lease,
+            Some(actual),
+            Some(actual),
             AT,
             RETRY_AT,
         )
         .unwrap();
-        assert_eq!(changed.agent_logs.len(), 1);
-        assert_ne!(changed.agent_logs, first.agent_logs);
-        validate_agent_cleanup_capacity_log(&current, &changed, Some(&tail)).unwrap();
-        let retained = previous(
-            &current,
-            Some(&tail),
-            "worker",
-            fence(&current),
-            AT,
-            RETRY_AT,
-        )
-        .unwrap();
-        assert!(retained.agent_logs.is_empty());
-        validate_agent_cleanup_capacity_log(&current, &retained, Some(&tail)).unwrap();
+        assert!(retry.agent_logs.is_empty());
+        assert_eq!(
+            retry.agent.conversation.last_seq,
+            current.conversation.last_seq
+        );
     }
+}
+
+fn marker(agent: &Agent, stage: AgentPreparationStage, class: &str) -> AgentLogEntry {
+    AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq: agent.conversation.last_seq,
+        appended_at: NOW.into(),
+        kind: AgentLogKind::InitialPreparationFailed {
+            stage,
+            failure: typed(class),
+        },
+    }
+}
+
+fn claimed_operation(
+    kind: MajorOpKind,
+    status: AgentStatus,
+    worktree_status: WorktreeStatus,
+) -> (Agent, Worktree) {
+    let (mut current, worktree) = claimed(AgentWorkStep::OpenConversation, status, worktree_status);
+    let at_ms = i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000;
+    let lease =
+        ActiveOpLease::successor(None, "retry-operation".into(), kind, "worker".into(), at_ms)
+            .unwrap();
+    current.hydrate_operation_lease(Some(lease));
+    (current, worktree)
 }
