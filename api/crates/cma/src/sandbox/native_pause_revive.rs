@@ -130,6 +130,8 @@ impl RetainedReviveRollback {
         }
         next.lifecycle.operation = None;
         next.lifecycle.runtime_provision = None;
+        next.hydrate_pending_followup_update(None)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         next.transition(SandboxStatus::Paused, at.to_owned(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         next.validate()

@@ -1677,13 +1677,15 @@ impl MongoSandboxStore {
         // The Op 7 lease is the sole dispatcher authority for this admission.
         next.work.step = SandboxWorkStep::None;
         next.lifecycle.runtime_generation_high_water = generation;
+        next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))
+            .map_err(|_| conflict())?;
         let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
         fields.insert(
             "runtime_generation",
             signed(generation, "runtime generation").map_err(corrupt)?,
         );
         fields.insert("runtime_image", image);
-        if let Some(target) = request.pending_followup_update {
+        if let Some(target) = next.pending_followup_update() {
             fields.insert("pending_followup_update", target);
         }
         let lease = self
