@@ -496,6 +496,12 @@ jobs:
           CMA_E2E_MEASURED_USAGE: "true"
         run: "npx playwright test --config e2e/usage.config.ts account-usage.check.ts operations-usage.check.ts"
       -
+        name: "Document clipboard round-trip checks"
+        timeout-minutes: 5
+        env:
+          CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
+        run: "npx playwright test --config e2e/documents.config.ts documents-paste.check.ts"
+      -
         name: "Operations accessibility browser checks"
         timeout-minutes: 5
         env:
