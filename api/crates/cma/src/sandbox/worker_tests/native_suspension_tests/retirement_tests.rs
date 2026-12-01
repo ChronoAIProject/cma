@@ -96,6 +96,78 @@ mod b5_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retirement_rolls_back_payable_debt_slot_release_and_fence_on_seal_error() {
+        let (database, store) = mongo().await;
+        let parent = Fixture::new().await.harness.create().await;
+        store.create_sandbox(parent.clone()).await.unwrap();
+        database
+            .collection::<Document>("sandbox_credential_issuance")
+            .insert_one(doc! {
+                "_id": parent.id.as_str(), "record": {
+                    "operation_id": "rollback-test-mint", "sandbox_id": parent.id.as_str(),
+                    "owner": parent.owner.as_str(), "generation": 1_i64,
+                    "identity": { "kind": "prepared", "provider_identity": "a".repeat(64),
+                                  "request_digest": "b".repeat(64) },
+                    "original_holder": MEMBER, "original_fence": 1_i64,
+                    "created_at": &parent.created_at, "next_check_at": &parent.created_at,
+                    "state": "accepted",
+                },
+            })
+            .await
+            .unwrap();
+
+        let parents = database.collection::<Document>("sandboxes");
+        let admissions = database.collection::<Document>("sandbox_admissions");
+        let debts = database.collection::<Document>("outbox_debts");
+        let parent_filter = doc! { "_id": parent.id.as_str() };
+        let owner_filter = doc! { "_id": parent.owner.as_str() };
+        let debt_filter = doc! { "sandbox_id": parent.id.as_str() };
+        let before = parents.find_one(parent_filter.clone()).await.unwrap();
+        let quota_before = admissions.find_one(owner_filter.clone()).await.unwrap();
+        assert_eq!(debts.count_documents(debt_filter.clone()).await.unwrap(), 0);
+        // The production seal writes this field after the guarded parent write and debt inserts.
+        database
+            .run_command(doc! {
+                "collMod": "sandboxes",
+                "validator": { "retirement_seal": { "$exists": false } }
+            })
+            .await
+            .unwrap();
+        let request = RetireRequest {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: "test-retire-rollback",
+            member: MEMBER,
+            now_ms: NOW,
+        };
+        let error = store
+            .seal_retirement_with_wake(&request, |_, _| panic!("aborted seal woke outbox"))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Document failed validation"),
+            "{error}"
+        );
+        assert_eq!(parents.find_one(parent_filter).await.unwrap(), before);
+        assert_eq!(
+            admissions.find_one(owner_filter).await.unwrap(),
+            quota_before
+        );
+        assert_eq!(debts.count_documents(debt_filter.clone()).await.unwrap(), 0);
+        database
+            .run_command(doc! { "collMod": "sandboxes", "validator": {} })
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.seal_retirement(&request).await.unwrap(),
+            RetirementOutcome::Sealed(_)
+        ));
+        assert_eq!(debts.count_documents(debt_filter).await.unwrap(), 1);
+        database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retire_preempts_each_nonterminal_state_and_replay_keeps_three_keys() {
         let (database, store) = mongo().await;
         let fixture = Fixture::new().await;
