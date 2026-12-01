@@ -1,4 +1,7 @@
 use super::*;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
 use crate::sandbox::worker::{
     LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorker,
     SandboxWorkerConfig, SandboxWorkerDependencies,
@@ -138,20 +141,41 @@ pub(super) async fn begin_with_policy(
     (worker, credentials)
 }
 
-pub(super) async fn retire(f: &Fixture) -> (Arc<SandboxWorker>, Arc<ScanObserver>) {
-    let (worker, credentials) = begin(f).await;
-    for _ in 0..12 {
-        let row = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-        if row.status == SandboxStatus::Retired {
-            assert_eq!(row.work.step, SandboxWorkStep::WaitForPurge);
-            return (worker, credentials);
-        }
-        assert!(worker
-            .run_one(&f.claim.id, SystemTime::now())
-            .await
-            .unwrap());
-    }
-    panic!("retirement did not settle")
+pub(super) async fn retire_without_credential_debt(f: &Fixture) -> Sandbox {
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-empty-credential-retirement",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
+        .store
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap()
+    else {
+        panic!("retirement must seal the confirmed empty custody");
+    };
+    let store = peer(&f.name).await;
+    let target = RetireTarget {
+        sandbox_id: request.sandbox_id,
+        owner: request.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let RetirementPublication::Retired { purge_after } = store
+        .publish_retirement(&target, now_ms, Duration::ZERO)
+        .await
+        .unwrap()
+    else {
+        panic!("empty credential custody must let retirement settle");
+    };
+    let retired = store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    assert_eq!(retired.status, SandboxStatus::Retired);
+    assert_eq!(retired.purge_after.as_deref(), Some(purge_after.as_str()));
+    retired
 }
 
 pub(super) async fn settlement_store(f: &Fixture, app_name: &str) -> MongoSandboxStore {
