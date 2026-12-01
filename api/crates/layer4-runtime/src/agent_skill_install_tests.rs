@@ -53,7 +53,10 @@ async fn plain_install_reclaims_its_reservation_and_preserves_replacements() {
     let client = reqwest::Client::new();
     let calls = std::sync::atomic::AtomicUsize::new(0);
     let reject_publication = || {
-        if calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 2 == 0 {
+        if calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .is_multiple_of(2)
+        {
             Ok(())
         } else {
             Err(rejected("home changed"))
