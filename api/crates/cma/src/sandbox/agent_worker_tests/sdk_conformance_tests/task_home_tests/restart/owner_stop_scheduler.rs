@@ -279,22 +279,28 @@ async fn fail_first_publication(
         .into_iter()
         .find(|candidate| candidate.id == pending.id)
         .expect("the admitted owner Stop is discoverable");
-    let data = match fault {
-        Fault::OwnershipConflict => doc! {
-            "failCommands": ["update"], "namespace": format!("{}.cma_agent_manager_members", database.name()),
-            "errorCode": 112_i32, "errorLabels": Vec::<String>::new(),
-        },
-        Fault::LostCommitReply => doc! {
-            "failCommands": ["commitTransaction"],
-            "writeConcernError": {"code": 64_i32, "errmsg": "fixture lost commit acknowledgement"},
-            "errorLabels": ["UnknownTransactionCommitResult"],
-        },
+    let (mode, mut data) = match fault {
+        Fault::OwnershipConflict => (
+            mongodb::bson::Bson::from("alwaysOn"),
+            doc! {
+                "failCommands": ["update"], "namespace": format!("{}.cma_agent_manager_members", database.name()),
+                "errorCode": 112_i32, "errorLabels": Vec::<String>::new(),
+            },
+        ),
+        // Let the claim commit before losing the Stop settlement reply.
+        Fault::LostCommitReply => (
+            mongodb::bson::Bson::from(doc! {"skip": 1_i32}),
+            doc! {
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {"code": 64_i32, "errmsg": "fixture lost commit acknowledgement"},
+                "errorLabels": ["UnknownTransactionCommitResult"],
+            },
+        ),
     };
-    let mut data = data;
     data.insert("appName", database.name());
     let admin = database.client().database("admin");
     let armed = admin
-        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "alwaysOn", "data": data})
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": mode, "data": data})
         .await
         .unwrap();
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&pending.id));

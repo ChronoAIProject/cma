@@ -214,6 +214,11 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
     let native = harness.backend.snapshot(&harness.runtime).await.unwrap();
     let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
     let conversation = native.agents[&slot].to_string();
+    let open_observations = harness.backend.open_agent_complete_observations();
+    let [original_open] = open_observations.as_slice() else {
+        panic!("expected one Open before recovery")
+    };
+    assert_eq!(original_open.request.request.rt_op_id, key.as_str());
     let recovered = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             if let Some(outcome) = fixture.try_run_startup_if_due(&agent.id).await.unwrap() {
@@ -232,6 +237,10 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
         recovered.conversation.conversation_id.as_deref(),
         Some(conversation.as_str())
     );
+    let open_observations = harness.backend.open_agent_complete_observations();
+    assert!(open_observations.iter().all(|open| {
+        open.handle == harness.runtime && open.request.request.rt_op_id == key.as_str()
+    }));
     let authority = fixture.authority(&recovered).await;
     let target = Harness::target(&recovered);
     harness.registry.detach_owner(&authority.token);
