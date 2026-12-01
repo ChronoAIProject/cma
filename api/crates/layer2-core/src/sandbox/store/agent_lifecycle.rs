@@ -2,10 +2,10 @@ use async_trait::async_trait;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{AgentId, SandboxId};
-use crate::sandbox::agent_io::AdmissionReceipt;
+use crate::sandbox::agent_io::{AdmissionReceipt, AdmittedAgentCommand};
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEventKind, Worktree};
-use crate::sandbox::{Sandbox, Workspace};
+use crate::sandbox::{FirstMessageRecord, Sandbox, Workspace};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
@@ -140,6 +140,13 @@ mod publication;
 pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
+
+#[derive(Clone)]
+pub(super) struct MemoryAgentStartup {
+    pub lease: ActiveOpLease,
+    pub first_command: Option<(String, FirstMessageRecord, AdmittedAgentCommand)>,
+    pub publication: Option<AgentStartupReady>,
+}
 
 /// Original startup custody and hierarchy read in the claim transaction.
 #[derive(Debug, Clone)]
