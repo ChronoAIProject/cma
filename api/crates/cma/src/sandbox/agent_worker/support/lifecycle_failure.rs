@@ -28,8 +28,8 @@ use mongodb::{Client, ClientSession, Collection};
 /// Companion writes for guarded Agent failure publication.
 #[async_trait::async_trait]
 pub(crate) trait AgentStartupWriteCustody: Send + Sync {
-    /// Settle the Worktree and return the Failed Agent projection, retaining
-    /// its active operation for the same-session command settlement.
+    /// Return the Failed Agent projection and append its lifecycle records.
+    /// Retain the active operation for same-session command settlement.
     async fn settle_failed_startup(
         &self,
         claim: &AgentStartupClaim,
@@ -42,6 +42,7 @@ pub(crate) trait AgentStartupWriteCustody: Send + Sync {
 pub(crate) struct AgentStartupWrites {
     client: Client,
     agents: Collection<Document>,
+    worktrees: Collection<Document>,
     custody: std::sync::Arc<dyn AgentStartupWriteCustody>,
     ownership: std::sync::Arc<MongoAgentOwnership>,
     commands: std::sync::Arc<MongoSandboxStore>,
@@ -55,9 +56,13 @@ impl AgentStartupWrites {
         ownership: std::sync::Arc<MongoAgentOwnership>,
         commands: std::sync::Arc<MongoSandboxStore>,
     ) -> Self {
+        let worktrees = client
+            .database(&agents.namespace().db)
+            .collection("worktrees");
         Self {
             client,
             agents,
+            worktrees,
             custody,
             ownership,
             commands,
@@ -107,6 +112,58 @@ impl AgentStartupWrites {
             })
             .transpose()
     }
+    async fn remove_startup_worktree(
+        &self,
+        claim: &AgentStartupClaim,
+        session: &mut ClientSession,
+    ) -> Result<bool, SandboxStoreError> {
+        let original = &claim.worktree;
+        if original.agent_id.as_ref() != Some(&claim.agent.id)
+            || original.workspace_id != claim.workspace.id
+            || original.sandbox_id != claim.sandbox.id
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent failure does not identify its admitted Worktree",
+            ));
+        }
+        let mut removed = original.clone();
+        if removed.status == WorktreeStatus::Creating {
+            removed.remove_abandoned_agent_worktree()
+        } else {
+            removed.transition(WorktreeStatus::Removing)
+        }
+        .and_then(|()| removed.transition(WorktreeStatus::Removed))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let original_revision = i64::try_from(original.revision)
+            .map_err(|_| SandboxStoreError::Corrupt("Invalid startup Worktree revision".into()))?;
+        let removed_revision = i64::try_from(removed.revision)
+            .map_err(|_| SandboxStoreError::Corrupt("Invalid removed Worktree revision".into()))?;
+        let record = serialize_to_bson(&removed)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let changed = self
+            .worktrees
+            .update_one(
+                doc! {
+                    "_id": original.id.as_str(),
+                    "owner": original.owner.as_str(),
+                    "workspace_id": original.workspace_id.as_str(),
+                    "sandbox_id": original.sandbox_id.as_str(),
+                    "revision": original_revision,
+                    "status": original.status.name(),
+                    "record.agent_id": claim.agent.id.as_str(),
+                    "record.path": &original.path,
+                },
+                doc! {"$set": {
+                    "status": removed.status.name(),
+                    "revision": removed_revision,
+                    "record": record,
+                }},
+            )
+            .session(session)
+            .await
+            .map_err(write_unavailable)?;
+        Ok(changed.matched_count == 1)
+    }
 }
 
 fn write_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
@@ -143,6 +200,8 @@ impl ScopedTimeout<'_> {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let epoch = serialize_to_bson(&claim.receiver_epoch)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let revision = i64::try_from(claim.agent.revision)
+            .map_err(|_| SandboxStoreError::Corrupt("Invalid startup Agent revision".into()))?;
         Ok(doc! {
             "_id": claim.agent.id.as_str(),
             "status": "starting",
@@ -150,6 +209,7 @@ impl ScopedTimeout<'_> {
             "sandbox_id": claim.sandbox.id.as_str(),
             "workspace_id": claim.workspace.id.as_str(),
             "worktree_id": claim.worktree.id.as_str(),
+            "revision": revision,
             "op_lease.op_id": &claim.lease.op_id,
             "op_lease.owner_member": &claim.lease.owner_member,
             "op_lease.phase": phase,
@@ -313,6 +373,13 @@ impl ScopedTimeout<'_> {
             .await?;
         if applied != Confirmed::Applied(()) {
             return Ok(applied);
+        }
+        if !self
+            .writes
+            .remove_startup_worktree(self.claim, &mut session)
+            .await?
+        {
+            return Ok(Confirmed::Superseded);
         }
         if let Some(receipt) = self.claim.first_command.as_ref() {
             self.writes
