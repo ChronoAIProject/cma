@@ -17,6 +17,15 @@ pub struct NativePoolHomeOrigin {
 }
 
 impl NativePoolHomeOrigin {
+    /// Assemble the recorded identities for an already verified native home.
+    pub fn new(claim: NativePoolClaim, sandbox_identity: String, storage_identity: String) -> Self {
+        Self {
+            claim,
+            sandbox_uid: sandbox_identity,
+            pvc_uid: storage_identity,
+        }
+    }
+
     pub fn validate_for(
         &self,
         namespace: &str,
@@ -200,11 +209,11 @@ mod tests {
             format!("{}/sandboxclaims/{}", fixture::prefix(), recorded.name),
             serde_json::to_value(claim).unwrap(),
         );
-        let origin = NativePoolHomeOrigin {
-            claim: recorded.clone(),
-            sandbox_uid: "original-controller".into(),
-            pvc_uid: "original-pvc".into(),
-        };
+        let origin = NativePoolHomeOrigin::new(
+            recorded.clone(),
+            "original-controller".into(),
+            "original-pvc".into(),
+        );
         origin
             .validate_for(&config.namespace, &config.deployment, &request.home)
             .unwrap();
