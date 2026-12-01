@@ -131,11 +131,15 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     );
     assert_eq!(record(&restarted, &approved.id).await, saved);
     let mut completed = paused;
+    let pause_lease = completed.operation_lease().unwrap().clone();
     completed.status = SandboxStatus::Paused;
     completed.lifecycle.suspended_runtime = completed.runtime.take().map(Box::new);
-    completed.lifecycle.operation = None;
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
+    let settled = restarted.get_sandbox(sandbox_id).await.unwrap().unwrap();
+    assert_eq!(settled, completed);
+    assert_eq!(settled.operation_lease(), Some(&pause_lease));
+    assert!(settled.in_flight_operation().is_none());
     assert_eq!(
         store
             .schedule_consented_access_pause(lease, sandbox_id, "fixture-manager", 1)
@@ -144,16 +148,19 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
         (SandboxMaintenanceOutcome::AlreadyScheduled, id)
     );
     let newer = ActiveOpLease::successor(
-        completed.operation_lease(),
+        Some(&pause_lease),
         "fixture-other-pause".into(),
         MajorOpKind::PauseSandbox,
         "fixture-manager".into(),
         DateTime::now().timestamp_millis(),
     )
     .unwrap();
-    completed.hydrate_operation_lease(Some(newer));
+    completed.hydrate_operation_lease(Some(newer.clone()));
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
+    let superseded = restarted.get_sandbox(sandbox_id).await.unwrap().unwrap();
+    assert_eq!(superseded, completed);
+    assert_eq!(superseded.operation_lease(), Some(&newer));
     assert_eq!(
         store
             .schedule_consented_access_pause(lease, sandbox_id, "fixture-manager", 1)
