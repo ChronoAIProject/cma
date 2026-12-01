@@ -2,6 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use futures_util::future::BoxFuture;
 use layer2_core::resource_access::CallerContext;
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::agent_io::{
@@ -66,23 +67,25 @@ impl AgentAccessWorker {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tokio::select! {
+                let admitted = tokio::select! {
                     biased;
                     changed = shutdown.changed() => {
                         if changed.is_err() || *shutdown.borrow() { break; }
+                        continue;
                     }
-                    _ = self.store.access_admitted.notified() => {
-                        if self.tick(&shutdown).await.is_err() {
-                            tracing::warn!("Agent access admitted work will retry");
-                        }
-                    }
+                    _ = self.store.access_admitted.notified() => true,
                     _ = interval.tick() => {
                         if *shutdown.borrow() { break; }
-                        // Drain bounded immediately ready durable phases; pending
-                        // owner connections release their lease for other work.
-                        if self.tick(&shutdown).await.is_err() {
-                            tracing::warn!("Agent access workflow will retry a durable request");
-                        }
+                        false
+                    }
+                };
+                // Drain bounded immediately ready durable phases; pending
+                // owner connections release their lease for other work.
+                if self.tick(&shutdown).await.is_err() {
+                    if admitted {
+                        tracing::warn!("Agent access admitted work will retry");
+                    } else {
+                        tracing::warn!("Agent access workflow will retry a durable request");
                     }
                 }
             }
@@ -93,11 +96,7 @@ impl AgentAccessWorker {
         if *shutdown.borrow() {
             return Ok(());
         }
-        let Some(mut record) = self
-            .store
-            .claim_access_request_until(&self.holder, Some(shutdown))
-            .await?
-        else {
+        let Some(mut record) = self.claim(shutdown).await? else {
             return Ok(());
         };
         let lease = record.lease.clone().ok_or(AgentAccessError::Conflict)?;
@@ -109,9 +108,7 @@ impl AgentAccessWorker {
             // Every effect has its own finite timeout; renew while waiting on IO.
             // Lost leases stop this attempt without borrowing another claim.
             let result = {
-                // Keep phase state off the worker stack across both wake paths.
-                let step = Box::pin(self.step(&record));
-                let work = tokio::time::timeout(Duration::from_secs(60), step);
+                let work = tokio::time::timeout(Duration::from_secs(60), self.phase(&record));
                 tokio::pin!(work);
                 let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
                 heartbeat.tick().await;
@@ -200,6 +197,24 @@ impl AgentAccessWorker {
             .await?;
         self.store.access_admitted.notify_one();
         Ok(())
+    }
+
+    // Construct the large futures outside the worker's polling frame.
+    fn claim<'a>(
+        &'a self,
+        shutdown: &'a watch::Receiver<bool>,
+    ) -> BoxFuture<'a, Result<Option<AgentAccessRecord>, AgentAccessError>> {
+        Box::pin(
+            self.store
+                .claim_access_request_until(&self.holder, Some(shutdown)),
+        )
+    }
+
+    fn phase<'a>(
+        &'a self,
+        record: &'a AgentAccessRecord,
+    ) -> BoxFuture<'a, Result<(), AgentAccessError>> {
+        Box::pin(self.step(record))
     }
 
     async fn authority(
