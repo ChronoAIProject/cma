@@ -177,64 +177,6 @@ impl LifecycleHarness {
         response["id"].as_str().unwrap().to_owned()
     }
 
-    async fn parent_ready(&self, agent: &Agent) {
-        let mut sandbox = self
-            .store
-            .get_sandbox(&agent.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let now = layer2_core::now_rfc3339();
-        let previous = sandbox.revision;
-        assert_eq!(sandbox.status, SandboxStatus::Provisioning);
-        // Feed the already reserved first turn the durable activation outcome.
-        sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
-            boot_id: None,
-            runtime_id: "fixture-runtime".into(),
-            runtime_version: sandbox
-                .profile
-                .content
-                .runtime_image
-                .clone()
-                .unwrap_or_else(|| "fixture-image".into()),
-            provision_generation: Some(1),
-            bound_at: now.clone(),
-        });
-        sandbox.lifecycle.runtime_generation_high_water = 1;
-        sandbox.status = SandboxStatus::Active;
-        sandbox.updated_at.clone_from(&now);
-        sandbox.revision += 1;
-        self.store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: previous,
-                sandbox: Box::new(sandbox),
-                event_at: now.clone(),
-                event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Provisioning,
-                    to: SandboxStatus::Active,
-                },
-            })
-            .await
-            .unwrap();
-        let mut workspace = self
-            .store
-            .get_workspace(&agent.workspace_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let previous = workspace.revision;
-        workspace.record_resolved_commit("a".repeat(40)).unwrap();
-        workspace
-            .transition(WorkspaceStatus::Ready, now, None)
-            .unwrap();
-        self.store
-            .save_workspace(previous, workspace)
-            .await
-            .unwrap();
-    }
-
     async fn await_field(&self, id: &str, field: &str) -> String {
         let path = format!("/api/v1/agent-lifecycle/{id}");
         tokio::time::timeout(Duration::from_secs(15), async {
@@ -406,7 +348,7 @@ async fn bound_first_turn(
     let worker = recovered.worker(&id).await;
     let agent_id = AgentId(recovered.await_field(&id, "agent_id").await);
     let agent = recovered.store.get_agent(&agent_id).await.unwrap().unwrap();
-    recovered.parent_ready(&agent).await;
+    super::fixture::publish_parent_ready(&recovered.store, &agent).await;
     let first = agent.conversation.first_message.as_ref().unwrap();
     assert_eq!(first.text, expected_text);
     assert_eq!(first.purpose, Some(purpose));
