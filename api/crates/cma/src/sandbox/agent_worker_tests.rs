@@ -69,6 +69,7 @@ mod lifecycle_mongo {
         ScopedCandidate, WorkScope, PROTOCOL_VERSION,
     };
     use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
+    use layer3_adapter::wire::v4::{StopAgentPayload, StopAgentRequest};
     use mongodb::bson::{doc, Document};
     use std::collections::BTreeSet;
 
@@ -335,6 +336,71 @@ mod lifecycle_mongo {
             .unwrap()
             .unwrap();
         assert!(!agent_row.contains_key("startup_open_payload"));
+        database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_stale_receiver_fence_relinquishes_startup() {
+        let StartupFixture {
+            database,
+            harness,
+            worker,
+            effects,
+            ..
+        } = StartupFixture::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let admitted = harness.admit("stale-receiver", Vec::new()).await;
+        let state = harness
+            .adapter
+            .runtime_status(&harness.runtime)
+            .await
+            .unwrap();
+        let key = layer2_core::DeterministicKeyTree::new(admitted.id.as_str(), "fixture-stop", 2)
+            .supervisor_operation_key("stop_agent");
+        let stop = StopAgentRequest::new_v4(
+            2,
+            StopAgentPayload {
+                rt_op_id: key.to_string(),
+                slot: AgentSlot::new(admitted.id.to_string()),
+            },
+            MutationProvenance {
+                originating_fence: 2,
+                runtime: RuntimeIdentity {
+                    sandbox_id: state.sandbox_id,
+                    generation: state.generation,
+                    home_identity: state.home_identity,
+                    boot_id: state.boot_id,
+                },
+                workspace_id: Some(admitted.workspace_id.to_string()),
+            },
+        );
+        let receipt = harness
+            .adapter
+            .stop_agent(&harness.runtime, &stop)
+            .await
+            .unwrap();
+        assert_eq!(receipt.receipt.live_processes, 0);
+
+        let routing = DispatchRouting::fixture();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = placement.work_scope().unwrap();
+        let now = SystemTime::now();
+        let candidates = worker.due_work_in(now, 1, &scope).await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].id, admitted.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&admitted.id));
+        let outcome = worker
+            .run_scheduled_outcome_in(&candidates[0], now, &attempt, &routing)
+            .await
+            .unwrap();
+        assert_eq!(outcome, ScheduleOutcome::Idle);
+        let agent = harness.stored(&admitted.id).await;
+        assert_eq!(agent.status, AgentStatus::Starting);
+        assert_eq!(agent.work.attempts, admitted.work.attempts);
+        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        assert!(snapshot.agents.is_empty());
+        assert!(snapshot.worktrees.is_empty());
+        assert!(effects.0.lock().unwrap().is_empty());
         database.drop().await.unwrap();
     }
 
