@@ -247,6 +247,7 @@ async fn retirement_custody_fences_earlier_and_prestarted_child_writers() {
 
             let before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
             let child_before = store.get_agent(&child.id).await.unwrap().unwrap();
+            let history = store.agent_log(&child.id, 0, 100).await.unwrap();
             let events = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
             let debt_rows: Vec<_> = debts
                 .find(doc! {})
@@ -260,11 +261,20 @@ async fn retirement_custody_fences_earlier_and_prestarted_child_writers() {
             assert_eq!(child_before.status, AgentStatus::Deleted);
             assert_eq!(child_before.revision, child.revision + 1);
             assert_eq!(write_child().await, Err(SandboxStoreError::Conflict));
+            if !create {
+                assert_eq!(
+                    store
+                        .save_agent(child_before.revision, external_debt(&child_before))
+                        .await,
+                    Err(SandboxStoreError::Conflict)
+                );
+            }
             assert_eq!(store.get_agent(&later.id).await.unwrap(), None);
             assert_eq!(
                 store.get_agent(&child.id).await.unwrap(),
                 Some(child_before)
             );
+            assert_eq!(store.agent_log(&child.id, 0, 100).await.unwrap(), history);
             assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(before));
             assert_eq!(
                 store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
