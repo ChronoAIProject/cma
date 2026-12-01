@@ -1,7 +1,5 @@
-use super::super::workspace_worker::{
-    WorkspaceDirectoryRemoval, WorkspaceDueKey, WorkspaceDuePage, WorkspaceEffectState,
-    WorkspaceEffectTarget,
-};
+use super::super::workspace_worker::{WorkspaceDueKey, WorkspaceDuePage};
+use super::super::{WorkspaceDirectoryRemoval, WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};

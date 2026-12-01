@@ -1,32 +1,18 @@
 use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::{AgentId, WorkspaceId, WorktreeId};
+use crate::ids::WorkspaceId;
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
 use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
 
-use super::{Agent, Sandbox, SandboxStoreError, Workspace};
+use super::{
+    Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
+};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
 pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
-
-#[derive(Clone)]
-pub(super) struct WorkspaceEffectState {
-    pub(super) lease: ActiveOpLease,
-    pub(super) originating_fence: u64,
-    pub(super) target: Option<WorkspaceEffectTarget>,
-    pub(super) agents: Vec<AgentId>,
-    pub(super) worktrees: Vec<WorktreeId>,
-    pub(super) directory_removal: Option<WorkspaceDirectoryRemoval>,
-}
-
-#[derive(Clone)]
-pub(super) struct WorkspaceDirectoryRemoval {
-    pub(super) home_identity: String,
-    pub(super) paths: Vec<(String, String)>,
-}
 
 impl WorkspaceEffectState {
     pub(super) fn admitted(
@@ -60,14 +46,6 @@ impl WorkspaceEffectState {
             directory_removal: None,
         })
     }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(super) struct WorkspaceEffectTarget {
-    runtime: String,
-    generation: u64,
-    boot: String,
-    home: String,
 }
 
 impl WorkspaceEffectTarget {
