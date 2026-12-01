@@ -3,12 +3,12 @@ import { Markdown } from '@tiptap/markdown';
 import { TableKit } from '@tiptap/extension-table';
 import Image from '@tiptap/extension-image';
 import TaskList from '@tiptap/extension-task-list';
-import TaskItem from '@tiptap/extension-task-item';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { DocumentClipboard, DocumentStarterKit } from './DocumentClipboard';
 import { documentTable } from './DocumentTable';
 import { DocumentCodeBlock } from './DocumentCodeBlock';
 import { DocumentLink } from './DocumentLink';
+import { DocumentTaskItem } from './DocumentTaskItem';
 
 export function safeDocumentImage(value: string): string | undefined {
   if (
@@ -117,7 +117,7 @@ export function documentExtensions(): Extensions {
     documentTable(() => extensions),
     SafeImage.configure({ allowBase64: true }),
     TaskList,
-    TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
+    DocumentTaskItem,
     Details.configure({ persist: true }),
     DetailsSummary,
     DetailsContent,
