@@ -51,7 +51,7 @@ async fn runtime_loss_rolls_back_failed_log_writes_and_reconciles_ambiguous_comm
             if mode == "revive" {
                 sandbox.status = SandboxStatus::Paused;
                 sandbox.runtime = None;
-                sandbox.work.schedule(SandboxWorkStep::None, BEFORE.into());
+                sandbox.work.ready_at = BEFORE.into();
                 let revision = sandbox.revision;
                 sandbox
                     .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into())
