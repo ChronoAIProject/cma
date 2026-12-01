@@ -110,16 +110,6 @@ impl Fixture {
         config.reopen_output_refusal_enabled = self.reopen_output_refusal;
         config.native_publisher_reopen_fallback_enabled = self.publisher_reopen_fallback;
         config.park_runtime_update_sandbox = self.park_runtime_update_sandbox.clone();
-        config.retirement_finalizer = Some(Arc::new(
-            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
-                self.harness.store.clone(),
-                adapter.clone(),
-                "test".into(),
-                self.backend.retirement_records.clone(),
-                self.retirement_admission.load(Ordering::SeqCst),
-            )
-            .with_clock(Arc::new(move || now + Duration::from_secs(1))),
-        ));
         let worker = SandboxWorker::new(
             SandboxWorkerDependencies {
                 store: self.harness.store.clone(),
@@ -128,12 +118,6 @@ impl Fixture {
                 workspaces: Arc::new(WorkspaceRecorder {
                     actions: self.harness.actions.clone(),
                 }),
-                agents: Arc::new(
-                    crate::sandbox::live_agent_stopper::DurableLiveAgentStopper::new(
-                        self.harness.store.clone(),
-                        self.harness.registry.clone(),
-                    ),
-                ),
                 registry: self.harness.registry.clone(),
                 updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
                 operations: AgentOperationService::new(
@@ -152,30 +136,6 @@ impl Fixture {
             stored.work,
             stored.failure
         );
-        if stored.status == SandboxStatus::Retiring {
-            use crate::sandbox::agent_worker::{
-                AgentWorker, AgentWorkerConfig, AgentWorkerDependencies,
-            };
-            let mut config = AgentWorkerConfig::new("retiring-agent", "test");
-            config.retry_delay = self.retry_delay;
-            let worker = AgentWorker::new(
-                AgentWorkerDependencies {
-                    store: self.harness.store.clone(),
-                    adapter,
-                    skills: Arc::new(crate::sandbox::agent_skills::EmptyAgentSkillResolver),
-                    registry: self.harness.registry.clone(),
-                    updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
-                    operations: AgentOperationService::new(
-                        self.harness.store.clone(),
-                        self.harness.registry.clone(),
-                    ),
-                },
-                config,
-            );
-            for id in worker.due_work(now, 100).await.unwrap() {
-                worker.run_one(&id, now).await.unwrap();
-            }
-        }
     }
     async fn drive(
         &self,
