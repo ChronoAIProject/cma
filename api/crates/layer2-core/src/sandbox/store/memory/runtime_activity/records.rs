@@ -56,15 +56,16 @@ pub(super) fn capture(
             ),
             (sandbox.operation_lease(), &sandbox.last_activity_at),
         ),
-        sandbox.in_flight_operation().is_some() && !parked_update
-            || matches!(
-                sandbox.status,
-                SandboxStatus::Provisioning
-                    | SandboxStatus::Pausing
-                    | SandboxStatus::Reviving
-                    | SandboxStatus::Rotating
-                    | SandboxStatus::Retiring
-            ) && !parked_update,
+        !parked_update
+            && (sandbox.in_flight_operation().is_some()
+                || matches!(
+                    sandbox.status,
+                    SandboxStatus::Provisioning
+                        | SandboxStatus::Pausing
+                        | SandboxStatus::Reviving
+                        | SandboxStatus::Rotating
+                        | SandboxStatus::Retiring
+                )),
     )?;
     let mut vector = RuntimeActivityVector {
         sandbox_id: id.clone(),
