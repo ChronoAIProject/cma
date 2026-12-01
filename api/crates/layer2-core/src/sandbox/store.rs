@@ -244,7 +244,7 @@ impl WorkspaceAdmissionKind {
     pub const fn allowed_status(self) -> SandboxStatus {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Installing,
+            Self::SandboxProfile => SandboxStatus::Provisioning,
         }
     }
 }
