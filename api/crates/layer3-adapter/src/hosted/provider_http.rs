@@ -1,6 +1,6 @@
 use futures_util::StreamExt as _;
 
-use crate::wire::{ResponseFrame, WireFailure};
+use crate::wire::ResponseFrame;
 use crate::AdapterError;
 
 pub(super) const CONTROL_RESPONSE_BYTES: usize = 384 * 1024 * 1024;
@@ -114,7 +114,8 @@ pub(super) fn decode_mutation_failure(
     }
 }
 
-pub(super) fn runtime_failure(failure: WireFailure) -> AdapterError {
+#[cfg(test)]
+pub(super) fn runtime_failure(failure: crate::wire::WireFailure) -> AdapterError {
     super::reply::failure_error(failure)
 }
 
