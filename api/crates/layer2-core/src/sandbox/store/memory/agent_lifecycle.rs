@@ -1,13 +1,45 @@
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::store::{
     apply_agent_connection_recovery, apply_agent_sign_in,
     validate_agent_cleanup_capacity_log_with_retry, validate_agent_work_mutation_with_sandbox,
-    AgentConnectionRecoveryApplication, AgentConnectionRecoveryCandidate,
-    AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest, AgentWorkDiscovery,
+    AgentAdmission, AgentConnectionRecoveryApplication, AgentConnectionRecoveryCandidate,
+    AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest, AgentStartupClaim,
+    AgentStartupPublication, AgentStartupReady, AgentWorkClaimError, AgentWorkDiscovery,
     AgentWorkMutation, AgentWorkerStore, PendingAgentWork,
 };
 use crate::sandbox::{AgentStatus, WorkspaceStatus};
+
+pub(super) mod startup;
+
+pub(super) fn verify_startup_replay(
+    state: &State,
+    agent: &AgentId,
+    admission: &AgentAdmission,
+) -> Result<(), SandboxStoreError> {
+    let Some(startup) = state.agent_startup.get(agent) else {
+        return Ok(());
+    };
+    let purpose = startup
+        .first_command
+        .as_ref()
+        .filter(|(key, _, _)| key == &admission.creation_key)
+        .map(|(_, first, _)| first.purpose);
+    if purpose != admission.first_message.as_ref().map(|first| first.purpose) {
+        return Err(SandboxStoreError::AgentCreationConflict);
+    }
+    if let Some((_, _, record)) = &startup.first_command {
+        let id = &record.receipt.envelope.command_id;
+        let released = state.agent_commands.get(id).map(|command| &command.receipt);
+        if released != startup.publication.as_ref().map(|_| &record.receipt) {
+            return Err(SandboxStoreError::Corrupt(
+                "startup command custody disagrees with admission".into(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 #[async_trait]
 impl AgentWorkerStore for InMemorySandboxStore {
@@ -24,12 +56,13 @@ impl AgentWorkerStore for InMemorySandboxStore {
         {
             return Err(SandboxStoreError::InvalidPage);
         }
+        let now_ms = startup::millis(now);
         let now = crate::rfc3339_at(now);
         let state = self.lock();
         let mut entries: Vec<_> = state
             .agents
             .values()
-            .filter(|agent| agent.status == AgentStatus::Starting && agent.work.is_due(&now))
+            .filter(|agent| startup::is_due(&state, agent, &now, now_ms))
             .filter(|agent| {
                 filter.startup.includes(agent) && !filter.receiver_holds.contains(&agent.id)
             })
@@ -38,22 +71,6 @@ impl AgentWorkerStore for InMemorySandboxStore {
                     .acquisition_cooldowns
                     .and_then(|work| work.get(&agent.id))
                     .is_some_and(|work| PendingAgentWork::from_agent(agent).as_ref() == Some(work))
-            })
-            .filter(|agent| {
-                state
-                    .sandboxes
-                    .get(&agent.sandbox_id)
-                    .is_some_and(|parent| {
-                        parent.owner == agent.owner && parent.status == SandboxStatus::Active
-                    })
-                    && state
-                        .workspaces
-                        .get(&agent.workspace_id)
-                        .is_some_and(|parent| {
-                            parent.owner == agent.owner
-                                && parent.sandbox_id == agent.sandbox_id
-                                && parent.status == WorkspaceStatus::Ready
-                        })
             })
             .filter_map(|agent| {
                 let candidate = ScopedCandidate {
@@ -80,6 +97,55 @@ impl AgentWorkerStore for InMemorySandboxStore {
                 .collect(),
             next,
         })
+    }
+
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: std::time::SystemTime,
+        retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        startup::claim(&mut self.lock(), scope, candidate, now, retry_revision)
+            .map_err(AgentWorkClaimError::from)
+    }
+
+    async fn startup_custody(
+        &self,
+        claim: &AgentStartupClaim,
+        renew: Option<&ActiveOpLease>,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        let mut state = self.lock();
+        let current = (|| {
+            let now = startup::millis(std::time::SystemTime::now());
+            if !startup::current_hierarchy(&state, claim) {
+                return None;
+            }
+            let startup = state.agent_startup.get_mut(&claim.agent.id)?;
+            if startup.publication.is_some()
+                || !startup::lease_matches(&startup.lease, &claim.lease)
+                || startup.lease.lease_until_ms <= now
+            {
+                return None;
+            }
+            if let Some(renew) = renew {
+                if renew != &startup.lease {
+                    return None;
+                }
+                startup.lease = startup.lease.renew(now)?;
+            }
+            Some(startup.lease.clone())
+        })();
+        Ok(current)
+    }
+
+    async fn publish_startup_ready(
+        &self,
+        claim: &AgentStartupClaim,
+        proof: &AgentStartupReady,
+        appended_at: &str,
+    ) -> Result<AgentStartupPublication, SandboxStoreError> {
+        startup::publish(&mut self.lock(), claim, proof, appended_at)
     }
 
     async fn live_agent_connections(
@@ -159,11 +225,15 @@ impl AgentWorkerStore for InMemorySandboxStore {
         if limit == 0 || limit > MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
-        let mut ids: Vec<_> = self
-            .lock()
+        let state = self.lock();
+        let mut ids: Vec<_> = state
             .agents
             .values()
-            .filter(|agent| agent.work.is_due(now))
+            .filter(|agent| {
+                !(agent.status == AgentStatus::Starting
+                    && state.agent_startup.contains_key(&agent.id))
+                    && agent.work.is_due(now)
+            })
             .filter(|agent| filter.startup.includes(agent))
             .filter(|agent| {
                 !(filter.receiver_holds.contains(&agent.id)
@@ -193,6 +263,9 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let Some(current) = state.agents.get(id) else {
             return Ok(None);
         };
+        if current.status == AgentStatus::Starting && state.agent_startup.contains_key(id) {
+            return Ok(None);
+        }
         let parent = state
             .sandboxes
             .get(&current.sandbox_id)

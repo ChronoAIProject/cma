@@ -1,3 +1,4 @@
+use super::agent_lifecycle::startup::stage_startup;
 use super::*;
 use crate::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
 use crate::sandbox::{AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus};
@@ -122,7 +123,11 @@ impl InMemorySandboxStore {
             })?;
             let has_input = logs
                 .iter()
-                .any(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }));
+                .any(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
+                || state
+                    .agent_startup
+                    .get(&agent.id)
+                    .is_some_and(|startup| startup.first_command.is_some());
             let mut candidate = state.clone();
             if let Some(kind) = admission.initialize_reused_agent(&mut agent, has_input)? {
                 candidate
@@ -136,6 +141,7 @@ impl InMemorySandboxStore {
                         kind,
                     });
                 candidate.agents.insert(agent.id.clone(), agent.clone());
+                super::startup_commands::stage_pending_command(&mut candidate, &admission, &agent)?;
             }
             if matches!(admission.origin, AgentOrigin::Trigger { .. }) {
                 candidate.agent_reuse_bindings.insert(
@@ -199,7 +205,7 @@ impl InMemorySandboxStore {
             });
         }
 
-        let creation = admission.materialize_for_parent(&workspace, &sandbox)?;
+        let mut creation = admission.materialize_for_parent(&workspace, &sandbox)?;
         let provenance = super::provenance::creation_record(
             &state,
             &admission,
@@ -267,6 +273,8 @@ impl InMemorySandboxStore {
             creation.agent.id.clone(),
             vec![creation.initial_log.clone()],
         );
+        stage_startup(&mut candidate, &admission, &creation.agent)?;
+        creation.agent = candidate.agents[&creation.agent.id].clone();
         if let Some(event) = revival {
             append_sandbox_event(
                 &mut candidate,
@@ -350,11 +358,13 @@ fn replay_agent_admission(
             initial_log,
         };
         creation.validate_replay()?;
-        return if binding.is_some() || admission.matches(&creation)? {
-            Ok(Some(AgentAdmissionResult::Existing(creation)))
-        } else {
-            Err(SandboxStoreError::AgentCreationConflict)
-        };
+        if binding.is_none() {
+            if !admission.matches(&creation)? {
+                return Err(SandboxStoreError::AgentCreationConflict);
+            }
+            super::agent_lifecycle::verify_startup_replay(state, &creation.agent.id, admission)?;
+        }
+        return Ok(Some(AgentAdmissionResult::Existing(creation)));
     }
     Ok(None)
 }
