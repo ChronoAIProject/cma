@@ -8,52 +8,25 @@ pub(super) fn checkpoint_sandbox_advanced(
     next: &Sandbox,
     checkpoint: &SandboxCheckpointRef,
     appended_at: &str,
-    nonblocking: bool,
 ) -> bool {
+    let Some(lease) = current
+        .lifecycle
+        .background_checkpoint
+        .as_ref()
+        .and_then(|capture| capture.work.lease.as_ref())
+    else {
+        return false;
+    };
     let mut expected = current.clone();
-    let result = if nonblocking {
-        let Some(capture) = current.lifecycle.background_checkpoint.as_ref() else {
-            return false;
-        };
-        let Some(lease) = capture.work.lease.as_ref() else {
-            return false;
-        };
-        expected.publish_background_checkpoint(
+    expected
+        .publish_background_checkpoint(
             checkpoint.clone(),
             &lease.holder,
             lease.fence,
             appended_at.into(),
         )
-    } else if let Some(capture) = current.lifecycle.checkpoint_capture.as_ref() {
-        let Some(lease) = capture.work.lease.as_ref() else {
-            return false;
-        };
-        expected
-            .publish_captured_checkpoint(
-                checkpoint.clone(),
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-            .map(|_| ())
-    } else if current.lifecycle.operation.is_none() {
-        expected
-            .publish_opportunistic_checkpoint(checkpoint.clone(), appended_at.into())
-            .map(|_| ())
-    } else {
-        let Some(lease) = current.work.lease.as_ref() else {
-            return false;
-        };
-        expected
-            .publish_lifecycle_checkpoint(
-                checkpoint.clone(),
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-            .map(|_| ())
-    };
-    result.is_ok() && expected == *next
+        .is_ok()
+        && expected == *next
 }
 
 pub(super) fn lifecycle_sandbox_advanced(

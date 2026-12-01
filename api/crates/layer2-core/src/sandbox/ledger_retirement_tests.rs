@@ -31,7 +31,6 @@ fn fixture() -> SandboxHierarchyRecord {
     let mut agent = agent(&workspace, &worktree, "agent");
     agent.status = AgentStatus::Deleted;
     agent.deleted_at = Some(NOW.into());
-    agent.work.step = AgentWorkStep::None;
     SandboxHierarchyRecord {
         sandbox: parent,
         workspaces: vec![workspace],
@@ -66,7 +65,7 @@ fn ledger_retirement_preserves_live_unknown_and_unsettled_resources() {
         match case {
             0 => value.agents[0].status = AgentStatus::Stopped,
             1 => value.agents[0].deleted_at = None,
-            2 => value.agents[0].work.step = AgentWorkStep::RemoveHome,
+            2 => value.agents[0].status = AgentStatus::Deleting,
             3 => {
                 value.agents[0].work.lease = Some(AgentWorkLease {
                     holder: "fixture-worker".into(),

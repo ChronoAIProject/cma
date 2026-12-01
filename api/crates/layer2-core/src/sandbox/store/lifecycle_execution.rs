@@ -1,5 +1,5 @@
 mod agents;
-use agents::{validate_agent_change, validate_checkpoint_agents};
+use agents::validate_agent_change;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +9,7 @@ use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep,
+    SandboxLifecycleOperation, SandboxStatus,
 };
 use crate::seconds_from_rfc3339;
 
@@ -88,7 +88,9 @@ impl SandboxMutationGuard {
             && self.expected_revision == sandbox.revision
             && self.status == sandbox.status
             && match (self.op_lease.as_ref(), sandbox.operation_lease()) {
-                (Some(original), Some(current)) if current.lease_until_ms >= original.lease_until_ms => {
+                (Some(original), Some(current))
+                    if current.lease_until_ms >= original.lease_until_ms =>
+                {
                     let mut renewed = original.clone();
                     renewed.lease_until_ms = current.lease_until_ms;
                     renewed == *current
@@ -245,22 +247,7 @@ pub fn validate_checkpoint_mutation(
     mutation: &SandboxCheckpointMutation,
 ) -> Result<(), SandboxStoreError> {
     validate_guard(current, &mutation.guard)?;
-    let eligible = match current.lifecycle.operation.as_ref() {
-        None => current.status == SandboxStatus::Active && current.work.lease.is_none(),
-        Some(SandboxLifecycleOperation::Pause {
-            phase: crate::sandbox::SandboxPausePhase::CaptureAndPublishCheckpoint,
-            ..
-        })
-        | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: crate::sandbox::SandboxImageRotationPhase::CaptureAndPublishCheckpoint,
-            ..
-        }) => {
-            current.work.step == SandboxWorkStep::RunLifecycleOperation
-                && current.work.lease.is_some()
-        }
-        _ => false,
-    };
-    if !eligible || current.runtime.is_none() {
+    if !mutation.nonblocking || !agents.is_empty() || !mutation.agents.is_empty() {
         return Err(SandboxStoreError::Conflict);
     }
     validate_next_sandbox(current, &mutation.sandbox, &mutation.appended_at)?;
@@ -268,49 +255,11 @@ pub fn validate_checkpoint_mutation(
         .checkpoint
         .validate()
         .map_err(|_| invalid("checkpoint reference is invalid"))?;
-    if !mutation.nonblocking {
-        let live = agents.iter().filter(|(agent, _)| agent.status.is_live());
-        let expected = live
-            .clone()
-            .map(|(agent, _)| SandboxCheckpointAgentGuard::capture(agent))
-            .collect::<BTreeSet<_>>();
-        let captured = mutation.agents.iter().cloned().collect::<BTreeSet<_>>();
-        if live.count() != expected.len()
-            || captured.len() != mutation.agents.len()
-            || captured != expected
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if agents.iter().any(|(agent, last_seq)| {
-            agent.status.is_live() && agent.conversation.last_seq != *last_seq
-        }) {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-    } else if !mutation.agents.is_empty()
-        || current
-            .lifecycle
-            .background_checkpoint
-            .as_ref()
-            .is_none_or(|capture| {
-                capture.progress.uploaded.is_none() || capture.work.lease.is_none()
-            })
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if !mutation.nonblocking {
-        let rows = agents
-            .iter()
-            .map(|(agent, _)| agent.clone())
-            .collect::<Vec<_>>();
-        validate_checkpoint_agents(current, &rows, &mutation.checkpoint)?;
-    }
-
     if !checkpoint_sandbox_advanced(
         current,
         &mutation.sandbox,
         &mutation.checkpoint,
         &mutation.appended_at,
-        mutation.nonblocking,
     ) {
         return Err(invalid(
             "checkpoint publication changed unrelated sandbox state",
@@ -335,7 +284,7 @@ pub fn validate_lifecycle_mutation(
     if current.lifecycle.checkpoint_capture.is_some()
         || mutation.sandbox.lifecycle.checkpoint_capture.is_some()
     {
-        return super::checkpoint_capture::validate_capture_mutation(current, agents, mutation);
+        return Err(SandboxStoreError::Conflict);
     }
     validate_next_sandbox(current, &mutation.sandbox, &mutation.appended_at)?;
     if mutation.agents.len() > MAX_SANDBOX_LIFECYCLE_AGENTS

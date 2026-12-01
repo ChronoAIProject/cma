@@ -60,7 +60,13 @@ impl Sandbox {
         let event = if next.status == SandboxStatus::Paused {
             let lease = revive_lease
                 .ok_or_else(|| SandboxModelError::invalid_value("sandbox.creation_admission"))?;
-            next.begin_revive(cause, at.clone(), lease)?;
+            next.validate_revive_lease(&lease)?;
+            next.lifecycle.home_recovery =
+                Some(next.lifecycle.select_home_recovery()?.ok_or_else(|| {
+                    SandboxModelError::invalid_value("sandbox.creation_admission.home")
+                })?);
+            next.transition(SandboxStatus::Reviving, at.clone(), None)?;
+            next.hydrate_operation_lease(Some(lease));
             Some(SandboxEventKind::StatusChanged {
                 from: SandboxStatus::Paused,
                 to: SandboxStatus::Reviving,
@@ -77,6 +83,31 @@ impl Sandbox {
         next.validate()?;
         *self = next;
         Ok(event)
+    }
+
+    pub(super) fn validate_revive_lease(
+        &self,
+        lease: &ActiveOpLease,
+    ) -> Result<(), SandboxModelError> {
+        let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+            .expect("the fixed lease duration fits in i64");
+        let expected = lease
+            .lease_until_ms
+            .checked_sub(duration)
+            .filter(|time| *time >= 0)
+            .and_then(|admitted_at| {
+                ActiveOpLease::successor(
+                    self.operation_lease(),
+                    lease.op_id.clone(),
+                    MajorOpKind::ReviveSandbox,
+                    lease.owner_member.clone(),
+                    admitted_at,
+                )
+            });
+        if expected.as_ref() != Some(lease) {
+            return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
+        }
+        Ok(())
     }
 
     /// Only Agents with published runtime identity participate in retained Home recovery.

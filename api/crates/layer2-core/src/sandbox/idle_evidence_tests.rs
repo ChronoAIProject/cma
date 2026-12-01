@@ -172,7 +172,7 @@ fn workspace(sandbox: &Sandbox) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, IDLE_AT.into()),
+        work: WorkspaceWorkState::settled(IDLE_AT.into()),
         next_worktree_number: 1,
         created_at: IDLE_AT.into(),
         ready_at: Some(IDLE_AT.into()),
