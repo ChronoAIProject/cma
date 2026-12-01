@@ -142,12 +142,14 @@ async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
             f.peer.save_sandbox(1, f.parent.clone()).await.unwrap();
 
             let before = f.rows().await;
+            assert!(!f.original.profile_bootstrap_is_ready(&f.parent));
             assert_eq!(
                 f.peer.commit(publication(&f.original)).await,
                 Err(SandboxStoreError::Conflict)
             );
             assert_eq!(f.rows().await, before);
             f.original.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+            assert!(f.original.profile_bootstrap_is_ready(&f.parent));
             f.peer
                 .workspaces
                 .replace_one(

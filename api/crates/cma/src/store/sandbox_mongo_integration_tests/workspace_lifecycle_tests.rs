@@ -145,38 +145,72 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_removal_locks_the_row_and_durably_admits_live_child_cleanup() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
     let (client, name) = database("workspace_removal").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = sandbox("sbx_workspace_removal");
     store.create_sandbox(parent.clone()).await.unwrap();
     let candidate = workspace(&parent, "wks_atomic", "removal-project");
-    store.create_workspace(candidate.clone()).await.unwrap();
-    let (_, mut agent) = worktree_and_agent(&parent.id);
+    assert_eq!(
+        store
+            .admit_workspace(workspace_admission(candidate.clone()))
+            .await
+            .unwrap(),
+        WorkspaceAdmissionResult::Created(candidate.clone())
+    );
+    let query = doc! {"_id": candidate.id.as_str()};
+    let row = store
+        .workspaces
+        .find_one(query.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let created: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(created.op_kind, MajorOpKind::CreateWorkspace);
+    let (mut tree, mut agent) = worktree_and_agent(&parent.id);
+    tree.path = format!("{}/.worktrees/{}", candidate.path, tree.name);
+    store.create_worktree(tree.clone()).await.unwrap();
     agent.workspace_id = candidate.id.clone();
     store.create_agent(agent.clone()).await.unwrap();
 
     let removing = store
-        .begin_workspace_removal(&candidate.id, &candidate.owner, NOW.into())
+        .begin_workspace_removal(&candidate.id, &candidate.owner, MINUTE.into())
         .await
         .unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert_eq!(removing.work.step, WorkspaceWorkStep::Remove);
     assert_eq!(removing.revision, 2);
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
-    let raw = store
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let raw = peer
         .workspaces
-        .find_one(doc! { "_id": candidate.id.as_str() })
+        .find_one(query.clone())
         .await
         .unwrap()
         .unwrap();
+    let admitted: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(raw.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(admitted.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(admitted.op_fence, created.op_fence + 1);
+    assert_ne!(admitted.op_id, created.op_id);
+    assert_eq!(
+        raw.get_document("workspace_removal_victims").unwrap(),
+        &doc! {
+            "agents": [agent.id.as_str()], "worktrees": [tree.id.as_str()],
+        }
+    );
     assert_eq!(raw.get_i64("removal_lock_fence").unwrap(), 1);
     assert_eq!(
-        store
-            .begin_workspace_removal(&candidate.id, &candidate.owner, NOW.into())
+        peer.begin_workspace_removal(&candidate.id, &candidate.owner, MINUTE.into())
             .await
             .unwrap(),
         removing
     );
+    assert_eq!(peer.workspaces.find_one(query).await.unwrap(), Some(raw));
+    assert_eq!(peer.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(peer.get_worktree(&tree.id).await.unwrap(), Some(tree));
     client.database(&name).drop().await.unwrap();
 }
 
