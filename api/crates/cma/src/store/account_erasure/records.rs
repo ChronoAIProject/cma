@@ -220,7 +220,7 @@ async fn run(
             cursor.advance();
             continue;
         }
-        if entry.collection == cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS {
+        if entry.collection == cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS {
             if !super::sandbox_claims::confirm_page(
                 db,
                 contexts,

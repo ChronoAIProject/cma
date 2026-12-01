@@ -6,8 +6,11 @@ use crate::store::agent_failure_pacing::ownership::{record::TestObservation, FIE
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::Authority;
-use layer2_core::sandbox::store::{AgentStore, AgentWorkerStore};
-use layer2_core::sandbox::{Agent, AgentWorkStep};
+use layer2_core::sandbox::store::AgentStore;
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    Agent, AgentWorkLease,
+};
 use mongodb::bson::{Bson, DateTime};
 use std::time::SystemTime;
 
@@ -21,18 +24,12 @@ async fn claimed() -> (
 ) {
     let (client, name, store) = database().await;
     let (_, mut agent) = fixture(&store, "retry-race").await;
-    let revision = agent.revision;
-    agent.work.schedule(
-        AgentWorkStep::PublishConnection,
-        "2026-01-01T00:00:00Z".into(),
-    );
-    agent.revision += 1;
-    store.save_agent(revision, agent.clone()).await.unwrap();
-    let store = store
+    let mut store = store
         .enable_agent_ownership("manager-a".into())
         .await
         .unwrap()
         .with_ownership_retry_hints(true);
+    store.fixture_agent_placement(&agent).await;
     let manager = OwnershipCoordinator::register(
         store.agent_ownership.as_ref().unwrap().clone(),
         member("manager-a"),
@@ -40,18 +37,49 @@ async fn claimed() -> (
     .await
     .unwrap();
     let authority = manager.acquire(&agent.id).await.unwrap().unwrap();
+    store.agent_manager_instance = Some(authority.token.instance_id.clone());
     let now = SystemTime::now();
-    let agent = authority
-        .run(store.claim_agent_work(
-            &agent.id,
-            "worker",
-            layer2_core::rfc3339_at(now),
-            layer2_core::rfc3339_at(now + Duration::from_secs(600)),
-        ))
+    let millis = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let operation = ActiveOpLease::successor(
+        agent.operation_lease(),
+        "retained-connection".into(),
+        MajorOpKind::Turn,
+        authority.token.instance_id.clone(),
+        millis,
+    )
+    .unwrap();
+    agent.work.lease = Some(AgentWorkLease {
+        holder: operation.owner_member.clone(),
+        fence: operation.op_fence,
+        expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(600)),
+    });
+    agent.work.next_fence = operation.op_fence + 1;
+    agent.hydrate_operation_lease(Some(operation.clone()));
+    let mut fields = crate::store::agents::agent_replacement_fields(&agent).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&operation).unwrap(),
+    );
+    fields.insert(
+        "agent_manager_work_epoch",
+        i64::try_from(authority.token.epoch).unwrap(),
+    );
+    let written = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
+            doc! {"$set": fields},
+        )
         .await
-        .unwrap()
-        .unwrap()
         .unwrap();
+    assert_eq!(written.matched_count, 1);
+    let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(agent.work.lease.as_ref().unwrap().fence, operation.op_fence);
     let captured = TestObservation::capture(&store, &agent, &authority.token).await;
     (client, name, store, agent, authority, captured)
 }
