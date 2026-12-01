@@ -3,6 +3,8 @@ use base64::Engine as _;
 
 #[path = "owner_service_access_tests.rs"]
 mod owner_service_access;
+#[path = "api_bearer_readiness_tests.rs"]
+mod readiness;
 #[path = "api_bearer_refusal_tests.rs"]
 mod refusals;
 #[path = "scoped_oauth_tests.rs"]
