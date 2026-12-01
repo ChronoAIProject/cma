@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use super::{budget, invalid, processes, storage_error};
 use crate::config::RuntimeConfig;
@@ -7,6 +8,7 @@ use crate::mutation_journal::{Operation, Record, Status};
 
 pub(crate) struct Entry {
     pub(crate) record: Record,
+    #[cfg(test)]
     pub(crate) new: bool,
 }
 
@@ -117,7 +119,11 @@ pub(super) fn begin(
 ) -> Result<Entry> {
     let stored = load(db, config, operation)?.ok_or_else(invalid)?;
     if let Some(record) = stored.record {
-        return Ok(Entry { record, new: false });
+        return Ok(Entry {
+            record,
+            #[cfg(test)]
+            new: false,
+        });
     }
     let record = Record::started(config, operation)?;
     db.execute(
@@ -130,7 +136,11 @@ pub(super) fn begin(
     )
     .map_err(|_| storage_error())?;
     processes::update(db, config, &record)?;
-    Ok(Entry { record, new: true })
+    Ok(Entry {
+        record,
+        #[cfg(test)]
+        new: true,
+    })
 }
 
 pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -> Result<()> {
@@ -163,6 +173,46 @@ pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -
     budget::finish(db, &scope, stored.normal)
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum MutationOutcome {
+    Completed { receipt: serde_json::Value },
+    Failed { code: String, detail: String },
+    Indeterminate { code: String, detail: String },
+}
+
+impl MutationOutcome {
+    pub(super) fn state(&self) -> i64 {
+        match self {
+            Self::Completed { .. } => 2,
+            Self::Failed { .. } => 3,
+            Self::Indeterminate { .. } => 4,
+        }
+    }
+
+    pub(super) fn encode(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Completed { receipt } if !receipt.is_object() => return Err(invalid()),
+            Self::Failed { code, detail } | Self::Indeterminate { code, detail }
+                if code.is_empty()
+                    || code.len() > 128
+                    || detail.chars().count() > 1_024
+                    || !code
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') =>
+            {
+                return Err(invalid());
+            }
+            _ => {}
+        }
+        let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
+}
+
 fn status_number(status: Status) -> i64 {
     match status {
         Status::Started => 1,
@@ -170,4 +220,16 @@ fn status_number(status: Status) -> i64 {
         Status::Failed => 3,
         Status::Indeterminate => 4,
     }
+}
+
+pub(super) fn evict_terminals(db: &Connection, scope: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM mutation_receipts WHERE scope=?1 AND terminal_rank <= (
+            SELECT terminal_rank FROM mutation_receipts
+            WHERE scope=?1 AND terminal_rank IS NOT NULL
+            ORDER BY terminal_rank DESC LIMIT 1 OFFSET ?2
+        )",
+        params![scope, super::ring::RECEIPTS_PER_SCOPE],
+    )
+    .map_err(|_| super::storage_error())
 }

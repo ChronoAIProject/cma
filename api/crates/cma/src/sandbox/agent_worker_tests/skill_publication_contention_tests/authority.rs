@@ -6,6 +6,7 @@ use layer2_core::agent_ownership::{
 #[tokio::test(start_paused = true)]
 async fn expired_skill_claim_is_not_published_or_reinstalled() {
     let (mut h, skills, claimed) = skill_fixture().await;
+    h.backend.record_install_skill_requests();
     let store = inject(&mut h, skills, Fault::Abort(Change::Expire));
     let result = h
         .worker
@@ -13,7 +14,7 @@ async fn expired_skill_claim_is_not_published_or_reinstalled() {
         .await;
     assert_eq!(result, Err(SandboxStoreError::Conflict));
     assert_eq!(attempts(&store), 1);
-    assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+    assert_eq!(h.backend.install_skill_requests().len(), 1);
     let saved = h.stored(&claimed.id).await;
     assert_eq!(saved.work.lease, claimed.work.lease);
     assert_eq!(
@@ -26,6 +27,7 @@ async fn expired_skill_claim_is_not_published_or_reinstalled() {
 async fn skill_completion_keeps_original_owner_epoch() {
     for change in [Change::None, Change::OwnerReplacement] {
         let (mut h, skills, claimed) = skill_fixture().await;
+        h.backend.record_install_skill_requests();
         let ownership = Arc::new(MemoryOwnershipStore::default());
         let coordinator = OwnershipCoordinator::register(
             ownership.clone(),
@@ -61,7 +63,7 @@ async fn skill_completion_keeps_original_owner_epoch() {
             assert_eq!(result, Ok(Ok(())));
         }
         assert_eq!(attempts(&store), if replaced { 1 } else { 2 });
-        assert_eq!(calls(&h, WireOperation::InstallAgentSkill).await, 1);
+        assert_eq!(h.backend.install_skill_requests().len(), 1);
         assert_eq!(
             h.stored(&claimed.id).await.work.live_skills[0].status,
             if replaced {
@@ -82,6 +84,7 @@ async fn skill_result_uses_parents_observed_before_install() {
         Change::Worktree,
     ] {
         let (mut h, skills, claimed) = skill_fixture().await;
+        h.backend.record_install_skill_requests();
         // Change the durable parent after the original runtime was adopted and
         // material was pinned, before the native response and first publication.
         let store = inject(&mut h, skills, Fault::AfterPin(change));
@@ -89,11 +92,7 @@ async fn skill_result_uses_parents_observed_before_install() {
             .worker
             .execute_claimed_for_test(claimed.clone(), h.now)
             .await;
-        assert_eq!(
-            calls(&h, WireOperation::InstallAgentSkill).await,
-            1,
-            "{change:?}"
-        );
+        assert_eq!(h.backend.install_skill_requests().len(), 1, "{change:?}");
         assert_eq!(result, Err(SandboxStoreError::Conflict), "{change:?}");
         assert_eq!(attempts(&store), 0, "{change:?}");
         assert_eq!(

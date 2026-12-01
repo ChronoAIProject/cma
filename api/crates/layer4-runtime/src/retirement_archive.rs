@@ -16,6 +16,7 @@ mod probe_sources;
 mod transfer;
 pub(crate) use transfer::Direction;
 mod indexed;
+pub(crate) use indexed::{BoundedReceiptReference, PreparedBoundedReceipt};
 mod indexed_deactivation;
 pub(crate) use indexed_deactivation::{deactivate_collected_held, deactivate_held};
 mod record;
@@ -53,6 +54,7 @@ pub(crate) enum Version {
     Legacy = 1,
     Indexed = 2,
     Collection = 3,
+    Bounded = 4,
 }
 
 /// Only a complete source selection and authoritative settled-deletion proof
@@ -152,6 +154,9 @@ impl Archive {
     /// The bounded partial index makes this independent of archive history size.
     pub(crate) async fn require_ready(&self) -> Result<()> {
         self.verify()?;
+        if self.version == Version::Bounded {
+            return Err(invalid());
+        }
         require_reserve(&self.path, self.anchor.as_deref())?;
         let version = self.version;
         self.storage
@@ -175,6 +180,9 @@ impl Archive {
     /// Both pending deactivation and completed groups permanently refuse.
     pub(crate) async fn authorize(&self, operations: &[Operation]) -> Result<()> {
         self.verify()?;
+        if self.version == Version::Bounded {
+            return Err(invalid());
+        }
         require_reserve(&self.path, self.anchor.as_deref())?;
         if operations.is_empty() || operations.len() > 2 {
             return Err(invalid());
@@ -216,7 +224,7 @@ impl Archive {
         mut read: impl FnMut(u32) -> Result<SourceRecord> + Send + 'static,
     ) -> Result<Receipt> {
         self.verify()?;
-        if self.version == Version::Collection {
+        if matches!(self.version, Version::Collection | Version::Bounded) {
             return Err(invalid());
         }
         if !record::digest(&proof.key)

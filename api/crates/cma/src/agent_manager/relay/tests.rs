@@ -11,25 +11,22 @@ use axum::{
     Router,
 };
 use layer2_core::{
-    agent_ownership::{
-        candidates, test_support::MemoryOwnershipStore, OwnershipStore, PROTOCOL_VERSION,
-    },
+    agent_ownership::{test_support::MemoryOwnershipStore, OwnershipStore, PROTOCOL_VERSION},
     sandbox::{
         store::InMemorySandboxStore, AgentLiveFragment, AgentLiveFragmentKind,
         AgentLiveSubscription,
     },
 };
 
+pub(in crate::agent_manager::relay) use cluster_fixture::preferred_member;
 pub(crate) use cluster_fixture::{
-    acquire, acquire_for_store, cluster, cluster_with_store, Instance,
+    acquire, acquire_for_store, cluster, cluster_with_store, public_routes, Instance,
 };
 use cluster_fixture::{cluster_with_capacity, cluster_with_middleware};
 use tokio::task::JoinHandle;
+pub(in crate::agent_manager::relay) use transport_auth::poke_contracts;
 use transport_auth::test_auth;
-
-pub(crate) fn public_routes(relay: &Arc<Relay>, router: Router) -> Router {
-    relay.routes(router)
-}
+pub(crate) use transport_auth::{install_fixture_policy, with_fixture_ingress_audit};
 
 /// A canonical request ID, which the request context preserves end to end.
 const SAME_REQUEST: &str = "00000000-0000-4000-8000-000000000001";

@@ -45,67 +45,63 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn startup_policy_status_returns_effective_policy_only_when_requested() {
-    for enabled in [false, true] {
-        let mut fixture = Fixture::new();
-        fixture.config.legacy_journal_recovery_enabled = enabled;
-        let supervisor = Supervisor::start(fixture.config.clone(), SupervisorBoundary::default())
-            .await
-            .unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let app = crate::link::router(Arc::clone(&supervisor));
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let url = format!("http://{address}/runtime/control");
-        let request = fixture.request();
-        let frame = RequestFrame::RuntimeStatus(request.clone());
-        let baseline = client.post(&url).json(&frame).send().await.unwrap();
-        assert_eq!(baseline.headers()["content-type"], "application/json");
-        let baseline = baseline.bytes().await.unwrap();
-        assert_eq!(
-            RuntimeStartupPolicyObservation::decode(&baseline, &request).unwrap(),
-            None
-        );
-        let ResponseFrame::RuntimeStatus(baseline) = serde_json::from_slice(&baseline).unwrap()
-        else {
-            panic!("expected ordinary runtime status");
-        };
+    let fixture = Fixture::new();
+    let supervisor = Supervisor::start(fixture.config.clone(), SupervisorBoundary::default())
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::link::router(Arc::clone(&supervisor));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let url = format!("http://{address}/runtime/control");
+    let request = fixture.request();
+    let frame = RequestFrame::RuntimeStatus(request.clone());
+    let baseline = client.post(&url).json(&frame).send().await.unwrap();
+    assert_eq!(baseline.headers()["content-type"], "application/json");
+    let baseline = baseline.bytes().await.unwrap();
+    assert_eq!(
+        RuntimeStartupPolicyObservation::decode(&baseline, &request).unwrap(),
+        None
+    );
+    let ResponseFrame::RuntimeStatus(baseline) = serde_json::from_slice(&baseline).unwrap() else {
+        panic!("expected ordinary runtime status");
+    };
 
-        let observation = client
-            .post(&url)
-            .header("accept", RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE)
-            .json(&frame)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(
-            observation.headers()["content-type"],
-            RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE
-        );
-        let observation = observation.bytes().await.unwrap();
-        let readback = RuntimeStartupPolicyObservation::decode(&observation, &request)
-            .unwrap()
-            .unwrap();
-        assert_eq!(readback.runtime, baseline);
-        assert_eq!(readback.legacy_journal_recovery_enabled, enabled);
+    let observation = client
+        .post(&url)
+        .header("accept", RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE)
+        .json(&frame)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        observation.headers()["content-type"],
+        RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE
+    );
+    let observation = observation.bytes().await.unwrap();
+    let readback = RuntimeStartupPolicyObservation::decode(&observation, &request)
+        .unwrap()
+        .unwrap();
+    assert_eq!(readback.runtime, baseline);
+    assert!(!readback.legacy_journal_recovery_enabled);
 
-        let mut wrong = request;
-        wrong.generation += 1;
-        assert!(RuntimeStartupPolicyObservation::decode(&observation, &wrong).is_err());
-        let refused: ResponseFrame = client
-            .post(&url)
-            .header("accept", RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE)
-            .json(&RequestFrame::RuntimeStatus(wrong))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert!(matches!(refused, ResponseFrame::Failure(_)));
-        server.abort();
-        let _ = server.await;
-    }
+    let mut wrong = request;
+    wrong.generation += 1;
+    assert!(RuntimeStartupPolicyObservation::decode(&observation, &wrong).is_err());
+    let refused: ResponseFrame = client
+        .post(&url)
+        .header("accept", RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE)
+        .json(&RequestFrame::RuntimeStatus(wrong))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(matches!(refused, ResponseFrame::Failure(_)));
+    server.abort();
+    let _ = server.await;
 }
 
 #[tokio::test]
@@ -132,10 +128,11 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
         .build()
         .unwrap();
     let mut baseline = None;
+    let not_accepted = format!("{RUNTIME_LEDGER_STATUS_MEDIA_TYPE};q=0");
     for accept in [
         "application/json",
         RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
-        "application/vnd.cma.runtime-ledger-status.v1+json;q=0",
+        not_accepted.as_str(),
         "application/json",
     ] {
         let response = client
@@ -155,19 +152,56 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
             }
         );
         let bytes = response.bytes().await.unwrap();
-        if let Some(observation) =
-            RuntimeLedgerObservation::decode(&bytes, &fixture.request()).unwrap()
-        {
-            assert!(supported);
+        if supported {
+            let observation = RuntimeLedgerObservation::decode(&bytes, &fixture.request())
+                .expect("expected a contract-4 ledger observation");
             let RuntimeLedgerStatus::Indexed { counters } = observation.ledger else {
                 panic!("expected indexed counters")
             };
             assert_eq!(counters.operations, 0);
             assert_eq!(counters.maximum_bytes, 1024 * 1024 * 1024);
-            assert_eq!(counters.emergency_remaining_bytes, 16 * 1024 * 1024);
-            assert_eq!(counters.normal_outstanding_limit, 1024);
+            assert!(counters.allocated_bytes > 0);
+            assert_eq!(counters.receipt_scopes, 0);
+            assert_eq!(counters.terminal, 0);
+            assert_eq!(counters.max_terminal_per_scope, 0);
+            assert_eq!(counters.admitted, 0);
+            assert_eq!(counters.started, 0);
+            assert_eq!(counters.indeterminate, 0);
+            assert_eq!(
+                layer3_adapter::RuntimeLedgerCounters::TERMINAL_RETENTION_PER_SCOPE,
+                256
+            );
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["runtime_contract"], "4");
+            let fields = value["ledger"]["counters"].as_object().unwrap();
+            assert_eq!(
+                fields
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<std::collections::BTreeSet<_>>(),
+                std::collections::BTreeSet::from([
+                    "admitted",
+                    "allocated_bytes",
+                    "authority",
+                    "indeterminate",
+                    "logical_processes",
+                    "max_terminal_per_scope",
+                    "maximum_bytes",
+                    "operations",
+                    "receipt_scopes",
+                    "revision",
+                    "started",
+                    "store_id",
+                    "terminal",
+                ])
+            );
         } else {
-            assert!(!supported);
+            assert!(RuntimeLedgerObservation::decode(&bytes, &fixture.request()).is_err());
+            let ResponseFrame::RuntimeStatus(status) = serde_json::from_slice(&bytes).unwrap()
+            else {
+                panic!("expected ordinary runtime status");
+            };
+            status.validate_for(&fixture.request()).unwrap();
             if let Some(original) = &baseline {
                 assert_eq!(original, &bytes);
             } else {

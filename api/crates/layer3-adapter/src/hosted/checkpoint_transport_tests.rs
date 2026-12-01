@@ -1,599 +1,433 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
-use sha2::{Digest as _, Sha256};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-
 use super::*;
-use crate::hosted::{CheckpointArchiveReceipt, CheckpointArchiveStore};
-use crate::WriterState;
+use crate::codex::{CodexAdapter, CodexSandboxSpec};
+use crate::wire::FencedRequest;
+use crate::{RuntimeCredential, SandboxAdapter, SandboxSpec, WorkspaceSource};
+use lifecycle::*;
 
-const AUTH: (&str, &str) = ("OPEN-SANDBOX-API-KEY", "provider-secret");
-
-struct HttpFixture {
-    url: Url,
-    request: tokio::task::JoinHandle<Vec<u8>>,
+pub(in crate::hosted) fn bootstrap_request(
+    receiver: &RuntimeIdentity,
+    rt_op_id: &str,
+) -> BootstrapRuntimeRequest {
+    envelope(
+        receiver,
+        None,
+        3,
+        BootstrapRuntimePayload {
+            rt_op_id: state::digest(rt_op_id.as_bytes()),
+            credential: credential(),
+            install: CommandPlan {
+                commands: vec!["true".into()],
+                timeout_seconds: 10,
+                total_timeout_seconds: 10,
+                output_limit_bytes: 1024,
+            },
+            default_workspace: WorkspacePlan {
+                workspace_id: "workspace-id".into(),
+                name: "main".into(),
+                source: WorkspaceSource::Init,
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+        },
+    )
 }
 
-async fn serve(response: Vec<u8>, path: &str) -> HttpFixture {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("HTTP fixture binds");
-    let address = listener.local_addr().expect("HTTP fixture address");
-    let request = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.expect("HTTP fixture accepts");
-        let request = read_request(&mut stream).await;
-        stream
-            .write_all(&response)
-            .await
-            .expect("HTTP fixture writes response");
-        stream.shutdown().await.expect("HTTP fixture closes");
-        request
-    });
-    HttpFixture {
-        url: Url::parse(&format!("http://{address}{path}")).expect("fixture URL"),
-        request,
+pub(in crate::hosted) fn credential() -> CredentialPlan {
+    CredentialPlan {
+        value: RuntimeCredential::new("fixture-runtime-credential"),
+        custody_generation: Some(1),
+        github_route: None,
     }
 }
 
-async fn read_request(stream: &mut tokio::net::TcpStream) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let header_end = loop {
-        let mut chunk = [0_u8; 1_024];
-        let read = stream.read(&mut chunk).await.expect("fixture reads");
-        assert!(read > 0, "client closed before request headers completed");
-        bytes.extend_from_slice(&chunk[..read]);
-        if let Some(index) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            break index + 4;
-        }
+pub(in crate::hosted) fn envelope<T>(
+    receiver: &RuntimeIdentity,
+    workspace_id: Option<&str>,
+    fence: u64,
+    payload: T,
+) -> FencedRequest<T> {
+    FencedRequest::new_v4(
+        fence,
+        payload,
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: receiver.clone(),
+            workspace_id: workspace_id.map(str::to_owned),
+        },
+    )
+}
+
+pub(in crate::hosted) async fn fixture() -> (
+    CodexAdapter,
+    InMemoryHostedBackend,
+    RuntimeHandle,
+    RuntimeIdentity,
+) {
+    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let handle = adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "lifecycle-fixture".into(),
+            ..SandboxSpec::default()
+        })
+        .await
+        .unwrap();
+    let receiver = state::runtime_identity(&backend.runtimes.lock().await[&handle]).unwrap();
+    (adapter, backend, handle, receiver)
+}
+
+#[tokio::test]
+async fn v4_hosted_lower_fence_refuses_cached_receipt() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let mut request = bootstrap_request(&receiver, "fixture-bootstrap");
+    let first = adapter.bootstrap_runtime(&handle, &request).await.unwrap();
+
+    request.authority_fence = 5;
+    let accepted = adapter.bootstrap_runtime(&handle, &request).await.unwrap();
+    assert_eq!(accepted.authority_fence, 5);
+    assert_eq!(accepted.receipt, first.receipt);
+
+    // The runtime must still consult the current owner before replaying a receipt.
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority as _};
+    let revoked = TestAuthority::new(9);
+    revoked.revoke();
+    assert!(scope(revoked, adapter.bootstrap_runtime(&handle, &request))
+        .await
+        .is_err());
+
+    request.authority_fence = 4;
+    assert_eq!(
+        adapter.bootstrap_runtime(&handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence: 5 })
+    );
+    request.request.install.commands.push("false".into());
+    assert_eq!(
+        adapter.bootstrap_runtime(&handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence: 5 })
+    );
+
+    request.authority_fence = 5;
+    assert!(matches!(
+        adapter.bootstrap_runtime(&handle, &request).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    let snapshot = backend.snapshot(&handle).await.unwrap();
+    assert_eq!(snapshot.workspaces.len(), 1);
+    assert!(snapshot.credential_delivered);
+}
+
+#[tokio::test]
+async fn v4_hosted_invalid_bootstrap_publishes_no_workspace_or_credential() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let mut request = bootstrap_request(&receiver, "fixture-invalid-bootstrap");
+    request.request.default_workspace.name = "../invalid".into();
+    assert!(matches!(
+        adapter.bootstrap_runtime(&handle, &request).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    let snapshot = backend.snapshot(&handle).await.unwrap();
+    assert!(snapshot.workspaces.is_empty());
+    assert!(!snapshot.credential_delivered);
+}
+
+fn launch() -> AgentProcessPlan {
+    AgentProcessPlan {
+        program: "fixture-agent".into(),
+        args: vec![],
+        env: BTreeMap::new(),
+    }
+}
+
+pub(in crate::hosted) fn open_request(
+    receiver: &RuntimeIdentity,
+    slot: &str,
+) -> OpenAgentCompleteRequest {
+    let resources = AgentResourcePlan {
+        agent_id: AgentSlot::new(slot),
+        worktree: WorktreeTarget {
+            workspace: "main".into(),
+            name: slot.into(),
+        },
+        base: "HEAD".into(),
+        files: vec![],
+        symlinks: vec![],
+        skills: vec![],
     };
-    let headers = String::from_utf8_lossy(&bytes[..header_end]);
-    let content_length = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().expect("content length"))
-        })
-        .unwrap_or_default();
-    while bytes.len() < header_end + content_length {
-        let mut chunk = [0_u8; 1_024];
-        let read = stream.read(&mut chunk).await.expect("fixture reads body");
-        assert!(read > 0, "client closed before request body completed");
-        bytes.extend_from_slice(&chunk[..read]);
-    }
-    bytes
-}
-
-fn response(status: &str, headers: &[(&str, String)], body: &[u8]) -> Vec<u8> {
-    let mut response = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        response.push_str(&format!("{name}: {value}\r\n"));
-    }
-    response.push_str("\r\n");
-    let mut bytes = response.into_bytes();
-    bytes.extend_from_slice(body);
-    bytes
-}
-
-fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .expect("test HTTP client")
-}
-
-fn digest(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn checkpoint(bytes: &[u8]) -> CheckpointReceipt {
-    let sha256 = digest(bytes);
-    CheckpointReceipt {
-        epoch: 7,
-        object_reference: format!("home-{sha256}.cma"),
-        sha256,
-        writers: WriterState::Resumed,
-    }
-}
-
-fn restore(bytes: &[u8]) -> RestoreRequest {
-    let sha256 = digest(bytes);
-    RestoreRequest {
-        object_reference: format!("home-{sha256}.cma"),
-        sha256,
-    }
-}
-
-#[derive(Default)]
-struct UploadStore {
-    calls: AtomicUsize,
-    uploaded: Mutex<Option<UploadedArchive>>,
-    alter_receipt: bool,
-    refuse_upload: bool,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct UploadedArchive {
-    object_reference: String,
-    sha256: String,
-    size_bytes: u64,
-    bytes: Vec<u8>,
-}
-
-#[async_trait::async_trait]
-impl CheckpointArchiveStore for UploadStore {
-    async fn upload(
-        &self,
-        mut archive: CheckpointArchiveUpload,
-    ) -> crate::Result<CheckpointArchiveReceipt> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        if self.refuse_upload {
-            return Err(AdapterError::Unavailable(
-                "fixture storage rejection".into(),
-            ));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = archive.chunks.recv().await {
-            bytes.extend_from_slice(&chunk?);
-        }
-        *self.uploaded.lock().expect("upload record lock") = Some(UploadedArchive {
-            object_reference: archive.object_reference.clone(),
-            sha256: archive.sha256.clone(),
-            size_bytes: archive.size_bytes,
-            bytes,
-        });
-        Ok(CheckpointArchiveReceipt {
-            object_reference: archive.object_reference,
-            sha256: archive.sha256,
-            size_bytes: archive.size_bytes + u64::from(self.alter_receipt),
-        })
-    }
-
-    async fn download(&self, _object_reference: &str) -> crate::Result<CheckpointArchiveDownload> {
-        unreachable!("upload store is not downloaded")
-    }
-}
-
-struct DownloadStore {
-    reference: String,
-    sha256: String,
-    size_bytes: u64,
-    chunks: Mutex<Option<Vec<crate::Result<Vec<u8>>>>>,
-}
-
-impl DownloadStore {
-    fn new(request: &RestoreRequest, declared: u64, chunks: Vec<crate::Result<Vec<u8>>>) -> Self {
-        Self {
-            reference: request.object_reference.clone(),
-            sha256: request.sha256.clone(),
-            size_bytes: declared,
-            chunks: Mutex::new(Some(chunks)),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl CheckpointArchiveStore for DownloadStore {
-    async fn upload(
-        &self,
-        _archive: CheckpointArchiveUpload,
-    ) -> crate::Result<CheckpointArchiveReceipt> {
-        unreachable!("download store is not uploaded")
-    }
-
-    async fn download(&self, _object_reference: &str) -> crate::Result<CheckpointArchiveDownload> {
-        let chunks = self
-            .chunks
-            .lock()
-            .expect("download chunks lock")
-            .take()
-            .expect("download happens once");
-        let (sender, receiver) = mpsc::channel(chunks.len().max(1));
-        for chunk in chunks {
-            sender.try_send(chunk).expect("download channel capacity");
-        }
-        drop(sender);
-        Ok(CheckpointArchiveDownload {
-            object_reference: self.reference.clone(),
-            sha256: self.sha256.clone(),
-            size_bytes: self.size_bytes,
-            chunks: receiver,
-        })
-    }
-}
-
-#[tokio::test]
-async fn export_streams_the_exact_runtime_archive_before_acknowledging() {
-    let bytes = b"sealed checkpoint bytes";
-    let checkpoint = checkpoint(bytes);
-    let fixture = serve(
-        response(
-            "200 OK",
-            &[("Content-Length", bytes.len().to_string())],
-            bytes,
-        ),
-        "/proxy/runtime/checkpoints/archive",
+    envelope(
+        receiver,
+        Some("workspace-id"),
+        1,
+        OpenAgentCompletePayload {
+            rt_op_id: state::digest(format!("fixture-open-{slot}").as_bytes()),
+            resources,
+            launch: launch(),
+        },
     )
-    .await;
-    let store = Arc::new(UploadStore::default());
-    let erased: Arc<dyn CheckpointArchiveStore> = store.clone();
+}
 
-    export(&client(), fixture.url, AUTH, &checkpoint, &erased)
-        .await
-        .expect("valid export commits");
-
-    let request = String::from_utf8(fixture.request.await.expect("fixture completes"))
-        .expect("export request is text");
-    assert!(request.starts_with("GET /proxy/runtime/checkpoints/archive HTTP/1.1"));
-    assert!(request
-        .to_ascii_lowercase()
-        .contains("open-sandbox-api-key: provider-secret"));
+pub(in crate::hosted) async fn open(
+    adapter: &CodexAdapter,
+    handle: &RuntimeHandle,
+    receiver: &RuntimeIdentity,
+    slot: &str,
+) -> (ReopenAgent, AgentResourcePlan) {
+    let request = open_request(receiver, slot);
+    let opened = adapter.open_agent_complete(handle, &request).await.unwrap();
     assert_eq!(
-        store.uploaded.lock().expect("upload record lock").as_ref(),
-        Some(&UploadedArchive {
-            object_reference: checkpoint.object_reference,
-            sha256: checkpoint.sha256,
-            size_bytes: bytes.len() as u64,
-            bytes: bytes.to_vec(),
-        })
+        opened,
+        adapter.open_agent_complete(handle, &request).await.unwrap()
     );
-}
-
-#[tokio::test]
-async fn export_rejects_missing_zero_or_oversized_content_lengths() {
-    let checkpoint = checkpoint(b"x");
-    let store = Arc::new(UploadStore::default());
-    let erased: Arc<dyn CheckpointArchiveStore> = store.clone();
-    let cases = [
-        Vec::new(),
-        vec![("Content-Length", "0".to_string())],
-        vec![(
-            "Content-Length",
-            (MAX_CHECKPOINT_ARCHIVE_BYTES + 1).to_string(),
-        )],
-    ];
-
-    for headers in cases {
-        let fixture = serve(response("200 OK", &headers, &[]), "/checkpoint").await;
-        let error = export(&client(), fixture.url, AUTH, &checkpoint, &erased)
-            .await
-            .expect_err("invalid content length is refused");
-        assert!(matches!(error, AdapterError::Rejected(_)));
-        fixture.request.await.expect("fixture completes");
-    }
-    assert_eq!(store.calls.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn export_preserves_storage_rejection_when_the_upload_channel_closes() {
-    let bytes = vec![0x35; 128 * 1024];
-    let checkpoint = checkpoint(&bytes);
-    let fixture = serve(
-        response(
-            "200 OK",
-            &[("Content-Length", bytes.len().to_string())],
-            &bytes,
-        ),
-        "/checkpoint",
+    (
+        ReopenAgent {
+            agent_id: opened.receipt.resources.agent_id,
+            conversation_id: opened.receipt.conversation_id,
+            cwd: opened.receipt.resources.worktree_path,
+            home: opened.receipt.resources.home,
+            launch: request.request.launch,
+        },
+        request.request.resources,
     )
-    .await;
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(UploadStore {
-        refuse_upload: true,
-        ..UploadStore::default()
-    });
+}
+
+#[tokio::test]
+async fn v4_hosted_agent_authority_applies_only_to_its_current_slot() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority as _};
+
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = bootstrap_request(&receiver, "fixture-owner-scope");
+    let owner = TestAuthority::new(1);
     assert_eq!(
-        export(&client(), fixture.url, AUTH, &checkpoint, &store)
-            .await
-            .unwrap_err(),
-        AdapterError::Unavailable("fixture storage rejection".into())
+        scope(
+            owner.clone(),
+            adapter.bootstrap_runtime(&handle, &bootstrap)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
     );
-    let _ = fixture.request.await;
-}
-
-#[tokio::test]
-async fn export_rejects_stream_hash_and_durable_receipt_mismatches() {
-    let bytes = b"runtime bytes";
-    let wrong_checkpoint = checkpoint(b"different bytes");
-    let fixture = serve(
-        response(
-            "200 OK",
-            &[("Content-Length", bytes.len().to_string())],
-            bytes,
-        ),
-        "/checkpoint",
-    )
-    .await;
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(UploadStore::default());
-    let error = export(&client(), fixture.url, AUTH, &wrong_checkpoint, &store)
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap)
         .await
-        .expect_err("runtime hash mismatch is refused");
-    assert!(matches!(error, AdapterError::Rejected(_)));
-    fixture.request.await.expect("fixture completes");
-
-    let checkpoint = checkpoint(bytes);
-    let fixture = serve(
-        response(
-            "200 OK",
-            &[("Content-Length", bytes.len().to_string())],
-            bytes,
-        ),
-        "/checkpoint",
-    )
-    .await;
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(UploadStore {
-        alter_receipt: true,
-        ..UploadStore::default()
-    });
-    let error = export(&client(), fixture.url, AUTH, &checkpoint, &store)
-        .await
-        .expect_err("durable receipt mismatch is refused");
-    assert!(matches!(error, AdapterError::Rejected(_)));
-    fixture.request.await.expect("fixture completes");
-}
-
-#[tokio::test]
-async fn import_streams_exact_length_and_accepts_legacy_no_content() {
-    let bytes = b"durable checkpoint bytes";
-    let request = restore(bytes);
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(DownloadStore::new(
-        &request,
-        bytes.len() as u64,
-        vec![Ok(bytes[..8].to_vec()), Ok(bytes[8..].to_vec())],
-    ));
-    let fixture = serve(
-        response("204 No Content", &[("Content-Length", "0".into())], &[]),
-        "/proxy/runtime/checkpoints/archive",
-    )
-    .await;
-
-    import(&client(), fixture.url, AUTH, &request, &store)
-        .await
-        .expect("valid import succeeds");
-
-    let raw = fixture.request.await.expect("fixture completes");
-    let header_end = raw
-        .windows(4)
-        .position(|part| part == b"\r\n\r\n")
-        .expect("request headers")
-        + 4;
-    let headers = String::from_utf8_lossy(&raw[..header_end]).to_ascii_lowercase();
-    assert!(headers.starts_with("put /proxy/runtime/checkpoints/archive http/1.1"));
-    assert!(headers.contains(&format!("content-length: {}", bytes.len())));
-    assert!(headers.contains("open-sandbox-api-key: provider-secret"));
-    assert!(headers.contains(&format!("accept: {CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE}")));
-    assert_eq!(&raw[header_end..], bytes);
-}
-
-#[tokio::test]
-async fn import_rejects_store_identity_hash_and_runtime_status_mismatches() {
-    let bytes = b"durable bytes";
-    let request = restore(bytes);
-    let invalid_store: Arc<dyn CheckpointArchiveStore> = Arc::new(DownloadStore {
-        reference: "another-object".into(),
-        sha256: request.sha256.clone(),
-        size_bytes: bytes.len() as u64,
-        chunks: Mutex::new(Some(vec![Ok(bytes.to_vec())])),
-    });
-    let error = import(
-        &client(),
-        Url::parse("http://127.0.0.1:1/checkpoint").expect("URL"),
-        AUTH,
-        &request,
-        &invalid_store,
-    )
-    .await
-    .expect_err("mismatched store metadata is refused before HTTP");
-    assert!(matches!(error, AdapterError::Rejected(_)));
-
-    let wrong = b"changed bytes";
-    assert_eq!(wrong.len(), bytes.len());
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(DownloadStore::new(
-        &request,
-        bytes.len() as u64,
-        vec![Ok(wrong.to_vec())],
-    ));
-    let fixture = serve(
-        response("204 No Content", &[("Content-Length", "0".into())], &[]),
-        "/checkpoint",
-    )
-    .await;
-    let error = import(&client(), fixture.url, AUTH, &request, &store)
-        .await
-        .expect_err("stream hash mismatch is refused");
-    assert!(matches!(error, AdapterError::Rejected(_)));
-    fixture.request.await.expect("fixture completes");
-
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(DownloadStore::new(
-        &request,
-        bytes.len() as u64,
-        vec![Ok(bytes.to_vec())],
-    ));
-    let fixture = serve(
-        response("200 OK", &[("Content-Length", "0".into())], &[]),
-        "/checkpoint",
-    )
-    .await;
-    let error = import(&client(), fixture.url, AUTH, &request, &store)
-        .await
-        .expect_err("an empty 200 is not a committed receipt");
-    assert!(matches!(error, AdapterError::Rejected(_)));
-    fixture.request.await.expect("fixture completes");
-}
-
-fn committed_upload(bytes: &[u8]) -> serde_json::Value {
-    let request = restore(bytes);
-    serde_json::to_value(CheckpointUploadResponse::Committed {
-        object_reference: request.object_reference,
-        sha256: request.sha256,
-        size_bytes: bytes.len() as u64,
-    })
-    .expect("upload receipt serializes")
-}
-
-async fn import_response(response: Vec<u8>, bytes: &[u8]) -> crate::Result<()> {
-    let request = restore(bytes);
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(DownloadStore::new(
-        &request,
-        bytes.len() as u64,
-        vec![Ok(bytes.to_vec())],
-    ));
-    let fixture = serve(response, "/checkpoint").await;
-    let result = import(&client(), fixture.url, AUTH, &request, &store).await;
-    fixture.request.await.expect("fixture completes");
-    result
-}
-
-fn upload_response(body: &[u8]) -> Vec<u8> {
-    response(
-        "200 OK",
-        &[
-            ("Content-Type", CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE.into()),
-            ("Content-Length", body.len().to_string()),
-        ],
-        body,
-    )
-}
-
-#[tokio::test]
-async fn import_accepts_only_the_exact_committed_upload_identity() {
-    let bytes = b"durable checkpoint bytes";
-    let valid = committed_upload(bytes);
-    import_response(upload_response(valid.to_string().as_bytes()), bytes)
-        .await
-        .expect("correlated completion is accepted");
-
-    for (field, value) in [
-        ("object_reference", serde_json::json!("other-object")),
-        ("sha256", serde_json::json!(digest(b"different"))),
-        ("size_bytes", serde_json::json!(bytes.len() + 1)),
-        ("unknown", serde_json::json!(true)),
-        ("type", serde_json::json!("pending")),
-    ] {
-        let mut wrong = valid.clone();
-        wrong[field] = value;
-        let result = import_response(upload_response(wrong.to_string().as_bytes()), bytes).await;
-        assert!(matches!(result, Err(AdapterError::Rejected(_))), "{field}");
-    }
-}
-
-#[tokio::test]
-async fn import_preserves_streamed_failure_classification() {
-    for retryable in [false, true] {
-        let body = serde_json::to_vec(&CheckpointUploadResponse::Failure {
-            code: "checkpoint_validation_failed".into(),
-            detail: "archive inspection refused the bytes".into(),
-            retryable,
-        })
         .unwrap();
-        let error = import_response(upload_response(&body), b"archive")
-            .await
-            .expect_err("a streamed failure is not completion");
-        assert_eq!(matches!(error, AdapterError::Unavailable(_)), retryable);
-        assert_eq!(matches!(error, AdapterError::Rejected(_)), !retryable);
-    }
-}
+    let workspace = envelope(
+        &receiver,
+        None,
+        1,
+        InitializeWorkspacePayload {
+            rt_op_id: state::digest(b"fixture-owner-workspace"),
+            workspace: WorkspacePlan {
+                workspace_id: "second-id".into(),
+                name: "second".into(),
+                ..bootstrap.request.default_workspace.clone()
+            },
+            setup: bootstrap.request.install,
+        },
+    );
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.initialize_workspace(&handle, &workspace)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+    let unrelated = open_request(&receiver, "agent-2");
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.open_agent_complete(&handle, &unrelated)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
 
-#[tokio::test]
-async fn import_rejects_malformed_truncated_and_oversized_receipts() {
-    let bytes = b"archive";
-    for body in [
-        b" \n\t".to_vec(),
-        b"{\"type\":\"committed\"".to_vec(),
-        vec![b' '; ERROR_BODY_BYTES + 1],
-    ] {
-        assert!(matches!(
-            import_response(upload_response(&body), bytes).await,
-            Err(AdapterError::Rejected(_))
+    let mut matching = open_request(&receiver, "agent-1");
+    for epoch in [1, 2] {
+        let queued_owner = TestAuthority::new(epoch);
+        let lock = backend.runtimes.lock().await;
+        let mut queued = Box::pin(scope(
+            queued_owner.clone(),
+            adapter.open_agent_complete(&handle, &matching),
         ));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        queued_owner.revoke();
+        drop(lock);
+        assert_eq!(queued.await, Err(AdapterError::AccessRevoked));
+        let before = backend.snapshot(&handle).await.unwrap();
+        assert_eq!(before.agents.len(), usize::from(epoch == 2));
+        let attached = scope(
+            TestAuthority::new(epoch + 1),
+            adapter.open_agent_complete(&handle, &matching),
+        )
+        .await
+        .unwrap();
+        assert_eq!(attached.authority_fence, matching.authority_fence);
+        matching.authority_fence += 1;
     }
-    let body = committed_upload(bytes).to_string();
-    let wrong_media = response(
-        "200 OK",
-        &[
-            ("Content-Type", "application/json".into()),
-            ("Content-Length", body.len().to_string()),
-        ],
-        body.as_bytes(),
-    );
-    assert!(matches!(
-        import_response(wrong_media, bytes).await,
-        Err(AdapterError::Rejected(_))
-    ));
-    let truncated = response(
-        "200 OK",
-        &[
-            ("Content-Type", CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE.into()),
-            ("Content-Length", (body.len() + 1).to_string()),
-        ],
-        body.as_bytes(),
-    );
-    assert!(matches!(
-        import_response(truncated, bytes).await,
-        Err(AdapterError::Unavailable(_))
-    ));
-    let unbounded = response(
-        "200 OK",
-        &[("Content-Type", CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE.into())],
-        &vec![b' '; ERROR_BODY_BYTES + 1],
-    );
-    assert!(matches!(
-        import_response(unbounded, bytes).await,
-        Err(AdapterError::Rejected(_))
-    ));
 }
 
 #[tokio::test]
-async fn import_heartbeats_keep_reads_alive_without_acknowledging_before_commit() {
-    use std::time::Duration;
-
-    let bytes = b"durable checkpoint bytes";
-    let request = restore(bytes);
-    let store: Arc<dyn CheckpointArchiveStore> = Arc::new(DownloadStore::new(
-        &request,
-        bytes.len() as u64,
-        vec![Ok(bytes.to_vec())],
-    ));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = Url::parse(&format!(
-        "http://{}/checkpoint",
-        listener.local_addr().unwrap()
-    ))
-    .unwrap();
-    let (ready, waiting) = tokio::sync::oneshot::channel();
-    let (release, released) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        read_request(&mut stream).await;
-        stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
-        // The total wait exceeds the client's idle deadline, but each heartbeat does not.
-        for _ in 0..12 {
-            stream.write_all(b"1\r\n \r\n").await.unwrap();
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        ready.send(()).unwrap();
-        released.await.unwrap();
-        let body = committed_upload(bytes).to_string();
-        stream
-            .write_all(format!("{:x}\r\n{body}\r\n0\r\n\r\n", body.len()).as_bytes())
-            .await
-            .unwrap();
-        stream.shutdown().await.unwrap();
-    });
-    let client = reqwest::Client::builder()
-        .read_timeout(Duration::from_millis(500))
-        .build()
+async fn v4_hosted_purge_requires_the_slots_recorded_worktree() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-purge"))
+        .await
         .unwrap();
-    let import = tokio::spawn(async move { import(&client, url, AUTH, &request, &store).await });
-    waiting.await.unwrap();
-    assert!(
-        !import.is_finished(),
-        "heartbeats must not publish completion"
+    let (first, resources) = open(&adapter, &handle, &receiver, "first").await;
+    let (sibling, sibling_resources) = open(&adapter, &handle, &receiver, "sibling").await;
+    let make_purge = |slot, fence, worktree| {
+        envelope(
+            &receiver,
+            Some("workspace-id"),
+            fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: state::digest(&fence.to_be_bytes()),
+                slot,
+                worktree,
+            },
+        )
+    };
+    let before = backend.snapshot(&handle).await.unwrap();
+    let nonexistent = WorktreeTarget {
+        name: "nonexistent".into(),
+        ..resources.worktree.clone()
+    };
+    for (fence, wrong) in [(2, nonexistent), (3, sibling_resources.worktree)] {
+        let request = make_purge(first.agent_id.clone(), fence, Some(wrong));
+        assert!(matches!(
+            adapter.purge_agent_slot(&handle, &request).await,
+            Err(AdapterError::OperationIdentityConflict(_))
+        ));
+        assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+    }
+    let exact = make_purge(first.agent_id.clone(), 4, Some(resources.worktree));
+    adapter.purge_agent_slot(&handle, &exact).await.unwrap();
+    let without_hint = make_purge(sibling.agent_id.clone(), 5, None);
+    adapter
+        .purge_agent_slot(&handle, &without_hint)
+        .await
+        .unwrap();
+    let after = backend.snapshot(&handle).await.unwrap();
+    assert!(after.worktrees.is_empty() && after.homes.is_empty() && after.agents.is_empty());
+    let remove = envelope(
+        &receiver,
+        None,
+        1,
+        RemoveWorkspacePayload {
+            rt_op_id: state::digest(b"remove-prepurged-workspace"),
+            workspace_id: "workspace-id".into(),
+            name: "main".into(),
+            agent_slots: vec![first.agent_id, sibling.agent_id],
+        },
     );
-    release.send(()).unwrap();
-    import
+    adapter.remove_workspace(&handle, &remove).await.unwrap();
+}
+
+#[tokio::test]
+async fn v4_hosted_open_reply_can_pause_after_the_effect_settles() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
+        .await
+        .unwrap();
+    let rt_op_id = state::digest(b"fixture-open-paused");
+    let (committed, release) = backend.pause_open_agent_complete_reply(&handle, &rt_op_id);
+    let runtime = handle.clone();
+    let opening = tokio::spawn(async move { open(&adapter, &runtime, &receiver, "paused").await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), committed)
         .await
         .unwrap()
-        .expect("streamed exact completion succeeds");
-    server.await.unwrap();
+        .unwrap();
+    assert!(backend
+        .snapshot(&handle)
+        .await
+        .unwrap()
+        .agents
+        .contains_key(&AgentSlot::new("paused")));
+    assert!(!opening.is_finished());
+    release.send(()).unwrap();
+    let (opened, _) = opening.await.unwrap();
+    assert_eq!(opened.agent_id, AgentSlot::new("paused"));
+}
+
+#[tokio::test]
+async fn v4_hosted_reopen_keeps_per_agent_results() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
+        .await
+        .unwrap();
+    let (first, _) = open(&adapter, &handle, &receiver, "first").await;
+    let (mut broken, _) = open(&adapter, &handle, &receiver, "broken").await;
+    let (third, _) = open(&adapter, &handle, &receiver, "third").await;
+    broken.conversation_id = ConversationId::new("a-different-conversation");
+
+    let successor = {
+        let mut runtimes = backend.runtimes.lock().await;
+        let runtime = runtimes.get_mut(&handle).unwrap();
+        runtime.boot_id = "1".repeat(32);
+        runtime.agents.clear();
+        runtime.credential_delivered = false;
+        state::runtime_identity(runtime).unwrap()
+    };
+    assert_eq!(receiver.home_identity, successor.home_identity);
+    assert_ne!(receiver.boot_id, successor.boot_id);
+    assert_eq!(
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
+            .await,
+        Err(AdapterError::AccessRevoked),
+    );
+    let receiver = successor;
+    let mut request = envelope(
+        &receiver,
+        None,
+        4,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: state::digest(b"fixture-reopen"),
+            credential: credential(),
+            pending_dir_tombstones: vec![
+                RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: "retired-workspace-id".into(),
+                    path: bootstrap.receipt.default_workspace.path,
+                },
+                RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: state::digest(b"fixture-old-worktree"),
+                    path: first.cwd.clone(),
+                },
+            ],
+            agents: vec![first.clone(), broken.clone(), third.clone()],
+        },
+    );
+    let opened = adapter
+        .restore_and_reopen_batch(&handle, &request)
+        .await
+        .unwrap();
+    assert!(matches!(
+        opened.receipt.agents.as_slice(),
+        [AgentReopenOutcome::Reopened(a), AgentReopenOutcome::AgentFault(b), AgentReopenOutcome::Reopened(c)]
+            if a.agent_id == first.agent_id && a.conversation_id == first.conversation_id
+                && b.agent_id == broken.agent_id && !b.code.is_empty()
+                && c.agent_id == third.agent_id && c.conversation_id == third.conversation_id
+    ));
+    request.authority_fence += 1;
+    let replay = adapter
+        .restore_and_reopen_batch(&handle, &request)
+        .await
+        .unwrap();
+    assert_eq!(replay.authority_fence, request.authority_fence);
+    assert_eq!(replay.receipt, opened.receipt);
+    let snapshot = backend.snapshot(&handle).await.unwrap();
+    assert_eq!(snapshot.agents.len(), 2);
+    assert_eq!(
+        snapshot.agents.get(&first.agent_id),
+        Some(&first.conversation_id)
+    );
+    assert_eq!(
+        snapshot.agents.get(&third.agent_id),
+        Some(&third.conversation_id)
+    );
+    assert_eq!(snapshot.homes.len(), 3);
+    assert_eq!(snapshot.workspaces["main"].workspace_id, "workspace-id");
+    assert_eq!(snapshot.worktrees.len(), 3);
 }

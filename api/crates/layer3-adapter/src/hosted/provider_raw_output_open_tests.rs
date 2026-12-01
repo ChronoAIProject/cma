@@ -13,28 +13,9 @@ async fn open_pins_one_endpoint_and_overrides_raw_and_json_policy_both_ways() {
 #[allow(clippy::result_large_err)]
 async fn open_with_raw_output_policy(enabled: bool, json: bool) {
     let handle = RuntimeHandle::new("runtime-1");
-    let launch = AgentLaunch {
-        operation_id: "agent:agent-1:open:v1".into(),
-        request_sha256: "a".repeat(64),
-        agent_id: AgentSlot::new("agent-1"),
-        cwd: "/workspace".into(),
-        home: "/agent-home".into(),
-        program: "codex-acp".into(),
-        args: Vec::new(),
-        env: BTreeMap::new(),
-    };
-    let fenced = FencedRequest::new(9, launch.clone());
-    let control_response = ResponseFrame::OpenAgent(FencedReceipt::new(
-        9,
-        AgentOpenReceipt {
-            operation_id: launch.operation_id.clone(),
-            request_sha256: launch.request_sha256.clone(),
-            agent_id: launch.agent_id.clone(),
-            cwd: launch.cwd.clone(),
-            home: launch.home.clone(),
-            conversation_id: None,
-        },
-    ));
+    let (request, control_response) = super::super::open::open_fixture();
+    let expected = request.clone();
+    let effects = control_response.receipt.clone();
 
     let runtime = listener().await;
     let runtime_address = runtime.local_addr().expect("runtime address");
@@ -42,7 +23,12 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
     let observed_websocket = Arc::clone(&websocket_request);
     let runtime_task = tokio::spawn(async move {
         let (mut control, _) = runtime.accept().await.expect("control request accepts");
-        let control_request = read_request(&mut control).await;
+        let control_request = request_text(read_request(&mut control).await);
+        let (_, body) = control_request.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            serde_json::from_str::<crate::wire::v4::OpenAgentCompleteRequest>(body).unwrap(),
+            expected
+        );
         control
             .write_all(&json_response(&control_response))
             .await
@@ -73,6 +59,7 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
                     "t": "ready", "wireVersion": 1,
                     "lanes": ["ctl", "conv"], "agentId": "agent-1",
                     "outputAcknowledgement": {"version":1,"streamId":uuid::Uuid::from_u128(33)},
+                    "reattachedOutput": super::super::open::fixture_ready_boundary(uuid::Uuid::from_u128(33)),
                 })
                 .to_string(),
             ))
@@ -82,7 +69,15 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
         assert_eq!(initialize["method"], "initialize");
         answer_retained(&mut websocket, 1, &initialize, serde_json::json!({})).await;
         let session = receive_websocket_json(&mut websocket).await;
-        assert_eq!(session["method"], "session/new");
+        assert_eq!(session["method"], "session/load");
+        assert_eq!(
+            session["params"]["sessionId"].as_str(),
+            Some(control_response.receipt.conversation_id.0.as_ref())
+        );
+        assert_eq!(
+            session["params"]["cwd"],
+            control_response.receipt.resources.worktree_path
+        );
         answer_retained(
             &mut websocket,
             2,
@@ -104,22 +99,36 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
     let endpoint = serde_json::json!({
         "endpoint": format!("{runtime_address}/proxy/3001"),
     });
-    let provider_task = spawn_http(provider, json_response(&endpoint));
-    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
-        factory,
-    )
+    let provider_task = super::open_tests::serve_endpoint_twice(provider, endpoint);
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_address}"),
+        "provider-secret",
+    ))
     .expect("transport builds")
     .with_bounded_raw_output(enabled)
     .with_retained_json(json);
     let (updates, _) = tokio::sync::mpsc::channel(4);
 
-    let (channel, receipt) = transport
-        .open_agent(
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
+    let mutation = crate::hosted::HostedMutation::OpenComplete(request);
+    let crate::hosted::HostedMutationReceipt::OpenComplete(receipt) = transport
+        .exchange_mutation(&handle, &mutation)
+        .await
+        .unwrap()
+    else {
+        panic!("expected OpenComplete receipt");
+    };
+    assert_eq!(receipt.receipt, effects);
+    let channel = transport
+        .attach_agent(
             &handle,
-            fenced,
-            None,
+            &effects.resources.agent_id,
+            receipt.authority_fence,
+            effects.conversation_id.0.as_ref(),
+            &effects.resources.worktree_path,
             HostedAgentOpenSettings {
                 output_json_budget: false,
                 shared_runtime_output: false,
@@ -144,8 +153,9 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
         .expect("agent opens through concrete transport");
     assert_eq!(channel.conversation_id.as_deref(), Some("conversation-1"));
     assert_eq!(
-        receipt.receipt.conversation_id, channel.conversation_id,
-        "control receipt is completed only after ACP handshake"
+        Some(receipt.receipt.conversation_id.0.as_ref()),
+        channel.conversation_id.as_deref(),
+        "attachment uses the exact runtime OpenComplete conversation"
     );
     let state = transport.state.lock().await;
     let bridge = state.links.values().next().unwrap().bridge.clone();
@@ -154,16 +164,14 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
     assert_eq!(bridge.json_pools.is_some(), json);
     assert_eq!(transport.state.lock().await.links.len(), 1);
 
-    let provider_request = request_text(provider_task.await.expect("provider fixture completes"));
-    assert!(provider_request
-        .starts_with("GET /v1/sandboxes/runtime-1/endpoints/9090?use_server_proxy=true HTTP/1.1"));
+    provider_task.await.expect("provider fixture completes");
     transport
         .retire(&handle)
         .await
         .expect("runtime links retire");
     assert!(transport.state.lock().await.links.is_empty());
-    let control_request = request_text(runtime_task.await.expect("runtime fixture completes"));
-    assert!(control_request.starts_with("POST /proxy/3001/runtime/control HTTP/1.1"));
+    let control_request = runtime_task.await.expect("runtime fixture completes");
+    assert!(control_request.starts_with("POST /proxy/3001/runtime/agents/open-complete HTTP/1.1"));
     assert!(control_request
         .to_ascii_lowercase()
         .contains("open-sandbox-api-key: provider-secret"));
@@ -173,7 +181,10 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
             .expect("WebSocket request record lock")
             .as_ref(),
         Some(&(
-            "/proxy/3001/runtime/agents/agent-1/conversation?outputAck=1".into(),
+            format!(
+                "/proxy/3001/runtime/agents/agent-1/conversation?{}",
+                super::super::open::fixture_attachment_query(&"a".repeat(64)),
+            ),
             Some("provider-secret".into()),
         ))
     );

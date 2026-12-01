@@ -23,7 +23,6 @@ fn fence(address: std::net::SocketAddr, authority: &Arc<TestAuthority>) -> Arc<R
             .unwrap(),
         owner: authority.owner(),
         authority: Arc::downgrade(&binding),
-        legacy_incarnation: None,
     })
 }
 
@@ -52,6 +51,30 @@ async fn response(
 
 fn raw_body(body: &str) -> Vec<u8> {
     format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).into_bytes()
+}
+
+#[tokio::test]
+async fn missing_revoke_route_never_settles_receiver_custody() {
+    for custody in [
+        ReceiverConfirmationCustody::NeverSent,
+        ReceiverConfirmationCustody::ReceiverObserved,
+        ReceiverConfirmationCustody::PossiblyDelivered,
+    ] {
+        let authority = TestAuthority::new(3);
+        let (receiver, calls, server) = response(
+            b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            &authority,
+        )
+        .await;
+        let outcome = ReceiverSettlementWatch::default();
+        assert_eq!(
+            receiver.settle_typed(custody, &outcome).await,
+            Err(Failure::Invalid)
+        );
+        assert_eq!(outcome.terminal(), Some(Failure::Invalid));
+        server.await.unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]

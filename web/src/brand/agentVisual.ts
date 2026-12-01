@@ -28,14 +28,17 @@ const lifecycle = {
   working: visual('working', taskWords.working, true),
   waiting_approval: visual('question', taskWords.waiting_approval, true),
   paused: visual('rest', taskWords.paused),
+  stopping: visual('rest', 'Stopping'),
   stopped: visual('rest', 'Agent stopped'),
+  restarting: visual('preparing', 'Restarting', true),
+  deleting: visual('rest', 'Deleting'),
   deleted: visual('rest', 'Agent deleted'),
   failed: visual('failed', 'Agent failed', true),
 } satisfies Record<AgentStatus, AgentVisual>;
 
 const parentActions = {
   provisioning: 'preparing',
-  installing: 'preparing',
+
   pausing: 'rest',
   paused: 'rest',
   reviving: 'preparing',
@@ -43,7 +46,7 @@ const parentActions = {
   failed: 'failed',
   retiring: 'rest',
   retired: 'rest',
-} satisfies Record<Exclude<SandboxStatus, 'active' | 'credential_rotating'>, AgentVisualAction>;
+} satisfies Record<Exclude<SandboxStatus, 'active'>, AgentVisualAction>;
 
 const loading = visual('preparing', taskWords.loading, true);
 const unknown = visual('rest', taskWords.unknown);
@@ -103,7 +106,7 @@ export function agentVisual(input: AgentVisualInput): AgentVisual {
   if (sandbox !== undefined && sandboxChildStatus(sandbox, status) !== status) {
     const parent = sandboxStatusPresentation(sandbox);
     if (parent.group === 'needs_attention') return visual('failed', parent.label);
-    if (parent.status !== 'active' && parent.status !== 'credential_rotating') {
+    if (parent.status !== 'active') {
       const action = parentActions[parent.status];
       return visual(action, parent.label, action === 'preparing');
     }

@@ -1,8 +1,10 @@
 use super::*;
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::Path;
 
 const MARKER: &[u8] = b"cma-desktop-owner-v1\n";
+const FLOOR_ATTEMPTS: u32 = 16;
 
 pub(super) fn load(root: &Path) -> Result<Option<Record>> {
     let marker = root.with_extension("activated");
@@ -77,12 +79,12 @@ pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
         }
         _ => return Err(unavailable()),
     }
-    let temporary = root.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let bytes = serde_json::to_vec(record).map_err(|_| unavailable())?;
+    let (temporary, mut file) =
+        open_pending_floor(root, record.owner.epoch, &record.receiver.boot)?;
     let result = (|| {
-        write_synced_file(
-            &temporary,
-            &serde_json::to_vec(record).map_err(|_| unavailable())?,
-        )?;
+        file.write_all(&bytes).map_err(|_| unavailable())?;
+        file.sync_all().map_err(|_| unavailable())?;
         // The temporary name need not survive a crash: until replacement the
         // old floor remains authoritative. Sync its complete contents first,
         // then atomically replace and sync the destination's directory entry.
@@ -96,6 +98,31 @@ pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
 }
 
 fn write_synced_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = create_new(path).map_err(|_| unavailable())?;
+    file.write_all(bytes).map_err(|_| unavailable())?;
+    file.sync_all().map_err(|_| unavailable())
+}
+
+fn open_pending_floor(
+    root: &Path,
+    epoch: u64,
+    boot: &str,
+) -> Result<(std::path::PathBuf, std::fs::File)> {
+    let boot = Sha256::digest(boot.as_bytes());
+    // Interrupted writes can retain their filenames. Bound work under the
+    // receiver lock and keep names from an earlier boot out of this search.
+    for attempt in 0..FLOOR_ATTEMPTS {
+        let path = root.join(format!("floor-{epoch}-{boot:x}-{attempt}.tmp"));
+        match create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(unavailable()),
+        }
+    }
+    Err(unavailable())
+}
+
+fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -105,7 +132,36 @@ fn write_synced_file(path: &Path, bytes: &[u8]) -> Result<()> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
-    let mut file = options.open(path).map_err(|_| unavailable())?;
-    file.write_all(bytes).map_err(|_| unavailable())?;
-    file.sync_all().map_err(|_| unavailable())
+    options.open(path)
+}
+
+#[cfg(test)]
+#[test]
+fn interrupted_floor_attempt_cannot_supply_bytes_for_an_epoch_retry() {
+    let directory = std::env::temp_dir().join(format!("desktop-floor-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let (interrupted, mut partial) = open_pending_floor(&directory, 7, "first-boot").unwrap();
+    partial.write_all(b"interrupted").unwrap();
+    let (retry, mut file) = open_pending_floor(&directory, 7, "first-boot").unwrap();
+    file.write_all(b"replacement").unwrap();
+    assert!(retry
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .ends_with("-1.tmp"));
+    assert_eq!(std::fs::read(interrupted).unwrap(), b"interrupted");
+    assert_eq!(std::fs::read(retry).unwrap(), b"replacement");
+    for _ in 2..FLOOR_ATTEMPTS {
+        assert!(open_pending_floor(&directory, 7, "first-boot").is_ok());
+    }
+    assert!(open_pending_floor(&directory, 7, "first-boot").is_err());
+    let (successor, _) = open_pending_floor(&directory, 7, "next-boot").unwrap();
+    assert!(successor
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .ends_with("-0.tmp"));
+    std::fs::remove_dir_all(directory).unwrap();
 }

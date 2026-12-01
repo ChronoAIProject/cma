@@ -28,8 +28,6 @@ mod agent;
 mod agent_resources;
 #[path = "adapter_attachment.rs"]
 mod attachment;
-#[path = "adapter_checkpoint.rs"]
-mod checkpoint;
 #[path = "adapter_context.rs"]
 mod context;
 #[path = "adapter_credential.rs"]
@@ -52,8 +50,6 @@ mod runtime_identity;
 mod runtime_lifecycle;
 #[path = "adapter_workspace.rs"]
 mod workspace;
-#[path = "adapter_writer_hold.rs"]
-mod writer_hold;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeState {

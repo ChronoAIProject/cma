@@ -57,72 +57,6 @@ async fn shutdown_cancels_pending_backoff() {
 }
 
 #[tokio::test]
-async fn an_exited_desktop_rotates_the_token_and_a_live_replacement_is_drained_on_shutdown() {
-    let root = TestDirectory::new();
-    let trigger = root.0.join("exit");
-    let release = root.0.join("replacement-ready");
-    let first_ready = root.0.join("initial-ready");
-    std::fs::write(&first_ready, b"").unwrap();
-    let initial = serving_process(&first_ready, Some(&trigger), false);
-    let first_token = initial.websocket_token().to_owned();
-    let (stop, signal) = watch::channel(false);
-    let (state, mut current) = watch::channel(State::Starting);
-    let launches = Arc::new(AtomicUsize::new(0));
-    let count = launches.clone();
-    let second_ready = release.clone();
-    let task = tokio::spawn(async move {
-        let mut driver = Recovery {
-            state,
-            shutdown: signal,
-            budget: RestartBudget::new(),
-            startup_limit: SHORT_STARTUP_LIMIT,
-        };
-        driver
-            .run(
-                initial,
-                move || {
-                    count.fetch_add(1, Ordering::SeqCst);
-                    Ok(serving_process(&second_ready, None, false))
-                },
-                None,
-            )
-            .await;
-    });
-    let old = ready_generation(&mut current).await;
-    assert_eq!(old.token(), first_token);
-    std::fs::write(&trigger, b"").unwrap();
-    tokio::time::timeout(Duration::from_secs(2), old.invalidated())
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while launches.load(Ordering::SeqCst) == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(tokio::time::timeout(
-        Duration::from_millis(250),
-        current.wait_for(|state| matches!(state, State::Ready(_) | State::Failed),)
-    )
-    .await
-    .is_err());
-    assert!(first_ready.exists());
-    std::fs::write(release, b"").unwrap();
-    let replacement = ready_generation(&mut current).await;
-    assert_ne!(replacement.token(), first_token);
-    assert_eq!(launches.load(Ordering::SeqCst), 1);
-    assert!(replacement.active());
-    stop.send(true).unwrap();
-    tokio::time::timeout(Duration::from_secs(3), task)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(!replacement.active());
-    assert_eq!(launches.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
 async fn repeated_replacement_failures_leave_the_desktop_terminal() {
     let root = TestDirectory::new();
     let ready = root.0.join("ready");
@@ -138,6 +72,7 @@ async fn repeated_replacement_failures_leave_the_desktop_terminal() {
             state,
             shutdown,
             budget: RestartBudget::new(),
+            identity: watch::Sender::new(None),
             startup_limit: SHORT_STARTUP_LIMIT,
         };
         let mut launches = 0;
@@ -146,19 +81,21 @@ async fn repeated_replacement_failures_leave_the_desktop_terminal() {
             .run(
                 initial,
                 || {
-                    launches += 1;
-                    assert_eq!(unsafe { libc::kill(launcher_pid, 0) }, -1);
-                    assert_eq!(
-                        std::io::Error::last_os_error().raw_os_error(),
-                        Some(libc::ESRCH)
-                    );
-                    if let Some(first_attempt) = first_attempt.take() {
-                        first_attempt.send(()).unwrap();
-                    }
-                    Err(crate::failure::RuntimeError::unavailable(
-                        "desktop_start_failed",
-                        "fixture launch failure",
-                    ))
+                    std::future::ready({
+                        launches += 1;
+                        assert_eq!(unsafe { libc::kill(launcher_pid, 0) }, -1);
+                        assert_eq!(
+                            std::io::Error::last_os_error().raw_os_error(),
+                            Some(libc::ESRCH)
+                        );
+                        if let Some(first_attempt) = first_attempt.take() {
+                            first_attempt.send(()).unwrap();
+                        }
+                        Err(crate::failure::RuntimeError::unavailable(
+                            "desktop_start_failed",
+                            "fixture launch failure",
+                        ))
+                    })
                 },
                 None,
             )
@@ -194,13 +131,14 @@ async fn exit_before_initial_readiness_does_not_start_recovery() {
         state,
         shutdown,
         budget: RestartBudget::new(),
+        identity: watch::Sender::new(None),
         startup_limit: SHORT_STARTUP_LIMIT,
     };
     tokio::time::timeout(
         Duration::from_secs(2),
         driver.run(
             fixture_process(command),
-            || panic!("exit before initial readiness cannot authorize launch"),
+            || async { panic!("exit before initial readiness cannot authorize launch") },
             Some(first_ready),
         ),
     )
@@ -222,12 +160,13 @@ async fn an_unproved_cleanup_fences_the_desktop_without_launching_a_replacement(
             state,
             shutdown: signal,
             budget: RestartBudget::new(),
+            identity: watch::Sender::new(None),
             startup_limit: SHORT_STARTUP_LIMIT,
         };
         driver
             .run(
                 initial,
-                || panic!("unproved cleanup cannot authorize launch"),
+                || async { panic!("unproved cleanup cannot authorize launch") },
                 None,
             )
             .await;

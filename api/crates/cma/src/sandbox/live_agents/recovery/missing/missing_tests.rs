@@ -4,7 +4,9 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
-use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
+use layer2_core::sandbox::{
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
+};
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
@@ -100,6 +102,28 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
     let registry = LiveAgentRegistry::default();
     let (agent, target) = working_agent(&store).await;
 
+    let current = handler(
+        store.clone(),
+        Ok(ReconnectAction::Ordinary {
+            expected_revision: agent.revision,
+        }),
+    );
+    let mut replaced = AgentRuntimeTarget {
+        runtime_generation: target.runtime_generation + 1,
+        ..target.clone()
+    };
+    assert_eq!(
+        current.schedule_missing(&replaced, &registry).await,
+        MissingRecovery::Superseded
+    );
+    replaced.runtime_generation = target.runtime_generation;
+    replaced.conversation_id = "different-conversation".into();
+    assert_eq!(
+        current.schedule_missing(&replaced, &registry).await,
+        MissingRecovery::Superseded
+    );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+
     // Stale or mismatched Ordinary revision never schedules PublishConnection.
     let stale = handler(
         store.clone(),
@@ -154,4 +178,13 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
     let scheduled = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
     assert_eq!(scheduled.revision, agent.revision + 1);
+    let replacement = handler(store.clone(), Err(RecoveryError::Unavailable));
+    assert_eq!(
+        replacement.schedule_missing(&target, &registry).await,
+        MissingRecovery::AlreadyScheduled
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().unwrap(),
+        scheduled
+    );
 }

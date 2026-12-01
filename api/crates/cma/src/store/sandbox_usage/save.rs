@@ -191,8 +191,8 @@ async fn apply(
     .await
 }
 
-/// Every aggregate revision participates, including lease and credential saves.
-/// Call after a successful revision CAS and before committing the same session.
+/// Meter the successor after its lifecycle write, with the same session.
+/// A custody-only write keeps its previous metering observation time.
 pub(in crate::store) async fn record_saved(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -212,6 +212,13 @@ pub(in crate::store) async fn record_saved(
         .await
         .map_err(Driver)?
         .ok_or(Domain(SandboxStoreError::NotFound))?;
+    let persisted = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
+    if persisted.revision != sandbox.revision
+        || persisted.owner != sandbox.owner
+        || persisted.created_at != sandbox.created_at
+    {
+        return Err(Domain(SandboxStoreError::Conflict));
+    }
     let seq = document
         .get_i64("last_seq")
         .map_err(|error| Domain(SandboxStoreError::Corrupt(error.to_string())))?;
@@ -220,9 +227,9 @@ pub(in crate::store) async fn record_saved(
     super::record(
         store,
         session,
-        sandbox,
+        &persisted,
         seq,
-        &sandbox.updated_at,
+        &persisted.updated_at,
         (seq, expected_revision),
         crate::store::sandbox_usage::UsageObservation::Lifecycle,
     )

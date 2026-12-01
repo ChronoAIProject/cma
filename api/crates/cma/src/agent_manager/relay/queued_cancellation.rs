@@ -19,14 +19,14 @@ pub(crate) struct Charged;
 pub(crate) struct DeferQueuedCancellationActivity;
 
 pub(super) fn agent_id(request: &Request) -> Option<AgentId> {
-    if request.method() != Method::POST {
+    path_agent(request.uri().path(), request.method()).map(|id| AgentId(id.into()))
+}
+
+pub(super) fn path_agent<'a>(path: &'a str, method: &Method) -> Option<&'a str> {
+    if method != Method::POST {
         return None;
     }
-    let mut segments = request
-        .uri()
-        .path()
-        .strip_prefix("/api/v2/agents/")?
-        .split('/');
+    let mut segments = path.strip_prefix("/api/v2/agents/")?.split('/');
     let agent = segments.next()?;
     if agent.is_empty()
         || agent.len() > 256
@@ -40,32 +40,47 @@ pub(super) fn agent_id(request: &Request) -> Option<AgentId> {
     {
         return None;
     }
-    Some(AgentId(agent.into()))
+    Some(agent)
 }
 
 pub(super) async fn try_local(
     relay: &Relay,
     id: &AgentId,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    request
+        .extensions_mut()
+        .insert(DeferQueuedCancellationActivity);
     let limit = crate::REQUEST_BODY_LIMIT_BYTES;
     let Ok(_budget) = relay
-        .body_budget
+        .control_body_budget
         .clone()
         .try_acquire_many_owned(limit as u32)
     else {
-        return next.run(request).await;
+        let mut local = next.run(request).await;
+        if local
+            .extensions()
+            .get::<QueuedCancellationNeedsOwner>()
+            .is_none()
+        {
+            return local;
+        }
+        let response = capacity::refused(false);
+        if let Some(activity) = local
+            .extensions_mut()
+            .remove::<crate::activity::PendingActivity>()
+        {
+            activity.record(response.status()).await;
+        }
+        return response;
     };
     let (parts, body) = request.into_parts();
     let Ok(Ok(bytes)) = tokio::time::timeout(Duration::from_secs(5), to_bytes(body, limit)).await
     else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
-    let mut local = Request::from_parts(parts.clone(), Body::from(bytes.clone()));
-    local
-        .extensions_mut()
-        .insert(DeferQueuedCancellationActivity);
+    let local = Request::from_parts(parts.clone(), Body::from(bytes.clone()));
     let mut response = next.clone().run(local).await;
     if response
         .extensions()
@@ -94,7 +109,7 @@ async fn forward_to_owner(
 ) -> Response {
     // The local handler already proved resource authorization and the exact target.
     // The owner repeats both with the original credentials.
-    let Ok(permit) = relay.acquire(capacity::Class::Ordinary) else {
+    let Ok(permit) = relay.acquire(capacity::Class::Control) else {
         return capacity::refused(false);
     };
     let Ok(destination) = relay.destination(id).await else {

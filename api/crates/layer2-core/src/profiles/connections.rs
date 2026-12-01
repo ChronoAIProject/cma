@@ -1,4 +1,4 @@
-//! Model access and NyxID integrations have separate connection authority.
+//! Model access and service integrations have separate connection authority.
 
 use std::collections::BTreeSet;
 
@@ -9,20 +9,24 @@ use super::{ModelAccess, SandboxProfileContent};
 impl SandboxProfileContent {
     /// Existing published revisions may contain a model service in the old
     /// service picker. Interpret it without rewriting the immutable revision.
-    pub fn nyxid_connection_services(&self) -> Vec<ServiceId> {
+    pub fn integration_connection_services(&self) -> Vec<ServiceId> {
         let provider = self.agent_provider.connection_services();
-        self.nyxid_services
+        self.service_scopes()
             .iter()
             .filter(|service| !provider.contains(service.as_str()))
             .cloned()
             .collect()
     }
 
-    /// A stable sequence lets the browser finish NyxID integrations first,
+    pub fn nyxid_connection_services(&self) -> Vec<ServiceId> {
+        self.integration_connection_services()
+    }
+
+    /// A stable sequence lets the browser finish service integrations first,
     /// then connect the selected model provider before resource assignment.
     pub fn connection_services(&self) -> Vec<ServiceId> {
         let provider = self.agent_provider.connection_services();
-        let mut services = self.nyxid_connection_services();
+        let mut services = self.integration_connection_services();
         services.push(ServiceId::new(match self.model_access {
             ModelAccess::ChronoaiManaged => provider.managed,
             ModelAccess::OwnCredentials => provider.subscription,
@@ -35,7 +39,7 @@ impl SandboxProfileContent {
     pub fn connection_services_for_grants(&self, grants: &[ServiceId]) -> Vec<ServiceId> {
         let provider = self.agent_provider.connection_services();
         let mut services = self
-            .nyxid_connection_services()
+            .integration_connection_services()
             .into_iter()
             .filter(|service| grants.contains(service))
             .collect::<Vec<_>>();
@@ -70,7 +74,7 @@ impl SandboxProfileContent {
     pub fn credential_services(&self, baseline: &[ServiceId]) -> Vec<ServiceId> {
         let provider = self.agent_provider.connection_services();
         let mut services = self
-            .nyxid_services
+            .service_scopes()
             .iter()
             .chain(baseline)
             .filter(|service| !provider.contains(service.as_str()))

@@ -1,16 +1,22 @@
 //! Fixed recovery observations with optional opaque correlation for a selected fixture.
-use std::future::Future;
+use std::{
+    future::Future,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use tokio::time::Instant;
 
 tokio::task_local! { static REFUSAL_CORRELATION: String; }
+static LOCAL_INSPECTION: AtomicU64 = AtomicU64::new(0);
 
-/// Scope a fixture inspection to the HTTP request hash or a generated worker attempt ID.
+/// Scope diagnostics to the admitted operation's diagnostic key or a request hash.
+/// Read-only inspections without either key receive process-local correlation.
 pub async fn with_refusal_diagnostics<F: Future>(request_hash: &str, inspection: F) -> F::Output {
     let correlation =
         if request_hash.len() == 64 && request_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             request_hash.to_owned()
         } else {
-            uuid::Uuid::new_v4().simple().to_string()
+            let ordinal = LOCAL_INSPECTION.fetch_add(1, Ordering::Relaxed);
+            format!("{:08x}{ordinal:024x}", std::process::id())
         };
     REFUSAL_CORRELATION.scope(correlation, inspection).await
 }

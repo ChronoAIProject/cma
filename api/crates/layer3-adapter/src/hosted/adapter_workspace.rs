@@ -1,258 +1,175 @@
 use std::path::Path;
 
-use super::super::reply::{valid_git_commit, valid_sha256, validate_command_receipts};
+use super::exchange::require_mutation_receipt;
 use super::HostedAdapter;
-use crate::wire::{RequestFrame, ResponseFrame};
-use crate::{
-    AdapterError, RuntimeHandle, SetupReceipt, WorkspaceReceipt, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest,
+use crate::hosted::reply::{valid_git_commit, validate_command_receipts};
+use crate::wire::v4::{
+    InitializeWorkspaceRequest, InitializeWorkspaceResponse, PublishedWorkspace,
+    RemoveWorkspaceRequest, RemoveWorkspaceResponse, WorkspacePlan,
 };
+use crate::{AdapterError, RuntimeHandle, WorkspaceSource};
 
-pub(super) async fn prepare(
+pub(super) async fn initialize(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
-    request: &WorkspaceRequest,
-) -> crate::Result<WorkspaceReceipt> {
-    if !(1..=1_000).contains(&request.clone_depth) {
-        return Err(AdapterError::Rejected(
-            "workspace clone depth is invalid".into(),
-        ));
-    }
+    request: &InitializeWorkspaceRequest,
+) -> crate::Result<InitializeWorkspaceResponse> {
     let state = adapter
-        .known_state(handle)
+        .verify_mutation_target(handle, request)
         .await
         .inspect_err(|_| crate::workspace_prepare_observation::inspection())?;
-    validate_operation(
-        &request.operation_id,
-        &request.request_sha256,
-        request.has_valid_sha256(),
-    )?;
-    if request.repository_connection_id.is_some()
+    if request.request.workspace.repository_connection_id.is_some()
         && !adapter
-            .inspect_runtime_status(handle)
+            .inspect_mutation_receiver(handle, request)
             .await
             .inspect_err(|_| crate::workspace_prepare_observation::inspection())?
             .github_repository_scope
     {
-        return Err(repository_scope_unsupported());
-    }
-    match adapter
-        .exchange(handle, RequestFrame::PrepareWorkspace(request.clone()))
-        .await?
-    {
-        ResponseFrame::PrepareWorkspace(receipt)
-            if receipt.name == request.name
-                && receipt.workspace_id == request.workspace_id
-                && receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && Path::new(&receipt.path)
-                    == Path::new(&state.home_directory).join(&request.name)
-                && valid_git_commit(&receipt.resolved_commit) =>
-        {
-            Ok(receipt)
-        }
-        ResponseFrame::PrepareWorkspace(_) => {
-            crate::workspace_prepare_observation::invalid_receipt();
-            Err(AdapterError::Rejected(
-                "workspace receipt names a different workspace".into(),
-            ))
-        }
-        _ => unreachable!("exchange verifies response operation"),
-    }
-}
-
-pub(super) async fn setup(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    request: &WorkspaceSetupRequest,
-) -> crate::Result<SetupReceipt> {
-    adapter.known_state(handle).await?;
-    validate_operation(
-        &request.operation_id,
-        &request.request_sha256,
-        request.has_valid_sha256(),
-    )?;
-    if request.timeout_seconds == 0
-        || request.timeout_seconds > 600
-        || request.total_timeout_seconds < request.timeout_seconds
-        || request.total_timeout_seconds > 1_800
-        || request.output_limit_bytes == 0
-    {
-        return Err(AdapterError::Rejected(
-            "workspace setup command bounds are invalid".into(),
+        return Err(AdapterError::Unsupported(
+            "runtime does not support verified GitHub repository access".into(),
         ));
     }
-    match adapter
-        .exchange(handle, RequestFrame::WorkspaceSetup(request.clone()))
-        .await?
-    {
-        ResponseFrame::WorkspaceSetup(receipt) => {
-            if receipt.operation_id != request.operation_id
-                || receipt.request_sha256 != request.request_sha256
-                || receipt.workspace_id != request.workspace_id
-            {
-                return Err(AdapterError::Rejected(
-                    "runtime returned a receipt for another workspace setup operation".into(),
-                ));
-            }
-            validate_command_receipts(&receipt.commands, request.commands.len())?;
-            Ok(receipt)
-        }
-        _ => unreachable!("exchange verifies response operation"),
-    }
+    let response = crate::workspace_prepare_observation::initialize_rpc(
+        adapter.backend.initialize_workspace(handle, request),
+    )
+    .await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
+    )?;
+    validate_published_workspace(
+        &state.home_directory,
+        &request.request.workspace,
+        &response.receipt.workspace,
+    )?;
+    validate_command_receipts(
+        &response.receipt.setup_commands,
+        request.request.setup.commands.len(),
+    )?;
+    Ok(response)
 }
 
 pub(super) async fn remove(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
-    request: &WorkspaceRemoveRequest,
-) -> crate::Result<()> {
-    adapter.known_state(handle).await?;
-    validate_operation(
-        &request.operation_id,
-        &request.request_sha256,
-        request.has_valid_sha256(),
+    request: &RemoveWorkspaceRequest,
+) -> crate::Result<RemoveWorkspaceResponse> {
+    adapter.verify_mutation_target(handle, request).await?;
+    let response = adapter.backend.remove_workspace(handle, request).await?;
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
     )?;
-    match adapter
-        .exchange(handle, RequestFrame::RemoveWorkspace(request.clone()))
-        .await?
-    {
-        ResponseFrame::RemoveWorkspace(receipt)
-            if receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && receipt.workspace_id == request.workspace_id =>
-        {
-            Ok(())
-        }
-        ResponseFrame::RemoveWorkspace(_) => Err(AdapterError::Rejected(
-            "runtime returned a receipt for another workspace removal operation".into(),
-        )),
-        _ => unreachable!("exchange verifies response operation"),
+    if response.receipt.workspace_id != request.request.workspace_id {
+        return Err(AdapterError::Rejected(
+            "runtime returned another workspace lineage".into(),
+        ));
     }
+    Ok(response)
 }
 
-fn validate_operation(
-    operation_id: &str,
-    request_sha256: &str,
-    digest_matches: bool,
+pub(super) fn validate_published_workspace(
+    home: &str,
+    plan: &WorkspacePlan,
+    workspace: &PublishedWorkspace,
 ) -> crate::Result<()> {
-    if operation_id.trim().is_empty()
-        || operation_id.len() > 256
-        || operation_id.chars().any(char::is_control)
-        || !valid_sha256(request_sha256)
-        || !digest_matches
+    let valid_source = match (&plan.source, &workspace.source_commit) {
+        (WorkspaceSource::PublicRepositorySnapshot { commit, .. }, Some(source)) => {
+            source == commit && valid_git_commit(source)
+        }
+        (WorkspaceSource::RepositorySnapshot { .. }, Some(source)) => valid_git_commit(source),
+        (WorkspaceSource::Init | WorkspaceSource::Clone { .. }, None) => true,
+        _ => false,
+    };
+    if !super::exchange::valid_path_component(&plan.name)
+        || workspace.workspace_id != plan.workspace_id
+        || workspace.name != plan.name
+        || Path::new(&workspace.path) != Path::new(home).join(&plan.name)
+        || !valid_git_commit(&workspace.resolved_commit)
+        || !valid_source
     {
+        crate::workspace_prepare_observation::invalid_receipt();
         return Err(AdapterError::Rejected(
-            "workspace operation id or request digest is invalid".into(),
+            "runtime returned a mismatched workspace receipt".into(),
         ));
     }
     Ok(())
 }
 
-pub(super) async fn removal_support(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-) -> crate::Result<crate::WorkspaceRemovalSupport> {
-    let status = adapter.inspect_runtime_status(handle).await?;
-    let identity = crate::RuntimeStatusRequest {
-        sandbox_id: status.sandbox_id.clone(),
-        generation: status.generation,
-        home_identity: status.home_identity.clone(),
+#[cfg(test)]
+mod receipt_order_tests {
+    use crate::hosted::{
+        memory::lifecycle_tests::{bootstrap_request, credential, envelope, fixture},
+        HostedMutation,
     };
-    let ResponseFrame::WorkspaceRemovalSupport(support) = adapter
-        .exchange(
-            handle,
-            RequestFrame::WorkspaceRemovalSupport(identity.clone()),
-        )
-        .await?
-    else {
-        return Err(AdapterError::unexpected_reply("Workspace removal support"));
+    use crate::wire::v4::{
+        InitializeWorkspacePayload, RestoreAndReopenBatchPayload, WorkspacePlan,
     };
-    support.validate_for(&identity)?;
-    if !crate::same_runtime_writer(&status, &support.runtime) {
-        return Err(AdapterError::Rejected(
-            "Workspace removal probe changed runtime writer".into(),
-        ));
-    }
-    adapter.verify_bound_home(handle).await?;
-    Ok(support)
-}
+    use crate::SandboxAdapter;
 
-pub(super) async fn reconcile_removal(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    expected_runtime: &crate::RuntimeStatus,
-    request: &WorkspaceRemoveRequest,
-) -> crate::Result<crate::WorkspaceRemovalObservation> {
-    let frame = crate::WorkspaceRemovalRequest {
-        runtime: expected_runtime.clone(),
-        request: request.clone(),
-    };
-    frame.validate()?;
-    let current = adapter.inspect_runtime_status(handle).await?;
-    if !crate::same_runtime_writer(&current, expected_runtime) {
-        return Err(AdapterError::Rejected(
-            "Workspace removal runtime writer changed".into(),
-        ));
-    }
-    let ResponseFrame::ReconcileWorkspaceRemoval(observation) = adapter
-        .exchange(
-            handle,
-            RequestFrame::ReconcileWorkspaceRemoval(frame.clone()),
-        )
-        .await?
-    else {
-        return Err(AdapterError::unexpected_reply(
-            "Workspace removal observation",
-        ));
-    };
-    observation.validate_for(&frame)?;
-    adapter.verify_bound_home(handle).await?;
-    Ok(observation)
-}
+    #[tokio::test]
+    async fn v4_hosted_records_reopen_before_workspace_initialization() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let bootstrap = bootstrap_request(&receiver, "fixture-workspace-recovery");
+        adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        let mut reopen = envelope(
+            &receiver,
+            None,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: "d".repeat(64),
+                credential: credential(),
+                pending_dir_tombstones: vec![],
+                agents: vec![],
+            },
+        );
+        adapter
+            .restore_and_reopen_batch(&handle, &reopen)
+            .await
+            .unwrap();
+        assert!(backend.workspace_recovery_requests().is_empty());
 
-pub(super) async fn recover_prepare(
-    adapter: &HostedAdapter,
-    handle: &RuntimeHandle,
-    request: &crate::WorkspacePrepareRecoveryRequest,
-) -> crate::Result<crate::WorkspacePrepareRecoveryReceipt> {
-    request.validate()?;
-    let state = adapter
-        .known_state(handle)
-        .await
-        .inspect_err(|_| crate::workspace_prepare_observation::inspection())?;
-    let runtime = adapter
-        .inspect_runtime_status(handle)
-        .await
-        .inspect_err(|_| crate::workspace_prepare_observation::inspection())?;
-    if request.original.repository_connection_id.is_some() && !runtime.github_repository_scope {
-        return Err(repository_scope_unsupported());
-    }
-    let frame = crate::WorkspacePrepareRecoveryFrame {
-        runtime,
-        request: request.clone(),
-    };
-    frame.validate()?;
-    let ResponseFrame::RecoverWorkspacePrepare(receipt) = adapter
-        .exchange(handle, RequestFrame::RecoverWorkspacePrepare(frame))
-        .await?
-    else {
-        return Err(AdapterError::unexpected_reply(
-            "Workspace preparation recovery",
-        ));
-    };
-    if Path::new(&receipt.prepared.path)
-        != Path::new(&state.home_directory).join(&request.original.name)
-    {
-        crate::workspace_prepare_observation::invalid_receipt();
-        return Err(AdapterError::Rejected(
-            "recovered Workspace receipt changed its original path".into(),
-        ));
-    }
-    adapter.verify_bound_home(handle).await?;
-    Ok(receipt)
-}
+        backend.record_workspace_recovery_requests();
+        reopen.authority_fence = 5;
+        adapter
+            .restore_and_reopen_batch(&handle, &reopen)
+            .await
+            .unwrap();
+        let initialize = envelope(
+            &receiver,
+            None,
+            6,
+            InitializeWorkspacePayload {
+                rt_op_id: "e".repeat(64),
+                workspace: WorkspacePlan {
+                    workspace_id: "recovered-workspace-id".into(),
+                    name: "recovered".into(),
+                    ..bootstrap.request.default_workspace
+                },
+                setup: bootstrap.request.install,
+            },
+        );
+        adapter
+            .initialize_workspace(&handle, &initialize)
+            .await
+            .unwrap();
 
-fn repository_scope_unsupported() -> AdapterError {
-    AdapterError::Unsupported("runtime does not support verified GitHub repository access".into())
+        let requests = backend.workspace_recovery_requests();
+        let [(reopen_handle, HostedMutation::RestoreAndReopen(observed_reopen)), (initialize_handle, HostedMutation::InitializeWorkspace(observed_initialize))] =
+            requests.as_slice()
+        else {
+            panic!("expected one reopen followed by one workspace initialization");
+        };
+        assert_eq!(reopen_handle, &handle);
+        assert_eq!(initialize_handle, &handle);
+        assert_eq!(observed_reopen, &reopen);
+        assert_eq!(observed_initialize, &initialize);
+    }
 }

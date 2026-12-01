@@ -61,7 +61,11 @@ pub async fn runner(db: &Database) -> Result<Runner> {
         db,
         LEDGER,
         SERVICE,
-        &[wave_one::MANIFEST, manifest],
+        &[
+            wave_one::MANIFEST,
+            manifest,
+            wave_one::owner_index::manifest(db).await?,
+        ],
     ))
 }
 

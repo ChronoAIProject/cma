@@ -32,7 +32,7 @@ fn authenticated_standard_runtime_defaults_to_stale_turn_seals() {
 }
 
 #[test]
-fn assigned_tmpdir_controls_checkpoint_and_installation_storage() {
+fn assigned_tmpdir_controls_historical_installation_storage() {
     let mut environment = runtime_environment();
     environment.insert("TMPDIR".into(), "/var/lib/cma-transfer".into());
     let config = RuntimeConfig::from_values(environment).unwrap();
@@ -111,6 +111,25 @@ fn invalid_assigned_tmpdir_is_rejected_without_ambient_fallback() {
 }
 
 #[test]
+fn explicit_home_identity_must_be_canonical() {
+    let key = "CHRONO_RUNTIME_HOME_IDENTITY";
+    let mut environment = runtime_environment();
+    let expected = environment[key].clone();
+    assert_eq!(
+        RuntimeConfig::from_values(environment.clone())
+            .unwrap()
+            .home_identity,
+        Some(expected)
+    );
+    for value in ["", " ", "malformed"] {
+        environment.insert(key.into(), value.into());
+        assert!(RuntimeConfig::from_values(environment.clone())
+            .unwrap_err()
+            .contains(key));
+    }
+}
+
+#[test]
 fn assigned_storage_keeps_foreign_installation_journals_rejected() {
     let temporary = std::env::temp_dir().join(format!(
         "cma-assigned-install-{}",
@@ -123,7 +142,7 @@ fn assigned_storage_keeps_foreign_installation_journals_rejected() {
         sandbox_id: "another-sandbox".into(),
         ..config.clone()
     };
-    let request = layer3_adapter::InstallRequest::new("foreign-install", vec![]);
+    let request = crate::install::InstallIntent::new("foreign-install", vec![]);
     let record = crate::install_state::InstallRecord::started(&foreign, &request);
     assert!(crate::install_state::write_initial(&foreign, &record).unwrap());
     let path = temporary.join("cma-checkpoints/runtime-state/install-v2.json");

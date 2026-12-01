@@ -1,4 +1,166 @@
 use super::*;
+use crate::{
+    wire::{
+        v4::{
+            AgentProcessPlan, BootstrapRuntimePayload, CommandPlan, CredentialPlan, ReopenAgent,
+            RestoreAndReopenBatchPayload, WorkspacePlan,
+        },
+        FencedReceipt, FencedRequest,
+    },
+    AgentSlot, CommandReceipt, RuntimeCredential, WorkspaceSource,
+};
+
+fn credential() -> CredentialPlan {
+    CredentialPlan {
+        value: RuntimeCredential::new("synthetic"),
+        custody_generation: None,
+        github_route: None,
+    }
+}
+
+#[test]
+fn bootstrap_readiness_requires_command_completion_and_exact_authority() {
+    let mut request = FencedRequest::new(
+        4,
+        BootstrapRuntimePayload {
+            rt_op_id: "a".repeat(64),
+            credential: credential(),
+            install: CommandPlan {
+                commands: vec![":".into()],
+                timeout_seconds: 1,
+                total_timeout_seconds: 1,
+                output_limit_bytes: 1024,
+            },
+            default_workspace: WorkspacePlan {
+                workspace_id: "workspace".into(),
+                name: "project".into(),
+                source: WorkspaceSource::Init,
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+        },
+    );
+    let mut response = FencedReceipt::new(
+        4,
+        BootstrapRuntimeReceipt {
+            rt_op_id: request.request.rt_op_id.clone(),
+            default_workspace: PublishedWorkspace {
+                workspace_id: "workspace".into(),
+                name: "project".into(),
+                path: "/home/cma/project".into(),
+                resolved_commit: "b".repeat(40),
+                source_commit: None,
+            },
+            install_commands: vec![CommandReceipt {
+                index: 0,
+                exit_code: 0,
+                stdout_sha256: "c".repeat(64),
+                stderr_sha256: "c".repeat(64),
+            }],
+        },
+    );
+    validate_bootstrap_receipt(&request, &response).unwrap();
+    response.authority_fence = 3;
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.authority_fence = 4;
+    response.receipt.install_commands[0].exit_code = 1;
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.install_commands[0].exit_code = 0;
+    response.receipt.rt_op_id = "d".repeat(64);
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.rt_op_id = request.request.rt_op_id.clone();
+    response.receipt.default_workspace.path = "foreign/project".into();
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.path = "/home/cma/project".into();
+    assert!(
+        validate_bootstrap_receipt_for_home(&request, &response, Path::new("/other/home")).is_err()
+    );
+    response.receipt.default_workspace.path = "/other/home/project".into();
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    validate_bootstrap_receipt_for_home(&request, &response, Path::new("/other/home")).unwrap();
+    response.receipt.default_workspace.path = "/home/cma/project".into();
+    response.receipt.default_workspace.resolved_commit = "not-a-commit".into();
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.resolved_commit = "b".repeat(40);
+    let source_commit = "e".repeat(40);
+    response.receipt.default_workspace.source_commit = Some(source_commit.clone());
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    request.request.default_workspace.source = WorkspaceSource::Clone {
+        url: "https://example.test/repo.git".into(),
+        reference: None,
+    };
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = None;
+    validate_bootstrap_receipt(&request, &response).unwrap();
+    request.request.default_workspace.source = WorkspaceSource::RepositorySnapshot {
+        url: "https://example.test/repo.git".into(),
+        reference: None,
+    };
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some("malformed".into());
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some(source_commit.clone());
+    validate_bootstrap_receipt(&request, &response).unwrap();
+    request.request.default_workspace.source = WorkspaceSource::PublicRepositorySnapshot {
+        url: "https://example.test/repo.git".into(),
+        commit: source_commit.clone(),
+    };
+    response.receipt.default_workspace.source_commit = None;
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some("f".repeat(40));
+    assert!(validate_bootstrap_receipt(&request, &response).is_err());
+    response.receipt.default_workspace.source_commit = Some(source_commit);
+    validate_bootstrap_receipt(&request, &response).unwrap();
+}
+
+#[test]
+fn batch_receipt_preserves_original_conversations_and_isolates_faults() {
+    let agents = ["original", "corrupt"].map(|id| ReopenAgent {
+        agent_id: AgentSlot::new(id),
+        conversation_id: serde_json::from_value(serde_json::json!(id)).unwrap(),
+        cwd: "/home/cma/project".into(),
+        home: format!("/home/cma/agents/{id}"),
+        launch: AgentProcessPlan {
+            program: "fixture".into(),
+            args: vec![],
+            env: BTreeMap::new(),
+        },
+    });
+    let response = FencedReceipt::new(
+        7,
+        RestoreAndReopenBatchReceipt {
+            rt_op_id: "e".repeat(64),
+            agents: vec![
+                AgentReopenOutcome::Reopened(Reopened {
+                    agent_id: agents[0].agent_id.clone(),
+                    conversation_id: agents[0].conversation_id.clone(),
+                }),
+                AgentReopenOutcome::AgentFault(AgentFault {
+                    agent_id: agents[1].agent_id.clone(),
+                    code: "load_failed".into(),
+                    detail: "fixture session unavailable".into(),
+                }),
+            ],
+        },
+    );
+    let mut request = FencedRequest::new(
+        7,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: response.receipt.rt_op_id.clone(),
+            credential: credential(),
+            pending_dir_tombstones: vec![],
+            agents: agents.to_vec(),
+        },
+    );
+    validate_reopen_batch_receipt(&request, &response).unwrap();
+    request.request.agents[0].conversation_id = agents[1].conversation_id.clone();
+    assert!(validate_reopen_batch_receipt(&request, &response).is_err());
+    request.request.agents[0].conversation_id = agents[0].conversation_id.clone();
+    request.request.agents.swap(0, 1);
+    assert!(validate_reopen_batch_receipt(&request, &response).is_err());
+    request.request.agents.pop();
+    assert!(validate_reopen_batch_receipt(&request, &response).is_err());
+}
 
 #[test]
 fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {

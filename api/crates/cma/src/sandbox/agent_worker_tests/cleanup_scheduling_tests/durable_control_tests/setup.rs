@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::preferred_member;
 
 impl Fixture {
     pub(super) async fn new(deleting: bool) -> Self {
@@ -140,8 +141,13 @@ impl Fixture {
             );
             listeners.push(listener);
         }
-        let selected = candidates(&agent.id, &ownership.membership().await.unwrap(), None).unwrap()
-            [0]
+        let placement = store.fixture_agent_placement(&agent).await;
+        let selected = preferred_member(
+            &placement.sandbox_id,
+            &ownership.membership().await.unwrap(),
+        )
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone();
         let owner = coordinators
@@ -149,7 +155,7 @@ impl Fixture {
             .position(|c| c.instance_id == selected)
             .unwrap();
         let authority = coordinators[owner]
-            .acquire(&agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .unwrap();

@@ -19,9 +19,18 @@ impl AgentSandboxClient {
         let origin = self.native_runtime_home_origin(runtime, home)?;
         let (name, uid) = parse_handle(runtime)?;
         let member = self.pools.prove_native_home(home).await?;
+        let recorded_contract = member
+            .annotations()
+            .get("cma/runtime-contract")
+            .ok_or_else(|| rejected("stopped Sandbox runtime contract is absent"))?;
+        let digest = member
+            .annotations()
+            .get(super::pool::RUNTIME_REQUEST_ANNOTATION)
+            .ok_or_else(|| rejected("stopped Sandbox runtime request digest is absent"))?;
+        let previous = previous.retained_predecessor_for_digest(Some(recorded_contract), digest)?;
         let mut desired = self
             .pools
-            .runtime_desired_for_member(origin, home, previous, name, &member)?;
+            .runtime_desired_for_stopped_member(origin, home, &previous, name, &member)?;
         desired.data["spec"]["operatingMode"] = json!("Suspended");
         self.matches(&member, &desired)?;
         self.verify_explicit_runtime_policy(&member).await?;
@@ -35,7 +44,7 @@ impl AgentSandboxClient {
             return Err(unavailable("stopped Sandbox changed during observation"));
         }
         self.matches(&current, &desired)?;
-        retained_predecessor(uid, &resource_version, previous, home)
+        retained_predecessor(uid, &resource_version, &previous, home)
     }
 
     pub(crate) async fn upgrade_with_home(
@@ -60,8 +69,11 @@ impl AgentSandboxClient {
     ) -> Result<()> {
         let (_, uid) = parse_handle(runtime)?;
         let resource_version = &admission.predecessor.resource_version;
+        let previous = previous
+            .retained_predecessor_for_digest(None, &admission.predecessor.request_sha256)
+            .map_err(|_| rejected("retained startup policy predecessor differs from admission"))?;
         if resource_version.is_empty()
-            || retained_predecessor(uid, resource_version, previous, home)?
+            || retained_predecessor(uid, resource_version, &previous, home)?
                 != *admission.predecessor
         {
             return Err(rejected(
@@ -73,7 +85,7 @@ impl AgentSandboxClient {
             admission.successor_generation,
             admission.journal_recovery,
         )?;
-        self.upgrade_stopped_member(runtime, previous, &next, home, Some(admission))
+        self.upgrade_stopped_member(runtime, &previous, &next, home, Some(admission))
             .await
     }
 
@@ -125,9 +137,13 @@ impl AgentSandboxClient {
                 "retained startup policy requires a scoped runtime transition",
             ));
         }
-        let mut before = self
-            .pools
-            .runtime_desired_for_member(origin, home, previous, name, &member)?;
+        let mut before = if admission.is_some() {
+            self.pools
+                .runtime_desired_for_stopped_member(origin, home, previous, name, &member)?
+        } else {
+            self.pools
+                .runtime_desired_for_member(origin, home, previous, name, &member)?
+        };
         before.data["spec"]["operatingMode"] = json!("Suspended");
         self.matches(&member, &before)?;
         let proof = RuntimeUpgradeProof::create(origin, previous, next, prior.as_ref(), policy)?;
