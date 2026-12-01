@@ -135,6 +135,7 @@ async fn exercise_owner_stop_restart(
                 replay_restart_history: !historical,
                 touch_sandbox_on_restart: touch_sandbox
                     .then(|| (store.clone(), sandbox.id.clone())),
+                restarted_session: Mutex::default(),
             }),
             CodexSandboxSpec::default(),
         )

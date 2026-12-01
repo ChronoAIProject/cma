@@ -66,6 +66,7 @@ async fn exercise_workspace_removal(segmented: bool) {
                 close_refusal: Arc::new(Mutex::new(None)),
                 replay_restart_history: false,
                 touch_sandbox_on_restart: None,
+                restarted_session: Mutex::default(),
             }),
             CodexSandboxSpec::default(),
         ),
