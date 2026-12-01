@@ -9,7 +9,7 @@ use layer2_core::{
         lifecycle::MajorOpKind,
         store::{
             AgentControlStore, AgentControlTarget, AgentDeleteRequest, AgentStore,
-            InMemorySandboxStore,
+            InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore,
         },
         AgentStatus,
     },
@@ -89,6 +89,14 @@ async fn legacy_manager(
     .await
     .unwrap();
     let agent_store = Arc::new(InMemorySandboxStore::default());
+    agent_store
+        .create_sandbox(resources::sandbox("sbx-1", "owner-1"))
+        .await
+        .unwrap();
+    agent_store
+        .create_workspace(resources::workspace("wsp-1", "sbx-1", "owner-1"))
+        .await
+        .unwrap();
     let manager = AgentManager::for_test(
         coordinator,
         agent_store.clone(),
@@ -102,6 +110,16 @@ async fn legacy_manager(
 
 async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentId) {
     let worktree = format!("wkt-{}", id.as_str());
+    store
+        .create_worktree(resources::worktree(
+            &worktree,
+            "wsp-1",
+            "sbx-1",
+            id.as_str(),
+            "owner-1",
+        ))
+        .await
+        .unwrap();
     let agent = resources::agent(
         id.as_str(),
         &worktree,
