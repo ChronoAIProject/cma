@@ -63,7 +63,9 @@ impl Supervisor {
             .await?;
         let supervisor =
             Self::from_prepared(config, writer_boundary, prepared, ledger, retirement)?;
-        Self::finish_startup(supervisor).await
+        let supervisor = Self::finish_startup(supervisor).await?;
+        supervisor.start_workspace_sweeper();
+        Ok(supervisor)
     }
 
     pub(super) async fn finish_startup(supervisor: Arc<Self>) -> Result<Arc<Self>> {

@@ -44,6 +44,8 @@ mod recovery;
 mod startup;
 #[path = "supervisor_status.rs"]
 mod status;
+#[path = "supervisor_workspace_effects.rs"]
+mod workspace_effects;
 #[path = "supervisor_workspace_reconciliation.rs"]
 mod workspace_reconciliation;
 
