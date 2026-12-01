@@ -4,7 +4,7 @@ use axum::body::Body;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse as _;
 use axum::routing::any;
-use layer3_adapter::{CredentialFrame, RuntimeCredential};
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 use tokio::sync::mpsc;
 
 use super::*;
@@ -61,8 +61,7 @@ impl Drop for Fixture {
 
 async fn install(holder: &CredentialHolder, generation: u64) {
     holder
-        .install(&CredentialFrame {
-            operation_id: format!("github-credential-{generation}"),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new(format!("scoped-fixture-generation-{generation}")),
             custody_generation: Some(generation),
             github_route: None,
@@ -223,8 +222,7 @@ async fn proxy_preserves_requests_rotates_custody_and_refuses_foreign_hosts() {
             "query { viewer { login } }"
         );
     }
-    let exact = CredentialFrame {
-        operation_id: "replace-github".into(),
+    let exact = CredentialPlan {
         value: "exact-route-fixture-key".into(),
         custody_generation: Some(3),
         github_route: Some(layer3_adapter::GithubCredentialRoute {

@@ -5,7 +5,7 @@ use crate::mutation_ledger::tests::{close, Fixture};
 #[tokio::test]
 async fn held_import_projects_the_exact_unclosed_incarnation_in_any_record_order() {
     use crate::mutation_journal::Operation;
-    use layer3_adapter::wire::{AgentCloseReceipt, AgentOpenReceipt};
+    use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
     use layer3_adapter::{AgentCloseRequest, AgentLaunch, AgentProcessAction, AgentSlot};
 
     let fixture = Fixture::new();
@@ -32,7 +32,7 @@ async fn held_import_projects_the_exact_unclosed_incarnation_in_any_record_order
         };
         Record::started(config, &Operation::open_agent(&launch))
             .unwrap()
-            .completed(&AgentOpenReceipt {
+            .completed(&HistoricalAgentOpen {
                 operation_id: launch.operation_id,
                 request_sha256: launch.request_sha256,
                 agent_id: launch.agent_id,
@@ -53,7 +53,7 @@ async fn held_import_projects_the_exact_unclosed_incarnation_in_any_record_order
     let request = AgentCloseRequest::new("agent:agent:close:v1", agent);
     let closed = Record::started(config, &Operation::close_agent(&request))
         .unwrap()
-        .completed(&AgentCloseReceipt {
+        .completed(&HistoricalAgentRemoval {
             operation_id: request.operation_id,
             request_sha256: request.request_sha256,
             agent_id: request.agent_id,
@@ -102,7 +102,7 @@ async fn import_commit_faults_preserve_atomic_raw_results_and_never_clear_the_ho
             let record = match status {
                 Status::Started => started,
                 Status::Completed => started
-                    .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                    .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                         operation_id: close().operation_id,
                         request_sha256: close().request_sha256,
                         agent_id: layer3_adapter::AgentSlot::new("agent"),
