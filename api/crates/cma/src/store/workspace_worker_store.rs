@@ -55,6 +55,48 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         }
     }
 
+    async fn workspace_removal_agents(
+        &self,
+        claimed: &Workspace,
+    ) -> Result<Vec<Agent>, SandboxStoreError> {
+        let row = self
+            .workspaces
+            .find_one(doc! {"$and": [
+                super::work_claim_authority::workspace_claim(claimed)?,
+                {"status": "removing", "op_lease.op_kind": "remove_workspace"},
+            ]})
+            .await
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let ids = row
+            .get_document("workspace_removal_victims")
+            .and_then(|victims| victims.get_array("agents"))
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if ids.iter().any(|id| id.as_str().is_none()) {
+            return Err(SandboxStoreError::Corrupt(
+                "Workspace removal contains a malformed Agent identity".into(),
+            ));
+        }
+        let mut rows = self
+            .agents
+            .find(doc! {
+                "_id": {"$in": ids},
+                "owner": claimed.owner.as_str(),
+                "sandbox_id": claimed.sandbox_id.as_str(),
+                "workspace_id": claimed.id.as_str(),
+            })
+            .await
+            .map_err(unavailable)?;
+        let mut agents = Vec::with_capacity(ids.len());
+        while let Some(row) = rows.try_next().await.map_err(unavailable)? {
+            agents.push(super::agents::read_agent(&row)?);
+        }
+        if agents.len() != ids.len() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(agents)
+    }
+
     async fn fence_expired_workspace_effect(
         &self,
         claimed: &Workspace,
@@ -159,9 +201,24 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             "shard_id": { "$in": shard_ids(scope) },
             "work_pending": true,
             "work_ready_at": { "$lte": now },
-            "$or": [
-                { "work_lease_expires_at": Bson::Null },
-                { "work_lease_expires_at": { "$lte": now } },
+            "$and": [
+                {"$or": [
+                    { "work_lease_expires_at": Bson::Null },
+                    { "work_lease_expires_at": { "$lte": now } },
+                ]},
+                {"$or": [
+                    {"status": "preparing", "op_lease.op_kind": "create_workspace"},
+                    {"status": "removing", "op_lease.op_kind": "remove_workspace"},
+                    {
+                        "op_lease": {"$exists": false},
+                        "status": "preparing",
+                        "record.work.step": "prepare",
+                        "record.work.next_fence": 1_i64,
+                        "record.work.attempts": 0_i64,
+                        "record.work.prepare_recovery": Bson::Null,
+                        "record.resolved_commit": Bson::Null,
+                    },
+                ]},
             ],
         });
         if let Some(key) = after {
@@ -471,7 +528,8 @@ impl MongoSandboxStore {
         if parent.owner != workspace.owner
             || parent.retirement_archive_pending()
             || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.defers_lifecycle_workspace(workspace)
+            || (parent.defers_lifecycle_workspace(workspace)
+                && !workspace.profile_bootstrap_is_ready(&parent))
             || parent.status == layer2_core::sandbox::SandboxStatus::Rotating
         {
             return Ok(None);

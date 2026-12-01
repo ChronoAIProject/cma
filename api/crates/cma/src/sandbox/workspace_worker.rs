@@ -186,10 +186,8 @@ impl WorkspaceWorker {
         }
         if sandbox.owner != workspace.owner
             || sandbox.lifecycle.checkpoint_capture.is_some()
-            || !matches!(
-                sandbox.status,
-                SandboxStatus::Installing | SandboxStatus::Active
-            )
+            || (sandbox.status != SandboxStatus::Active
+                && !workspace.profile_bootstrap_is_ready(&sandbox))
             || !sandbox.credential.delivered
         {
             return Err(WorkerFailure::retryable("sandbox runtime is not ready"));

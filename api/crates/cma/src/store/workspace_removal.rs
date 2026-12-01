@@ -352,6 +352,11 @@ pub(super) async fn apply_removal(
     let children =
         super::workspace_admission::commit::read_removal_children(store, &workspace, session)
             .await?;
+    if removing
+        && document.get_document("workspace_removal_victims").ok() != Some(&children.identities())
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
     let retired = parent.status == SandboxStatus::Retired;
     if retired
         && (!children.is_terminal()
@@ -395,7 +400,12 @@ pub(super) async fn apply_removal(
     if removing && previous.is_none() {
         return Ok(workspace);
     }
-    if !retired {
+    if retired || paused.is_some() {
+        super::workspace_admission::lock_offline_removal_records(
+            store, &workspace, &parent, &children, session,
+        )
+        .await?;
+    } else {
         lock_sandbox(store, workspace.sandbox_id.as_str(), session).await?;
     }
     lock_workspace(store, &workspace, claimed, session).await?;

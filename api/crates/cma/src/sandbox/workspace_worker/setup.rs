@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
@@ -20,27 +21,46 @@ impl WorkspaceWorker {
         }
         let provenance =
             super::support::workspace_mutation_provenance(workspace, parent, originating_fence)?;
-        let mut source = workspace.original_prepare_request()?;
-        if let (
+        let source = match &workspace.source {
             WorkspaceSource::RepositorySnapshot {
-                source_commit: Some(commit),
-                ..
-            },
-            RuntimeWorkspaceSource::RepositorySnapshot { reference, .. },
-        ) = (&workspace.source, &mut source.source)
-        {
-            if !super::support::valid_commit(commit) {
-                return Err(SandboxStoreError::Corrupt(
-                    "Workspace source commit is invalid".into(),
-                ));
+                url,
+                reference,
+                source_commit,
+            } => {
+                if source_commit
+                    .as_deref()
+                    .is_some_and(|commit| !super::support::valid_commit(commit))
+                {
+                    return Err(SandboxStoreError::Corrupt(
+                        "Workspace source commit is invalid".into(),
+                    ));
+                }
+                RuntimeWorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: source_commit.as_ref().or(reference.as_ref()).cloned(),
+                }
             }
-            *reference = Some(commit.clone());
-        }
+            WorkspaceSource::PublicRepositorySnapshot { url, commit, .. } => {
+                RuntimeWorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: commit.clone(),
+                }
+            }
+            WorkspaceSource::GitRepository { url, reference } => RuntimeWorkspaceSource::Clone {
+                url: url.clone(),
+                reference: reference.clone(),
+            },
+            WorkspaceSource::Empty => RuntimeWorkspaceSource::Init,
+        };
         let execution = workspace
             .work
             .execution
             .ok_or(SandboxStoreError::Conflict)?;
         let profile = &workspace.profile.content;
+        let repository_connection_id = match &profile.location {
+            WorkspaceLocation::RepositorySnapshot { connection_id, .. } => connection_id.clone(),
+            _ => None,
+        };
         let mut commands = profile.preparation_commands();
         commands.extend(profile.credential_commands());
         let budget = lease.op_kind.hard_deadline().as_secs();
@@ -52,9 +72,9 @@ impl WorkspaceWorker {
             workspace: WorkspacePlan {
                 workspace_id: workspace.id.to_string(),
                 name: workspace.name.clone(),
-                source: source.source,
-                clone_depth: source.clone_depth,
-                repository_connection_id: source.repository_connection_id,
+                source,
+                clone_depth: execution.clone_depth,
+                repository_connection_id,
             },
             setup: CommandPlan {
                 commands,

@@ -363,3 +363,270 @@ async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
     tx.commit_transaction().await.unwrap();
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn scoped_workspace_discovery_skips_a_full_page_of_unrecoverable_legacy_work() {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::WorkspaceWorkerStore;
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database("workspace_due_recovery").await;
+    let parent = sandbox(
+        "sbx_due_recovery",
+        "owner",
+        "due",
+        SandboxStatus::Active,
+        "fixture-image",
+    );
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let bucket = layer2_core::sandbox_shard_id(parent.id.as_str());
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(bucket)}},
+        )
+        .await
+        .unwrap();
+    let mut ready_for_claim = workspace(&parent);
+    ready_for_claim.id = WorkspaceId("wks_z_ready_for_claim".into());
+    ready_for_claim.status = WorkspaceStatus::Preparing;
+    ready_for_claim.resolved_commit = None;
+    ready_for_claim.ready_at = None;
+    ready_for_claim
+        .work
+        .schedule(WorkspaceWorkStep::Prepare, NOW.into());
+    for id in 0..3 {
+        let name = format!("refused-{id}");
+        let mut refused = ready_for_claim.clone();
+        refused.id = WorkspaceId(format!("wks_a_refused_{id}"));
+        refused.name = name.clone();
+        refused.path = format!("/home/cma/{name}");
+        refused.work.next_fence = 2;
+        refused.work.attempts = 1;
+        store.create_workspace(refused).await.unwrap();
+    }
+    store
+        .create_workspace(ready_for_claim.clone())
+        .await
+        .unwrap();
+    let scope = WorkScope {
+        member_instance_id: "fixture-member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[bucket],
+        placement_revision: 1,
+    };
+    let now = std::time::SystemTime::now();
+    let timestamp = layer2_core::rfc3339_at(now);
+    let page = store
+        .due_workspace_work_in(&scope, &timestamp, None, 3)
+        .await
+        .unwrap();
+    assert_eq!(page.candidates.len(), 1);
+    assert_eq!(page.candidates[0].id.id, ready_for_claim.id);
+    let expiry = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(30));
+    assert!(store
+        .claim_workspace_work_in(&scope, &page.candidates[0], timestamp, expiry)
+        .await
+        .unwrap()
+        .is_some());
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn expired_workspace_removal_can_reuse_only_a_timely_runtime_pin() {
+    use layer2_core::sandbox::store::WorkspaceWorkerStore;
+    use layer2_core::sandbox::SandboxCredentialAuthority;
+    use mongodb::bson::doc;
+    use std::time::{Duration, SystemTime};
+
+    let (client, name, store) = database("workspace_remove_pin_deadline").await;
+    for timely in [false, true] {
+        let id = format!("sbx_remove_pin_{timely}");
+        let mut parent = sandbox(&id, "owner", &id, SandboxStatus::Active, "fixture-image");
+        retain_test_home(&mut parent);
+        parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+        parent.credential.key_generation = 1;
+        parent.credential.delivered = true;
+        parent.credential.current = Some(SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: "fixture-id".into(),
+            provider_state_version: 1,
+            issued_at: NOW.into(),
+            expires_at: "2027-01-01T00:00:00Z".into(),
+            grant_fingerprint: "a".repeat(64),
+        });
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let bucket = layer2_core::sandbox_shard_id(parent.id.as_str());
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": {"shard_id": i32::from(bucket)}},
+            )
+            .await
+            .unwrap();
+        let target = workspace(&parent);
+        store.create_workspace(target.clone()).await.unwrap();
+        let now = SystemTime::now();
+        let timestamp = layer2_core::rfc3339_at(now);
+        let expires = layer2_core::rfc3339_at(now + Duration::from_secs(30));
+        store
+            .begin_workspace_removal(&target.id, &target.owner, timestamp.clone())
+            .await
+            .unwrap();
+        let claimed = store
+            .claim_workspace_work(&target.id, "fixture-member", timestamp, expires)
+            .await
+            .unwrap()
+            .unwrap();
+        let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let (lease, _) = store.workspace_operation(&claimed).await.unwrap();
+        if timely {
+            store
+                .pin_workspace_effect_target(&claimed, &lease, &parent, &[])
+                .await
+                .unwrap();
+        }
+        store
+            .workspaces
+            .update_one(
+                doc! {"_id": target.id.as_str()},
+                doc! {"$set": {"op_lease.deadline_at_ms": 1_i64}},
+            )
+            .await
+            .unwrap();
+        let (expired, _) = store.workspace_operation(&claimed).await.unwrap();
+        if !timely {
+            assert!(matches!(
+                store
+                    .pin_workspace_effect_target(&claimed, &expired, &parent, &[])
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            ));
+        }
+        store
+            .fence_expired_workspace_effect(&claimed, &expired)
+            .await
+            .unwrap();
+        let (recovery, _) = store.workspace_operation(&claimed).await.unwrap();
+        let result = store
+            .pin_workspace_effect_target(&claimed, &recovery, &parent, &[])
+            .await;
+        if timely {
+            result.unwrap();
+        } else {
+            assert!(matches!(result, Err(SandboxStoreError::Conflict)));
+        }
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn paused_workspace_removal_rejects_changes_to_the_admitted_worktree_set() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::WorktreeStore;
+    use layer2_core::sandbox::{Worktree, WorktreeStatus};
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database("workspace_offline_victim_drift").await;
+    let id = "sbx_offline_victims";
+    let parent = sandbox(
+        id,
+        "owner",
+        "offline",
+        SandboxStatus::Active,
+        "fixture-image",
+    );
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let target = workspace(&parent);
+    store.create_workspace(target.clone()).await.unwrap();
+    let admitted = Worktree {
+        id: WorktreeId("wkt_admitted".into()),
+        workspace_id: target.id.clone(),
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        name: "wt-1".into(),
+        path: "/home/cma/project/.worktrees/wt-1".into(),
+        branch: "fixture".into(),
+        base_commit: "b".repeat(40),
+        status: WorktreeStatus::Removed,
+        agent_id: None,
+        revision: 1,
+    };
+    store.create_worktree(admitted.clone()).await.unwrap();
+    let remove = || store.begin_workspace_removal(&target.id, &target.owner, NOW.into());
+    assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removing);
+
+    let mut paused = sandbox(
+        id,
+        "owner",
+        "offline",
+        SandboxStatus::Paused,
+        "fixture-image",
+    );
+    retain_test_home(&mut paused);
+    let pause = ActiveOpLease::successor(
+        None,
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let mut replacement = crate::store::sandboxes::sandbox_replacement_fields(&paused).unwrap();
+    replacement.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&pause).unwrap(),
+    );
+    store
+        .sandboxes
+        .update_one(doc! {"_id": id}, doc! {"$set": replacement})
+        .await
+        .unwrap();
+
+    let mut different = admitted.clone();
+    different.id = WorktreeId("wkt_substitute".into());
+    different.name = "wt-2".into();
+    different.path = "/home/cma/project/.worktrees/wt-2".into();
+    store.create_worktree(different.clone()).await.unwrap();
+    assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+    store
+        .worktrees
+        .delete_one(doc! {"_id": different.id.as_str()})
+        .await
+        .unwrap();
+    store
+        .worktrees
+        .delete_one(doc! {"_id": admitted.id.as_str()})
+        .await
+        .unwrap();
+    assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+    // A same-name checkout still has to match the original identity.
+    different.name = admitted.name.clone();
+    different.path = admitted.path.clone();
+    store.create_worktree(different.clone()).await.unwrap();
+    assert!(matches!(remove().await, Err(SandboxStoreError::Conflict)));
+    store
+        .worktrees
+        .delete_one(doc! {"_id": different.id.as_str()})
+        .await
+        .unwrap();
+
+    let unchanged = store.get_workspace(&target.id).await.unwrap().unwrap();
+    assert_eq!(unchanged.status, WorkspaceStatus::Removing);
+    assert!(store
+        .sandboxes
+        .find_one(doc! {"_id": id})
+        .await
+        .unwrap()
+        .unwrap()
+        .get("pending_dir_tombstones")
+        .is_none());
+    store.create_worktree(admitted).await.unwrap();
+    assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removed);
+    client.database(&name).drop().await.unwrap();
+}

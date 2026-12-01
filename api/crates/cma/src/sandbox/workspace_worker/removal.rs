@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{PageRequest, SandboxStoreError, WorkAuthority};
+use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use layer3_adapter::wire::v4::{
     RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse,
@@ -186,7 +186,16 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
-        let children = self.removal_children(&workspace).await?;
+        if lease.phase == OpExecPhase::Executing
+            && super::support::workspace_effect_budget(&lease).is_err()
+        {
+            return self.fence_expired_removal(workspace, &lease, now).await;
+        }
+        let children = self
+            .dependencies
+            .store
+            .workspace_removal_agents(&workspace)
+            .await?;
         if children
             .iter()
             .any(|child| child.status != layer2_core::sandbox::AgentStatus::Deleted)
@@ -210,17 +219,7 @@ impl WorkspaceWorker {
         } else if let Ok(budget) = super::support::workspace_effect_budget(&lease) {
             budget
         } else {
-            self.dependencies
-                .store
-                .fence_expired_workspace_effect(&workspace, &lease)
-                .await?;
-            return self
-                .handle_failure(
-                    workspace,
-                    WorkerFailure::retryable("Workspace removal requires finality confirmation"),
-                    now,
-                )
-                .await;
+            return self.fence_expired_removal(workspace, &lease, now).await;
         };
         let reply = tokio::time::timeout(
             budget,
@@ -275,6 +274,24 @@ impl WorkspaceWorker {
         Ok(())
     }
 
+    async fn fence_expired_removal(
+        &self,
+        workspace: Workspace,
+        lease: &ActiveOpLease,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.dependencies
+            .store
+            .fence_expired_workspace_effect(&workspace, lease)
+            .await?;
+        self.handle_failure(
+            workspace,
+            WorkerFailure::retryable("Workspace removal requires finality confirmation"),
+            now,
+        )
+        .await
+    }
+
     async fn settle_offline_removal(
         &self,
         parent: &Sandbox,
@@ -292,36 +309,5 @@ impl WorkspaceWorker {
             .store
             .settle_offline_workspace_work(workspace, rfc3339_at(now))
             .await
-    }
-
-    async fn removal_children(
-        &self,
-        workspace: &Workspace,
-    ) -> Result<Vec<Agent>, SandboxStoreError> {
-        let mut cursor = None;
-        let mut seen = BTreeSet::new();
-        let mut children = Vec::new();
-        loop {
-            let page = self
-                .dependencies
-                .store
-                .list_agents(&workspace.owner, &PageRequest { limit: 200, cursor })
-                .await?;
-            children.extend(
-                page.items
-                    .into_iter()
-                    .filter(|agent| agent.workspace_id == workspace.id),
-            );
-            cursor = page.next;
-            match &cursor {
-                None => return Ok(children),
-                Some(next) if seen.insert(next.clone()) => {}
-                Some(_) => {
-                    return Err(SandboxStoreError::Corrupt(
-                        "Workspace Agent pagination did not advance".into(),
-                    ))
-                }
-            }
-        }
     }
 }
