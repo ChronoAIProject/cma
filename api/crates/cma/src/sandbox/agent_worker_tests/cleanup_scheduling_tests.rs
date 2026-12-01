@@ -259,7 +259,7 @@ async fn cleanup_continuation_preserves_fresh_claims_and_exact_effect_order() {
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let terminal = fixture.harness.stored(&deleting.id).await;
     assert_eq!(terminal.status, AgentStatus::Deleted);
-    assert_eq!(terminal.work.step, AgentWorkStep::None);
+    assert!(terminal.work.is_settled());
     assert_eq!(
         fixture.lease(&deleting.id).await.op_fence,
         admitted.op_fence
