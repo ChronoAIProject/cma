@@ -30,7 +30,6 @@ mod repeated_failure;
 mod retry_delay;
 #[cfg(test)]
 mod startup_hold_tests;
-#[cfg(test)]
 pub(super) use crate::sandbox::runtime_mapping::runtime_capabilities;
 pub(super) use crate::sandbox::runtime_mapping::runtime_options;
 pub(super) use effects::{settle_cleanup_debt, settle_compensated_cleanup_debt};
@@ -120,7 +119,6 @@ impl WorkerFailure {
         }
     }
 
-    #[cfg(test)]
     pub(in crate::sandbox::agent_worker) fn class(&self) -> &'static str {
         self.class
     }

@@ -672,7 +672,7 @@ impl AgentWorker {
     ) -> impl std::future::Future<Output = Result<(), SandboxStoreError>> + Send + '_ {
         Box::pin(async move {
             if matches!(
-                failure.class,
+                failure.class(),
                 "stale_fence" | super::super::inspection_park::INSPECTION_HANDOFF
             ) {
                 return Err(SandboxStoreError::Conflict);
@@ -721,7 +721,7 @@ impl AgentWorker {
         rebuild: bool,
         parents: Option<PublicationParents>,
     ) -> Result<(), SandboxStoreError> {
-        if failure.class == "stale_fence" {
+        if failure.class() == "stale_fence" {
             return Err(SandboxStoreError::Conflict);
         }
         let telemetry = self.config.work_retry_policy_enabled.then(|| {
@@ -831,7 +831,7 @@ impl AgentWorker {
         now: SystemTime,
         parents: Option<PublicationParents>,
     ) -> Result<(), SandboxStoreError> {
-        let rejected_lineage = if failure.class == "agent_lineage_invalid" {
+        let rejected_lineage = if failure.class() == "agent_lineage_invalid" {
             if parents.is_some()
                 || agent
                     .work
