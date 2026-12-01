@@ -6,7 +6,7 @@ use layer2_core::sandbox::{
     AgentOperationService, AgentService, AgentTitleService, AgentUpdateRecorder,
     DurableAgentUpdateRecorder, SandboxPolicySource, WorkspaceService,
 };
-use layer3_adapter::{RuntimeHandle, SandboxAdapter};
+use layer3_adapter::SandboxAdapter;
 
 use super::{
     agent_scheduler::AgentScheduler,
@@ -24,8 +24,7 @@ use super::{
     title_scheduler::AgentTitleScheduler,
     title_worker::{AgentTitleWorker, TitleRuntimeEndpoint},
     worker::{
-        LiveAgentStopper, SandboxDependencyError, SandboxReceiverCustody, SandboxWorker,
-        SandboxWorkerConfig, SandboxWorkerDependencies,
+        SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies,
     },
     workspace_worker::{
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
@@ -36,22 +35,6 @@ use super::{
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 mod spawn;
-
-struct UnavailableAgentStopper;
-
-#[async_trait::async_trait]
-impl LiveAgentStopper for UnavailableAgentStopper {
-    async fn stop_live_agents(
-        &self,
-        _sandbox: &layer2_core::sandbox::Sandbox,
-        _runtime: Option<&RuntimeHandle>,
-        _operation_id: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        Err(SandboxDependencyError::Security(
-            "Agent stop requires an admitted control operation".into(),
-        ))
-    }
-}
 
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
@@ -345,7 +328,6 @@ impl SandboxLifecycleComposition {
                     dependencies.workspaces,
                     Arc::clone(&workspace_worker),
                 )),
-                agents: Arc::new(UnavailableAgentStopper),
                 registry,
                 updates: updates.clone(),
                 operations: dependencies.operations,
