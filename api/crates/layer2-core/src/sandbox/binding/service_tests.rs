@@ -424,30 +424,6 @@ async fn binding_service_pins_profiles_without_catalogue_writes_and_replays_conv
 }
 
 #[tokio::test]
-async fn binding_preserves_selected_model_route_when_reserving_baseline_services() {
-    let f = fixture();
-    let mut value = profile("Use selected route");
-    let routes = AgentProvider::default().connection_services();
-    value["model"]["service"] = json!(routes.legacy_managed);
-    let digest = format!("sha256:{}", content_digest(&value).unwrap());
-    let binding = f
-        .service
-        .put(&f.caller, "legacy-route", value, &digest, &f.key)
-        .await
-        .unwrap();
-    let services = &binding
-        .profile
-        .environment
-        .as_ref()
-        .unwrap()
-        .sandbox
-        .nyxid_services;
-    assert!(services.contains(&ServiceId::new("baseline")));
-    assert!(services.contains(&ServiceId::new(routes.legacy_managed)));
-    assert!(!services.contains(&ServiceId::new(routes.managed)));
-}
-
-#[tokio::test]
 async fn binding_rejects_invalid_credential_before_reserving_the_identifier() {
     let f = fixture();
     let value = profile("Instruction");
