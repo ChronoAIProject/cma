@@ -1,30 +1,7 @@
 use super::*;
 use crate::retirement_archive::{ExclusionReceipt, Result, Verification};
 use layer3_adapter::permanent_custody::{CustodyPolicy, ObjectReceipt};
-use mongodb::bson::DateTime;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-async fn fenced_fixture() -> (Temp, ArchiveStore, Request, Vec<u8>) {
-    let (temp, store, mut request, _) = fixture().await;
-    let lease = ActiveOpLease::successor(
-        None,
-        "archive-fixture-retire".into(),
-        MajorOpKind::RetireSandbox,
-        "archive-fixture-manager".into(),
-        DateTime::now().timestamp_millis(),
-    )
-    .unwrap();
-    let written = store.parents().update_one(
-        doc! { "_id": &request.sandbox_id },
-        doc! { "$set": { "op_lease": record_bson(&lease).unwrap(), "owner_slot_released": true } },
-    ).await.unwrap();
-    assert_eq!(written.matched_count, 1);
-    let source = store.inspect(&request.sandbox_id).await.unwrap();
-    request.source_sha256 = digest(&mongodb::bson::serialize_to_vec(&source).unwrap());
-    qualify(&temp, &mut request);
-    let bytes = serde_json::to_vec(&request).unwrap();
-    (temp, store, request, bytes)
-}
 
 struct DelayedPolicy<'a> {
     inner: &'a Custody,
@@ -99,7 +76,7 @@ async fn prepare(
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn exclusion_expiring_during_final_census_cannot_release_the_hold() {
-    let (temp, store, mut request, _) = fenced_fixture().await;
+    let (temp, store, mut request, _) = fixture().await;
     let mut exclusion: ExclusionReceipt =
         serde_json::from_slice(&std::fs::read(&request.exclusion_receipt).unwrap()).unwrap();
     let expiry = layer2_core::seconds_from_rfc3339(&layer2_core::now_rfc3339()).unwrap() + 30;
@@ -132,7 +109,7 @@ async fn exclusion_expiring_during_final_census_cannot_release_the_hold() {
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn changed_or_unreadable_final_authority_preserves_hold_and_committed_replay() {
-    let (temp, store, request, bytes) = fenced_fixture().await;
+    let (temp, store, request, bytes) = fixture().await;
     let custody = Custody::default();
     let (receipt, _) = prepare(&temp, &store, &request, &bytes, &custody).await;
     let held = store.inspect(&request.sandbox_id).await.unwrap();

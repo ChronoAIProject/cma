@@ -214,10 +214,19 @@ mod b5_mongo_contracts {
             member: MEMBER,
             now_ms: NOW,
         };
-        let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap()
+        let mut fresh_wakes = 0;
+        let RetirementOutcome::Sealed(receipt) = store
+            .seal_retirement_with_wake(&request, |id, outcome| {
+                assert_eq!(id, &parent.id);
+                assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
+                fresh_wakes += 1;
+            })
+            .await
+            .unwrap()
         else {
             panic!("expected fresh retirement");
         };
+        assert_eq!(fresh_wakes, 1);
         let target = RetireTarget {
             sandbox_id: &parent.id,
             owner: &parent.owner,
@@ -288,15 +297,37 @@ mod b5_mongo_contracts {
                 .unwrap(),
             RetirementPublication::Pending,
         );
+        let predecessor: ActiveOpLease =
+            mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        let successor = predecessor
+            .take_over("replacement-manager".into(), NOW + 5_000)
+            .unwrap();
         parents
             .update_one(
                 filter.clone(),
                 doc! { "$set": {
-                    "retirement_no_effect_proofs": proofs
+                    "retirement_no_effect_proofs": proofs,
+                    "op_lease": mongodb::bson::serialize_to_document(&successor).unwrap(),
                 }},
             )
             .await
             .unwrap();
+        assert_eq!(
+            store
+                .publish_retirement(&target, NOW, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            RetirementPublication::StaleFence,
+        );
+        let target = RetireTarget {
+            write_fence: successor.op_fence,
+            ..target
+        };
+        assert_eq!(
+            store.seal_retirement(&request).await.unwrap(),
+            RetirementOutcome::Replayed(receipt.clone()),
+        );
         let accepted = store
             .publish_retirement(&target, NOW, Duration::from_secs(60))
             .await
@@ -315,10 +346,13 @@ mod b5_mongo_contracts {
             .unwrap());
         assert_eq!(
             store
-                .seal_retirement(&RetireRequest {
-                    now_ms: NOW + 50_000,
-                    ..request
-                })
+                .seal_retirement_with_wake(
+                    &RetireRequest {
+                        now_ms: NOW + 50_000,
+                        ..request
+                    },
+                    |_, _| panic!("terminal retirement replay must leave the outbox unwoken"),
+                )
                 .await
                 .unwrap(),
             RetirementOutcome::Retired {
