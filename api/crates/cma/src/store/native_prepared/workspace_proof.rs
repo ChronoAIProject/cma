@@ -10,6 +10,97 @@ use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
 pub(super) const FIELD: &str = "workspace_completion_v1";
+const PREPARATION_ORIGINATING_FENCE: u64 = 1;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer3_adapter::wire::v4::{
+        CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceReceipt, MutationProvenance,
+        PublishedWorkspace, RuntimeIdentity, WorkspacePlan,
+    };
+
+    #[test]
+    fn initialization_uses_the_preparation_origin_at_any_write_fence() {
+        let document = crate::store::native_prepared::tests::unsettled_ready_doc();
+        let record = super::super::read(&document).unwrap().payload;
+        let runtime = record.runtime.as_ref().unwrap();
+        let workspace = &record.workspaces[0];
+        let execution = record.plan.execution;
+        let operation = |origin| {
+            DeterministicKeyTree::new(
+                record.id.as_str(),
+                format!("native-preparation:{}", record.id),
+                origin,
+            )
+            .supervisor_operation_key("initialize-workspace")
+            .to_string()
+        };
+        let mut request = InitializeWorkspaceRequest::new_v4(
+            1,
+            InitializeWorkspacePayload {
+                rt_op_id: operation(1),
+                workspace: WorkspacePlan {
+                    workspace_id: workspace.id.to_string(),
+                    name: "workspace".into(),
+                    source: WorkspaceSource::Init,
+                    clone_depth: execution.clone_depth,
+                    repository_connection_id: None,
+                },
+                setup: CommandPlan {
+                    commands: Vec::new(),
+                    timeout_seconds: execution.command_timeout_seconds,
+                    total_timeout_seconds: execution.total_timeout_seconds,
+                    output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+                },
+            },
+            MutationProvenance {
+                originating_fence: 1,
+                workspace_id: None,
+                runtime: RuntimeIdentity {
+                    sandbox_id: record.id.to_string(),
+                    generation: runtime.provision_generation.unwrap(),
+                    boot_id: runtime.boot_id.clone().unwrap(),
+                    home_identity: record
+                        .home
+                        .as_ref()
+                        .unwrap()
+                        .attachment()
+                        .unwrap()
+                        .identity()
+                        .unwrap(),
+                },
+            },
+        );
+        let mut response = InitializeWorkspaceResponse {
+            authority_fence: 1,
+            receipt: InitializeWorkspaceReceipt {
+                rt_op_id: operation(1),
+                workspace: PublishedWorkspace {
+                    workspace_id: workspace.id.to_string(),
+                    name: "workspace".into(),
+                    path: "/home/cma/workspace".into(),
+                    resolved_commit: workspace.resolved_commit.clone().unwrap(),
+                    source_commit: None,
+                },
+                setup_commands: Vec::new(),
+            },
+        };
+        NativePreparedWorkspaceProof::initialized(&record, &request, response.clone()).unwrap();
+        request.authority_fence = 3;
+        response.authority_fence = 3;
+        NativePreparedWorkspaceProof::initialized(&record, &request, response.clone()).unwrap();
+        request.provenance.as_mut().unwrap().workspace_id = Some(workspace.id.to_string());
+        assert!(
+            NativePreparedWorkspaceProof::initialized(&record, &request, response.clone()).is_err()
+        );
+        request.provenance.as_mut().unwrap().workspace_id = None;
+        request.provenance.as_mut().unwrap().originating_fence = 2;
+        request.request.rt_op_id = operation(2);
+        response.receipt.rt_op_id = operation(2);
+        assert!(NativePreparedWorkspaceProof::initialized(&record, &request, response).is_err());
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,18 +140,18 @@ impl InitializedWorkspace {
         let effect_id = DeterministicKeyTree::new(
             record.id.as_str(),
             format!("native-preparation:{}", record.id),
-            provenance.originating_fence,
+            PREPARATION_ORIGINATING_FENCE,
         )
-        .supervisor_operation_key("initialize_workspace");
-        if provenance.originating_fence == 0
-            || provenance.originating_fence > self.request.authority_fence
+        .supervisor_operation_key("initialize-workspace");
+        if provenance.originating_fence != PREPARATION_ORIGINATING_FENCE
+            || self.request.authority_fence < PREPARATION_ORIGINATING_FENCE
             || provenance.runtime.sandbox_id != record.id.as_str()
             || Some(provenance.runtime.generation) != runtime.provision_generation
             || provenance.runtime.generation == 0
             || !runtime.valid_boot_id()
             || runtime.boot_id.as_deref() != Some(provenance.runtime.boot_id.as_str())
             || provenance.runtime.home_identity != home_identity
-            || provenance.workspace_id.as_deref() != Some(prepare.workspace_id.as_str())
+            || provenance.workspace_id.is_some()
             || payload.rt_op_id != effect_id.as_str()
             || payload.workspace.workspace_id != prepare.workspace_id
             || payload.workspace.name != prepare.name
