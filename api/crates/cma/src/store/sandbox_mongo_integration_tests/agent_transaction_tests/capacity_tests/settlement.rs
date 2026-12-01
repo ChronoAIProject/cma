@@ -18,6 +18,7 @@ fn lease(operation: MajorOpKind) -> ActiveOpLease {
 fn fixture(operation: MajorOpKind) -> (Agent, Worktree) {
     let mut current = conversation_agent_for_rules("agt_capacity_settlement");
     current = ready_publication_claim(current, "retained-conversation");
+    current.work.settle(NOW.into());
     current.hydrate_operation_lease(Some(lease(operation)));
     current.conversation.last_seq = 10_000;
     let (mut worktree, _) = worktree_and_agent(&current.sandbox_id);
@@ -56,6 +57,8 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
         assert_eq!(publication.expected_agent_revision, current.revision);
         assert_eq!(publication.holder, "worker");
         assert_eq!(publication.fence, fence);
+        assert!(failed.work.is_settled());
+        assert!(!failed.work.is_due(TWO_MINUTES));
         assert_eq!(failed.work.receipts, current.work.receipts);
         assert_eq!(failed.work.cleanup_debt, current.work.cleanup_debt);
         assert_eq!(failed.work.next_fence, current.work.next_fence);
@@ -72,7 +75,8 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
             *failed
         );
         assert!(matches!(&publication.agent_logs[..],
-            [AgentLogKind::StatusChanged { from, to: AgentStatus::Failed }] if *from == status));
+            [AgentLogKind::LifecycleCapacityExhausted { failure }]
+            if failure.class == AGENT_LOG_CAPACITY_FAILURE));
     }
 }
 

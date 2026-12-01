@@ -86,8 +86,7 @@ mod tests {
     use layer2_core::ids::SandboxId;
     use layer2_core::sandbox::store::{InactivityPauseCause, SandboxInactivityPauseRequest};
     use layer2_core::sandbox::{
-        Sandbox, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkState,
-        TypedFailure,
+        Sandbox, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, TypedFailure,
     };
 
     const NOW: &str = "2026-11-29T12:00:00Z";
@@ -117,7 +116,7 @@ mod tests {
 
     fn idle_active_sandbox(id: &str) -> Sandbox {
         let mut sandbox = active_sandbox(id);
-        sandbox.work = SandboxWorkState::settled(sandbox.work.ready_at.clone());
+        sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
         sandbox
     }
 

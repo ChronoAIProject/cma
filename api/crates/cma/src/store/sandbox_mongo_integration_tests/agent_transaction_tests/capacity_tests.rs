@@ -4,6 +4,14 @@ pub(in crate::store) mod mongo;
 mod retry_tests;
 mod settlement;
 
+// Compatibility coverage for cleanup progress already written by older workers.
+fn retained_cleanup_completion(step: &str) -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({"type": "work_step_completed", "step": step}),
+        preparation_failure: None,
+    }
+}
+
 #[test]
 fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
     for (from, to, status, expected) in [
@@ -53,14 +61,13 @@ fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
             worktree: None,
             appended_at: MINUTE.into(),
             sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted { step: from }],
+            agent_logs: vec![retained_cleanup_completion(from.operation_name())],
         };
         assert_eq!(publication_capacity(&current, &mutation), expected);
 
         let mut retry = mutation.clone();
         retry.agent.work.step = from;
-        retry.agent_logs = vec![AgentLogKind::WorkStepFailed {
-            step: from,
+        retry.agent_logs = vec![AgentLogKind::LifecycleCapacityExhausted {
             failure: TypedFailure {
                 class: "agent_runtime_unavailable".into(),
                 detail: "The runtime is temporarily unavailable.".into(),
@@ -74,7 +81,7 @@ fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
         let mut extra = mutation.clone();
         extra
             .agent_logs
-            .push(AgentLogKind::WorkStepCompleted { step: from });
+            .push(retained_cleanup_completion(from.operation_name()));
         assert_eq!(
             publication_capacity(&current, &extra),
             AppendCapacity::Normal
@@ -91,7 +98,7 @@ fn agent_log_reserves_allow_cleanup_completion_but_never_an_unbounded_retry() {
         );
 
         let mut wrong_evidence = mutation;
-        wrong_evidence.agent_logs = vec![AgentLogKind::WorkStepCompleted { step: to }];
+        wrong_evidence.agent_logs = vec![retained_cleanup_completion(to.operation_name())];
         assert_eq!(
             publication_capacity(&current, &wrong_evidence),
             AppendCapacity::Normal
@@ -114,8 +121,9 @@ fn agent_log_reconnect_does_not_consume_terminal_cleanup_headroom() {
         worktree: None,
         appended_at: MINUTE.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
+        agent_logs: vec![AgentLogKind::ConversationOpened {
+            conversation_id: current.conversation.conversation_id.clone().unwrap(),
+            runtime_generation: current.conversation.runtime_generation.unwrap(),
         }],
     };
     assert_eq!(

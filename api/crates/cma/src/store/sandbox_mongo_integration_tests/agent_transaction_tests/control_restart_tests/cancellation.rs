@@ -280,7 +280,7 @@ pub(super) async fn adopt(client: &Client, name: &str, store: &MongoSandboxStore
         name,
         store,
         agent,
-        AgentLogKind::AvailableCommandsSet { commands: vec![] },
+        AgentLogKind::ConversationGap { frames: 1 },
         layer2_core::now_rfc3339(),
     )
     .await;

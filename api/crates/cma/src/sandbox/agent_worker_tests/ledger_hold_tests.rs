@@ -1,5 +1,8 @@
+use super::cleanup_scheduling_tests::ScopedDeleteFixture;
 use super::*;
-use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentStopRequest};
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::AgentStopRequest;
 use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
@@ -9,59 +12,6 @@ use layer3_adapter::{AgentSlot, ConversationChannel, RuntimeAdoptionRequest, Run
 
 mod skills;
 mod slow;
-
-pub(super) const CASES: [(AgentWorkStep, ReceiverEffect, AgentWorkStep); 10] = [
-    (
-        AgentWorkStep::AddWorktree,
-        ReceiverEffect::Open,
-        AgentWorkStep::MaterializeHome,
-    ),
-    (
-        AgentWorkStep::MaterializeHome,
-        ReceiverEffect::Open,
-        AgentWorkStep::OpenConversation,
-    ),
-    (
-        AgentWorkStep::OpenConversation,
-        ReceiverEffect::Open,
-        AgentWorkStep::PublishReady,
-    ),
-    (
-        AgentWorkStep::PublishReady,
-        ReceiverEffect::Attach,
-        AgentWorkStep::PublishConnection,
-    ),
-    (
-        AgentWorkStep::DispatchFirstMessage,
-        ReceiverEffect::Attach,
-        AgentWorkStep::None,
-    ),
-    (
-        AgentWorkStep::PublishConnection,
-        ReceiverEffect::Attach,
-        AgentWorkStep::None,
-    ),
-    (
-        AgentWorkStep::CloseProcess,
-        ReceiverEffect::Stop,
-        AgentWorkStep::PublishStopped,
-    ),
-    (
-        AgentWorkStep::EnsureProcessClosed,
-        ReceiverEffect::Stop,
-        AgentWorkStep::RemoveHome,
-    ),
-    (
-        AgentWorkStep::RemoveHome,
-        ReceiverEffect::Purge,
-        AgentWorkStep::RemoveWorktree,
-    ),
-    (
-        AgentWorkStep::RemoveWorktree,
-        ReceiverEffect::Purge,
-        AgentWorkStep::PublishDeleted,
-    ),
-];
 
 pub(super) fn due(agent: &Agent) -> SystemTime {
     SystemTime::UNIX_EPOCH
@@ -73,22 +23,12 @@ pub(super) fn worker<S: FixtureStore>(
     store: Arc<S>,
     holder: &str,
 ) -> Arc<AgentWorker> {
-    worker_with_adapter(h, store, holder, h.adapter.clone())
-}
-
-fn worker_with_adapter<S: FixtureStore>(
-    h: &Harness<S>,
-    store: Arc<S>,
-    holder: &str,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter,
+            adapter: h.adapter.clone(),
             skills: Arc::new(EmptyAgentSkillResolver),
-            // A restarted API must recover without a local staged attachment.
             registry: registry.clone(),
             updates: h.updates.clone(),
             operations: AgentOperationService::new(store, registry),
@@ -97,113 +37,58 @@ fn worker_with_adapter<S: FixtureStore>(
     )
 }
 
-pub(super) async fn prepare<S: FixtureStore>(h: &Harness<S>, step: AgentWorkStep) -> Agent {
-    let agent = h
-        .admit_with_first_message("ledger-hold", vec![], Some("synthetic input"))
-        .await;
-    let startup = match step {
-        AgentWorkStep::AddWorktree => Some(0),
-        AgentWorkStep::MaterializeHome => Some(1),
-        AgentWorkStep::OpenConversation => Some(2),
-        AgentWorkStep::PublishReady => Some(3),
-        AgentWorkStep::DispatchFirstMessage => Some(5),
-        _ => None,
-    };
-    if let Some(count) = startup {
-        for _ in 0..count {
-            run_preparation(h, &agent.id).await;
-        }
-        return h.stored(&agent.id).await;
-    }
-    if step == AgentWorkStep::EnsureProcessClosed {
-        for _ in 0..2 {
-            run_preparation(h, &agent.id).await;
-        }
-        let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
-        let adapter = receiver_adapter(h, receiver.clone()).await;
-        let worker = worker_with_adapter(h, h.store.clone(), "cleanup-preparation", adapter);
-        receiver.lose_reply(ReceiverEffect::Open);
-        let at = due(&h.stored(&agent.id).await)
-            .max(h.now)
-            .max(SystemTime::now());
-        assert!(worker.run_one(&agent.id, at).await.unwrap());
-        let at = due(&h.stored(&agent.id).await).max(at);
-        receiver.refuse(
-            ReceiverEffect::Open,
-            AdapterError::Rejected("synthetic rejection".into()),
-        );
-        assert!(worker.run_one(&agent.id, at).await.unwrap());
-        let failed = h.stored(&agent.id).await;
-        assert_eq!(failed.status, AgentStatus::Failed);
-        h.store
-            .schedule_agent_delete(AgentDeleteRequest {
-                target: AgentControlTarget::from(&failed),
-                requested_at: rfc3339_at(at),
-            })
-            .await
-            .unwrap();
-        return h.stored(&agent.id).await;
-    }
-    for _ in 0..6 {
-        run_preparation(h, &agent.id).await;
-    }
-    let ready = h.stored(&agent.id).await;
-    assert!(ready.conversation.active_turn.is_some());
-    if step == AgentWorkStep::PublishConnection {
-        h.store
-            .schedule_agent_connection_recovery(
-                AgentConnectionRecoveryCandidate::from_agent(&ready)
+pub(super) async fn prepare_control(
+    fixture: &ScopedDeleteFixture,
+    key: &str,
+    operation: MajorOpKind,
+) -> (Agent, ActiveOpLease) {
+    let h = &fixture.harness;
+    let admitted = h.admit(key, Vec::new()).await;
+    let current = match operation {
+        MajorOpKind::StartAgent => admitted,
+        MajorOpKind::StopAgent | MajorOpKind::DeleteAgent => {
+            let candidate = fixture.candidate(&admitted.id).await;
+            assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+            let ready = h.stored(&admitted.id).await;
+            assert_eq!(ready.status, AgentStatus::Ready);
+            let stopping = h
+                .store
+                .schedule_agent_stop(AgentStopRequest {
+                    target: AgentControlTarget::from(&ready),
+                    reason: AgentStopReason::Owner,
+                    requested_at: layer2_core::now_rfc3339(),
+                })
+                .await
+                .unwrap()
+                .into_agent();
+            if operation == MajorOpKind::StopAgent {
+                stopping
+            } else {
+                let candidate = fixture.candidate(&admitted.id).await;
+                assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+                let stopped = h.stored(&admitted.id).await;
+                assert_eq!(stopped.status, AgentStatus::Stopped);
+                h.store
+                    .schedule_agent_delete(AgentDeleteRequest {
+                        target: AgentControlTarget::from(&stopped),
+                        requested_at: layer2_core::now_rfc3339(),
+                    })
+                    .await
                     .unwrap()
-                    .restart_request(rfc3339_at(SystemTime::now().max(h.now))),
-            )
-            .await
-            .unwrap();
-        return h.stored(&agent.id).await;
-    }
-    h.store
-        .schedule_agent_stop(AgentStopRequest {
-            target: AgentControlTarget::from(&ready),
-            reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(SystemTime::now().max(h.now)),
-        })
-        .await
-        .unwrap();
-    run_preparation(h, &agent.id).await;
-    if step == AgentWorkStep::CloseProcess {
-        return h.stored(&agent.id).await;
-    }
-    for _ in 0..2 {
-        run_preparation(h, &agent.id).await;
-    }
-    let stopped = h.stored(&agent.id).await;
-    h.store
-        .schedule_agent_delete(AgentDeleteRequest {
-            target: AgentControlTarget::from(&stopped),
-            requested_at: rfc3339_at(SystemTime::now().max(h.now)),
-        })
-        .await
-        .unwrap();
-    run_preparation(h, &agent.id).await;
-    if step == AgentWorkStep::RemoveWorktree {
-        run_preparation(h, &agent.id).await;
-    }
-    h.stored(&agent.id).await
-}
-
-async fn run_preparation<S: FixtureStore>(h: &Harness<S>, id: &AgentId) {
-    let current = h.stored(id).await;
-    let at = due(&current).max(h.now).max(SystemTime::now());
-    assert!(h
-        .worker
-        .run_one(id, at)
-        .await
-        .unwrap_or_else(|error| { panic!("fixture failed at {:?}: {error}", current.work.step) }));
+                    .into_agent()
+            }
+        }
+        _ => panic!("unsupported fixture operation {operation:?}"),
+    };
+    let lease = fixture.lease(&current.id).await;
+    assert_eq!(lease.op_kind, operation);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    (current, lease)
 }
 
 pub(super) fn preserved(before: &Agent, after: &Agent) {
     assert_eq!(after.status, before.status);
-    assert_eq!(after.work.step, before.work.step);
-    assert!(after.work.lease.is_none());
+    assert_eq!(after.operation_fence(), before.operation_fence());
     assert_eq!(after.work.receipts, before.work.receipts);
     assert_eq!(after.work.cleanup_debt, before.work.cleanup_debt);
     assert_eq!(after.work.resolved_skills, before.work.resolved_skills);
@@ -231,6 +116,10 @@ enum Reply {
         delay: Duration,
     },
     Lost,
+    PauseAttach {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    },
 }
 
 #[derive(Clone)]
@@ -262,7 +151,12 @@ impl ReceiverBackend {
         self.refuse_after(effect, error, Duration::ZERO);
     }
 
-    fn refuse_after(&self, effect: ReceiverEffect, error: AdapterError, delay: Duration) {
+    pub(super) fn refuse_after(
+        &self,
+        effect: ReceiverEffect,
+        error: AdapterError,
+        delay: Duration,
+    ) {
         self.replies
             .lock()
             .unwrap()
@@ -274,6 +168,19 @@ impl ReceiverBackend {
             .lock()
             .unwrap()
             .push_back((effect, Reply::Lost));
+    }
+
+    pub(super) fn pause_attach(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        self.replies.lock().unwrap().push_back((
+            ReceiverEffect::Attach,
+            Reply::PauseAttach {
+                entered: entered.clone(),
+                release: release.clone(),
+            },
+        ));
+        (entered, release)
     }
 
     pub(super) fn count(&self, effect: ReceiverEffect) -> usize {
@@ -386,11 +293,18 @@ impl HostedBackend for ReceiverBackend {
             operation: conversation_id.to_owned(),
             digest: layer2_core::profiles::content_digest(&(slot, cwd)).unwrap(),
         });
-        if let Some(Reply::Refuse { error, delay }) = reply {
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
+        match reply {
+            Some(Reply::Refuse { error, delay }) => {
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                return Err(error);
             }
-            return Err(error);
+            Some(Reply::PauseAttach { entered, release }) => {
+                entered.notify_one();
+                release.notified().await;
+            }
+            _ => {}
         }
         self.backend
             .attach_agent(handle, slot, fence, conversation_id, cwd, settings, updates)
@@ -432,6 +346,23 @@ async fn receiver_adapter<S: FixtureStore>(
     Arc::new(adapter)
 }
 
+pub(super) async fn scoped_receiver() -> (ScopedDeleteFixture, Arc<ReceiverBackend>) {
+    let captured = Arc::new(std::sync::OnceLock::new());
+    let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new({
+        let captured = captured.clone();
+        move |backend| {
+            let receiver = Arc::new(ReceiverBackend::new(backend));
+            assert!(captured.set(receiver.clone()).is_ok());
+            receiver
+        }
+    })))
+    .await;
+    (
+        fixture,
+        captured.get().expect("scoped receiver installed").clone(),
+    )
+}
+
 pub(super) async fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<ReceiverBackend> {
     let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
     let adapter = receiver_adapter(h, receiver.clone()).await;
@@ -454,88 +385,25 @@ pub(super) async fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc
     receiver
 }
 
-#[tokio::test(start_paused = true)]
-async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_success() {
-    for (step, op, next) in CASES {
-        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
-        h.now = SystemTime::now();
-        let initial = prepare(&h, step).await;
-        assert_eq!(initial.work.step, step);
-        let parent = h.store.get_sandbox(&initial.sandbox_id).await.unwrap();
-        let receiver = observe_receiver(&mut h).await;
-        let mut previous = initial.clone();
-        let mut at = due(&previous).max(h.now);
-        for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
-            let worker = worker(&h, h.store.clone(), &format!("holder-{attempt}"));
-            receiver.refuse(
-                op,
-                AdapterError::RuntimeLedgerHold(
-                    "runtime mutation ledger capacity is exhausted".into(),
-                ),
-            );
-            assert!(worker.run_one(&initial.id, at).await.unwrap(), "{step:?}");
-            let held = h.stored(&initial.id).await;
-            // First startup attempt may record its original effect intent.
-            if attempt > 0
-                || !matches!(
-                    step,
-                    AgentWorkStep::AddWorktree
-                        | AgentWorkStep::MaterializeHome
-                        | AgentWorkStep::OpenConversation
-                )
-            {
-                preserved(&previous, &held);
-            }
-            assert_eq!(held.status, initial.status);
-            assert_eq!(held.work.step, step);
-            assert_eq!(held.work.attempts, attempt as u32 + 1);
-            assert_eq!(
-                due(&held)
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs()
-                    - layer2_core::seconds_from_rfc3339(&held.updated_at).unwrap(),
-                delay
-            );
-            assert!(held.work.lease.is_none());
-            assert!(!worker
-                .run_one(&initial.id, due(&held) - Duration::from_secs(1))
-                .await
-                .unwrap());
-            assert_eq!(
-                h.store.get_sandbox(&initial.sandbox_id).await.unwrap(),
-                parent
-            );
-            at = due(&held);
-            previous = held;
-        }
-        let identities: Vec<_> = receiver
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|call| call.effect == op)
-            .map(|call| (call.fence, call.operation.clone(), call.digest.clone()))
-            .collect();
-        assert_eq!(identities.len(), 6, "{step:?}");
-        for pair in identities.windows(2) {
-            assert!(pair[0].0 < pair[1].0);
-            assert_eq!((&pair[0].1, &pair[0].2), (&pair[1].1, &pair[1].2));
-        }
-        let logs = h
-            .store
-            .agent_log(&initial.id, initial.conversation.last_seq, 100)
-            .await
-            .unwrap();
-        assert_eq!(logs.iter().filter(|entry| matches!(&entry.kind,
-            AgentLogKind::WorkStepFailed { failure, .. } if failure.class == "agent_runtime_ledger_hold")).count(), 1);
-        assert!(worker(&h, h.store.clone(), "successful-holder")
-            .run_one(&initial.id, at)
-            .await
-            .unwrap());
-        let advanced = h.stored(&initial.id).await;
-        assert_eq!(advanced.work.step, next, "{step:?}");
-        assert_eq!(advanced.work.attempts, 0);
-        assert!(advanced.work.lease.is_none());
-    }
+pub(super) async fn expire_custody_for_takeover(
+    fixture: &ScopedDeleteFixture,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+) {
+    let expired = mongodb::bson::DateTime::now().timestamp_millis() - 1;
+    let result = fixture
+        .database
+        .collection::<mongodb::bson::Document>("agents")
+        .update_one(
+            mongodb::bson::doc! {
+                "_id": agent.id.as_str(),
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap(),
+                "op_lease.lease_until_ms": lease.lease_until_ms,
+            },
+            mongodb::bson::doc! {"$set": {"op_lease.lease_until_ms": expired}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
 }

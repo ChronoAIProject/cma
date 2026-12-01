@@ -1,4 +1,4 @@
-use super::*;
+use super::{reconnection::retained_connection_publication, *};
 use layer2_core::sandbox::InactivityPauseRefusal;
 
 const PROOF: &str = "inactivity_log_proof_v1";
@@ -65,7 +65,7 @@ async fn dormant_legacy_log_certifies_across_sweeps_and_preview_is_read_only() {
     let f = TestStore::open().await;
     let (sandbox, agent) = seed(&f, "sbx_dormant_legacy", 257, |_| {}).await;
     let (recent, _) = seed(&f, "sbx_recent_publication", 3, |entries| {
-        entries[2].kind = historical_connection_completion();
+        entries[2].kind = retained_connection_publication();
         entries[2].appended_at = LATER.into();
     })
     .await;
@@ -124,7 +124,7 @@ async fn dormant_legacy_certification_restarts_after_an_append_and_honours_sessi
     let mut entry = log(
         &agent,
         next.conversation.last_seq,
-        historical_connection_completion(),
+        retained_connection_publication(),
     );
     entry.appended_at = LATER.into();
     let mut session = f.store.client.start_session().await.unwrap();
