@@ -23,23 +23,12 @@ async fn idle_connection_fixture(
     agent
 }
 
-fn connection_recovery_request(agent: &Agent) -> AgentConnectionRecoveryRequest {
-    AgentConnectionRecoveryRequest {
-        agent_id: agent.id.clone(),
-        conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-        runtime_generation: agent.conversation.runtime_generation.unwrap(),
-        expected_revision: agent.revision,
-        expected_work_step: agent.work.step,
-        expected_authority_fence: Some(agent.work.next_fence - 1),
-        requested_at: MINUTE.into(),
-        cause: AgentConnectionRecoveryCause::UpdateStreamLost,
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
+    use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
     use layer2_core::agent_ownership::{ScopedCursor, WorkScope, PROTOCOL_VERSION};
+    use std::time::{Duration, SystemTime};
 
     let (client, name) = database("agent_connection_recovery").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -108,83 +97,76 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
         .iter()
         .find(|row| row.id.agent_id == working.id)
         .unwrap();
-    let request = connection_recovery_request(&working);
     let mut obsolete = candidate.clone();
     obsolete.placement_revision += 1;
-    assert_eq!(
-        store
-            .schedule_agent_connection_recovery_in(&scope, &obsolete, request.clone())
-            .await
-            .unwrap(),
-        AgentConnectionRecoveryOutcome::Superseded
-    );
-    let mut obsolete = request.clone();
-    obsolete.runtime_generation += 1;
-    assert_eq!(
-        store
-            .schedule_agent_connection_recovery_in(&scope, candidate, obsolete)
-            .await
-            .unwrap(),
-        AgentConnectionRecoveryOutcome::Superseded
-    );
-    let mut obsolete = request.clone();
-    obsolete.expected_authority_fence = request.expected_authority_fence.map(|fence| fence + 1);
-    assert_eq!(
-        store
-            .schedule_agent_connection_recovery_in(&scope, candidate, obsolete)
-            .await
-            .unwrap(),
-        AgentConnectionRecoveryOutcome::Superseded
-    );
-    assert_eq!(
-        store.get_agent(&working.id).await.unwrap().as_ref(),
-        Some(&working)
-    );
+    assert!(!scope.accepts(&obsolete));
+    let at = SystemTime::now();
+    let mut wrong_generation = candidate.id.clone();
+    wrong_generation.runtime_generation += 1;
+    let mut old_revision = candidate.id.clone();
+    old_revision.revision -= 1;
+    let paused_candidate = scanned
+        .iter()
+        .find(|row| row.id.agent_id == paused.id)
+        .unwrap();
+    for rejected in [&wrong_generation, &old_revision, &paused_candidate.id] {
+        assert!(matches!(
+            store.admit_connection_retry(rejected, at).await.unwrap(),
+            ConnectionRetryAdmission::Superseded
+        ));
+    }
 
-    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (peer_client, _) = database("recovery_peer").await;
+    let peer = MongoSandboxStore::open(&peer_client, &name).await.unwrap();
     let peer_scope = WorkScope {
         member_instance_id: "recovery-b",
         ..scope
     };
+    let peer_page = peer
+        .live_agent_connections_in(&peer_scope, None, 3)
+        .await
+        .unwrap();
+    let peer_candidate = peer_page
+        .candidates
+        .iter()
+        .find(|row| row.id.agent_id == working.id)
+        .unwrap();
+    assert_eq!(&peer_candidate.id, &candidate.id);
     let (left, right) = tokio::join!(
-        store.schedule_agent_connection_recovery_in(&scope, candidate, request.clone()),
-        peer.schedule_agent_connection_recovery_in(&peer_scope, candidate, request.clone())
+        store.admit_connection_retry(&candidate.id, at),
+        peer.admit_connection_retry(&peer_candidate.id, at),
     );
-    let outcomes = [left.unwrap(), right.unwrap()];
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|outcome| **outcome == AgentConnectionRecoveryOutcome::Scheduled)
-            .count(),
-        1
+    let (ConnectionRetryAdmission::Due(left), ConnectionRetryAdmission::Due(right)) =
+        (left.unwrap(), right.unwrap())
+    else {
+        panic!("both replicas should observe the original retained conversation");
+    };
+    let wait = Duration::from_secs(30);
+    let refusal = ConnectionRetryRefusal::RuntimeUnavailable;
+    let (left, right) = tokio::join!(
+        store.record_connection_retry(&left, refusal, at, wait),
+        peer.record_connection_retry(&right, refusal, at, wait),
     );
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|outcome| **outcome == AgentConnectionRecoveryOutcome::AlreadyScheduled)
-            .count(),
-        1
-    );
-    let scheduled = peer.get_agent(&working.id).await.unwrap().unwrap();
-    assert_eq!(scheduled.status, AgentStatus::Working);
-    assert_eq!(scheduled.conversation, working.conversation);
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(scheduled.work.next_fence, working.work.next_fence);
-    assert_eq!(scheduled.revision, working.revision + 1);
-    assert_eq!(
-        peer.schedule_agent_connection_recovery_in(&peer_scope, candidate, request)
+    assert_ne!(left.unwrap(), right.unwrap());
+    assert!(matches!(
+        peer.admit_connection_retry(&peer_candidate.id, at)
             .await
             .unwrap(),
-        AgentConnectionRecoveryOutcome::AlreadyScheduled
+        ConnectionRetryAdmission::Held
+    ));
+    assert_eq!(
+        peer.get_agent(&working.id).await.unwrap().as_ref(),
+        Some(&working)
     );
-    assert_eq!(store.get_agent(&working.id).await.unwrap(), Some(scheduled));
     client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn connection_recovery_retries_one_retryable_mongo_update_without_double_mutation() {
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
+    use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+    use std::time::{Duration, SystemTime};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
         .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a failpoint-enabled replica set");
@@ -198,24 +180,32 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app_name.clone());
     options.retry_writes = Some(true);
+    let updates = Arc::new(AtomicU64::new(0));
+    let observed = Arc::clone(&updates);
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if matches!(event, CommandEvent::Started(event) if event.command_name == "update") {
+            observed.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "retryable_update", AgentStatus::Ready).await;
-    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
-    let scope = WorkScope {
-        member_instance_id: "fixture-recovery-retry",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap();
+    assert!(candidate.recovery_eligible);
+    let at = SystemTime::now();
+    let ConnectionRetryAdmission::Due(observation) =
+        store.admit_connection_retry(&candidate, at).await.unwrap()
+    else {
+        panic!("the original retained conversation must be due");
     };
-    let page = store
-        .live_agent_connections_in(&scope, None, 2)
+    let filter = doc! {"_id": agent.id.as_str()};
+    let before = store
+        .agents
+        .find_one(filter.clone())
         .await
+        .unwrap()
         .unwrap();
-    let [candidate] = page.candidates.as_slice() else {
-        panic!("the scope must contain one recoverable Agent");
-    };
-    assert!(candidate.id.recovery_eligible);
+    let prior_updates = updates.load(Ordering::Relaxed);
 
     admin
         .database("admin")
@@ -232,10 +222,11 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .await
         .unwrap();
     let result = store
-        .schedule_agent_connection_recovery_in(
-            &scope,
-            candidate,
-            connection_recovery_request(&agent),
+        .record_connection_retry(
+            &observation,
+            ConnectionRetryRefusal::RuntimeUnavailable,
+            at,
+            Duration::from_secs(30),
         )
         .await;
     admin
@@ -244,21 +235,16 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .await
         .expect("update failpoint must be disabled before assertions");
 
-    assert_eq!(result.unwrap(), AgentConnectionRecoveryOutcome::Scheduled);
+    assert!(result.unwrap());
+    assert_eq!(updates.load(Ordering::Relaxed) - prior_updates, 2);
     let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let scheduled = peer.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(scheduled.revision, agent.revision + 1);
-    assert_eq!(scheduled.conversation, agent.conversation);
-    let persisted = peer
-        .live_agent_connections_in(&scope, None, 2)
-        .await
-        .unwrap();
-    let [pending] = persisted.candidates.as_slice() else {
-        panic!("the original Agent must still be discovered");
+    let mut persisted = peer.agents.find_one(filter).await.unwrap().unwrap();
+    let Some(Bson::Document(marker)) = persisted.remove("retained_connection_retry_v1") else {
+        panic!("the retry write must leave its diagnostic marker");
     };
-    assert_eq!(pending.id.agent_id, agent.id);
-    assert_eq!(pending.id.revision, scheduled.revision);
-    assert!(!pending.id.recovery_eligible);
+    assert_eq!(marker.get_i64("attempts").unwrap(), 1);
+    assert_eq!(marker.get_i64("repeats").unwrap(), 0);
+    assert_eq!(persisted, before);
 
     client.database(&name).drop().await.unwrap();
 }
