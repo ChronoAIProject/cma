@@ -140,10 +140,12 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     if recover {
         super::persist_predecessor_success(&f.store, control_id).await;
     }
+    let previous_update = layer2_core::seconds_from_rfc3339(&prior.updated_at).unwrap();
+    let cutoff_time = std::time::UNIX_EPOCH + Duration::from_secs(previous_update + 1);
     let entry = layer2_core::sandbox::AgentLogEntry {
         agent_id: agent_id.clone(),
         seq: prior.conversation.last_seq + 1,
-        appended_at: layer2_core::now_rfc3339(),
+        appended_at: layer2_core::rfc3339_at(cutoff_time),
         kind: layer2_core::sandbox::AgentLogKind::TurnInterrupted {
             turn_sequence: control.binding.turn_sequence,
         },
@@ -182,7 +184,8 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     next.conversation.last_seq = entry.seq;
     next.conversation.active_turn = None;
     next.conversation.operation = None;
-    let document = crate::store::agents::agent_document(&next).unwrap();
+    let mut fields = crate::store::agents::agent_replacement_fields(&next).unwrap();
+    fields.insert("last_seq", i64::try_from(entry.seq).unwrap());
     assert_eq!(
         transition_with_fence(
             &f.store.agents,
@@ -190,8 +193,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
             agent_id.as_str(),
             lease.op_fence,
             "working",
-            doc! {"$set": {"status": "ready", "last_seq": entry.seq as i64,
-            "revision": next.revision as i64, "record": document.get_document("record").unwrap()}},
+            doc! {"$set": fields},
         )
         .await
         .unwrap(),
@@ -203,14 +205,19 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         control_id: &control.binding.command_id,
         cutoff: &entry,
     };
-    assert!(matches!(
-        f.store
-            .settle_targeted_interrupt(&mut tx, publication())
-            .await,
-        Err(crate::store::agent_commands::ApplyError::Domain(
-            CommandLedgerError::Conflict
-        )),
-    ));
+    let missing_cutoff = f
+        .store
+        .settle_targeted_interrupt(&mut tx, publication())
+        .await;
+    assert!(
+        matches!(
+            missing_cutoff,
+            Err(crate::store::agent_commands::ApplyError::Domain(
+                CommandLedgerError::Conflict
+            ))
+        ),
+        "{missing_cutoff:?}"
+    );
     f.store
         .agent_log
         .insert_one(crate::store::agent_log::log_document(&entry).unwrap())
