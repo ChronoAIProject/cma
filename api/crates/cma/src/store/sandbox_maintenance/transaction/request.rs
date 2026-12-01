@@ -60,6 +60,16 @@ impl MaintenanceRequest {
         }
     }
 
+    pub(super) fn image_update_target(&self) -> Option<&str> {
+        match self {
+            Self::Rotation(request) | Self::FleetRotation(request, _) => {
+                Some(&request.expected_runtime_version)
+            }
+            Self::Custom(admission) => Some(&admission.migration.target_image),
+            _ => None,
+        }
+    }
+
     pub(in crate::store::sandbox_maintenance) fn requested_at(&self) -> &str {
         match self {
             Self::Inactivity(request) => &request.requested_at,
@@ -194,6 +204,10 @@ impl Admission {
             | MaintenanceRequest::FleetRotation(request, _) => (
                 "sandbox-maintenance-image-update",
                 request.expected_runtime_version.as_str(),
+            ),
+            MaintenanceRequest::Custom(admission) => (
+                "sandbox-maintenance-custom-image-update",
+                admission.migration.request_key.as_str(),
             ),
             MaintenanceRequest::RetainedTransition { request, .. } => {
                 ("sandbox-retained-runtime-grant", request.grant_id.as_str())
