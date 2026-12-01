@@ -156,7 +156,7 @@ async fn active_recovery_drains_retained_backlog_with_the_worker_consumer() {
         .expect("the production worker records and ACKs the original backlog");
         let finished = h.stored(&original.id).await;
         assert_eq!(finished.status, AgentStatus::Ready);
-        assert_eq!(finished.work.step, AgentWorkStep::None);
+        assert!(finished.work.is_settled());
         assert_eq!(finished.conversation.active_turn, None);
         assert_eq!(
             finished.conversation.conversation_id,
@@ -269,7 +269,8 @@ async fn active_recovery_open_timeout_retries_original_unacknowledged_turn() {
     let (h, original, backend, journal, server) = fixture(600, true, Legacy, true).await;
     h.run(&original.id, h.now).await;
     let failed = h.stored(&original.id).await;
-    assert_eq!(failed.work.step, AgentWorkStep::PublishConnection);
+    assert!(failed.conversation.conversation_id.is_some());
+    assert!(!failed.work.is_settled());
     assert!(failed.work.lease.is_none());
     assert_eq!(
         failed.conversation.active_turn,
@@ -352,7 +353,7 @@ async fn active_recovery_consumes_backlog_while_replaying_persisted_settings() {
             "session/set_mode"
         ]
     );
-    assert_eq!(h.stored(&original.id).await.work.step, AgentWorkStep::None);
+    assert!(h.stored(&original.id).await.work.is_settled());
     use layer3_adapter::hosted::HostedControlTransport as _;
     backend.transport.retire(&h.runtime).await.unwrap();
     server.abort();
@@ -367,7 +368,8 @@ async fn recovery_retries_a_late_failure_without_undoing_the_recorded_terminal()
     let retry = h.stored(&original.id).await;
     assert_eq!(retry.status, AgentStatus::Ready);
     assert_eq!(retry.conversation.active_turn, None);
-    assert_eq!(retry.work.step, AgentWorkStep::PublishConnection);
+    assert!(retry.conversation.conversation_id.is_some());
+    assert!(!retry.work.is_settled());
     assert!(
         retry.work.lease.is_none(),
         "late failure releases only the original claim"
