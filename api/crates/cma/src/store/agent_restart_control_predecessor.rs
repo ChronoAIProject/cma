@@ -18,6 +18,7 @@ struct RestartPredecessor {
     provision_generation: u64,
     closed_incarnation: u64,
     restart_incarnation: u64,
+    // Existing records carry the numbered Close and its request digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     close_operation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,6 +27,7 @@ struct RestartPredecessor {
     stop_evidence: Option<AgentStopReceipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped_at: Option<String>,
+    // Keep the original owner command when the Stop had a control receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stop: Option<ControlReceipt>,
 }
@@ -151,8 +153,8 @@ pub(in crate::store) fn restore_owner_stop(
     let invalid = || corrupt("stored Agent restart predecessor cannot restore the owner Stop");
     let predecessor = row.get_document(FIELD).map_err(|_| invalid())?;
     let stopped_at = predecessor.get_str("stopped_at").map_err(|_| invalid())?;
-    let receipt = predecessor.get("stop").cloned().ok_or_else(invalid)?;
-    Ok((stopped_at.to_owned(), receipt))
+    let receipt = predecessor.get_document("stop").map_err(|_| invalid())?;
+    Ok((stopped_at.to_owned(), receipt.clone().into()))
 }
 
 pub(super) fn validate_predecessor(
@@ -221,9 +223,7 @@ pub(super) fn validate_predecessor(
         }
     };
     if restart_revision > agent.revision
-        || (restart_revision == agent.revision
-            && agent.status != AgentStatus::Starting
-            && !(predecessor.stop_evidence.is_some() && agent.status == AgentStatus::Restarting))
+        || (restart_revision == agent.revision && agent.status != AgentStatus::Starting)
         || agent.conversation.conversation_id.as_ref() != Some(&predecessor.conversation_id)
         || predecessor.conversation_id.trim().is_empty()
         || predecessor.provision_generation == 0
