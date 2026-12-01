@@ -190,11 +190,13 @@ impl HomeRelease {
             observed
         } else {
             require_current(current)?;
-            self.authority
+            let durable = self
+                .authority
                 .checkpoint_cleanup(claim, effect, &retained, &observed)
-                .await?
+                .await?;
+            require_extension(&observed, &durable)?;
+            durable
         };
-        require_extension(&observed, &durable)?;
         require_current(current)?;
 
         clean_and_confirm(pools, storage, &durable, attachment.as_ref(), current).await?;
