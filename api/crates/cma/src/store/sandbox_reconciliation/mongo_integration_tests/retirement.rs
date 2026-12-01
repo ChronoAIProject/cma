@@ -25,7 +25,16 @@ pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (San
     let revision = sandbox.revision;
     sandbox.begin_retirement(BEFORE.into()).unwrap();
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
-    let mut working = ready_agent(&sandbox, "agt_working");
+    let children = retirement_children(store, &sandbox, segmented).await;
+    (sandbox, children)
+}
+
+pub(super) async fn retirement_children(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+    segmented: bool,
+) -> Vec<Agent> {
+    let mut working = ready_agent(sandbox, "agt_working");
     working.status = AgentStatus::Working;
     working.conversation.active_turn = Some(5);
     working.conversation.last_seq = 5;
@@ -136,7 +145,7 @@ pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (San
         ("agt_paused", AgentStatus::Paused),
         ("agt_terminal", AgentStatus::Stopped),
     ] {
-        let mut child = ready_agent(&sandbox, id);
+        let mut child = ready_agent(sandbox, id);
         child.status = status;
         if status == AgentStatus::Starting {
             child.ready_at = None;
@@ -176,7 +185,7 @@ pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (San
         }
         children.push(child);
     }
-    (sandbox, children)
+    children
 }
 
 #[tokio::test]

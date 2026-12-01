@@ -1,5 +1,12 @@
 use super::retirement::finality_loss;
 use super::*;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
+use layer2_core::{sandbox_shard_id, OutboxStatus};
+use mongodb::bson::DateTime;
+use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
@@ -15,9 +22,23 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
             options.app_name = Some(app_name.clone());
             let client = Client::with_options(options).unwrap();
             let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-            let (sandbox, children) = retirement::retiring(&store, segmented).await;
+            let member = store.seed_native_retirement_fixture("sbx_retirement").await;
+            let sandbox = store
+                .get_sandbox(&member.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let children = retirement::retirement_children(&store, &sandbox, segmented).await;
             let child = &children[0];
             let history = store.agent_log(&child.id, 0, 100).await.unwrap();
+            let parent_history = store.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
+            let request = RetireRequest {
+                sandbox_id: &sandbox.id,
+                owner: &sandbox.owner,
+                op_id: "fixture-retirement",
+                member: "fixture-manager",
+                now_ms: DateTime::now().timestamp_millis(),
+            };
             let (times, data) = match mode {
                 "committed" => (
                     5_i32,
@@ -40,20 +61,21 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                 ),
                 _ => unreachable!(),
             };
+            let fault =
+                doc! {"configureFailPoint":"failCommand", "mode":{"times":times},"data":data};
             admin
                 .database("admin")
-                .run_command(
-                    doc! {"configureFailPoint":"failCommand", "mode":{"times":times},"data":data},
-                )
+                .run_command(fault.clone())
                 .await
                 .unwrap();
-            let outcome = store.recover_runtime_loss(finality_loss(&sandbox)).await;
+            let mut wakes = 0;
+            let outcome = store
+                .seal_retirement_with_wake(&request, |_, _| wakes += 1)
+                .await;
             disable_failpoint(&admin).await;
-            if matches!(mode, "uncommitted" | "abort") {
-                assert!(
-                    matches!(outcome, Err(SandboxStoreError::Unavailable(_))),
-                    "{mode}: {outcome:?}"
-                );
+            let outcome = if matches!(mode, "uncommitted" | "abort") {
+                assert!(outcome.is_err(), "{mode}: {outcome:?}");
+                assert_eq!(wakes, 0);
                 assert_eq!(
                     store.get_sandbox(&sandbox.id).await.unwrap(),
                     Some(sandbox.clone())
@@ -66,18 +88,24 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
                 }
                 assert_eq!(store.agent_log(&child.id, 0, 100).await.unwrap(), history);
                 assert_eq!(
-                    store
-                        .recover_runtime_loss(finality_loss(&sandbox))
-                        .await
-                        .unwrap(),
-                    SandboxRuntimeLossOutcome::RecoveryScheduled
+                    store.sandbox_events(&sandbox.id, 0, 100).await.unwrap(),
+                    parent_history
                 );
+                store
+                    .seal_retirement_with_wake(&request, |_, _| wakes += 1)
+                    .await
+                    .unwrap()
             } else {
-                assert_eq!(
-                    outcome.unwrap(),
-                    SandboxRuntimeLossOutcome::RecoveryScheduled
-                );
-            }
+                outcome.unwrap()
+            };
+            let RetirementOutcome::Sealed(receipt) = outcome else {
+                panic!("the original admission must be confirmed exactly once");
+            };
+            assert_eq!(wakes, 1);
+            assert_eq!(
+                store.get_agent(&child.id).await.unwrap().unwrap().status,
+                AgentStatus::Deleted
+            );
             let logs = store.agent_log(&child.id, 0, 100).await.unwrap();
             assert_eq!(&logs[..history.len()], history);
             assert_eq!(
@@ -89,15 +117,115 @@ async fn retirement_finality_reconciles_commit_uncertainty_without_duplicate_his
             let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
             assert_eq!(
                 restarted
-                    .recover_runtime_loss(finality_loss(&sandbox))
+                    .seal_retirement_with_wake(&request, |_, _| {})
                     .await
                     .unwrap(),
-                SandboxRuntimeLossOutcome::Superseded
+                RetirementOutcome::Replayed(receipt.clone())
+            );
+            let target = RetireTarget {
+                sandbox_id: &sandbox.id,
+                owner: &sandbox.owner,
+                op_id: &receipt.op_id,
+                write_fence: receipt.op_fence,
+            };
+            let publication_at = DateTime::now().timestamp_millis();
+            let retention = Duration::from_secs(60);
+            assert_eq!(
+                restarted
+                    .publish_retirement(&target, publication_at, retention)
+                    .await
+                    .unwrap(),
+                RetirementPublication::Pending
+            );
+            settle_original_home(&restarted, &sandbox, publication_at).await;
+            if matches!(mode, "committed" | "uncommitted") {
+                admin.database("admin").run_command(fault).await.unwrap();
+            }
+            let terminal = restarted
+                .publish_retirement(&target, publication_at, retention)
+                .await;
+            disable_failpoint(&admin).await;
+            let terminal = if mode == "uncommitted" {
+                assert!(terminal.is_err(), "{terminal:?}");
+                let current = restarted.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+                assert_eq!(current.status, SandboxStatus::Retiring);
+                restarted
+                    .publish_retirement(&target, publication_at, retention)
+                    .await
+                    .unwrap()
+            } else {
+                terminal.unwrap()
+            };
+            assert!(matches!(terminal, RetirementPublication::Retired { .. }));
+            assert_eq!(
+                restarted
+                    .publish_retirement(&target, publication_at + 1000, retention)
+                    .await
+                    .unwrap(),
+                terminal
+            );
+            let events = restarted.sandbox_events(&sandbox.id, 0, 100).await.unwrap();
+            assert_eq!(&events[..parent_history.len()], parent_history);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| matches!(
+                        event.kind,
+                        SandboxEventKind::StatusChanged {
+                            from: SandboxStatus::Retiring,
+                            to: SandboxStatus::Retired
+                        }
+                    ))
+                    .count(),
+                1
             );
             assert_eq!(restarted.agent_log(&child.id, 0, 100).await.unwrap(), logs);
             client.database(&name).drop().await.unwrap();
         }
     }
+}
+
+async fn settle_original_home(store: &MongoSandboxStore, parent: &Sandbox, at: i64) {
+    let writer = store.outbox_debts();
+    let candidates = writer
+        .due_in(&[sandbox_shard_id(parent.id.as_str())], at, 10)
+        .await
+        .unwrap();
+    let [candidate] = candidates.as_slice() else {
+        panic!("expected one original home obligation");
+    };
+    let DebtPayload::Home(target) = &candidate.payload else {
+        panic!("expected a confirmed home attachment");
+    };
+    let original = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(target.home, original.request);
+    assert_eq!(target.receipt.as_ref(), Some(&original.receipt));
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(candidate, "fixture-debt-worker", at, at + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the winner to claim the original home debt");
+    };
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-original-home-absence".into()
+                },
+                at
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
 }
 
 #[tokio::test]
