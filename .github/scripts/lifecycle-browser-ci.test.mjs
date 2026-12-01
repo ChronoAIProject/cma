@@ -27,6 +27,7 @@ const suites = [
     files: [
       "resource-lifecycle-creation",
       "resource-lifecycle-progress",
+      "files-batch-status",
       "resource-lifecycle-shell",
       "resource-lifecycle-overview",
       "resource-lifecycle-history",
@@ -130,6 +131,16 @@ for (const suite of suites) {
   );
   test(`Web runs every ${suite.config} case using the existing build and an owned preview`, () =>
     verify(workflow, config, suite));
+  if (suite.config === "resource-lifecycle") {
+    test("resource-lifecycle cannot omit files-batch-status", () => {
+      const omitted = config.replace(/^ *'files-batch-status\.check\.ts',\n/m, "");
+      assert.notEqual(omitted, config);
+      assert.throws(() => verify(workflow, omitted, suite), {
+        code: "ERR_ASSERTION",
+        operator: "deepStrictEqual",
+      });
+    });
+  }
   test(`${suite.config} cannot be omitted, filtered, masked or retried`, () => {
     const command = invocation(suite);
     for (const replacement of [
