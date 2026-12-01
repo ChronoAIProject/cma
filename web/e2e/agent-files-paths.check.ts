@@ -163,7 +163,7 @@ for (const [width, theme] of [
       }
       await filename.fill(name);
       await filename.press('Enter');
-      await expect(computer.getByRole('checkbox', { name: 'Show hidden' })).toBeFocused();
+      await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeFocused();
       const editor = computer.getByRole('textbox', { name: `Contents of ${name}` });
       await expect(editor).toHaveValue('');
       await editor.fill(text);

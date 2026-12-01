@@ -16,6 +16,7 @@ interface FixtureProps {
   readonly missingFallback?: boolean;
   readonly loading?: boolean;
   readonly rootKey?: string;
+  readonly autofocusKey?: string;
 }
 
 function List({
@@ -28,6 +29,7 @@ function List({
   missingFallback,
   loading,
   rootKey,
+  autofocusKey,
 }: FixtureProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const fallbackRef = useRef<HTMLButtonElement>(null);
@@ -37,7 +39,7 @@ function List({
     <div key={rootKey} ref={rootRef} tabIndex={-1} hidden={hidden} aria-label="List">
       {keys.map((key) => (
         <div ref={itemRef(key)} key={key}>
-          <button>{key} name</button>
+          <button autoFocus={key === autofocusKey}>{key} name</button>
           {!hideRowControl && (
             <button disabled={disabled} aria-disabled={unavailable}>
               {key} remove
@@ -73,6 +75,14 @@ describe('recoveryOrder', () => {
 });
 
 describe('useFocusRecovery', () => {
+  it('tracks focus when an item autofocuses as it mounts', () => {
+    const { rerender } = render(<List keys={[]} />);
+    rerender(<List keys={['Alpha']} autofocusKey="Alpha" />);
+    expect(button('Alpha name')).toHaveFocus();
+    rerender(<List keys={[]} />);
+    expect(button('Add')).toHaveFocus();
+  });
+
   it('recovers first, middle, last, and only removals at their next keyboard positions', async () => {
     const keyboard = userEvent.setup();
     const { rerender } = render(

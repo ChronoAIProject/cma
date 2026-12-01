@@ -317,11 +317,13 @@ export function FileExplorer({
     void run(async (signal) => {
       await client.write(agentId, { path, content_base64: '', directory: folder }, { signal });
       if (signal.aborted) return;
-      setCreate(undefined);
       await load(directory, signal);
       if (signal.aborted) return;
       if (!folder)
         await openFile({ path, name, kind: 'file', hidden: name.startsWith('.'), size_bytes: 0 });
+      if (signal.aborted) return;
+      // Keep the form mounted until the toolbar can take focus again.
+      setCreate(undefined);
       setNotice(folder ? 'Folder created.' : 'File created.');
     });
   };
