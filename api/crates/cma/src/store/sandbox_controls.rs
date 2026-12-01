@@ -12,6 +12,12 @@ use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::store::{Page, PageRequest};
 use mongodb::bson::doc;
 use std::sync::Arc;
+#[path = "sandbox_transactions/atomic_pause_revive.rs"]
+#[allow(
+    dead_code,
+    reason = "Op 7 admission is published for the paired B3 and B4 callers"
+)]
+pub(super) mod atomic_pause_revive;
 pub(super) mod records;
 mod transaction;
 pub(super) use records::ensure_indexes;
