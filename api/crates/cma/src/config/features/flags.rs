@@ -109,6 +109,7 @@ pub(crate) struct FeatureFlags {
     pub github_connection_approval: bool,
     pub github_connection_recovery: bool,
     pub nyxid_resource_request: bool,
+    pub create_refusal_evidence: bool,
     pub nyxid_proxy: bool,
     pub nyxid_proxy_require_request_proof: bool,
     /// Gated writer for the stable proxy replay principal (reader floor landed first).
