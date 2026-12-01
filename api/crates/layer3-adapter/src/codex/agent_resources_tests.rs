@@ -133,6 +133,61 @@ fn received(request: &v4::PrepareAgentResourcesRequest) -> v4::PrepareAgentResou
     )
 }
 
+#[test]
+fn open_agent_plan_renders_the_admitted_home_and_worktree() {
+    let worktree = v4::WorktreeTarget {
+        workspace: "repo".into(),
+        name: "wt-7".into(),
+    };
+    let base = "a".repeat(40);
+    let config = CodexConfig::default();
+    let request = AgentHomeRequest::new(
+        "b".repeat(64),
+        crate::RuntimeOptions {
+            slot: AgentSlot::new("agent-7"),
+            working_directory: "/home/cma/repo/.worktrees/wt-7".into(),
+            home_directory: "/home/cma/.cma/agents/agent-7/home".into(),
+            ..Default::default()
+        },
+        "Fixture guidance",
+        Vec::new(),
+    );
+
+    let plan = render_open_agent_plan(&request, worktree.clone(), base.clone(), &config).unwrap();
+    let expected_home = render_agent_home(&request, &config).unwrap();
+    let expected_launch = render_launch(&AgentOpenRequest::new(
+        request.operation_id.as_str(),
+        request.options.clone(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(plan.rt_op_id, request.operation_id);
+    assert_eq!(plan.resources.agent_id, request.options.slot);
+    assert_eq!(plan.resources.worktree, worktree);
+    assert_eq!(plan.resources.base, base);
+    assert_eq!(plan.resources.files, expected_home.files);
+    assert_eq!(plan.resources.symlinks, expected_home.symlinks);
+    assert_eq!(plan.resources.skills, expected_home.skills);
+    assert_eq!(plan.launch.program, expected_launch.program);
+    assert_eq!(plan.launch.args, expected_launch.args);
+    assert_eq!(plan.launch.env, expected_launch.env);
+
+    let wrong_worktree = v4::WorktreeTarget {
+        name: "wt-8".into(),
+        ..worktree.clone()
+    };
+    assert!(matches!(
+        render_open_agent_plan(&request, wrong_worktree, base.clone(), &config),
+        Err(AdapterError::Rejected(_))
+    ));
+    let mut changed_request = request;
+    changed_request.system_prompt.push('!');
+    assert!(matches!(
+        render_open_agent_plan(&changed_request, worktree, base, &config),
+        Err(AdapterError::Rejected(_))
+    ));
+}
+
 #[tokio::test]
 async fn resource_batch_outer_adapter_validates_each_receipt_without_resending() {
     let (adapter, backend, handle) = fixture().await;

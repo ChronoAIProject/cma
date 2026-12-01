@@ -1,5 +1,8 @@
 use super::*;
-use crate::{desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result};
+use crate::{
+    desktop_ownership::DesktopOwnedRuntime, stale_turn::StaleTurnProducer, Result,
+    RuntimeTransitionAction, RuntimeTransitionPermit,
+};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
@@ -9,7 +12,6 @@ impl SandboxAdapter for CodexAdapter {
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         self.hosted.retained_startup_policy()
     }
-
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.hosted.startup_binding_headroom(handles)
     }
@@ -128,6 +130,42 @@ impl SandboxAdapter for CodexAdapter {
     async fn verify_suspended_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
         self.hosted.verify_suspended_runtime(request).await
     }
+    async fn prepare_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        self.hosted
+            .prepare_runtime_transition(request, operation_id, action)
+            .await
+    }
+    async fn suspend_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.hosted
+            .suspend_runtime_with_permit(request, permit)
+            .await
+    }
+    async fn resume_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        next: &RuntimeProvisionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<RuntimeHandle> {
+        self.hosted
+            .resume_runtime_with_permit(request, next, permit)
+            .await
+    }
+    async fn fence_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.hosted.fence_runtime_transition(request, permit).await
+    }
     async fn resume_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -172,6 +210,9 @@ impl SandboxAdapter for CodexAdapter {
     }
     async fn runtime_inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.hosted.runtime_inventory().await
+    }
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        self.hosted.runtime_exists_for_sandbox(sandbox_id).await
     }
     async fn inspect_runtime(
         &self,
