@@ -903,6 +903,7 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 |---|---|
 | `GET /api/v1/documents` | List/search owned and explicitly shared documents. |
 | `POST /api/v1/documents` | Create owned Markdown document. |
+| `GET /api/v1/documents/quota` | Read the signed-in account's charged document slots, retained bytes and objects. Usage is omitted when accounting is disabled or not ready. An owned deletion can be checked for quota release. |
 | `GET /api/v1/documents/{id}` | Read effective document metadata. |
 | `PATCH /api/v1/documents/{id}` | Owner source/title compare-and-swap. |
 | `DELETE /api/v1/documents/{id}` | Owner logical deletion with expected revision and durable receipt. |
@@ -919,7 +920,7 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 | `POST /api/v1/documents/{id}/comments` | Add comment under current grant. |
 | `DELETE /api/v1/documents/{id}/comments/{comment_id}` | Owner or author comment removal. |
 
-SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). Read/comment options accept an explicit share token only in the header. Full and focused AgentManager OpenAPI documents include all 15 operations.
+SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). TypeScript also exposes `quota`. Read/comment options accept an explicit share token only in the header. Create and update refusals may include `limit_reasons` alongside their existing status and code.
 
 
 
