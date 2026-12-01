@@ -370,6 +370,14 @@ pub enum SandboxEventKind {
     RuntimeRecoveryQuiesced {
         receipt: Box<super::SandboxUnpublishedRecoveryQuiescence>,
     },
+    PauseCancellationRequested {
+        op_id: String,
+        op_fence: u64,
+    },
+    RecoveryPauseCancelled {
+        op_id: String,
+        op_fence: u64,
+    },
     Revived,
     HomeRestored {
         restore_id: String,
@@ -385,6 +393,18 @@ pub enum SandboxEventKind {
     /// Retained wire evidence validated by the persistence reader.
     #[serde(untagged, skip_deserializing)]
     Historical(serde_json::Value),
+}
+
+impl SandboxEventKind {
+    /// Whether an event belongs to the owner-facing lifecycle replay.
+    pub fn is_public_replay_event(&self) -> bool {
+        !matches!(
+            self,
+            Self::Historical(_)
+                | Self::PauseCancellationRequested { .. }
+                | Self::RecoveryPauseCancelled { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
