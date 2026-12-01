@@ -333,6 +333,7 @@ pub struct InMemorySandboxStore {
 #[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
 struct WorkspaceEffectState {
     lease: super::lifecycle::ActiveOpLease,
+    initialization_discarded: bool,
     originating_fence: u64,
     target: Option<WorkspaceEffectTarget>,
     agents: Vec<AgentId>,

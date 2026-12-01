@@ -15,6 +15,64 @@ fn failed(parent: &Sandbox) -> Workspace {
     value.work.execution = Some(Default::default());
     value
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_prepare_recovery_refuses_unknown_or_unwitnessed_failure() {
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database("prepare_recovery_unknown").await;
+    let parent = sandbox(
+        "sbx_unknown",
+        "owner",
+        "unknown",
+        SandboxStatus::Active,
+        "fixture",
+    );
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let mut workspace = failed(&parent);
+    workspace.failed.as_mut().unwrap().class = "workspace_prepare_outcome_unknown".into();
+    store.create_workspace(workspace.clone()).await.unwrap();
+    let actor = Caller::new(
+        workspace.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let filter = doc! {"_id": workspace.id.as_str()};
+    for class in [
+        "workspace_prepare_outcome_unknown",
+        Workspace::INITIALIZATION_DISCARDED_CLASS,
+    ] {
+        let revision = workspace.revision;
+        workspace.revision += 1;
+        workspace.failed.as_mut().unwrap().class = class.into();
+        store
+            .save_workspace(revision, workspace.clone())
+            .await
+            .unwrap();
+        let before = store
+            .workspaces
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            store
+                .begin_workspace_prepare_recovery(&workspace.id, &actor, "retry", NOW.into())
+                .await,
+            Err(SandboxStoreError::WorkspaceRecoveryConflict)
+        );
+        assert_eq!(
+            store
+                .workspaces
+                .find_one(filter.clone())
+                .await
+                .unwrap()
+                .unwrap(),
+            before
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes() {

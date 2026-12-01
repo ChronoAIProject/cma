@@ -276,7 +276,7 @@ async fn prepare_recovery_replays_each_attempt_and_readmits_after_confirmed_fail
     let mut failed = seed_historical_recovery(&store, &original, &parent, &owner, "first").await;
     let revision = failed.revision;
     let failure = TypedFailure {
-        class: "retry_failed".into(),
+        class: "prepare_failed".into(),
         detail: "terminal".into(),
     };
     failed.work.prepare_recovery.as_mut().unwrap().attempts[0].failed = Some(failure.clone());

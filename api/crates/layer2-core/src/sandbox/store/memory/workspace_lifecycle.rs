@@ -183,12 +183,17 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         let failure = TypedFailure {
-            class: "workspace_initialize_discarded".into(),
+            class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
             detail: "runtime confirmed Workspace initialization was discarded".into(),
         };
         let mut next = claimed.clone();
         next.settle_prepare_recovery(&lease.op_id, Some(&failure));
-        finish_memory_effect(
+        let mut previous = state
+            .workspace_effects
+            .get(&claimed.id)
+            .cloned()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let workspace = finish_memory_effect(
             &mut state,
             next,
             WorkspaceStatus::Failed,
@@ -198,7 +203,10 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
                 workspace_id: claimed.id.clone(),
                 failure,
             },
-        )
+        )?;
+        previous.initialization_discarded = true;
+        state.workspace_effects.insert(claimed.id.clone(), previous);
+        Ok(workspace)
     }
 
     async fn publish_workspace_removal(

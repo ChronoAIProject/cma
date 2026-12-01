@@ -32,11 +32,21 @@ pub(super) const DISCARDED_INITIALIZATION_LEASE: &str = "discarded_initializatio
 pub(super) fn discarded_initialization_lease(
     row: &Document,
 ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
-    row.get(DISCARDED_INITIALIZATION_LEASE)
+    let lease: Option<ActiveOpLease> = row
+        .get(DISCARDED_INITIALIZATION_LEASE)
         .cloned()
         .map(mongodb::bson::deserialize_from_bson)
         .transpose()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if lease
+        .as_ref()
+        .is_some_and(|lease| lease.op_kind != MajorOpKind::CreateWorkspace || lease.op_fence == 0)
+    {
+        return Err(SandboxStoreError::Corrupt(
+            "invalid discarded Workspace initialization lease".into(),
+        ));
+    }
+    Ok(lease)
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
@@ -140,6 +150,15 @@ async fn apply(
     {
         return Err(conflict());
     }
+    let previous = discarded_initialization_lease(&row).map_err(ApplyError::Domain)?;
+    if workspace
+        .failed
+        .as_ref()
+        .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
+        && previous.is_none()
+    {
+        return Err(conflict());
+    }
     let parent_id = workspace.sandbox_id.as_str();
     lock_sandbox(store, parent_id, session)
         .await
@@ -177,7 +196,6 @@ async fn apply(
             now.to_owned(),
         )
         .map_err(ApplyError::Domain)?;
-    let previous = discarded_initialization_lease(&row).map_err(ApplyError::Domain)?;
     let at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
             ApplyError::Domain(SandboxStoreError::InvalidTransaction(

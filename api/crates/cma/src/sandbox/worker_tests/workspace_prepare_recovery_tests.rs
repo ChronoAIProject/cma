@@ -48,7 +48,7 @@ async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
             WorkspaceStatus::Failed,
             at,
             Some(TypedFailure {
-                class: "workspace_initialize_discarded".into(),
+                class: "workspace_prepare_outcome_unknown".into(),
                 detail: "original prepare failed".into(),
             }),
         )
@@ -61,6 +61,28 @@ async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
     let parent = harness.stored(&parent.id).await;
 
     let requests = harness.backend.requests().await;
+    assert_eq!(
+        service.recover_prepare(&owner, &failed.id, "unknown").await,
+        Err(WorkspaceServiceError::RecoveryConflict),
+    );
+    assert_eq!(
+        harness.store.get_workspace(&failed.id).await.unwrap(),
+        Some(failed.clone())
+    );
+    assert_eq!(harness.backend.requests().await, requests);
+
+    // Exercise the confirmed historical failure accepted by the REST contract.
+    let revision = failed.revision;
+    failed.revision += 1;
+    failed.failed = Some(TypedFailure {
+        class: "prepare_failed".into(),
+        detail: "terminal".into(),
+    });
+    harness
+        .store
+        .save_workspace(revision, failed.clone())
+        .await
+        .unwrap();
     let recovered = service
         .recover_prepare(&owner, &failed.id, "first")
         .await

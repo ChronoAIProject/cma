@@ -40,6 +40,8 @@ pub struct WorkspacePrepareRecovery {
 }
 
 impl Workspace {
+    pub const INITIALIZATION_DISCARDED_CLASS: &str = "workspace_initialize_discarded";
+
     fn prepare_recovery_binding(&self) -> Result<String, SandboxStoreError> {
         let source = match &self.source {
             WorkspaceSource::RepositorySnapshot { url, reference, .. } => {
@@ -268,7 +270,14 @@ impl Workspace {
         }
         self.failed
             .as_ref()
-            .filter(|failure| failure.class != Self::REMOVAL_SANDBOX_PAUSED_CLASS)
+            .filter(|failure| {
+                // The historical public recovery contract used `prepare_failed`
+                // for a confirmed terminal preparation failure.
+                matches!(
+                    failure.class.as_str(),
+                    "prepare_failed" | Self::INITIALIZATION_DISCARDED_CLASS
+                )
+            })
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)
     }
 

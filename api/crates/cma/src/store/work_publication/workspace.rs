@@ -199,7 +199,7 @@ async fn publish_effect(
                 WorkspaceEffect::InitializationDiscarded,
             ) => {
                 let failure = TypedFailure {
-                    class: crate::store::workspaces::WORKSPACE_INITIALIZATION_DISCARDED.into(),
+                    class: Workspace::INITIALIZATION_DISCARDED_CLASS.into(),
                     detail: "Workspace initialization failed and its staged directory was cleared"
                         .into(),
                 };

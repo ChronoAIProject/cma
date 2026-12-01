@@ -150,6 +150,15 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if workspace.operation_lease().is_some() || name_is_taken {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
+        let previous = state.workspace_effects.get(id);
+        if workspace
+            .failed
+            .as_ref()
+            .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
+            && previous.is_none_or(|effect| !effect.initialization_discarded)
+        {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
+        }
         if !reserves_workspace_name(&workspace)
             && state
                 .workspaces
@@ -171,7 +180,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             now.clone(),
         )?;
         let effect = WorkspaceEffectState::admitted(
-            state.workspace_effects.get(id),
+            previous,
             &workspace,
             MajorOpKind::CreateWorkspace,
             workspace_timestamp_ms(&now)?,
@@ -302,6 +311,6 @@ fn reserves_workspace_name(workspace: &Workspace) -> bool {
     workspace.removed_at.is_none()
         && !workspace.failed.as_ref().is_some_and(|failure| {
             workspace.status == WorkspaceStatus::Failed
-                && failure.class == "workspace_initialize_discarded"
+                && failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS
         })
 }
