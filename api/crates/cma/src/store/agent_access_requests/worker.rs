@@ -178,12 +178,27 @@ impl MongoSandboxStore {
                     &snapshot,
                     parent_operation.as_ref(),
                 )?;
+                let delivered_conversation_generation = if expected != AgentAccessPhase::Notifying
+                    && next == AgentAccessPhase::Notifying
+                {
+                    Some(
+                        super::lineage::read_current_conversation_generation(
+                            self, &snapshot, session,
+                        )
+                        .await?
+                        .ok_or(AgentAccessError::Conflict)?,
+                    )
+                } else {
+                    progress.delivered_conversation_generation
+                };
                 if next.applying() && self.agent_access_requests.count_documents(doc! {
                     "_id":{"$ne":&record.id},"record.requester.sandbox_id":record.requester.sandbox_id.as_str(),
                     "record.phase":{"$in":APPLYING},
                 }).session(&mut *session).await? > 0 { return Err(AgentAccessError::Conflict.into()); }
                 record.phase = next;
                 record.progress = progress.clone();
+                record.progress.delivered_conversation_generation =
+                    delivered_conversation_generation;
                 if expected == AgentAccessPhase::Reviving && next == AgentAccessPhase::Notifying {
                     // validate_progress proved the exact completed Revive above.
                     record.progress.sandbox_operation_fence =
@@ -314,12 +329,6 @@ fn validate_progress(
         let floor = progress
             .grant_generation_floor
             .ok_or(AgentAccessError::Conflict)?;
-        let agent = snapshot
-            .resource
-            .lineage
-            .agent
-            .as_ref()
-            .ok_or(AgentAccessError::NotFound)?;
         let services = sandbox.credential.effective_reaches();
         if sandbox.status != SandboxStatus::Active
             || (record.phase == AgentAccessPhase::Reviving
@@ -361,9 +370,7 @@ fn validate_progress(
                 .as_ref()
                 .is_none_or(|credential| credential.generation <= floor)
             || sandbox.runtime.as_ref() != progress.delivered_runtime.as_ref()
-            || sandbox.runtime.as_ref().is_none_or(|runtime| {
-                runtime.provision_generation != agent.conversation.runtime_generation
-            })
+            || sandbox.runtime.is_none()
             || !record
                 .approved_services()?
                 .iter()

@@ -5,7 +5,10 @@ use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmittedAgentCommand, AgentCommand, AgentInput, AgentOwner,
     AgentResponseStatus, CommandFailureCode,
 };
-use layer2_core::sandbox::{Agent, AgentOperationDelivery, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::sandbox::{
+    store::AgentProvenanceSnapshot, Agent, AgentOperationDelivery, AgentStatus, Sandbox,
+    SandboxStatus,
+};
 
 const MAX_NOTIFICATION_ATTEMPT: u32 = 64;
 const MAX_NOTIFICATION_PRE_WRITE_RETRIES: usize = 2;
@@ -84,7 +87,7 @@ async fn prepare(
     session: &mut ClientSession,
 ) -> TxResult<AgentAccessRecord> {
     let mut record = super::worker::leased(store, lease, session).await?;
-    if record.phase != AgentAccessPhase::Notifying || record.progress.hot_update.is_none() {
+    if record.phase != AgentAccessPhase::Notifying {
         return Err(AgentAccessError::Conflict.into());
     }
     if terminal.is_some_and(|(observed, command_id)| {
@@ -96,15 +99,26 @@ async fn prepare(
         return Ok(record);
     }
     let snapshot = validate_lineage_transaction(store, &record.requester, session, false).await?;
-    let agent = snapshot
-        .resource
-        .lineage
-        .agent
-        .as_ref()
-        .ok_or(AgentAccessError::NotFound)?;
     let sandbox = &snapshot.resource.lineage.sandbox;
     let previous = record.progress.clone();
-    if let Some(intent) = previous.notification_intent.as_ref() {
+    if previous.hot_update.is_none() {
+        // Revive notifications keep the original Message key and never select
+        // another turn after an ambiguous admission.
+        if let Some(command) = admitted(store, &record, session).await? {
+            retain_admitted(&mut record, command, terminal.is_some());
+        } else if previous.notification_command_id.is_some() {
+            return Err(AgentAccessError::Unavailable.into());
+        } else if !captured_fence_matches(store, &record, sandbox, session).await? {
+            let code = if previous.sandbox_operation_fence.is_some() {
+                "agent_notification_runtime_changed"
+            } else {
+                "agent_notification_authority_unproved"
+            };
+            fail_unadmitted(&mut record, code);
+        } else if !delivered_incarnation_matches(store, &record, &snapshot, session).await? {
+            fail_unadmitted(&mut record, "agent_notification_runtime_changed");
+        }
+    } else if let Some(intent) = previous.notification_intent.as_ref() {
         if let Some(command) = admitted(store, &record, session).await? {
             if retryable_turn_change(&command)
                 || (proved_runtime_pre_write_failure(&command)
@@ -114,8 +128,7 @@ async fn prepare(
                 select_unadmitted(
                     store,
                     &mut record,
-                    agent,
-                    sandbox,
+                    &snapshot,
                     Some(intent),
                     Some(command.receipt.envelope.command_id),
                     session,
@@ -130,16 +143,7 @@ async fn prepare(
             if previous.notification_command_id.is_some() {
                 return Err(AgentAccessError::Unavailable.into());
             }
-            select_unadmitted(
-                store,
-                &mut record,
-                agent,
-                sandbox,
-                Some(intent),
-                None,
-                session,
-            )
-            .await?;
+            select_unadmitted(store, &mut record, &snapshot, Some(intent), None, session).await?;
         }
     } else {
         // Historical grants can have used the original Message key before
@@ -149,7 +153,7 @@ async fn prepare(
         } else if previous.notification_command_id.is_some() {
             return Err(AgentAccessError::Invalid.into());
         } else {
-            select_unadmitted(store, &mut record, agent, sandbox, None, None, session).await?;
+            select_unadmitted(store, &mut record, &snapshot, None, None, session).await?;
         }
     }
     if record.phase == AgentAccessPhase::Notifying && record.progress == previous {
@@ -188,25 +192,22 @@ fn retain_admitted(record: &mut AgentAccessRecord, command: AdmittedAgentCommand
 async fn select_unadmitted(
     store: &MongoSandboxStore,
     record: &mut AgentAccessRecord,
-    agent: &Agent,
-    sandbox: &Sandbox,
+    snapshot: &AgentProvenanceSnapshot,
     previous: Option<&AgentAccessNotificationIntent>,
     failed_command: Option<layer2_core::ids::AgentCommandId>,
     session: &mut ClientSession,
 ) -> TxResult<()> {
+    let lineage = &snapshot.resource.lineage;
+    let sandbox = &lineage.sandbox;
+    let agent = lineage.agent.as_ref().ok_or(AgentAccessError::NotFound)?;
     let hot = record
         .progress
         .hot_update
         .as_ref()
         .ok_or(AgentAccessError::Invalid)?;
-    let captured_fence_changed = match record.progress.sandbox_operation_fence {
-        Some(expected) => {
-            super::grant::read_sandbox_operation_fence(store, &sandbox.id, session).await?
-                != expected
-        }
-        None => true,
-    };
-    if captured_fence_changed
+    if !captured_fence_matches(store, record, sandbox, session).await?
+        || (sandbox.status == SandboxStatus::Active
+            && !delivered_incarnation_matches(store, record, snapshot, session).await?)
         || sandbox.lifecycle.next_authority != hot.lifecycle_next_authority
         || sandbox
             .runtime
@@ -220,9 +221,7 @@ async fn select_unadmitted(
         // The command lookup precedes this check. Only an absent command or a
         // proved pre-write failure can reach it; uncertain delivery stays
         // pinned to its existing receipt even after the runtime changes.
-        record.phase = AgentAccessPhase::Failed;
-        record.error = Some("agent_notification_runtime_changed".into());
-        record.lease = None;
+        fail_unadmitted(record, "agent_notification_runtime_changed");
         record.progress.notification_command_id = failed_command;
         return Ok(());
     }
@@ -243,6 +242,41 @@ async fn select_unadmitted(
     record.progress.notification_intent = Some(next);
     record.progress.notification_command_id = None;
     Ok(())
+}
+
+async fn delivered_incarnation_matches(
+    store: &MongoSandboxStore,
+    record: &AgentAccessRecord,
+    snapshot: &AgentProvenanceSnapshot,
+    session: &mut ClientSession,
+) -> TxResult<bool> {
+    let Some(expected) = record.progress.delivered_conversation_generation() else {
+        return Ok(false);
+    };
+    Ok(
+        snapshot.resource.lineage.sandbox.runtime == record.progress.delivered_runtime
+            && super::lineage::read_current_conversation_generation(store, snapshot, session)
+                .await?
+                == Some(expected),
+    )
+}
+
+async fn captured_fence_matches(
+    store: &MongoSandboxStore,
+    record: &AgentAccessRecord,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> TxResult<bool> {
+    let Some(expected) = record.progress.sandbox_operation_fence else {
+        return Ok(false);
+    };
+    Ok(super::grant::read_sandbox_operation_fence(store, &sandbox.id, session).await? == expected)
+}
+
+fn fail_unadmitted(record: &mut AgentAccessRecord, code: &str) {
+    record.phase = AgentAccessPhase::Failed;
+    record.error = Some(code.into());
+    record.lease = None;
 }
 
 fn choose(

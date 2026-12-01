@@ -12,6 +12,34 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStore};
 use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
 
+impl MongoSandboxStore {
+    pub(in crate::store) async fn notification_reservation_for_test(
+        &self,
+        record: &AgentAccessRecord,
+    ) -> CommandReservation {
+        let (agent, sandbox) = self.verify_access_request_lineage(record).await.unwrap();
+        let command = command(record);
+        CommandReservation {
+            binding: None,
+            envelope: command.receipt.envelope,
+            key_sha256: command.key_sha256,
+            response_id: command.receipt.response_id,
+            admitted_at: command.receipt.admitted_at,
+            queue_deadline: command.queue_deadline,
+            queue_capacity: 4,
+            expected_agent_revision: agent.revision,
+            parent: SandboxMutationGuard::capture(&sandbox),
+            policy: layer2_core::resource_access::ResourcePolicyFence {
+                sandbox_id: sandbox.id,
+                sandbox_created_at: sandbox.created_at,
+                policy_revision: 0,
+            },
+            authority_deadline: None,
+            admission_audit: None,
+        }
+    }
+}
+
 async fn put_sandbox(store: &MongoSandboxStore, sandbox: &Sandbox) {
     sandbox.validate().unwrap();
     store
@@ -98,29 +126,8 @@ async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
         let lease = record.lease.as_ref().unwrap();
         let selected = store.prepare_access_notification(lease).await.unwrap();
         assert_eq!(selected.phase, AgentAccessPhase::Notifying);
-        let (agent, sandbox) = store
-            .verify_access_request_lineage(&selected)
-            .await
-            .unwrap();
-        let command = command(&selected);
-        let request = CommandReservation {
-            binding: None,
-            envelope: command.receipt.envelope,
-            key_sha256: command.key_sha256,
-            response_id: command.receipt.response_id,
-            admitted_at: command.receipt.admitted_at,
-            queue_deadline: command.queue_deadline,
-            queue_capacity: 4,
-            expected_agent_revision: agent.revision,
-            parent: SandboxMutationGuard::capture(&sandbox),
-            policy: layer2_core::resource_access::ResourcePolicyFence {
-                sandbox_id: sandbox.id.clone(),
-                sandbox_created_at: sandbox.created_at.clone(),
-                policy_revision: 0,
-            },
-            authority_deadline: None,
-            admission_audit: None,
-        };
+        let sandbox_id = &selected.requester.sandbox_id;
+        let request = store.notification_reservation_for_test(&selected).await;
         let fence = selected.progress.sandbox_operation_fence.unwrap();
         if !already_admitted {
             for (lease, error) in [
@@ -143,7 +150,7 @@ async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
                 store
                     .sandboxes
                     .update_one(
-                        doc! {"_id": sandbox.id.as_str()},
+                        doc! {"_id": sandbox_id.as_str()},
                         doc! {"$set": {"op_lease": lease}},
                     )
                     .await
@@ -158,7 +165,7 @@ async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
             store
                 .sandboxes
                 .update_one(
-                    doc! {"_id": sandbox.id.as_str()},
+                    doc! {"_id": sandbox_id.as_str()},
                     doc! {"$unset": {"op_lease": ""}},
                 )
                 .await

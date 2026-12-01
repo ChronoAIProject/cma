@@ -1,5 +1,192 @@
 use super::*;
+use crate::store::sandbox_mongo::record_bson;
+use crate::store::sandboxes::sandbox_replacement_fields;
+use layer2_core::sandbox::agent_io::{
+    AgentCommandStore, AgentResponseStatus, CommandFailure, CommandFailureCode, CommandLedgerError,
+    CommandReservationResult,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStore;
+use std::time::Duration;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_revive_notification_reconciles_original_admission_and_releases_scope() {
+    for admitted_before_drift in [false, true] {
+        let (client, name, store, mut record) = super::super::tests::approved_fixture().await;
+        let (_, mut sandbox) = store.verify_access_request_lineage(&record).await.unwrap();
+        sandbox.credential.reaches = record.approved_services().unwrap().to_vec();
+        let credential = sandbox.credential.current.clone().unwrap();
+        let mut revive = ActiveOpLease::successor(
+            None,
+            "original-revive".into(),
+            MajorOpKind::ReviveSandbox,
+            "fixture-member".into(),
+            now_millis(),
+        )
+        .unwrap();
+        revive.op_fence = 7;
+        let mut fields = sandbox_replacement_fields(&sandbox).unwrap();
+        fields.insert("op_lease", record_bson(&revive).unwrap());
+        store
+            .sandboxes
+            .update_one(doc! {"_id": sandbox.id.as_str()}, doc! {"$set": fields})
+            .await
+            .unwrap();
+        record.phase = AgentAccessPhase::Reviving;
+        record.progress.pause_operation_id = Some("original-pause".into());
+        record.progress.revive_operation_id = Some(revive.op_id.clone());
+        record.progress.grant_generation_floor = Some(credential.generation - 1);
+        store
+            .agent_access_requests
+            .replace_one(doc! {"_id": &record.id}, document(&record).unwrap())
+            .await
+            .unwrap();
+
+        let lease = record.lease.as_ref().unwrap();
+        let mut progress = record.progress.clone();
+        progress.delivered_runtime = sandbox.runtime.clone();
+        progress.delivered_credential = Some(credential);
+        let notifying = store
+            .advance_access_request(
+                lease,
+                AgentAccessPhase::Reviving,
+                AgentAccessPhase::Notifying,
+                progress,
+            )
+            .await
+            .unwrap();
+        assert_eq!(notifying.progress.sandbox_operation_fence, Some(7));
+        assert_eq!(
+            store.prepare_access_notification(lease).await.unwrap(),
+            notifying
+        );
+        let reservation = store.notification_reservation_for_test(&notifying).await;
+        let original = if admitted_before_drift {
+            let CommandReservationResult::Created(command) = store
+                .reserve_command_at_sandbox_fence(reservation.clone(), 7)
+                .await
+                .unwrap()
+            else {
+                panic!("first Revive notification must be admitted once");
+            };
+            Some(command)
+        } else {
+            None
+        };
+        revive.op_id = "newer-revive".into();
+        revive.op_fence = 8;
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": sandbox.id.as_str()},
+                doc! {"$set": {"op_lease": record_bson(&revive).unwrap()}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.reserve_command_at_sandbox_fence(reservation, 7).await,
+            original
+                .clone()
+                .map_or(Err(CommandLedgerError::StaleClaim), |command| Ok(
+                    CommandReservationResult::Existing(command)
+                ))
+        );
+        store
+            .release_access_request(lease, Duration::ZERO)
+            .await
+            .unwrap();
+        let next = store
+            .claim_access_request("notification-retry")
+            .await
+            .unwrap()
+            .unwrap();
+        let next_lease = next.lease.as_ref().unwrap();
+        let reconciled = store.prepare_access_notification(next_lease).await.unwrap();
+        assert_eq!(reconciled.notification_key(), notifying.notification_key());
+        if let Some(mut command) = original {
+            let id = command.receipt.envelope.command_id.clone();
+            assert_eq!(reconciled.phase, AgentAccessPhase::Notifying);
+            assert_eq!(
+                reconciled.progress.notification_command_id.as_ref(),
+                Some(&id)
+            );
+            assert_eq!(
+                store.prepare_access_notification(next_lease).await.unwrap(),
+                reconciled
+            );
+            command.status = AgentResponseStatus::Failed;
+            command.work.failure = Some(CommandFailure {
+                code: CommandFailureCode::RuntimeUnavailable,
+                at: layer2_core::now_rfc3339(),
+            });
+            store
+                .agent_commands
+                .replace_one(
+                    doc! {"_id": id.as_str()},
+                    crate::store::agent_commands::command_document(&command).unwrap(),
+                )
+                .await
+                .unwrap();
+            let settled = store
+                .settle_access_notification(next_lease, &reconciled, &id)
+                .await
+                .unwrap();
+            assert_eq!(settled.phase, AgentAccessPhase::Failed);
+            assert_eq!(settled.progress.notification_command_id, Some(id));
+            assert!(settled.lease.is_none());
+        } else {
+            assert_eq!(reconciled.phase, AgentAccessPhase::Failed);
+            assert_eq!(
+                reconciled.error.as_deref(),
+                Some("agent_notification_runtime_changed")
+            );
+            assert!(reconciled.progress.notification_command_id.is_none());
+            assert!(reconciled.lease.is_none());
+        }
+        assert_eq!(
+            store.prepare_access_notification(next_lease).await,
+            Err(AgentAccessError::Conflict)
+        );
+        assert_eq!(
+            store.agent_commands.count_documents(doc! {}).await.unwrap(),
+            u64::from(admitted_before_drift)
+        );
+        let AgentAccessDecision::Approved { authorization, .. } = record.decision.unwrap() else {
+            panic!("fixture grant is approved");
+        };
+        let baseline = sandbox.credential.effective_reaches();
+        let mut services = baseline.clone();
+        services.push(ServiceId::new("calendar"));
+        let subsequent = store
+            .replace_agent_service_access(
+                &sandbox.owner,
+                &record.requester.agent_id,
+                services,
+                baseline.clone(),
+                &baseline,
+                authorization,
+                "grant-after-revive",
+            )
+            .await
+            .unwrap();
+        let claimed = store
+            .claim_access_request("subsequent-grant")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(claimed.id, subsequent.id);
+        assert_eq!(
+            store
+                .grant_live_access_request_services(claimed.lease.as_ref().unwrap())
+                .await
+                .unwrap()
+                .phase,
+            AgentAccessPhase::Updating
+        );
+        client.database(&name).drop().await.unwrap();
+    }
+}
 
 fn authority(digit: char) -> AgentAuthorizationRevision {
     AgentAuthorizationRevision {
