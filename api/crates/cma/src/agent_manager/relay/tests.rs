@@ -451,17 +451,17 @@ mod heads;
 
 #[tokio::test]
 async fn slow_owner_response_keeps_relay_capacity_until_reader_disconnects() {
-    let (store, instances) = cluster(2).await;
+    let (store, instances) = cluster_with_capacity(
+        2,
+        crate::config::RelayCapacityConfig {
+            ordinary_limit: 1,
+            ..Default::default()
+        },
+    )
+    .await;
     let id = AgentId("agt-slow-response".into());
     let (owner, _) = acquire(&store, &instances, &id).await;
     let peer = &instances[1 - owner];
-    let reserved = peer
-        .relay
-        .slots
-        .clone()
-        .acquire_many_owned((MAX_STREAMS - 1) as u32)
-        .await
-        .unwrap();
     let url = format!("{}/api/v1/agents/{id}/files/slow", peer.address);
     let mut response = client()
         .get(&url)
@@ -471,7 +471,7 @@ async fn slow_owner_response_keeps_relay_capacity_until_reader_disconnects() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.chunk().await.unwrap().unwrap(), "first");
-    assert_eq!(peer.relay.slots.available_permits(), 0);
+    assert_eq!(peer.relay.available_test_ordinary_slots(), 0);
     assert_eq!(
         client()
             .get(&url)
@@ -484,13 +484,13 @@ async fn slow_owner_response_keeps_relay_capacity_until_reader_disconnects() {
     );
     drop(response);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while peer.relay.slots.available_permits() == 0 {
+        while peer.relay.available_test_ordinary_slots() == 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
     .unwrap();
-    drop(reserved);
+    assert_eq!(peer.relay.available_test_ordinary_slots(), 1);
 }
 
 #[path = "capacity_tests.rs"]

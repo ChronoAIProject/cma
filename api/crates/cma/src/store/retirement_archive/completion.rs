@@ -178,6 +178,7 @@ pub(in crate::store) async fn retirement_allows_removal(
     retention_now: Option<&str>,
 ) -> std::result::Result<bool, ApplyError> {
     use crate::store::sandbox_transactions::atomic_retire::{corrupt, guard_error, Parent, Seal};
+    use layer2_core::sandbox::lifecycle::SandboxStatus;
     use mongodb::bson::DateTime;
 
     let current = check_fence(

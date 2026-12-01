@@ -242,6 +242,10 @@ mod sandboxes;
 mod sandboxes_tests;
 mod schema;
 #[cfg(test)]
+pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
+    schema::floor_indexes::prepare_test_database(database).await;
+}
+#[cfg(test)]
 mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
 pub mod settings;

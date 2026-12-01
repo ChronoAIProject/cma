@@ -36,6 +36,13 @@ pub(super) fn observation_timeout() -> Response {
 }
 
 pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
+    admission_failure_for_command(error, false)
+}
+
+pub(super) fn admission_failure_for_command(
+    error: CommandAdmissionError,
+    is_message: bool,
+) -> Response {
     match error {
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable) => InstanceProblem::SessionCapacityUnavailable.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::AdmissionPaused) => InstanceProblem::AdmissionPaused.into_response(),
@@ -47,7 +54,14 @@ pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => failure(
             StatusCode::UNAUTHORIZED, "session_renewal_required", "Refresh your sign-in, then retry with the same idempotency key."),
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => failure(
-            StatusCode::CONFLICT, "idempotency_key_reused", "This Idempotency-Key already identifies different command input."),
+            if is_message {
+                StatusCode::UNPROCESSABLE_ENTITY
+            } else {
+                StatusCode::CONFLICT
+            },
+            "idempotency_key_reused",
+            "This Idempotency-Key already identifies different command input.",
+        ),
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => InstanceProblem::AgentNotFound.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible) => InstanceProblem::AgentNotReady.into_response(),
         CommandAdmissionError::Ledger(CommandLedgerError::QueueFull) => InstanceProblem::MessageQueueFull { limit: 64 }.into_response(),
@@ -56,6 +70,29 @@ pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Ledger(CommandLedgerError::Corrupt | CommandLedgerError::Unavailable | CommandLedgerError::ControlBusy)
         | CommandAdmissionError::Authority(CommandAuthorizationError::Unavailable) => failure(StatusCode::SERVICE_UNAVAILABLE,
             "agent_command_unavailable", "Command admission or observation is unavailable. The outcome may be unknown; retain the same input and Idempotency-Key for recovery."),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn reused_message_and_control_keys_keep_their_typed_projections() {
+    for (command, status) in [
+        (
+            AgentCommand::message("Changed input"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (AgentCommand::Interrupt, StatusCode::CONFLICT),
+    ] {
+        let response = admission_failure_for_command(
+            CommandLedgerError::IdempotencyConflict.into(),
+            matches!(command, AgentCommand::Message { .. }),
+        );
+        assert_eq!(response.status(), status);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "idempotency_key_reused");
     }
 }
 
@@ -118,6 +155,11 @@ pub(super) fn unbound_failure(command: &AgentCommand, status: &CommandStatusView
             StatusCode::SERVICE_UNAVAILABLE,
             "runtime_unavailable",
             "The command was refused before dispatch because its runtime was unavailable.",
+        ),
+        Some(CommandFailureCode::SandboxReviveTimeout) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sandbox_revive_timeout",
+            "The Sandbox did not resume before the command could dispatch.",
         ),
         Some(CommandFailureCode::RuntimeLost) => (
             StatusCode::CONFLICT,

@@ -17,7 +17,7 @@ use super::{agent::receipts::SlotBinding, Supervisor};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit};
 use crate::mutation_store::ProcessFilter;
-use crate::workspace_removal_paths::{inspect_live, Presence};
+use crate::workspace_removal_paths::{checked_directory, inspect_live, Presence};
 use crate::workspace_source::{staging, trash};
 
 impl Supervisor {
@@ -313,12 +313,15 @@ fn workspace_slot_bindings(
     config: &crate::config::RuntimeConfig,
     request: &RemoveWorkspacePayload,
 ) -> Result<BTreeMap<AgentSlot, bool>> {
-    let root = config.home.join(".cma/agents");
-    if !crate::agent_home::existing_parents_are_directories(&config.home, &root)? {
-        return Ok(BTreeMap::new());
+    checked_directory(&config.home, Path::new(""))?;
+    for relative in [".cma", ".cma/agents"] {
+        if !staging::exists(&config.home.join(relative))? {
+            return Ok(BTreeMap::new());
+        }
+        checked_directory(&config.home, Path::new(relative))?;
     }
     let mut slots = BTreeMap::new();
-    let entries = fs::read_dir(&root).map_err(inventory_io)?;
+    let entries = fs::read_dir(config.home.join(".cma/agents")).map_err(inventory_io)?;
     for entry in entries {
         let entry = entry.map_err(inventory_io)?;
         let name = entry
@@ -352,10 +355,11 @@ fn verify_inventory(
     {
         return Err(lineage_error());
     }
-    for (slot, owns) in known {
-        if *owns != requested.contains(slot) {
-            return Err(lineage_error());
-        }
+    if known
+        .iter()
+        .any(|(slot, owns)| *owns != requested.contains(slot))
+    {
+        return Err(lineage_error());
     }
     Ok(())
 }
