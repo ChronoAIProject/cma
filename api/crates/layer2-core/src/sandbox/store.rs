@@ -470,6 +470,8 @@ struct State {
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
+    #[allow(dead_code, reason = "used by the in-memory Agent startup worker")]
+    agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
