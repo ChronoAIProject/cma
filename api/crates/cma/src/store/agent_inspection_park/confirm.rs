@@ -1,36 +1,52 @@
-//! Transfer a recovered step back to ordinary exact-claim effect recovery.
+//! Transfer a recovered operation back to ordinary exact-claim effect recovery.
 use super::*;
 use crate::store::sandbox_mongo::transient_retry_delay;
 use layer2_core::agent_ownership::execution_owner;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 pub(in crate::store) async fn confirm(
     store: &MongoSandboxStore,
     claimed: &Agent,
+    lease: &ActiveOpLease,
     binding: &RuntimeBinding,
 ) -> Result<(), SandboxStoreError> {
     if !store.agent_inspection_parking || store.agent_ownership.is_none() {
         return Ok(());
     }
-    let Some(lease) = &claimed.work.lease else {
-        return Ok(());
-    };
     let token = execution_owner()
-        .filter(|token| token.agent_id == claimed.id)
+        .filter(|token| token.agent_id == claimed.id && token.instance_id == lease.owner_member)
         .ok_or(SandboxStoreError::Conflict)?;
+    let origin = lease.originating_fence();
+    if lease.op_id.is_empty() || origin == 0 || origin > lease.op_fence {
+        return Err(SandboxStoreError::Conflict);
+    }
     let number = |value, name| signed(value, name).map_err(SandboxStoreError::Corrupt);
     let revision = number(claimed.revision, "inspection revision")?;
     let epoch = number(token.epoch, "inspection owner epoch")?;
-    let work_fence = number(lease.fence, "inspection work fence")?;
+    let fence = number(lease.op_fence, "inspection operation fence")?;
+    let originating_fence = number(origin, "inspection originating fence")?;
+    let mut live = vec![doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}];
+    // Stop and Delete retain cleanup custody beyond their original deadline.
+    if !matches!(
+        lease.op_kind,
+        MajorOpKind::StopAgent | MajorOpKind::DeleteAgent
+    ) {
+        live.push(doc! {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]});
+    }
     // The proof is written with this exact claim. An older read cannot say
     // whether this claim consumed a retry, even if ownership still matches.
     let mut exact = doc! {
         "_id": claimed.id.as_str(), "revision": revision, "record.revision": revision,
         "owner": claimed.owner.as_str(), "record.sandbox_id": claimed.sandbox_id.as_str(),
-        "record.work.step": claimed.work.step.operation_name(),
         "agent_manager_work_epoch": epoch,
-        "work_lease_holder": &lease.holder, "work_lease_fence": work_fence,
-        "work_lease_expires_at": &lease.expires_at,
-        "$expr": {"$gt": ["$work_lease_expires_at", {"$dateToString": {"date": "$$NOW", "format": "%Y-%m-%dT%H:%M:%SZ"}}]},
+        "op_lease.op_id": &lease.op_id,
+        "op_lease.op_kind": mongodb::bson::serialize_to_bson(&lease.op_kind).map_err(unavailable)?,
+        "op_lease.op_fence": fence,
+        "op_lease.admitted_fence": (origin != lease.op_fence).then_some(originating_fence),
+        "op_lease.owner_member": &lease.owner_member,
+        "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase).map_err(unavailable)?,
+        "op_lease.deadline_at_ms": lease.deadline_at_ms,
+        "$expr": {"$and": live},
     };
     let row = store
         .agents
@@ -60,8 +76,9 @@ pub(in crate::store) async fn confirm(
         || marker.get_str("id").ok() != Some(park_id)
         || marker.get_document("binding").ok() != Some(data)
         || marker.get_bool("retry_claimed").ok() != Some(true)
-        || marker.get_i64("fence").ok()
-            != Some(number(claimed.work.next_fence, "inspection fence")?)
+        || marker.get_str("operation").ok() != Some(lease.op_id.as_str())
+        || marker.get_i64("fence").ok() != Some(fence)
+        || marker.get_i64("originating_fence").ok() != Some(originating_fence)
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -77,9 +94,6 @@ pub(in crate::store) async fn confirm(
         claimed,
         parent,
         exact,
-        revision,
-        epoch,
-        park_id,
     };
     bounded(run_confirm(&mut driver)).await.map_err(unavailable)
 }
@@ -98,9 +112,6 @@ struct MongoConfirmDriver<'a> {
     claimed: &'a Agent,
     parent: Document,
     exact: Document,
-    revision: i64,
-    epoch: i64,
-    park_id: &'a str,
 }
 
 impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
@@ -151,16 +162,16 @@ impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
     }
 
     async fn reconcile_unknown(&mut self) -> Result<bool, OwnershipError> {
+        let mut confirmed = self.exact.clone();
+        confirmed.remove("$expr");
+        let marker = confirmed
+            .get_document_mut(FIELD)
+            .map_err(ownership_unavailable)?;
+        marker.insert("inspection_confirmed", true);
         let durable = self
             .store
             .agents
-            .find_one(doc! {
-                "_id": self.claimed.id.as_str(),
-                "revision": self.revision,
-                "agent_manager_work_epoch": self.epoch,
-                format!("{FIELD}.id"): self.park_id,
-                format!("{FIELD}.inspection_confirmed"): true,
-            })
+            .find_one(confirmed)
             .projection(doc! {"_id": 1})
             .await
             .map_err(ownership_unavailable)?;
