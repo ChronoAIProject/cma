@@ -396,6 +396,16 @@ mod tests;
 mod b6_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn cold_sweep_acquisition_requires_scalar_dates() {
+        use crate::store::native_cold_pool_retirements::MongoColdPoolRetirements;
+
+        let (db, _, _) = super::tests::fixtures::mongo::traced_mongo().await;
+        MongoColdPoolRetirements::test_acquisition_dates(&db).await;
+        db.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b6_mongo_scope_filters_owned_buckets_before_page_and_resume() {
         super::tests::cadence_tests::mongo_owned_pages().await;
     }

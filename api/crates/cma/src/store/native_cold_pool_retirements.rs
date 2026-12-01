@@ -112,10 +112,26 @@ impl MongoColdPoolRetirements {
                 "document_schema_version": VERSION,
                 "$expr": {"$and": [
                     {"$in": [{"$type": "$generation"}, ["int", "long"]]},
-                    {"$gte": ["$generation", 0_i64]},
                     {"$lt": ["$generation", i64::MAX]},
-                    {"$lte":[{"$ifNull":["$lease_until", DateTime::from_millis(0)]},"$$NOW"]},
-                    {"$lte":[{"$ifNull":["$due_at", DateTime::from_millis(0)]},"$$NOW"]},
+                    {"$or": [
+                        {"$and": [
+                            {"$eq": ["$generation", 0_i64]},
+                            {"$eq": [{"$type": "$lease_owner"}, "missing"]},
+                            {"$eq": [{"$type": "$lease_started_at"}, "missing"]},
+                            {"$eq": [{"$type": "$lease_until"}, "missing"]},
+                            {"$eq": [{"$type": "$due_at"}, "missing"]},
+                        ]},
+                        {"$and": [
+                            {"$gt": ["$generation", 0_i64]},
+                            {"$eq": [{"$type": "$lease_owner"}, "string"]},
+                            {"$ne": ["$lease_owner", ""]},
+                            {"$eq": [{"$type": "$lease_started_at"}, "date"]},
+                            {"$eq": [{"$type": "$lease_until"}, "date"]},
+                            {"$eq": [{"$type": "$due_at"}, "date"]},
+                            {"$lte": ["$lease_until", "$$NOW"]},
+                            {"$lte": ["$due_at", "$$NOW"]},
+                        ]},
+                    ]},
                 ]}},
                 vec![doc! {"$set": {
                     "lease_owner":{"$literal":member_instance_id},
@@ -147,6 +163,42 @@ impl MongoColdPoolRetirements {
             .await
             .map(|row| row.is_some())
             .map_err(|_| unavailable("verify cold pool sweep lease"))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn test_acquisition_dates(db: &Database) {
+        let sweeps = Self::open(db, "fixture-cold-sweep");
+        let first = sweeps.claim_sweep_for("fixture-a").await.unwrap().unwrap();
+        let id = doc! {"_id": &first.id};
+        let expired = DateTime::from_millis(0);
+        let valid = doc! {"lease_until": expired, "due_at": expired};
+        for malformed in [
+            doc! {"lease_until": 0_i64},
+            doc! {"lease_until": [expired]},
+            doc! {"due_at": null},
+            doc! {"due_at": "expired"},
+        ] {
+            let mut fields = valid.clone();
+            fields.extend(malformed);
+            sweeps
+                .rows
+                .update_one(id.clone(), doc! {"$set": &fields})
+                .await
+                .unwrap();
+            let before = sweeps.rows.find_one(id.clone()).await.unwrap();
+            assert!(sweeps.claim_sweep_for("fixture-b").await.unwrap().is_none());
+            assert_eq!(sweeps.rows.find_one(id.clone()).await.unwrap(), before);
+        }
+        sweeps
+            .rows
+            .update_one(id, doc! {"$set": valid})
+            .await
+            .unwrap();
+        let next = sweeps.claim_sweep_for("fixture-b").await.unwrap().unwrap();
+        assert_eq!(next.generation, first.generation + 1);
+        assert_eq!(next.lease_owner, "fixture-b");
+        assert!(sweeps.current(&next).await.unwrap());
+        assert!(!sweeps.current(&first).await.unwrap());
     }
 
     pub(crate) async fn advance(
