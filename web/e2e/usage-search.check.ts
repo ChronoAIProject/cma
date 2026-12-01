@@ -29,6 +29,51 @@ const cases = [
   { label: 'clear and apply', query: '', rows: [target, other] },
 ] as const;
 
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL empty Sandbox choices stay open and editable at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const boundary = new LocalStartup();
+      const metrics = new LocalUsageMetrics();
+      metrics.presentationRows = [target];
+      metrics.filterPresentationRows = (search) => (search === 'Missing sandbox' ? [] : [target]);
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), theme);
+      await boundary.route(page, baseURL!);
+      await metrics.route(page);
+      await metrics.session(page);
+      await page.goto('/usage');
+      const usage = page.getByRole('dialog', { name: 'Your usage' });
+      const filter = usage.getByRole('button', { name: 'Sandbox: All my Sandboxes' });
+      await filter.press('Enter');
+      const search = usage.getByRole('textbox', { name: 'Search sandbox choices' });
+      const apply = usage.getByRole('button', { name: 'Search sandbox choices' });
+      const choices = usage.getByRole('button', { name: 'Choose sandbox' });
+      await expect(choices).toBeVisible();
+      await search.fill('Missing sandbox');
+      await apply.press('Enter');
+      await expect(
+        usage.getByRole('status').filter({ hasText: 'No matching sandbox choices.' }),
+      ).toBeVisible();
+      await expect(choices).toHaveCount(0);
+      await expect(filter).toHaveAttribute('aria-expanded', 'true');
+      await expect(apply).toBeFocused();
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await page.screenshot({ path: info.outputPath('empty-sandbox-choices.png') });
+      await search.fill('New task');
+      await apply.press('Enter');
+      await choices.press('Enter');
+      const result = page.getByRole('menu', { name: 'Choose sandbox' }).getByRole('menuitemradio');
+      await expect(result).toHaveCount(1);
+      await expect(result).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(usage.getByRole('button', { name: `Sandbox: ${sandboxName}` })).toBeFocused();
+    });
+  }
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
     [375, 812],

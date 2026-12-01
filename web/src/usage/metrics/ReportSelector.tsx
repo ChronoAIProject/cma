@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ProtocolError, type UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconChevronDownOutline14 } from '../../ui/icons/IconChevronDownOutline14';
@@ -34,6 +34,12 @@ export function ReportSelector({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const trigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const close = () => {
+    trigger.current?.focus({ preventScroll: true });
+    setOpen(false);
+  };
   const discovery = useMemo(
     () => ({
       ...selection,
@@ -90,12 +96,12 @@ export function ReportSelector({
         if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
-        event.currentTarget.querySelector('button')?.focus({ preventScroll: true });
+        close();
       }}
     >
       <span className="usage-filter-label">{label}</span>
       <Button
+        ref={trigger}
         variant="outline"
         placement="usage-discovery-control"
         aria-label={`${label}: ${selectedName}`}
@@ -109,7 +115,13 @@ export function ReportSelector({
         <IconChevronDownOutline14 />
       </Button>
       {kind === 'sandbox' && value && (
-        <Button size="sm" onClick={() => onChange('')}>
+        <Button
+          size="sm"
+          onClick={() => {
+            trigger.current?.focus({ preventScroll: true });
+            onChange('');
+          }}
+        >
           Clear Sandbox
         </Button>
       )}
@@ -123,6 +135,7 @@ export function ReportSelector({
       {open && (
         <div>
           <Input
+            ref={searchInput}
             aria-label={`Search ${label.toLowerCase()} choices`}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -136,7 +149,7 @@ export function ReportSelector({
             size="sm"
             onClick={() => {
               onChange('');
-              setOpen(false);
+              close();
             }}
           >
             {all}
@@ -153,11 +166,12 @@ export function ReportSelector({
               value={value}
               selectedName={selectedName}
               active={active}
+              onPageChange={() => searchInput.current?.focus({ preventScroll: true })}
               onChange={(choice, name) => {
                 if (kind === 'sandbox' && choice && name)
                   selected.remember(resourceLabelKey('sandbox', choice), name);
                 onChange(choice);
-                setOpen(false);
+                close();
               }}
             />
           )}
@@ -175,6 +189,7 @@ function ChoicePage({
   value,
   active,
   onChange,
+  onPageChange,
   selectedName,
 }: {
   readonly api: MetricsClient;
@@ -184,6 +199,7 @@ function ChoicePage({
   readonly value: string;
   readonly active: boolean;
   readonly onChange: (value: string, name?: string) => void;
+  readonly onPageChange: () => void;
   readonly selectedName: string;
 }) {
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
@@ -226,26 +242,27 @@ function ChoicePage({
       {page.loading && <p role="status">Loading choices…</p>}
       {page.data && (
         <>
-          <Picker
-            label={`Choose ${kind}`}
-            value={value}
-            options={[
-              { value: '', label: 'Select a choice' },
-              ...page.data.options,
-              ...(value && !page.data.options.some((option) => option.value === value)
-                ? [{ value, label: selectedName }]
-                : []),
-            ]}
-            onChange={(id) => {
-              const option = page.data?.options.find((item) => item.value === id);
-              onChange(id, option?.name);
-            }}
-          />
-          {page.data.options.length === 0 && <p>No matching {kind} choices.</p>}
+          {page.data.options.length === 0 ? (
+            <p role="status">No matching {kind} choices.</p>
+          ) : (
+            <Picker
+              label={`Choose ${kind}`}
+              value={value}
+              placeholder={value ? selectedName : 'Select a choice'}
+              options={page.data.options}
+              onChange={(id) => {
+                const option = page.data?.options.find((item) => item.value === id);
+                if (option) onChange(id, option.name);
+              }}
+            />
+          )}
           <Button
             size="sm"
             disabled={cursors.length === 1}
-            onClick={() => setCursors((previous) => previous.slice(0, -1))}
+            onClick={() => {
+              onPageChange();
+              setCursors((previous) => previous.slice(0, -1));
+            }}
           >
             Previous choices
           </Button>
@@ -254,7 +271,10 @@ function ChoicePage({
             disabled={!page.data.next}
             onClick={() => {
               const next = page.data?.next;
-              if (next && !cursors.includes(next)) setCursors((previous) => [...previous, next]);
+              if (next && !cursors.includes(next)) {
+                onPageChange();
+                setCursors((previous) => [...previous, next]);
+              }
             }}
           >
             Next choices

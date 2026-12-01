@@ -27,6 +27,7 @@ interface PickerProps<Value extends string> {
   readonly searchable?: boolean;
   /** Names the control for a screen reader, and never drawn by it. */
   readonly label: string;
+  readonly placeholder?: string;
   readonly value: Value;
   readonly options: readonly PickerOption<Value>[];
   readonly onChange: (value: Value) => void;
@@ -50,6 +51,7 @@ interface PickerProps<Value extends string> {
 
 export function Picker<Value extends string>({
   label,
+  placeholder,
   value,
   options,
   onChange,
@@ -114,7 +116,7 @@ export function Picker<Value extends string>({
       anchor={
         <Button
           size={size}
-          title={`${label}: ${chosen?.label ?? value}`}
+          title={`${label}: ${chosen?.label ?? placeholder ?? value}`}
           id={id}
           variant="outline"
           placement="picker__anchor"
@@ -128,7 +130,7 @@ export function Picker<Value extends string>({
             setOpen((was) => !was);
           }}
         >
-          <span className="picker__value">{chosen?.label ?? ''}</span>
+          <span className="picker__value">{chosen?.label ?? placeholder}</span>
           <IconChevronDownOutline14 className="picker__caret" />
         </Button>
       }
