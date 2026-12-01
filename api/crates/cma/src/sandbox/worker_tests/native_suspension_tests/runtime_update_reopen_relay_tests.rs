@@ -101,6 +101,10 @@ pub(crate) async fn exercise_runtime_update_reopen_http() {
         Err(AdapterError::Unavailable(_))
     ));
     release.promote_after_refusal().await;
+    assert_eq!(
+        release.source.refresh().await.unwrap().agent,
+        release_race::NEXT
+    );
 
     // A lost reply replays the original payload. A changed released image does
     // not replace the retained home, target generation or conversation pins.
