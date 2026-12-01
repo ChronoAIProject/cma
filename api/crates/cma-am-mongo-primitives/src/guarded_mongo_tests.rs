@@ -23,6 +23,126 @@ async fn fixture() -> (Collection<Document>, ClientSession) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_admission_filter_binds_the_prior_lease_status_and_revision() {
+    let (coll, mut session) = fixture().await;
+    let cases = [
+        (
+            doc! { "_id": "missing", STATUS: "ready", "revision": 7 },
+            None,
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "null", STATUS: "ready", "revision": 7, LEASE: Bson::Null },
+            None,
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "int32", STATUS: "ready", "revision": 7, LEASE: { FENCE: 4_i32 } },
+            Some(4),
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "int64", STATUS: "ready", "revision": 7, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "ready",
+            true,
+        ),
+        (
+            doc! { "_id": "revision", STATUS: "ready", "revision": 8, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "successor", STATUS: "ready", "revision": 7, LEASE: { FENCE: 5_i64 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "running", STATUS: "working", "revision": 7, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "terminal", STATUS: "retired", "revision": 7, LEASE: { FENCE: 4_i64 } },
+            Some(4),
+            "retired",
+            false,
+        ),
+        (
+            doc! { "_id": "double", STATUS: "ready", "revision": 7, LEASE: { FENCE: 4.0 } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "array", STATUS: "ready", "revision": 7, LEASE: { FENCE: [4_i64] } },
+            Some(4),
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "malformed", STATUS: "ready", "revision": 7, LEASE: { "op_id": "bad" } },
+            None,
+            "ready",
+            false,
+        ),
+        (
+            doc! { "_id": "status_array", STATUS: ["ready"], "revision": 7 },
+            None,
+            "ready",
+            false,
+        ),
+    ];
+    coll.insert_many(cases.iter().map(|(row, _, _, _)| row.clone()))
+        .await
+        .unwrap();
+
+    session.start_transaction().await.unwrap();
+    for (row, fence, status, accepted) in &cases {
+        let id = row.get_str("_id").unwrap();
+        let filter = lifecycle_admission_filter(id, *fence, status, doc! {"revision": 7}).unwrap();
+        let successor = i64::try_from(fence.unwrap_or_default()).unwrap() + 1;
+        let changed = coll
+            .update_one(
+                filter,
+                doc! { "$set": { STATUS: "stopping", LEASE: { FENCE: successor } }, "$inc": { "revision": 1 } },
+            )
+            .session(&mut session)
+            .await
+            .unwrap();
+        assert_eq!(changed.matched_count, u64::from(*accepted), "{id}");
+    }
+    session.commit_transaction().await.unwrap();
+
+    for (mut row, fence, _, accepted) in cases {
+        let stored = coll
+            .find_one(doc! { "_id": row.get_str("_id").unwrap() })
+            .await
+            .unwrap()
+            .unwrap();
+        if accepted {
+            let successor = i64::try_from(fence.unwrap_or_default()).unwrap() + 1;
+            row.insert(STATUS, "stopping");
+            row.insert("revision", 8);
+            row.insert(LEASE, doc! { FENCE: successor });
+        }
+        assert_eq!(stored, row);
+    }
+    assert!(matches!(
+        lifecycle_admission_filter("invalid", Some(u64::MAX), "ready", Document::new()),
+        Err(GuardedWriteError::Invalid(_))
+    ));
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn mongo_transition_checks_fence_before_status_and_receipt() {
     let (coll, mut session) = fixture().await;
     coll.insert_many([

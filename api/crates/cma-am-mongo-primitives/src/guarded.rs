@@ -194,19 +194,11 @@ pub async fn transition_with_fence_where(
 ) -> Result<TransitionOutcome, GuardedWriteError> {
     let expected = crate::signed(expected_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
     validate_mutation(&mutation, &[FENCE_PATH])?;
-    let mut conditions = vec![doc! { STATUS: expected_status }, nonterminal()];
-    if !predicate.is_empty() {
-        conditions.push(predicate);
-    }
-    let filter = doc! {
-        "_id": id,
-        FENCE_PATH: expected,
-        // Aggregation $type reports an array as "array" even when it contains integers.
-        "$expr": { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] },
-        "$and": conditions,
-    };
     let result = coll
-        .update_one(filter, mutation)
+        .update_one(
+            lifecycle_filter(id, Some(expected), expected_status, predicate),
+            mutation,
+        )
         .comment(Bson::from("lifecycle.transition"))
         .session(&mut *session)
         .await?;
@@ -218,6 +210,49 @@ pub async fn transition_with_fence_where(
         FenceCheck::StaleFence => Ok(TransitionOutcome::StaleFence),
         FenceCheck::Current | FenceCheck::Superseded => Ok(TransitionOutcome::Superseded),
     }
+}
+
+/// Guard a steady-state admission in the caller's aggregate write.
+/// Pass `None` only when the predecessor lease is absent or null.
+/// The caller supplies the revision and other admission predicates, installs
+/// the successor lease, and settles the command in the same session.
+pub fn lifecycle_admission_filter(
+    id: &str,
+    expected_fence: Option<u64>,
+    expected_status: &str,
+    predicate: Document,
+) -> Result<Document, GuardedWriteError> {
+    let expected = expected_fence
+        .map(|fence| crate::signed(fence, FENCE))
+        .transpose()
+        .map_err(GuardedWriteError::Invalid)?;
+    Ok(lifecycle_filter(id, expected, expected_status, predicate))
+}
+
+fn lifecycle_filter(
+    id: &str,
+    expected_fence: Option<i64>,
+    expected_status: &str,
+    predicate: Document,
+) -> Document {
+    let mut conditions = vec![doc! { STATUS: expected_status }, nonterminal()];
+    if !predicate.is_empty() {
+        conditions.push(predicate);
+    }
+    let mut filter = doc! { "_id": id, "$and": conditions };
+    let lease_condition = match expected_fence {
+        Some(expected) => {
+            filter.insert(FENCE_PATH, expected);
+            // Aggregation $type rejects arrays even when they contain integers.
+            doc! { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] }
+        }
+        None => doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] },
+    };
+    filter.insert(
+        "$expr",
+        doc! { "$and": [{ "$eq": [{ "$type": "$status" }, "string"] }, lease_condition] },
+    );
+    filter
 }
 
 /// Take over a document in any nonterminal status and return the new fence.
