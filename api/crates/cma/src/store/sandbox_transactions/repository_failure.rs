@@ -21,13 +21,13 @@ pub(super) async fn settle(
     failed: &Workspace,
     runtime: &RepositoryPreparationRuntime,
     at: &str,
-) -> Result<(), ApplyError> {
+) -> Result<Option<RetirementOutcome>, ApplyError> {
     let Some(failure) = failed
         .failed
         .as_ref()
         .filter(|reason| reason.class.starts_with("repository_"))
     else {
-        return Ok(());
+        return Ok(None);
     };
     if before.status != WorkspaceStatus::Preparing
         || before.work.step != WorkspaceWorkStep::Prepare
@@ -40,7 +40,7 @@ pub(super) async fn settle(
         )
         || failed.status != WorkspaceStatus::Failed
     {
-        return Ok(());
+        return Ok(None);
     }
 
     let Some(parent) = find(
@@ -50,15 +50,15 @@ pub(super) async fn settle(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let sandbox = read_sandbox(&parent).map_err(ApplyError::Domain)?;
     let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
-        return Ok(());
+        return Ok(None);
     };
     if !same_allocation(&sandbox, before, runtime) {
         tracing::debug!("Repository failure cleanup skipped: allocation authority changed");
-        return Ok(());
+        return Ok(None);
     }
 
     let database = store.client.database(&store.sandboxes.namespace().db);
@@ -75,7 +75,7 @@ pub(super) async fn settle(
         .await
         .map_err(ApplyError::Driver)?
     else {
-        return Ok(());
+        return Ok(None);
     };
     if !original_repository_task(&operation, before)
         || !original_allocation(store, &sandbox, &operation, session).await?
@@ -84,13 +84,13 @@ pub(super) async fn settle(
         tracing::debug!(
             "Repository failure cleanup skipped: original operation lacks exclusive custody"
         );
-        return Ok(());
+        return Ok(None);
     }
     let Some(agent_id) = fence_starting_hierarchy(store, before, &operation, session).await? else {
         tracing::debug!(
             "Repository failure cleanup skipped: Agent or worktree may have other work"
         );
-        return Ok(());
+        return Ok(None);
     };
 
     let now_ms = layer2_core::seconds_from_rfc3339(at)
@@ -134,7 +134,7 @@ pub(super) async fn settle(
     if changed.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    Ok(())
+    Ok(Some(outcome))
 }
 
 async fn original_allocation(

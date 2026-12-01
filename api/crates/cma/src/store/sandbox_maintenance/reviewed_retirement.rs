@@ -14,11 +14,14 @@ use mongodb::ClientSession;
 
 use super::evidence::{self, scoped::CapturedActivities, LogValidation};
 use super::transaction::ApplyError;
-use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome, RetirementReceipt};
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::lifecycle_execution::load_sandbox_agents;
-use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
+use crate::store::native_retirement_action::{retirement_origin_fence, retryable_body_error};
+use crate::store::sandbox_mongo::{
+    commit_transaction, CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+};
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -167,7 +170,7 @@ async fn apply(
     member: &ReviewedRetirementMember,
     now: &str,
     session: &mut ClientSession,
-) -> Result<(ReviewedRetirementOutcome, bool), ApplyError> {
+) -> Result<(ReviewedRetirementOutcome, Option<RetirementOutcome>), ApplyError> {
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -185,7 +188,7 @@ async fn apply_after_snapshot(
     now: &str,
     sources: &CapturedActivities,
     session: &mut ClientSession,
-) -> Result<(ReviewedRetirementOutcome, bool), ApplyError> {
+) -> Result<(ReviewedRetirementOutcome, Option<RetirementOutcome>), ApplyError> {
     use ReviewedRetirementOutcome::{Accepted, NotEligible, ObserveExisting};
     let document = store
         .sandboxes
@@ -195,21 +198,24 @@ async fn apply_after_snapshot(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let sandbox = read_sandbox(&document).map_err(ApplyError::Domain)?;
+    let op_id = format!("reviewed-retire:{}", member.member_sha256);
     match classify(member, &sandbox, &document).map_err(ApplyError::Domain)? {
-        Candidate::Accepted(receipt) => return Ok((Accepted(receipt), false)),
-        Candidate::Existing => return Ok((ObserveExisting, false)),
-        Candidate::Stale => return Ok((NotEligible, false)),
+        Candidate::Accepted(receipt) => {
+            let seal = replay_seal(&document, &sandbox, &op_id).map_err(ApplyError::Domain)?;
+            return Ok((Accepted(receipt), seal));
+        }
+        Candidate::Existing => return Ok((ObserveExisting, None)),
+        Candidate::Stale => return Ok((NotEligible, None)),
         Candidate::Eligible => {}
     }
     let agents = load_sandbox_agents(store, &sandbox.id, session).await?;
     if !fence_eligibility(store, member, &sandbox, &agents, sources, now, session).await? {
-        return Ok((NotEligible, false));
+        return Ok((NotEligible, None));
     }
     let now_ms = seconds_from_rfc3339(now)
         .and_then(|seconds| seconds.checked_mul(1_000))
         .and_then(|millis| i64::try_from(millis).ok())
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let op_id = format!("reviewed-retire:{}", member.member_sha256);
     let RetirementOutcome::Sealed(seal) = seal_in_transaction(
         store,
         session,
@@ -280,7 +286,145 @@ async fn apply_after_snapshot(
     if written != TransitionOutcome::Applied {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    Ok((Accepted(receipt), true))
+    Ok((Accepted(receipt), Some(RetirementOutcome::Sealed(seal))))
+}
+
+fn replay_seal(
+    document: &Document,
+    sandbox: &Sandbox,
+    op_id: &str,
+) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    if sandbox.status != SandboxStatus::Retiring || !document.contains_key("retirement_seal") {
+        return Ok(None);
+    }
+    let corrupt = || SandboxStoreError::Corrupt("invalid reviewed retirement seal".into());
+    let sealed = document
+        .get_document("retirement_seal")
+        .map_err(|_| corrupt())?;
+    let seal: RetirementReceipt = mongodb::bson::deserialize_from_document(
+        sealed
+            .get_document("receipt")
+            .map_err(|_| corrupt())?
+            .clone(),
+    )
+    .map_err(|_| corrupt())?;
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
+        document.get("op_lease").cloned().ok_or_else(corrupt)?,
+    )
+    .map_err(|_| SandboxStoreError::Corrupt("invalid reviewed retirement lease".into()))?;
+    if seal.sandbox_id != sandbox.id
+        || seal.owner != sandbox.owner
+        || seal.op_id != op_id
+        || lease.op_kind != MajorOpKind::RetireSandbox
+        || lease.op_id != seal.op_id
+        || retirement_origin_fence(document, &lease).ok() != Some(seal.op_fence)
+        || document.get_bool("owner_slot_released").ok() != Some(true)
+    {
+        return Err(SandboxStoreError::Corrupt(
+            "reviewed retirement lineage disagrees".into(),
+        ));
+    }
+    Ok(Some(RetirementOutcome::Replayed(seal)))
+}
+
+#[test]
+fn reviewed_replay_wakes_only_for_the_exact_in_flight_seal() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox("sbx_reviewed_wake");
+    sandbox.status = SandboxStatus::Retiring;
+    let op_id = "reviewed-retire:fixture";
+    let lease = ActiveOpLease::successor(
+        None,
+        op_id.into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-manager".into(),
+        1_000,
+    )
+    .unwrap();
+    let receipt = RetirementReceipt {
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        op_id: op_id.into(),
+        op_fence: lease.op_fence,
+        accepted_at_ms: 1_000,
+    };
+    let mut row = doc! {
+        "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+        "retirement_seal": { "receipt": mongodb::bson::serialize_to_document(&receipt).unwrap() },
+        "owner_slot_released": true,
+    };
+    assert_eq!(
+        replay_seal(&row, &sandbox, op_id).unwrap(),
+        Some(RetirementOutcome::Replayed(receipt))
+    );
+    assert!(replay_seal(&row, &sandbox, "reviewed-retire:foreign").is_err());
+    row.insert("owner_slot_released", false);
+    assert!(replay_seal(&row, &sandbox, op_id).is_err());
+    sandbox.status = SandboxStatus::Retired;
+    assert_eq!(replay_seal(&row, &sandbox, op_id).unwrap(), None);
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn admit_reviewed_retirement_with_wake(
+        &self,
+        member: &ReviewedRetirementMember,
+        now: &str,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<ReviewedRetirementOutcome, SandboxStoreError> {
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        for attempt in 0..TRANSACTION_ATTEMPTS {
+            crate::store::contention::backoff(attempt).await;
+            let (outcome, seal) = match apply(self, member, now, &mut session).await {
+                Ok(value) => value,
+                Err(error) => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    match error {
+                        ApplyError::Domain(error) => return Err(error),
+                        ApplyError::Driver(error)
+                            if retryable_body_error(&error)
+                                && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                        {
+                            continue
+                        }
+                        ApplyError::Driver(error) => return Err(unavailable(error)),
+                    }
+                }
+            };
+            if let Some(RetirementOutcome::Sealed(receipt)) = &seal {
+                match commit_transaction(&mut session).await {
+                    CommitOutcome::Committed => {}
+                    CommitOutcome::Retry(_) if attempt + 1 < TRANSACTION_ATTEMPTS => continue,
+                    CommitOutcome::Unknown(error) => {
+                        let ReviewedRetirementOutcome::Accepted(review) = &outcome else {
+                            return Err(SandboxStoreError::Conflict);
+                        };
+                        if !self.retirement_readback(doc! {
+                            "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
+                            "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt).map_err(unavailable)?,
+                            RECEIPT_FIELD: mongodb::bson::serialize_to_document(review).map_err(unavailable)?,
+                            "owner_slot_released": true, "status": { "$in": ["retiring", "retired"] },
+                        }).await? {
+                            return Err(unavailable(error));
+                        }
+                    }
+                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                        return Err(unavailable(error))
+                    }
+                }
+                self.sandbox_admitted.notify_one();
+            } else {
+                session.abort_guarded().await.map_err(unavailable)?;
+            }
+            if let Some(seal) = &seal {
+                wake(&member.sandbox_id, seal);
+            }
+            return Ok(outcome);
+        }
+        Err(SandboxStoreError::Unavailable(
+            "reviewed retirement retries exhausted".into(),
+        ))
+    }
 }
 
 #[async_trait::async_trait]
@@ -290,30 +434,8 @@ impl ReviewedRetirementStore for MongoSandboxStore {
         member: &ReviewedRetirementMember,
         now: &str,
     ) -> Result<ReviewedRetirementOutcome, SandboxStoreError> {
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        let result = apply(self, member, now, &mut session).await;
-        match result {
-            Ok((outcome, true)) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
-                    self.sandbox_admitted.notify_one();
-                    Ok(outcome)
-                }
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(unavailable(error)),
-            },
-            Ok((outcome, false)) => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                Ok(outcome)
-            }
-            Err(error) => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                Err(match error {
-                    ApplyError::Domain(error) => error,
-                    ApplyError::Driver(error) => unavailable(error),
-                })
-            }
-        }
+        self.admit_reviewed_retirement_with_wake(member, now, |_, _| {})
+            .await
     }
 
     async fn reviewed_retirement_receipt(
