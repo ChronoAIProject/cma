@@ -158,7 +158,7 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let (mut next, lease) = self
-            .admit_same_image_revive(
+            .admit_same_image_revive_at(
                 session,
                 current,
                 SameImageRevive {
@@ -169,6 +169,7 @@ impl MongoSandboxStore {
                     at: request.at,
                     pending_followup_update: Some(request.target_image),
                 },
+                Some(request.admitted_at_ms),
             )
             .await?;
         debug_assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);

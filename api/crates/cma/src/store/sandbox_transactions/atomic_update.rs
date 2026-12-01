@@ -35,6 +35,7 @@ pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) target_image: &'a str,
     pub(in crate::store) owner_member: &'a str,
     pub(in crate::store) owner_epoch: u64,
+    pub(in crate::store) admitted_at_ms: i64,
     pub(in crate::store) at: &'a str,
     pub(in crate::store) evidence: Option<&'a Sandbox>,
 }

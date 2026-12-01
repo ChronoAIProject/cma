@@ -132,6 +132,11 @@ impl MongoSandboxStore {
         let paused = self
             .seed_retained_paused_sandbox("sbx-b4-paused-intent")
             .await;
+        let admitted_at_ms = self
+            .sandbox_phases("paused")
+            .server_time_ms()
+            .await
+            .unwrap();
         let mut session = self.client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
         let at = layer2_core::now_rfc3339();
@@ -145,6 +150,7 @@ impl MongoSandboxStore {
                     target_image: image,
                     owner_member: "fixture-owner",
                     owner_epoch: 1,
+                    admitted_at_ms,
                     at: &at,
                     evidence: None,
                 },

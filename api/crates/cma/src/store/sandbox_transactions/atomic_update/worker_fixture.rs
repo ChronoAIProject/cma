@@ -156,11 +156,16 @@ impl MongoSandboxStore {
         use crate::store::sandbox_controls::atomic_pause_revive::{
             RetainedPause, RetainedPauseCause,
         };
-        let at = layer2_core::now_rfc3339();
+        let now = self
+            .sandbox_phases(current.status.as_str())
+            .server_time_ms()
+            .await
+            .unwrap();
+        let at = super::rfc3339_from_millis(now).unwrap_or_else(|_| panic!("invalid fixture time"));
         let mut session = self.client.start_session().await.unwrap();
         let scope = TransactionScope::start(&mut session).await.unwrap();
         let (session, _, lease) = self
-            .stage_retained_pause_with_agents(
+            .stage_retained_pause_with_agents_at(
                 scope,
                 current,
                 RetainedPause {
@@ -171,6 +176,7 @@ impl MongoSandboxStore {
                     cause: RetainedPauseCause::Manual,
                     notice: None,
                 },
+                Some(now),
             )
             .await
             .unwrap_or_else(|_| panic!("Active update must remain eligible for Pause"));
@@ -196,11 +202,16 @@ impl MongoSandboxStore {
     ) -> OperationContext {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
         use layer2_core::sandbox::SandboxReviveCause;
-        let at = layer2_core::now_rfc3339();
+        let now = self
+            .sandbox_phases(current.status.as_str())
+            .server_time_ms()
+            .await
+            .unwrap();
+        let at = super::rfc3339_from_millis(now).unwrap_or_else(|_| panic!("invalid fixture time"));
         let mut session = self.client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
         let (_, lease) = self
-            .admit_same_image_revive(
+            .admit_same_image_revive_at(
                 &mut session,
                 current,
                 SameImageRevive {
@@ -211,6 +222,7 @@ impl MongoSandboxStore {
                     at: &at,
                     pending_followup_update: None,
                 },
+                Some(now),
             )
             .await
             .unwrap_or_else(|_| panic!("the updated image must remain admissible for Revive"));
