@@ -103,11 +103,20 @@ mod b5_mongo_contracts {
         let (database, store) = mongo().await;
         let mut parent = Fixture::new().await.harness.create().await;
         parent.lifecycle.home = Some(confirmed_home(&parent.id, "fixture-rollback-home"));
+        parent.lifecycle.runtime_generation_high_water = 1;
+        parent.status = layer2_core::sandbox::SandboxStatus::Active;
+        let at = parent.created_at.clone();
+        parent.work.schedule(SandboxWorkStep::None, at.clone());
+        parent
+            .begin_pause(at, Some("fixture pause notice".into()))
+            .unwrap();
+        parent.revision = 1;
+        assert!(parent.lifecycle.home_recovery.is_some());
         store.create_sandbox(parent.clone()).await.unwrap();
         let predecessor = ActiveOpLease::successor(
             None,
-            "fixture-provision".into(),
-            MajorOpKind::ProvisionSandbox,
+            "fixture-pause".into(),
+            MajorOpKind::PauseSandbox,
             MEMBER.into(),
             NOW - 1,
         )
@@ -141,7 +150,7 @@ mod b5_mongo_contracts {
         let before = retirement_snapshot(&database, &parent).await;
         assert!(before.debts.is_empty());
         let capacity = store.owner_capacity(&parent.owner).await.unwrap();
-        assert_eq!(capacity.counts, [(SandboxStatus::Provisioning, 1)]);
+        assert_eq!(capacity.counts, [(parent.status, 1)]);
         assert_eq!(capacity.retiring_released, 0);
         // The production seal writes this field after the guarded parent write and debt inserts.
         database
@@ -178,6 +187,10 @@ mod b5_mongo_contracts {
         assert_eq!(receipt.op_fence, predecessor.op_fence + 1);
         let committed = retirement_snapshot(&database, &parent).await;
         assert!(committed.parent.get_bool("owner_slot_released").unwrap());
+        let aggregate = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert!(aggregate.lifecycle.paused_notice.is_none());
+        assert!(aggregate.lifecycle.home_recovery.is_none());
+        assert_eq!(aggregate.lifecycle.home, parent.lifecycle.home);
         let capacity = store.owner_capacity(&parent.owner).await.unwrap();
         assert!(capacity.counts.is_empty());
         assert_eq!(capacity.retiring_released, 1);

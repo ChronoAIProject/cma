@@ -229,6 +229,8 @@ pub(in crate::store) async fn seal_in_transaction(
             "record.lifecycle.rollback_image": "",
             "record.lifecycle.operation": "",
             "record.lifecycle.runtime_provision": "",
+            "record.lifecycle.home_recovery": "",
+            "record.lifecycle.paused_notice": "",
             "record.work.lease": "",
             "record.work.retirement_credential_recovery": "",
             "record.failure": "",
