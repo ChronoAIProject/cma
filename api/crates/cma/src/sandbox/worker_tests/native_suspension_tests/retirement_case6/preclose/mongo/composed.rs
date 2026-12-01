@@ -85,7 +85,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         DateTime::now().timestamp_millis(),
     )
     .await;
-    let worker = restart_retirement_fixture(next.clone(), None, false, true).await;
+    let worker = sealed_retirement_worker(next.clone()).await;
     assert_eq!(
         worker
             .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
@@ -138,6 +138,10 @@ pub(crate) async fn restart_retirement_fixture(
     _enabled: bool,
     _finality_proved: bool,
 ) -> Arc<SandboxWorker> {
+    sealed_retirement_worker(store).await
+}
+
+pub(crate) async fn sealed_retirement_worker(store: Arc<MongoSandboxStore>) -> Arc<SandboxWorker> {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     harness.worker.install_sealed_retirements(store).unwrap();
     harness.worker
