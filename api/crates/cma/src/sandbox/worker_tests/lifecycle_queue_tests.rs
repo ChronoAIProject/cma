@@ -651,8 +651,8 @@ pub(super) mod b3_mongo_contracts {
                 .map(|authority| authority.generation)
         );
         assert_eq!(
-            *adapter.received_credentials.lock().unwrap(),
-            [expected.clone()]
+            adapter.received_credentials.lock().unwrap().as_slice(),
+            std::slice::from_ref(&expected)
         );
         let revived_custody = custody.list(&original.id).await.unwrap();
         let [retained] = revived_custody.as_slice() else {

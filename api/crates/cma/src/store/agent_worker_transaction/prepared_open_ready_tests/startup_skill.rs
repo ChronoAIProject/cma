@@ -211,8 +211,9 @@ async fn assert_ready_skill_claim(store: &MongoSandboxStore, id: &AgentId, scope
         store
             .due_skills_in(scope, now, 1, &Default::default())
             .await
-            .unwrap(),
-        [candidate.clone()]
+            .unwrap()
+            .as_slice(),
+        std::slice::from_ref(&candidate)
     );
     let claimed = store
         .claim_skill_in(scope, &candidate, now, lease)

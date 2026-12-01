@@ -58,7 +58,10 @@ async fn bootstrap_only_confirmed_due_workspace_release_requests_rediscovery() {
     assert!(discover_startup(h, &agent, due - Duration::from_millis(1))
         .await
         .is_empty());
-    assert_eq!(discover_startup(h, &agent, due).await, [agent.id.clone()]);
+    assert_eq!(
+        discover_startup(h, &agent, due).await.as_slice(),
+        std::slice::from_ref(&agent.id)
+    );
     let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
     let scope = startup_scope(&shard_id);
     let candidate = ScopedCandidate {
