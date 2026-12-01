@@ -209,7 +209,8 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
     renewed
         .park_failed_runtime_update(failure("terminal_validation"), HOLDER, fence, NOW.into())
         .unwrap();
-    assert_eq!(renewed.work.step, SandboxWorkStep::None);
+    assert!(renewed.in_flight_operation().is_none());
+    assert!(renewed.work.lease.is_none());
     assert!(renewed.work.lease.is_none());
     assert!(renewed.lifecycle.unpublished_recovery_attempted);
     assert_eq!(

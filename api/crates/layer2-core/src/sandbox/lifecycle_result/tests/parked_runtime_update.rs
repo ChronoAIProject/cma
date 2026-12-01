@@ -1,7 +1,8 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::runtime_update_lifecycle_tests::{admit, pause, provision, step};
 use crate::sandbox::runtime_update_test_support::native;
-use crate::sandbox::{SandboxWorkStep, TypedFailure};
+use crate::sandbox::{SandboxWorkLease, TypedFailure};
 
 const HOLDER: &str = "runtime-update-test";
 const NOW: &str = lifecycle_test_support::NOW;
@@ -55,7 +56,7 @@ fn parked(revive: bool) -> Sandbox {
     assert_eq!(value.lifecycle.operation, before.lifecycle.operation);
     assert_eq!(value.lifecycle.home, before.lifecycle.home);
     assert_eq!(value.runtime, before.runtime);
-    assert_eq!(value.work.step, SandboxWorkStep::None);
+    assert!(value.in_flight_operation().is_none());
     assert!(value.work.lease.is_none());
     value.validate().unwrap();
     value
@@ -182,16 +183,25 @@ fn parked_runtime_update_requires_current_admission_and_stopped_work() {
                 .started_at = Some(crate::rfc3339_at(at(1)))
         },
         |s| {
-            s.work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into())
+            let lease = ActiveOpLease::successor(
+                s.operation_lease(),
+                "resumed-update".into(),
+                MajorOpKind::UpdateSandboxImage,
+                HOLDER.into(),
+                i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+            )
+            .unwrap();
+            s.status = SandboxStatus::Rotating;
+            s.hydrate_operation_lease(Some(lease));
         },
         |s| {
-            s.work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into());
-            s.work
-                .claim(HOLDER.into(), NOW, crate::rfc3339_at(at(60)))
-                .unwrap();
-            s.work.step = SandboxWorkStep::None;
+            let fence = s.work.next_fence;
+            s.work.next_fence += 1;
+            s.work.lease = Some(SandboxWorkLease {
+                holder: HOLDER.into(),
+                fence,
+                expires_at: crate::rfc3339_at(at(60)),
+            });
         },
         |s| s.status = SandboxStatus::Active,
     ];

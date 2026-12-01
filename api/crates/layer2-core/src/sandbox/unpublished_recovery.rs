@@ -9,11 +9,12 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::lifecycle::MajorOpKind;
 use super::store::SandboxStoreError;
 use super::{
     Agent, AgentStatus, FirstMessageDelivery, QueuedMessageState, RuntimeBinding, Sandbox,
     SandboxEventKind, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxReviveCause,
-    SandboxRevivePhase, SandboxStatus, SandboxWorkStep, Workspace,
+    SandboxRevivePhase, SandboxStatus, Workspace,
 };
 use crate::{seconds_from_rfc3339, AgentId, SandboxId};
 
@@ -106,7 +107,9 @@ impl Sandbox {
     pub(super) fn stalled_unpublished_revival(&self) -> bool {
         self.status == SandboxStatus::Reviving
             && self.runtime.is_none()
-            && self.work.step == SandboxWorkStep::RunLifecycleOperation
+            && self
+                .in_flight_operation()
+                .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
             && self.work.attempts > 0
             && matches!(
                 self.lifecycle.operation,
@@ -140,7 +143,12 @@ impl Sandbox {
 
     fn stalled_unpublished_reopen(&self) -> bool {
         self.runtime.is_some()
-            && self.work.step == SandboxWorkStep::RunLifecycleOperation
+            && self.in_flight_operation().is_some_and(|lease| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+                )
+            })
             && self.work.attempts > 0
             && matches!(
                 (&self.status, &self.lifecycle.operation),
@@ -189,7 +197,7 @@ impl Sandbox {
             || self.supports_retained_custom_runtime_recovery())
             || self.unpublished_recovery_binding().is_none()
             || self.work.lease.is_some()
-            || (self.work.step != SandboxWorkStep::None
+            || (self.in_flight_operation().is_some()
                 && !self.stalled_unpublished_revival()
                 && !self.stalled_unpublished_reopen())
             || self.lifecycle.checkpoint_capture.is_some()
