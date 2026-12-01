@@ -43,7 +43,7 @@ impl SetupDependencies {
         if setup
             .configuration
             .sandbox
-            .nyxid_services
+            .service_scopes
             .iter()
             .map(|s| s.as_str())
             .collect::<std::collections::BTreeSet<_>>()

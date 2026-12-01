@@ -320,8 +320,8 @@ async fn observe(
     home.owner_subject = sandbox.owner.to_string();
     home.native_sandbox_uid = format!("{id}-native");
     home.claim_uid = format!("{id}-claim");
-    home.pvc_name = format!("{id}-home");
-    home.pvc_uid = format!("{id}-pvc");
+    home.volume_name = format!("{id}-home");
+    home.volume_uid = format!("{id}-pvc");
     home.pod_name = None;
     home.pod_uid = None;
     home.runtime_container_id = None;
@@ -353,8 +353,8 @@ fn export(from: u64, metric: SourceMetric) -> String {
     let primary: &[(u64, u64)] = match metric {
         CpuCounter => &[(0, 100), (30, 130), (60, 175), (120, 1000), (150, 1015)],
         WorkingSet => &[(0, GIB), (60, 2 * GIB), (120, 3 * GIB), (150, 2 * GIB)],
-        PvcUsed => &[(0, 2 * GIB), (60, 3 * GIB), (180, 4 * GIB), (240, 5 * GIB)],
-        PvcCapacity => &[
+        VolumeUsed => &[(0, 2 * GIB), (60, 3 * GIB), (180, 4 * GIB), (240, 5 * GIB)],
+        VolumeCapacity => &[
             (0, 10 * GIB),
             (60, 10 * GIB),
             (120, 10 * GIB),
@@ -365,14 +365,14 @@ fn export(from: u64, metric: SourceMetric) -> String {
     let secondary: &[(u64, u64)] = match metric {
         CpuCounter => &[(0, 0), (60, 120), (120, 240), (180, 360), (240, 480)],
         WorkingSet => &[(0, GIB), (60, GIB), (120, GIB), (180, GIB), (240, GIB)],
-        PvcUsed => &[
+        VolumeUsed => &[
             (0, 8 * GIB),
             (60, 8 * GIB),
             (120, 8 * GIB),
             (180, 8 * GIB),
             (240, 8 * GIB),
         ],
-        PvcCapacity => primary,
+        VolumeCapacity => primary,
     };
     [(PRIMARY, primary), (SECONDARY, secondary)]
         .map(|(id, samples)| export_line(from, id, metric, samples).to_string())
@@ -387,7 +387,7 @@ fn export_line(from: u64, id: &str, metric: SourceMetric, samples: &[(u64, u64)]
         "job": "kubelet",
         "metrics_path": metric.metrics_path(),
     });
-    let name = if metric.is_pvc() {
+    let name = if metric.is_volume() {
         format!("{id}-home")
     } else {
         labels["container"] = json!("runtime");

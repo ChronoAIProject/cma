@@ -52,7 +52,7 @@ fn binding_profile_maps_resources_commands_identity_and_agent_settings() {
         (500, 1536)
     );
     assert_eq!(env.sandbox.model_access, ModelAccess::ChronoaiManaged);
-    assert_eq!(env.sandbox.nyxid_services.len(), 2);
+    assert_eq!(env.sandbox.service_scopes.len(), 2);
     assert_eq!(env.sandbox.software_install_commands, ["prepare-runtime"]);
     assert_eq!(env.workspace.setup_commands, ["prepare-workspace"]);
     assert_eq!(env.workspace.workspace_name().unwrap(), "builds");
@@ -144,7 +144,7 @@ fn binding_profile_refuses_model_selection_overridden_by_service_scope() {
     assert_eq!(plan.refused.len(), 1);
     assert_eq!(plan.refused[0].field, "model.service");
     assert!(!plan.honoured.contains(&"model.service".to_string()));
-    assert_eq!(plan.environment.unwrap().sandbox.nyxid_services.len(), 1);
+    assert_eq!(plan.environment.unwrap().sandbox.service_scopes.len(), 1);
 }
 
 #[test]

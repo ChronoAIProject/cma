@@ -71,7 +71,7 @@ async fn first_machine_activations(
             profile.content.clone(),
             workspace.content.clone(),
             machine.warm.workspaces[0].agents[0].content.clone(),
-            profile.content.nyxid_connection_services(),
+            profile.content.integration_connection_services(),
             machine.warm.runtime_version.clone(),
             machine.warm.execution,
             machine.home_policy.clone(),

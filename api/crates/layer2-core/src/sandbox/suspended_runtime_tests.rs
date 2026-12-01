@@ -30,8 +30,8 @@ fn ready_to_suspend() -> Sandbox {
         native_authority: None,
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
-        storage_reference: "original-pvc".into(),
-        storage_generation: "pvc-uid".into(),
+        storage_reference: "original-volume".into(),
+        storage_generation: "storage-uid".into(),
     })
     .unwrap();
     value.lifecycle.home = Some(Box::new(home));

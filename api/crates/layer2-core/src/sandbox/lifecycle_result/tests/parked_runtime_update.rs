@@ -270,6 +270,21 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
         recovered
             .recover_runtime_loss(&[], retained_home, lost_at.clone())
             .unwrap();
+        assert_eq!(recovered.lifecycle.home, before.lifecycle.home);
+        assert_eq!(
+            recovered.lifecycle.checkpoints,
+            before.lifecycle.checkpoints
+        );
+        if !retained_home {
+            assert_eq!(recovered.status, SandboxStatus::Failed);
+            assert_eq!(recovered.failure.as_ref().unwrap().class, "runtime_lost");
+            assert!(recovered.lifecycle.operation.is_none());
+            assert_eq!(
+                recovered.runtime_update_request(),
+                before.runtime_update_request()
+            );
+            continue;
+        }
         assert_eq!(
             recovered
                 .runtime_update_request()
@@ -277,11 +292,6 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
                 .started_at
                 .as_deref(),
             Some(lost_at.as_str())
-        );
-        assert_eq!(recovered.lifecycle.home, before.lifecycle.home);
-        assert_eq!(
-            recovered.lifecycle.checkpoints,
-            before.lifecycle.checkpoints
         );
         assert_eq!(
             recovered
