@@ -4,6 +4,7 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+#[cfg(target_os = "linux")]
 use layer3_adapter::wire::v4::CommandPlan;
 
 fn root(name: &str) -> std::path::PathBuf {
@@ -150,6 +151,7 @@ async fn background_writer_is_killed_even_after_closing_its_output() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_setup_uses_the_exact_admitted_stage() {
     let root = root("setup-stage");
@@ -182,9 +184,9 @@ async fn workspace_setup_uses_the_exact_admitted_stage() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
-    #[cfg(target_os = "linux")]
     crate::writer_fence::SupervisorBoundary::install().unwrap();
     let root = root("cancelled-workspace");
     let config = crate::config::RuntimeConfig::for_test(root.clone());
@@ -232,10 +234,6 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     .await
     .unwrap()
     .unwrap();
-    // A second recovery sees only the durable proof of the now joined writer.
-    join_workspace_setup(&config, &operation, &cwd)
-        .await
-        .unwrap();
     for pid in writers
         .split_whitespace()
         .map(|value| value.parse::<i32>().unwrap())
@@ -248,6 +246,48 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     }
     assert!(sibling.try_wait().unwrap().is_none());
     assert_eq!(std::fs::read(cwd.join("runs")).unwrap(), b"once\n");
+    sibling.kill().await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn workspace_setup_refuses_finality_for_a_detached_writer() {
+    let root = root("detached-setup");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "d".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let mut sibling = tokio::process::Command::new("/bin/sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let plan = CommandPlan {
+        commands: vec![r#"
+setsid /bin/sh -c 'exec 3>held; cd /; printf "%s\n" "$$" >&3; exec /bin/sleep 30' </dev/null >/dev/null 2>&1 &
+while [ ! -s held ]; do /bin/sleep 0.01; done
+"#.into()],
+        timeout_seconds: 5,
+        total_timeout_seconds: 5,
+        output_limit_bytes: 1024,
+    };
+    let result = run_workspace_setup(&config, &operation, &checkout, &plan).await;
+    let pid = std::fs::read_to_string(checkout.join("held"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let was_alive = unsafe { libc::kill(pid, 0) } == 0;
+    let recovery = join_workspace_setup(&config, &operation, &checkout).await;
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    assert!(was_alive);
+    assert!(sibling.try_wait().unwrap().is_none());
+    assert_eq!(result.unwrap_err().code, "command_writer_unconfirmed");
+    assert_eq!(recovery.unwrap_err().code, "command_writer_unconfirmed");
     sibling.kill().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -291,5 +331,32 @@ async fn recovered_setup_without_join_proof_preserves_a_writer_outside_its_check
     assert!(checkout.join("held").is_file());
     writer.kill().await.unwrap();
     sibling.kill().await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn recovered_setup_accepts_proven_exit_in_the_runtime_namespace() {
+    let root = root("private-writer-namespace");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "c".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let writer = tokio::process::Command::new("/bin/sh")
+        .args(["-c", "printf done > held"])
+        .current_dir(&checkout)
+        .status()
+        .await
+        .unwrap();
+    assert!(writer.success());
+    let result = join_workspace_setup(&config, &operation, &checkout).await;
+    if std::process::id() == 1 {
+        result.unwrap();
+    } else {
+        assert_eq!(result.unwrap_err().code, "command_writer_unconfirmed");
+    }
     std::fs::remove_dir_all(root).unwrap();
 }

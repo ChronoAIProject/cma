@@ -393,10 +393,7 @@ async fn confirm_command_joined(session: Option<i32>, wait_for_reap: bool) -> Re
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = wait_for_reap;
-        if terminate_session(session, 0)? {
-            return Err(command_join_error());
-        }
+        let _ = (session, wait_for_reap);
         Ok(())
     }
 }

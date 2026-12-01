@@ -197,9 +197,9 @@ fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompl
 
 // Workspace setup has its own durable stage and the same bounded shell runner.
 mod workspace_setup {
+    #[cfg(target_os = "linux")]
+    use std::collections::BTreeMap;
     use std::collections::HashMap;
-    use std::io::{Read as _, Write as _};
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -249,17 +249,11 @@ mod workspace_setup {
         let (cancel, mut cancelled) = watch::channel(false);
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
-        let proof = joined_path(cwd)?;
-        let identity = checkout_identity(cwd)?;
+        let proof = SetupProcesses::before_launch(!plan.commands.is_empty())?;
         {
             let mut active = setups()?;
             if active.contains_key(cwd) {
                 return Err(command_join_error());
-            }
-            match crate::fs_durability::remove_file(&proof) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(proof_io(error)),
             }
             active.insert(cwd.to_owned(), Setup { cancel, joined });
         }
@@ -277,12 +271,11 @@ mod workspace_setup {
             // refusal so the recovery caller cannot infer absence from the path.
             let finality = match &result {
                 Err(error) if error.retryable => Err(error.clone()),
-                _ => publish_joined(&proof, &identity),
+                _ => proof.confirm().await,
             };
             settle.send_replace(Some(finality.clone()));
-            if finality.is_ok() {
-                let mut active = setups()?;
-                active.remove(&cwd);
+            if result.is_ok() || finality.is_err() {
+                setups()?.remove(&cwd);
             }
             finality?;
             result
@@ -302,17 +295,27 @@ mod workspace_setup {
         let active = setups()?.get(cwd).cloned();
         if let Some(mut active) = active {
             active.cancel.send_replace(true);
-            return active
+            let outcome = active
                 .joined
                 .wait_for(Option::is_some)
                 .await
                 .map_err(|_| command_join_error())?
                 .clone()
                 .ok_or_else(command_join_error)?;
+            if outcome.is_ok() {
+                setups()?.remove(cwd);
+            }
+            return outcome;
         }
-        // After restart, a scan of current directories cannot account for a
-        // writer that changed directories or for an escaped descendant.
-        require_joined(cwd)
+        // Only the serving runtime can assert absence in its complete writer
+        // namespace. Repository files never grant authority to discard.
+        #[cfg(target_os = "linux")]
+        if std::process::id() == 1 {
+            return crate::writer_process::verify_slot_namespace_absence(&[])
+                .await
+                .map_err(process_proof_error);
+        }
+        Err(command_join_error())
     }
 
     fn validate_setup_directory(config: &RuntimeConfig, operation: &str, cwd: &Path) -> Result<()> {
@@ -341,55 +344,66 @@ mod workspace_setup {
         )
     }
 
-    fn joined_path(cwd: &Path) -> Result<PathBuf> {
-        Ok(cwd
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(invalid_setup_path)?
-            .join("setup-writers-joined"))
+    struct SetupProcesses {
+        #[cfg(target_os = "linux")]
+        baseline: Option<BTreeMap<i32, u64>>,
     }
 
-    fn checkout_identity(cwd: &Path) -> Result<String> {
-        let metadata = std::fs::symlink_metadata(cwd).map_err(proof_io)?;
-        if !metadata.is_dir() {
-            return Err(command_join_error());
+    impl SetupProcesses {
+        fn before_launch(has_commands: bool) -> Result<Self> {
+            #[cfg(target_os = "linux")]
+            {
+                Ok(Self {
+                    baseline: has_commands.then(live_processes).transpose()?,
+                })
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                if has_commands {
+                    return Err(command_join_error());
+                }
+                Ok(Self {})
+            }
         }
-        Ok(format!("{}:{}\n", metadata.dev(), metadata.ino()))
-    }
 
-    fn publish_joined(path: &Path, identity: &str) -> Result<()> {
-        let temporary = path.with_extension("partial");
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&temporary)
-            .map_err(proof_io)?;
-        file.write_all(identity.as_bytes()).map_err(proof_io)?;
-        file.sync_all().map_err(proof_io)?;
-        crate::fs_durability::rename(&temporary, path).map_err(proof_io)
-    }
-
-    fn require_joined(cwd: &Path) -> Result<()> {
-        let identity = checkout_identity(cwd)?;
-        let proof = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(joined_path(cwd)?)
-            .map_err(proof_io)?;
-        if !proof.metadata().map_err(proof_io)?.is_file() {
-            return Err(command_join_error());
+        async fn confirm(self) -> Result<()> {
+            #[cfg(target_os = "linux")]
+            if let Some(baseline) = self.baseline {
+                tokio::task::spawn_blocking(move || {
+                    require_no_new_processes(&baseline)?;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    require_no_new_processes(&baseline)
+                })
+                .await
+                .map_err(|_| command_join_error())??;
+            }
+            Ok(())
         }
-        let mut bytes = Vec::new();
-        proof.take(64).read_to_end(&mut bytes).map_err(proof_io)?;
-        if bytes != identity.as_bytes() {
+    }
+
+    #[cfg(target_os = "linux")]
+    fn require_no_new_processes(baseline: &BTreeMap<i32, u64>) -> Result<()> {
+        if live_processes()?
+            .into_iter()
+            .any(|(pid, started)| baseline.get(&pid) != Some(&started))
+        {
             return Err(command_join_error());
         }
         Ok(())
     }
 
-    fn proof_io(error: std::io::Error) -> RuntimeError {
+    #[cfg(target_os = "linux")]
+    fn live_processes() -> Result<BTreeMap<i32, u64>> {
+        Ok(crate::writer_process::process_table()
+            .map_err(process_proof_error)?
+            .into_iter()
+            .filter(|(_, process)| !matches!(process.state, 'Z' | 'X'))
+            .map(|(pid, process)| (pid, process.started))
+            .collect())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn process_proof_error(error: String) -> RuntimeError {
         tracing::warn!(%error, "could not establish workspace setup writer finality");
         command_join_error()
     }
