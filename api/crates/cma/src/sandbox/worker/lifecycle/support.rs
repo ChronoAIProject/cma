@@ -309,7 +309,7 @@ pub(in crate::sandbox) fn retained_reopen_agent_mutations(
                 AgentReopenOutcome::Reopened(opened) => {
                     next.conversation.runtime_generation = Some(generation);
                     logs.push(AgentLogKind::ConversationOpened {
-                        conversation_id: opened.conversation_id.0.clone(),
+                        conversation_id: opened.conversation_id.0.to_string(),
                         runtime_generation: generation,
                     });
                     next.transition(AgentStatus::Ready, at.to_owned(), None)

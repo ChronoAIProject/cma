@@ -182,6 +182,17 @@ pub(super) mod b3_mongo_contracts {
             Default::default()
         }
 
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("retained lifecycle must reopen conversations through the batch adapter")
+        }
+
         async fn provision(
             &self,
             _: &layer3_adapter::SandboxSpec,
@@ -804,6 +815,7 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn revive_timeout_fences_before_failing_wake_command() {
+        use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, RollbackCause, TimeoutPersistence,
         };
@@ -858,7 +870,11 @@ pub(super) mod b3_mongo_contracts {
             state: IssuanceState::Unknown,
         };
         assert!(custody
-            .reserve_revive_issuance(&reviving, &operation, &mint)
+            .reserve_issued_credential(
+                &reviving,
+                CredentialIssuanceFence::Revive(&operation),
+                &mint
+            )
             .await
             .unwrap());
         let debts = client
