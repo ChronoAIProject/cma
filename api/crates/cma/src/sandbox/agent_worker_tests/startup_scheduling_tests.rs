@@ -29,7 +29,12 @@ pub(super) async fn try_claim_memory_startup(
         .store
         .claim_in(&scope, &candidate, SystemTime::now(), None)
         .await
-        .unwrap()
+        .unwrap_or_else(|error| {
+            panic!(
+                "startup claim failed: {} ({:?})",
+                error.store_error, error.detail
+            )
+        })
 }
 
 pub(super) async fn memory_startup_receipt(
@@ -64,7 +69,7 @@ pub(super) async fn memory_startup_receipt(
         &CodexConfig::default(),
     )
     .unwrap();
-    let request_sha256 = harness.store.pin_startup_open(claim, &payload).unwrap();
+    let request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
     let status = harness
         .adapter
         .runtime_status(&harness.runtime)
