@@ -1,5 +1,4 @@
 pub(in crate::store) use super::conversation_fixtures::ready_conversation_fixture;
-pub(super) use super::conversation_fixtures::ready_publication_claim;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
