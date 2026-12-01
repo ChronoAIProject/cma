@@ -146,7 +146,11 @@ async fn workspace_renewal_after_abort(replace_parent: bool, abort_after_reused_
     }
     result.expect("one known abort must not consume the original Workspace claim");
     assert!(executed);
-    assert_eq!(stored.work.step, claimed.work.step);
+    assert_eq!(stored.operation_kind(), claimed.operation_kind());
+    assert_eq!(
+        stored.is_initial_preparation(),
+        claimed.is_initial_preparation()
+    );
     assert_eq!(stored.revision, claimed.revision);
     let lease = claimed.work.lease.unwrap();
     assert!(stored.work.owns(&lease.holder, lease.fence));

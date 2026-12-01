@@ -79,7 +79,8 @@ async fn save_once(
                 let durable_target_observed = observe_publication(store, workspace).await;
                 tracing::warn!(
                     workspace_id = %workspace.id,
-                    target_step = ?workspace.work.step,
+                    target_status = ?workspace.status,
+                    target_operation = ?workspace.operation_kind(),
                     target_revision = workspace.revision,
                     durable_target_observed,
                     "Workspace publication commit remained unknown"
