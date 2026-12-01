@@ -79,6 +79,19 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
+    pub(in crate::store) async fn stage_retained_runtime_transition(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        current: &layer2_core::sandbox::Sandbox,
+        next: &layer2_core::sandbox::Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        owner_epoch: u64,
+    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+        store
+            .stage_retained_runtime_transition(self.session, current, next, lease, owner_epoch)
+            .await
+    }
+
     pub(in crate::store) async fn fence_ordinary_work(
         &mut self,
         store: &crate::store::MongoSandboxStore,
@@ -279,9 +292,9 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
-    /// Borrow the current transaction for evidence reads and guarded writes.
-    /// The scope owns its transaction until release.
-    pub(in crate::store) fn session(&mut self) -> &mut ClientSession {
+    // The segment implementation uses this only for operations in the
+    // current transaction. Release consumes the scope before commit or abort.
+    pub(super) fn session(&mut self) -> &mut ClientSession {
         self.session
     }
 
