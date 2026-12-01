@@ -209,7 +209,25 @@ def check_flaky_tracker(workflows)
   require_check(writers.keys == [TRACKER], 'only the flaky tracker may write issues')
 end
 
+SWITCH_REGISTRY_STEP = 'Validate the switch registry'
+SWITCH_REGISTRY_COMMANDS = [
+  'python3 -m pip install --disable-pip-version-check -r .github/scripts/switch_registry/requirements.txt',
+  "python3 -B -m unittest discover -s .github/scripts -p 'switch_registry_tests.py'",
+  'python3 -B .github/scripts/switch_registry_scan.py --base "$SWITCH_REGISTRY_BASE"'
+].freeze
+
+def check_switch_registry_gate(documents)
+  job = documents.fetch('ci-repo').fetch('jobs').fetch('structure')
+  steps = job.fetch('steps').select { |step| step['name'] == SWITCH_REGISTRY_STEP }
+  require_check(job['name'] == 'Repository structure' && !job.key?('if') && !job.key?('continue-on-error') &&
+    steps.length == 1 && steps.first.keys.sort == %w[env name run] &&
+    steps.first['env'] == {'SWITCH_REGISTRY_BASE' => '${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}'} &&
+    steps.first.fetch('run').lines.map(&:strip) == SWITCH_REGISTRY_COMMANDS,
+    'Repository checks must run the switch registry gate and mutations')
+end
+
 def validate(documents, actions)
+  check_switch_registry_gate(documents)
   KeyProviderCIContract.check(documents)
   require_repo_secret_shards(documents)
   require_runtime_inventory(documents)

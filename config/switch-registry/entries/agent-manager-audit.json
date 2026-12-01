@@ -1,0 +1,26 @@
+{
+  "entries": [
+    {
+      "id": "agent_manager:CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
+      "key": "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
+      "service": "agent_manager",
+      "kind": "policy",
+      "default": {"literal": null},
+      "definition": {"path": "api/crates/cma/src/config/activity.rs", "symbol": "gateway_audit_subject"},
+      "read_sites": [{"path": "api/crates/cma/src/config/activity.rs", "symbol": "gateway_audit_subject"}, {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "STRING_SETTINGS"}],
+      "owner_role": "application",
+      "lifecycle": "startup",
+      "supported_environments": ["development", "staging", "production"],
+      "restart": "service_rollout",
+      "allowed_values": null,
+      "dependencies": [],
+      "rollback_class": "restore_input",
+      "issues": [4836],
+      "expiry_policy": "not_supported",
+      "exposure": "protected",
+      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
+      "status": "active",
+      "default_test": {"path": "api/crates/cma/src/config/feature_bundle_tests.rs", "symbol": "bundled_machine_modes_preserve_default_and_exact_canary_scope"}
+    }
+  ]
+}
