@@ -241,10 +241,8 @@ pub(super) async fn settle_single_retirement_home(
     sandbox_id: &SandboxId,
     now_ms: i64,
 ) {
-    use crate::store::outbox_debts::{
-        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality,
-    };
-    use layer2_core::sandbox_shard_id;
+    use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
+    use layer2_core::{sandbox_shard_id, OutboxStatus};
 
     let writer = store.outbox_debts();
     let candidates = writer
@@ -254,12 +252,10 @@ pub(super) async fn settle_single_retirement_home(
     let [home] = candidates.as_slice() else {
         panic!("expected the Sandbox's original home debt");
     };
-    let DebtPayload::HomeGroup(targets) = &home.payload else {
-        panic!("expected a home release group");
+    let DebtPayload::Home(target) = &home.payload else {
+        panic!("expected the original confirmed home");
     };
-    let [target] = targets.as_slice() else {
-        panic!("expected one original home target");
-    };
+    assert_eq!(target.home.sandbox_id, sandbox_id.as_str());
     let ClaimOutcome::Claimed(claim) = writer
         .claim_in(home, "fixture-retirement-worker", now_ms, now_ms + 60_000)
         .await
@@ -267,18 +263,17 @@ pub(super) async fn settle_single_retirement_home(
     else {
         panic!("expected the home debt claim");
     };
-    writer
-        .finish_claim(
-            &claim,
-            AttemptResult::HomeGroupSettled {
-                finality: vec![HomeReleaseFinality {
-                    target: target.clone(),
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
                     evidence_id: "fixture-original-home-absence".into(),
-                    observed: None,
-                }],
-            },
-            now_ms,
-        )
-        .await
-        .unwrap();
+                },
+                now_ms,
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
 }
