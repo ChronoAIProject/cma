@@ -237,6 +237,15 @@ describe('account menu', () => {
   });
 });
 
+it('includes the visible account identity in the menu name', () => {
+  const { rerender } = render(<ProfileMenu user={user} onSignOut={vi.fn()} />);
+  expect(
+    screen.getByRole('button', { name: 'Account menu for Ada Lovelace ada@example.test' }),
+  ).toBeVisible();
+  rerender(<ProfileMenu user={user} onSignOut={vi.fn()} collapsed />);
+  expect(screen.getByRole('button', { name: 'Account menu for Ada Lovelace' })).toBeVisible();
+});
+
 it('derives stable initials from the display name', () => {
   expect(initialsFor(user)).toBe('AL');
 });
