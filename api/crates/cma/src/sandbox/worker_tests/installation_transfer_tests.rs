@@ -69,9 +69,11 @@ async fn installation_transfer_survives_worker_restart_and_checks_again_before_d
         .unwrap()
         .is_none());
     let installed = harness.stored(&sandbox.id).await;
-    assert_eq!(installed.status, SandboxStatus::Installing);
-    assert_eq!(installed.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(installed.status, SandboxStatus::Provisioning);
     assert_eq!(installed.runtime, original);
+    assert_eq!(installed.credential, sandbox.credential);
+    assert_eq!(installed.work.attempts, 0);
+    assert!(installed.work.lease.is_none());
     assert!(harness.actions.snapshot().is_empty());
     let requests = harness.backend.requests().await;
     assert_eq!(
@@ -167,8 +169,10 @@ async fn installation_transfer_missing_runtime_reserves_replacement_before_any_c
         .unwrap()
         .unwrap();
     assert_eq!(harness.stored(&sandbox.id).await, replacement);
-    assert_eq!(replacement.work.step, SandboxWorkStep::ProvisionRuntime);
+    assert_eq!(replacement.status, SandboxStatus::Provisioning);
     assert!(replacement.runtime.is_none());
+    assert_eq!(replacement.credential, sandbox.credential);
+    assert!(replacement.work.prepared_installation_digest.is_none());
     assert_eq!(replacement.lifecycle.runtime_generation_high_water, 2);
     assert_eq!(replacement.lifecycle.home, sandbox.lifecycle.home);
     assert!(harness.actions.snapshot().is_empty());
@@ -192,7 +196,10 @@ async fn installation_transfer_replaced_boot_waits_for_durable_recovery() {
         .unwrap();
     let retry = harness.stored(&sandbox.id).await;
     assert_eq!(retry.status, SandboxStatus::Provisioning);
-    assert_eq!(retry.work.step, SandboxWorkStep::ProvisionRuntime);
+    assert_eq!(retry.work.attempts, 1);
+    assert!(retry.work.lease.is_none());
+    assert!(retry.work.ready_at > rfc3339_at(now));
+    assert_eq!(retry.credential, sandbox.credential);
     assert_eq!(retry.runtime, sandbox.runtime);
     assert!(retry.failure.is_none());
     assert!(harness.actions.snapshot().is_empty());
@@ -212,7 +219,11 @@ async fn installation_transfer_lost_inspection_is_retryable_without_minting() {
         .await
         .unwrap();
     let retry = harness.stored(&sandbox.id).await;
-    assert_eq!(retry.work.step, SandboxWorkStep::ProvisionRuntime);
+    assert_eq!(retry.status, SandboxStatus::Provisioning);
+    assert_eq!(retry.runtime, sandbox.runtime);
+    assert_eq!(retry.work.attempts, 1);
+    assert!(retry.work.lease.is_none());
+    assert!(retry.work.ready_at > rfc3339_at(now));
     assert!(harness.actions.snapshot().is_empty());
     let later = now + Duration::from_secs(10);
     let restarted = harness.worker_with_adapter("restarted", adapter(&harness, pools));
@@ -221,10 +232,12 @@ async fn installation_transfer_lost_inspection_is_retryable_without_minting() {
         .adopt_initial_runtime(claimed, Some(&digest), later)
         .await
         .unwrap();
-    assert_eq!(
-        harness.stored(&sandbox.id).await.work.step,
-        SandboxWorkStep::MintInitialCredential
-    );
+    let installed = harness.stored(&sandbox.id).await;
+    assert_eq!(installed.status, SandboxStatus::Provisioning);
+    assert_eq!(installed.runtime, sandbox.runtime);
+    assert_eq!(installed.credential, sandbox.credential);
+    assert_eq!(installed.work.attempts, 0);
+    assert!(installed.work.lease.is_none());
     assert!(harness.actions.snapshot().is_empty());
 }
 

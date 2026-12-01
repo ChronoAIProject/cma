@@ -6,7 +6,9 @@ use crate::sandbox::SandboxCredentialCustody;
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::binding::ProvidedCredential;
-use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource};
+use layer2_core::sandbox::{
+    RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxWorkState,
+};
 use mongodb::bson::doc;
 
 pub(super) async fn assert_aged_provided_custody_stays_active(
@@ -27,7 +29,7 @@ pub(super) async fn assert_aged_provided_custody_stays_active(
     let mut sandbox = harness.create().await;
     sandbox.status = SandboxStatus::Active;
     sandbox.updated_at = at.clone();
-    sandbox.work.schedule(SandboxWorkStep::None, at.clone());
+    sandbox.work = SandboxWorkState::settled(at.clone());
     sandbox.runtime = Some(RuntimeBinding {
         boot_id: Some("b".repeat(32)),
         runtime_id: "credential-test-runtime".into(),
