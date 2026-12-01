@@ -24,6 +24,15 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
         .await
         .unwrap();
     let target_id = target.agent_id.as_str();
+    let target_projections = |status, retained| {
+        (
+            status,
+            retained,
+            Bson::from(target_id),
+            Bson::from(target_id),
+        )
+    };
+    let array_id = Bson::Array(vec![target_id.into()]);
     let unsettled = [
         "admitted",
         "pending_startup",
@@ -34,22 +43,38 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
         "unknown",
     ]
     .into_iter()
-    .map(|status| (Some(Bson::from(status)), Bson::from(status), target_id))
+    .map(|status| target_projections(Some(Bson::from(status)), Bson::from(status)))
     .chain([
-        (None, "completed".into(), target_id),
-        (Some("interrupted".into()), "running".into(), target_id),
-        (Some("interrupted".into()), "cancelled".into(), target_id),
-        (Some("completed".into()), "completed".into(), "agt_foreign"),
-        (
+        target_projections(None, "completed".into()),
+        target_projections(Some("interrupted".into()), "running".into()),
+        target_projections(Some("interrupted".into()), "cancelled".into()),
+        target_projections(
             Some(Bson::Array(vec!["completed".into()])),
             Bson::Array(vec!["completed".into()]),
-            target_id,
+        ),
+        (
+            Some("completed".into()),
+            "completed".into(),
+            target_id.into(),
+            "agt_foreign".into(),
+        ),
+        (
+            Some("completed".into()),
+            "completed".into(),
+            "agt_foreign".into(),
+            target_id.into(),
+        ),
+        (
+            Some("completed".into()),
+            "completed".into(),
+            array_id.clone(),
+            array_id,
         ),
     ]);
-    for (status, retained, agent_id) in unsettled {
+    for (status, retained, agent_id, retained_agent_id) in unsettled {
         let mut command = doc! {
-            "_id": "retained-command", "agent_id": target_id,
-            "record": {"receipt": {"envelope": {"agent_id": agent_id}}, "status": &retained}
+            "_id": "retained-command", "agent_id": &agent_id,
+            "record": {"receipt": {"envelope": {"agent_id": &retained_agent_id}}, "status": &retained}
         };
         if let Some(status) = &status {
             command.insert("status", status.clone());
@@ -65,7 +90,7 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
                 .prepare_retired_binding(&data.intent, &data.key)
                 .await
                 .is_err(),
-            "accepted command projections {status:?}, {retained:?} for {agent_id}"
+            "accepted command projections {status:?}, {retained:?} for {agent_id:?}, {retained_agent_id:?}"
         );
         assert_eq!(
             store
@@ -83,7 +108,7 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
             doc! {"_id": "retained-command"},
             doc! {"$set": {
                 "status": "interrupted", "record.status": "interrupted",
-                "record.receipt.envelope.agent_id": target.agent_id.as_str(),
+                "agent_id": target_id, "record.receipt.envelope.agent_id": target_id,
             }},
         )
         .await

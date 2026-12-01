@@ -200,6 +200,7 @@ impl MongoBindingCredentials {
                         ]},
                         // Both projections must attest settlement for the same Agent.
                         {"$expr": {"$not": [{"$and": [
+                            {"$in": ["$agent_id", {"$literal": &ids}]},
                             {"$eq": ["$agent_id", "$record.receipt.envelope.agent_id"]},
                             {"$eq": ["$status", "$record.status"]},
                             {"$in": ["$status", SETTLED_COMMAND_STATES]}
