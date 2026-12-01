@@ -367,3 +367,20 @@ pub(crate) async fn open_pointer_fixture_lifecycle_store(
     store.released_lanes = Some(released.lanes.clone());
     Ok(store)
 }
+
+impl MongoSandboxStore {
+    pub(crate) fn scoped_agent_startup_writes(
+        self: &std::sync::Arc<Self>,
+    ) -> Option<crate::sandbox::AgentStartupWrites> {
+        let ownership = self.agent_ownership.clone()?;
+        let custody = std::sync::Arc::new(
+            agent_log_segments::startup_failure::MongoAgentStartupCustody::new(self.clone()),
+        );
+        Some(crate::sandbox::AgentStartupWrites::new(
+            self.client.clone(),
+            self.agents.clone(),
+            custody,
+            ownership,
+        ))
+    }
+}
