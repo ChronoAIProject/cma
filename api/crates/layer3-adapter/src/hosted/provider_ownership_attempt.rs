@@ -231,7 +231,10 @@ impl ProviderHostedControlTransport {
         };
         let result = tokio::select! { biased;
             _ = authority.revoked() => Err(interrupted(Reason::AuthorityLost)),
-            result = tokio::time::timeout_at(deadline, operation) => result.unwrap_or_else(|_| Err(interrupted(Reason::Deadline))),
+            result = tokio::time::timeout_at(deadline, operation) => match result {
+                Ok(outcome) => outcome,
+                Err(_) => Err(interrupted(Reason::Deadline)),
+            },
         };
         // Observed failures record diagnostics before revoking in the caller.
         pending.sent = false;
