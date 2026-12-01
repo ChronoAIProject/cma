@@ -358,7 +358,7 @@ impl AgentOperationClaim {
         let custody = worker
             .dependencies
             .store
-            .startup_custody(&startup, None)
+            .startup_recovery_custody(&startup)
             .await?;
         if custody.is_none() {
             return Ok(Some(Confirmed::StaleFence));
