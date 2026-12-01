@@ -123,7 +123,10 @@ fn batch_receipt_preserves_original_conversations_and_isolates_faults() {
 fn pool_images_must_explicitly_support_both_runtime_and_assignment_contracts() {
     let mut image = crate::RuntimeImage {
         uri: "registry.example/runtime@sha256:fixture".into(),
-        labels: BTreeMap::from([(crate::RUNTIME_CONTRACT_LABEL.into(), "3".into())]),
+        labels: BTreeMap::from([(
+            crate::RUNTIME_CONTRACT_LABEL.into(),
+            crate::RUNTIME_CONTRACT_VERSION.into(),
+        )]),
     };
     assert!(admit_pool_image(&image).is_err());
     image

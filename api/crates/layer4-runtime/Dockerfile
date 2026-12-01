@@ -549,7 +549,7 @@ ARG CHRONO_BUILD=development
 LABEL org.opencontainers.image.source="https://github.com/ChronoAIProject/cma" \
       org.opencontainers.image.revision="${CHRONO_BUILD_SHA}" \
       org.opencontainers.image.version="${CHRONO_BUILD}" \
-      dev.chrono.cma.runtime-contract="3" \
+      dev.chrono.cma.runtime-contract="4" \
       dev.chrono.cma.runtime-desktop="${RUNTIME_DESKTOP}" \
       dev.chrono.cma.runtime-bootstrap="1" \
       dev.chrono.cma.home-layout="2"
@@ -623,7 +623,7 @@ ARG CHRONO_BUILD=omarchy-prototype
 LABEL org.opencontainers.image.source="https://github.com/ChronoAIProject/cma" \
       org.opencontainers.image.revision="${CHRONO_BUILD_SHA}" \
       org.opencontainers.image.version="${CHRONO_BUILD}" \
-      dev.chrono.cma.runtime-contract="3" dev.chrono.cma.runtime-desktop="1" \
+      dev.chrono.cma.runtime-contract="4" dev.chrono.cma.runtime-desktop="1" \
       dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2" \
       dev.chrono.cma.desktop-environment="omarchy-4.0.6" \
       dev.chrono.cma.omarchy-revision="237f1b4071a0bff2296c6d740ba2b9fd695ebfa0"
