@@ -338,7 +338,7 @@ pub(super) async fn apply_removal(
         && (!children.is_terminal()
             || parent.retired_at.is_none()
             || parent.runtime.is_some()
-            || parent.lifecycle.operation.is_some()
+            || parent.in_flight_operation().is_some()
             || parent.lifecycle.runtime_provision.is_some()
             || parent.retirement_archive_pending()
             || parent.validate().is_err())
