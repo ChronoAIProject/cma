@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
 
@@ -16,6 +17,7 @@ export function DocumentComments({
   shareToken,
   onUpdated,
   onClose,
+  panelRef,
 }: {
   readonly client: DocumentsClient;
   readonly open: boolean;
@@ -24,6 +26,7 @@ export function DocumentComments({
   readonly shareToken?: string;
   readonly onUpdated: (document: DocumentView) => void;
   readonly onClose: () => void;
+  readonly panelRef?: Ref<HTMLElement>;
 }) {
   const { present, exiting } = usePresence(open);
   const [wasOpen, setWasOpen] = useState(open);
@@ -51,6 +54,14 @@ export function DocumentComments({
       setReadError(undefined);
     }
   }
+  const composer = useRef<HTMLFormElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: composer,
+    keys: ['post'],
+    fallbackRef: input,
+    active: open && document.access !== 'read',
+  });
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -125,6 +136,7 @@ export function DocumentComments({
   if (!present) return null;
   return (
     <section
+      ref={panelRef}
       className="document-comments"
       aria-label="Document comments"
       {...presenceAttributes(exiting)}
@@ -179,6 +191,8 @@ export function DocumentComments({
         <p className="document-comments__notice">You have view access to this document.</p>
       ) : (
         <form
+          ref={composer}
+          tabIndex={-1}
           className="document-comments__form"
           onSubmit={(event) => {
             event.preventDefault();
@@ -186,6 +200,7 @@ export function DocumentComments({
           }}
         >
           <textarea
+            ref={input}
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
@@ -201,10 +216,12 @@ export function DocumentComments({
           ) : null}
           {postError ? <Alert tone="error">{postError}</Alert> : null}
           <Button
+            ref={itemRef('post')}
             type="submit"
             size="sm"
             variant="primary"
-            disabled={busy || !body || exceedsLimit}
+            aria-disabled={busy || undefined}
+            disabled={!body || exceedsLimit}
           >
             {busy ? 'Posting…' : intent ? 'Retry comment' : 'Comment'}
           </Button>

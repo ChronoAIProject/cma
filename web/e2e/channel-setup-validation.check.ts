@@ -5,6 +5,7 @@ import { registerChannelActivityAccessibilityCases } from './channel-activity-ac
 import { registerChannelAdmissionCases } from './channel-admission.cases';
 import { registerChannelDefaultTargetsCases } from './channel-default-targets.cases';
 import { registerChannelPartitionRecoveryCases } from './channel-partition-recovery.cases';
+import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
 registerRedesignChannelCases();
 registerChannelActivityAccessibilityCases();
@@ -32,10 +33,26 @@ for (const width of [390, 1600]) {
       const writes = await setup(page, baseURL!);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await completeRequiredFields(page);
+      const queueSettings = page.getByText('Advanced Agent identity and queue', { exact: true });
+      if ((await queueSettings.locator('..').getAttribute('open')) === null)
+        await queueSettings.click();
+      const wait = page.getByRole('spinbutton', { name: 'Maximum wait (seconds)' });
+      const create = page.getByRole('button', { name: 'Create channel', exact: true });
+      await wait.fill('-1');
+      await wait.press('Tab');
+      const nativeError = await wait.evaluate((input: HTMLInputElement) => input.validationMessage);
+      expect(nativeError).not.toBe('');
+      await expectFieldError(wait, nativeError);
+      expect(writes).toHaveLength(0);
+      await create.click();
+      await expect(wait).toBeFocused();
+      expect(writes).toHaveLength(0);
+      await wait.fill('300');
+      await expectFieldErrorCleared(wait);
+      expect(writes).toHaveLength(0);
       await page.getByRole('button', { name: 'Producer 1 connection type' }).click();
       await page.getByRole('menuitemradio', { name: 'Custom event', exact: true }).click();
       const provider = page.getByLabel('Provider', { exact: true });
-      const create = page.getByRole('button', { name: 'Create channel', exact: true });
       for (const invalid of ['', '   ', 'Invalid.Provider']) {
         await provider.fill(invalid);
         await expect(provider).toHaveAccessibleDescription(/lowercase ASCII/);

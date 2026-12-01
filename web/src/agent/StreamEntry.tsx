@@ -21,7 +21,7 @@ import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
-import { failureMessage } from './failureMessage';
+import { failureMessage, turnFailureCategory } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
@@ -226,7 +226,7 @@ function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: 
         {recovery.technicalDetails === undefined ? null : (
           <details className="agent-event">
             <summary>Technical details</summary>
-            <p>Category: {recovery.technicalDetails.category}</p>
+            <p>Category: {turnFailureCategory.label(recovery.technicalDetails.category)}</p>
             {recovery.technicalDetails.httpStatus === undefined ? null : (
               <p>HTTP status: {recovery.technicalDetails.httpStatus}</p>
             )}

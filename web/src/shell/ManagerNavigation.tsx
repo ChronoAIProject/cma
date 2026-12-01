@@ -26,11 +26,8 @@ import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
 import type { NavigationState } from './navigation';
-import {
-  NavigationFilters,
-  type NavigationFiltersHandle,
-  type NavigationView,
-} from './NavigationFilters';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
 
@@ -145,9 +142,16 @@ function ViewerNavigation({
   const [environmentScope, setEnvironmentScope] = useState('');
   const sidebar = useContext(SidebarContext);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const filterControls = useRef<NavigationFiltersHandle>(null);
   const [environmentsOpened, setEnvironmentsOpened] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const statusButtonRef = useRef<HTMLButtonElement>(null);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const { itemRef } = useFocusRecovery({
+    rootRef: root,
+    keys: ['show-all'],
+    fallbackRef: filtersOpen ? statusButtonRef : filterButtonRef,
+    active: view === 'agent' && !sidebar?.collapsed,
+  });
   const scrollport = useRef<HTMLDivElement>(null);
   const taskScrollTop = useRef(0);
   const taskPanel = useRef<HTMLDivElement>(null);
@@ -234,6 +238,7 @@ function ViewerNavigation({
     const task = taskPanel.current?.contains(taskFocus.current)
       ? taskFocus.current
       : taskPanel.current?.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
+    // eslint-disable-next-line ui-contracts/no-local-focus-recovery -- An explicit navigation change restores the selected tree entry.
     (view === 'agent' ? (task ?? mode) : mode)?.focus({ preventScroll: true });
     if (scrollport.current)
       scrollport.current.scrollTop = view === 'agent' ? taskReturn.scrollTop : 0;
@@ -308,10 +313,8 @@ function ViewerNavigation({
               ) : null}
               <Tree
                 selectedRetired={retired}
-                onShowAll={() => {
-                  filterControls.current?.focusStatus();
-                  filters.select('agent', 'all');
-                }}
+                onShowAll={() => filters.select('agent', 'all')}
+                showAllRef={panelView === 'agent' ? itemRef('show-all') : undefined}
                 attention={observedAttention}
                 showDeletionProgress={false}
                 currentTask={
@@ -382,9 +385,10 @@ function ViewerNavigation({
     />
   );
   return (
-    <div ref={root} className="manager-navigation" data-navigation-view={view}>
+    <div ref={root} tabIndex={-1} className="manager-navigation" data-navigation-view={view}>
       <NavigationFilters
-        ref={filterControls}
+        statusButtonRef={statusButtonRef}
+        filterButtonRef={filterButtonRef}
         scope={
           client === undefined ? undefined : (
             <NavigationScopePicker

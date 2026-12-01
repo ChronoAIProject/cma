@@ -1,4 +1,5 @@
 import { modelLimitMessage } from '../vocabulary/limits';
+import { defineVocabulary } from '../vocabulary/catalog';
 
 type FailureCategory =
   | 'upstream_unavailable'
@@ -15,6 +16,26 @@ type FailureCategory =
   | 'approval_denied'
   | 'approval_expired'
   | 'approval_wait_disconnected';
+
+export const turnFailureCategory = defineVocabulary(
+  {
+    upstream_unavailable: 'Upstream service unavailable',
+    upstream_timeout: 'Upstream request timed out',
+    insufficient_credits: 'Insufficient model credits',
+    owner_budget_exhausted: 'Owner spending limit reached',
+    turn_budget_exhausted: 'Turn spending limit reached',
+    platform_budget_exhausted: 'Platform spending limit reached',
+    budget_unavailable: 'Budget status unavailable',
+    permission_denied: 'Permission denied',
+    agent_log_capacity_exceeded: 'Conversation storage limit reached',
+    agent_turn_timeout: 'Turn timed out',
+    approval_timeout: 'Approval wait timed out',
+    approval_denied: 'Approval denied',
+    approval_expired: 'Approval request expired',
+    approval_wait_disconnected: 'Approval request disconnected',
+  } satisfies Record<FailureCategory, string>,
+  'Unknown failure category',
+);
 
 export interface FailureMessage {
   readonly detail: string;

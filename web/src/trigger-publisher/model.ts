@@ -168,20 +168,3 @@ export function inlineResultSentence(target: TriggerInlineTarget): string {
   const services = target.agent.services;
   return `Visitors get an inline Agent from ${image} in ${workspace}${services.length === 0 ? '.' : ` with ${services.join(', ')} access.`}`;
 }
-
-export function placementError(label: string, source: string): string | undefined {
-  if (bytes(label) > 80) return 'Keep the placement label within 80 bytes.';
-  try {
-    const url = new URL(source);
-    if (
-      url.protocol !== 'https:' ||
-      url.username !== '' ||
-      url.password !== '' ||
-      bytes(source) > 512
-    )
-      return 'Enter an HTTPS source URL within 512 bytes and without credentials.';
-  } catch {
-    return 'Enter a public HTTPS source URL.';
-  }
-  return undefined;
-}
