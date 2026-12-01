@@ -52,6 +52,46 @@ it('focuses the committed destination through navigation and popstate and preser
   expect(action).toHaveFocus();
 });
 
+it.each(['main', 'sidebar'] as const)(
+  'keeps a restored %s target for the current navigation only',
+  (destination) => {
+    window.history.replaceState(null, '', '/docs');
+    function Frame() {
+      const { route, navigate, focus } = useAppRouter();
+      return (
+        <>
+          <button
+            onClick={(event) => {
+              const target =
+                destination === 'main' ? document.getElementById(landmark.id) : event.currentTarget;
+              target?.focus();
+              navigate({ kind: 'inventory' }, { focus: 'preserve' });
+            }}
+          >
+            Restore task
+          </button>
+          <RouteBoundary
+            route={route}
+            focus={focus}
+            landmark={landmark}
+            view={ready(route.kind === 'inventory' ? 'Agents' : 'Docs')}
+          />
+        </>
+      );
+    }
+    render(<Frame />);
+    const restore = screen.getByRole('button', { name: 'Restore task' });
+    act(() => restore.click());
+    expect(window.location.pathname).toBe('/agents');
+    expect(destination === 'main' ? screen.getByRole('main') : restore).toHaveFocus();
+    act(() => {
+      window.history.replaceState(null, '', '/docs');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(screen.getByRole('heading', { name: 'Docs' })).toHaveFocus();
+  },
+);
+
 it('waits for a deep-link anchor in the current main and ignores an outside match', async () => {
   window.history.replaceState(null, '', '/docs#late');
   const show = (view: RouteView) => (

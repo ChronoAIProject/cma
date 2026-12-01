@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from 'react';
 import { routePath, type AppRoute } from './routes';
+import type { RouteFocus } from './browserHistory';
 import { routeDefinition } from './routeDefinitions';
 import { focusRouteDestination } from './routeFocus';
 import { canRecoverFocusWithin, isFocusAvailable } from '../ui/plate';
@@ -22,6 +23,7 @@ export interface RouteSurface {
   readonly route: AppRoute;
   readonly documentTitle?: string;
   readonly foreground?: boolean;
+  readonly focus?: RouteFocus;
   readonly anchor?: string;
   readonly landmark: Omit<ComponentPropsWithRef<'main'>, 'children' | 'ref'> & {
     readonly id: string;
@@ -96,6 +98,7 @@ export function RouteBoundary({
   route,
   documentTitle,
   foreground = true,
+  focus,
   anchor,
   landmark,
   view,
@@ -111,7 +114,8 @@ export function RouteBoundary({
     if (!foreground || !root) return;
     const previous = previousForegroundPath.current;
     previousForegroundPath.current = path;
-    if (!canRecoverFocusWithin(root)) return;
+    // A route entry may already have a more specific focus target.
+    if (focus === 'preserve' || !canRecoverFocusWithin(root)) return;
     const id = fragmentId(fragment);
     const active = root.ownerDocument.activeElement;
     const tryAnchor = () => {
@@ -166,7 +170,7 @@ export function RouteBoundary({
       attributeFilter: ['hidden', 'inert', 'style'],
     });
     return stopWaiting;
-  }, [path, route.kind, foreground, fragment, main]);
+  }, [path, route.kind, foreground, focus, fragment, main]);
 
   return (
     <main {...attributes} tabIndex={-1} ref={main}>

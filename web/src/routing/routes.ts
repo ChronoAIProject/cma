@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { browserHistory } from './browserHistory';
+import { browserHistory, type RouteFocus } from './browserHistory';
 import { DOCS_PATHS, docsView, type DocsView } from './docsRoutes';
 
 export type ProfileKind = 'agent' | 'workspace' | 'sandbox';
@@ -227,10 +227,14 @@ export function routePath(route: AppRoute): string {
 
 export interface AppRouter {
   readonly route: AppRoute;
+  readonly focus?: RouteFocus;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
   readonly closeUsage?: () => void;
-  readonly navigate: (route: AppRoute, options?: { readonly replace?: boolean }) => void;
+  readonly navigate: (
+    route: AppRoute,
+    options?: { readonly replace?: boolean; readonly focus?: RouteFocus },
+  ) => void;
 }
 
 export function replaceCurrentRoute(
@@ -244,6 +248,7 @@ export function replaceCurrentRoute(
 
 interface RouteState {
   readonly route: AppRoute;
+  readonly focus?: RouteFocus;
   readonly backgroundRoute?: AppRoute;
   readonly usageAppearanceNotice?: boolean;
 }
@@ -285,9 +290,9 @@ export function useAppRouter(): AppRouter {
   const [state, setState] = useState<RouteState>(currentRoute);
   const history = useRef<ReturnType<typeof browserHistory> | undefined>(undefined);
   const controller = useCallback(() => {
-    history.current ??= browserHistory(() =>
+    history.current ??= browserHistory((focus) =>
       setState((previous) => {
-        const next = currentRoute();
+        const next = { ...currentRoute(), focus };
         if (next.backgroundRoute && routePath(next.backgroundRoute) === routePath(previous.route))
           return { ...next, backgroundRoute: previous.route };
         return next;
@@ -318,7 +323,7 @@ export function useAppRouter(): AppRouter {
             : window.history.state
           : null;
       if (current.kind === 'usage' && next.kind === 'usage' && !options?.replace) return;
-      controller().navigate(path, historyState, options?.replace);
+      controller().navigate(path, historyState, options?.replace, options?.focus);
     },
     [controller],
   );

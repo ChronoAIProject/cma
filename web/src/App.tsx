@@ -211,8 +211,8 @@ export function App() {
         {accountContent}
       </div>
     );
-  const navigateService = (next: AppRoute) =>
-    router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next);
+  const navigateService: AppRouter['navigate'] = (next, options) =>
+    router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next, options);
   const shell = (
     <div className="service-shell">
       <IdentityNotice />
@@ -229,7 +229,7 @@ export function App() {
           <AccountDeletionPage
             onBack={() => {
               returnFocusToAgent.current = true;
-              navigateService(AUTHENTICATED_HOME_ROUTE);
+              navigateService(AUTHENTICATED_HOME_ROUTE, { focus: 'preserve' });
             }}
           />
         </ServiceBody>
@@ -370,6 +370,7 @@ function AgentApp({
         authEpoch={authEpoch}
         visible={visible}
         route={router.route}
+        routeFocus={router.focus}
         onNavigate={router.navigate}
         hierarchyRevision={hierarchyRevision}
         sidebarCollapsed={sidebarCollapsed}

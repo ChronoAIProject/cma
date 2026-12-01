@@ -58,6 +58,7 @@ export function ConsoleContent({
   authEpoch = 0,
   visible = true,
   route,
+  routeFocus,
   onSignOut,
   onNavigate,
   onCreate,
@@ -346,6 +347,7 @@ export function ConsoleContent({
         phoneTitle="Agent Manager"
         routeSurface={{
           route,
+          focus: routeFocus,
           foreground: visible,
           documentTitle: selectedAgent && (personalAgentId ?? shared) ? 'inherit' : undefined,
           landmark: { id: 'agent-manager-main', className: 'console__surface', ref: surfaceRef },
@@ -452,7 +454,7 @@ export function ConsoleContent({
                   if (next.kind !== 'usage') onSidebarNavigate();
                   onNavigate(next);
                 }}
-                onRestoreTaskRoute={onNavigate}
+                onRestoreTaskRoute={(next) => onNavigate(next, { focus: 'preserve' })}
                 onAgentIntent={navigationScope === '' ? onAgentIntent : undefined}
                 onAction={actions.select}
               />
