@@ -1,7 +1,10 @@
 use super::*;
 use crate::sandbox::agent_process_proof::RestartObservation;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
 use layer2_core::sandbox::AgentServiceError;
 
+#[path = "owner_stop_history.rs"]
+mod history;
 #[path = "owner_stop_replay.rs"]
 mod replay;
 #[path = "owner_stop_scheduler.rs"]
@@ -16,6 +19,11 @@ async fn owner_stop_without_capability_then_restart_with_retained_history() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
+async fn historical_owner_stop_restart_settles_turn_and_budget_once() {
+    history::exercise_receipt_transactions().await;
+}
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn historical_owner_stop_requires_close_proof_then_restarts_with_one_terminal_event() {
@@ -58,8 +66,8 @@ async fn exercise_owner_stop_restart(
     scheduler_fault: Option<scheduler::Fault>,
 ) {
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
-    use crate::store::skill_result_test_support::{assert_format, enable_segments};
-    use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentStopRequest};
+    use crate::store::skill_result_test_support::assert_format;
+    use layer2_core::sandbox::store::AgentStopRequest;
     use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};
     use layer2_core::Caller;
     use mongodb::bson::{doc, Document};
@@ -81,24 +89,18 @@ async fn exercise_owner_stop_restart(
     let store = MongoSandboxStore::open(&client, database.name())
         .await
         .unwrap()
-        .with_segment_adoption_enabled(segmented);
-    let (store, coordinator) = if scheduler_fault.is_some() {
-        let store = store
+        .with_segment_adoption_enabled(segmented && !historical);
+    let store = Arc::new(
+        store
             .enable_agent_ownership("stop-worker".into())
             .await
-            .unwrap();
-        let coordinator = scheduler::register(&store, "stop-worker").await;
-        (store, Some(coordinator))
-    } else {
-        (store, None)
-    };
-    let store = Arc::new(store);
+            .unwrap(),
+    );
+    let coordinator = scheduler::register(&store, "stop-worker").await;
     let skills = Arc::new(EmptyAgentSkillResolver);
     let mut harness =
         Harness::with_store_services_home(store.clone(), skills.clone(), 1, None, true).await;
-    if let Some(coordinator) = &coordinator {
-        harness.registry.install_ownership(coordinator.clone());
-    }
+    harness.registry.install_ownership(coordinator.clone());
     let mut sandbox = store
         .get_sandbox(&harness.workspace.sandbox_id)
         .await
@@ -139,9 +141,8 @@ async fn exercise_owner_stop_restart(
     ));
     harness.adapter = adapter.clone();
     let operations = AgentOperationService::new(store.clone(), harness.registry.clone());
-    let mut config =
-        AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID).with_ownership(coordinator.clone());
-    config.owner_stop_settlement_enabled = !historical;
+    let config = AgentWorkerConfig::new(&coordinator.instance_id, DEPLOYMENT_ID)
+        .with_ownership(Some(coordinator.clone()));
     harness.worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
@@ -153,83 +154,72 @@ async fn exercise_owner_stop_restart(
         },
         config,
     );
+    harness
+        .worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: harness.worker.mongo_controls(store.clone()),
+                connections: harness.worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
     harness.now = SystemTime::now();
     let agent = harness
         .admit("owner-stop-without-restart", Vec::new())
         .await;
     let ready = harness.drive_ready(&agent.id).await;
-    let authority = if let Some(coordinator) = &coordinator {
-        Some(
-            coordinator
-                .local(&agent.id)
-                .await
-                .expect("worker owns the live Agent"),
-        )
-    } else {
-        None
-    };
+    let authority = coordinator
+        .local(&agent.id)
+        .await
+        .expect("worker owns the live Agent");
     let tool_records = database.collection::<Document>("agent_access_tools");
-    let original_open = layer3_adapter::AgentProcessAction::Open.operation_id(agent.id.as_str(), 1);
+    let original_open = ready.work.original_open.as_ref().unwrap();
     let original_tool = tool_records
         .find_one(doc! {
             "agent_id": agent.id.as_str(),
-            "record.request.operation_id": original_open,
+            "record.request.operation_id": original_open.operation_id.as_str(),
             "record.conversation": ready.conversation.conversation_id.as_deref().unwrap(),
         })
         .await
         .unwrap()
         .expect("the original Open installed the managed access tool");
-    if segmented {
-        enable_segments(&store, &ready).await;
-        let marker = AgentLogKind::AvailableCommandsSet {
-            commands: Vec::new(),
-        };
-        let identity = AgentLogPublicationIdentity {
-            key: "restart-adoption".into(),
-            appended_at: layer2_core::now_rfc3339(),
-            fingerprint: [2; 32],
-        };
-        let append = store.append_agent_log_keyed(&ready.id, &identity, marker);
-        if let Some(authority) = &authority {
-            authority.run(append).await.unwrap().unwrap();
-        } else {
-            append.await.unwrap();
-        }
+    if segmented && !historical {
+        history::adopt(&store, &ready, &coordinator).await;
     }
-    assert_format(&store, &ready.id, segmented).await;
+    assert_format(&store, &ready.id, segmented && !historical).await;
     let caller = Caller {
         subject: ready.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
     };
-    let send = operations.send_message(&caller, &ready.id, "Retain this test turn".into());
-    if let Some(authority) = &authority {
+    let working = if historical {
+        ready.clone()
+    } else {
+        let send = operations.send_message(&caller, &ready.id, "Retain this test turn".into());
         authority.run(send).await.unwrap().unwrap();
-    } else {
-        send.await.unwrap();
-    }
-    let working = harness.stored(&agent.id).await;
-    let turn = working.conversation.active_turn.unwrap();
-    assert_eq!(working.status, AgentStatus::Working);
-    let budget = if historical || scheduler_fault.is_some() {
-        Some(OwnerStopBudgetFixture::reserve(&store, &working, turn).await)
-    } else {
-        None
+        let working = harness.stored(&agent.id).await;
+        assert_eq!(working.status, AgentStatus::Working);
+        working
     };
+    let live_turn = working.conversation.active_turn;
     let worktree = store
         .get_worktree(&working.worktree_id)
         .await
         .unwrap()
         .unwrap();
-    if let (Some(coordinator), Some(fault)) = (&coordinator, scheduler_fault) {
+    if let Some(fault) = scheduler_fault {
+        let turn = live_turn.unwrap();
+        let budget = OwnerStopBudgetFixture::reserve(&store, &working, turn).await;
         scheduler::exercise(
             (&client, &database),
             &harness,
             &working,
             &caller,
             &sandbox,
-            coordinator,
+            &coordinator,
             &restart_supported,
-            budget.as_ref().unwrap(),
+            &budget,
             fault,
         )
         .await;
@@ -255,12 +245,25 @@ async fn exercise_owner_stop_restart(
         })
         .await
         .unwrap();
-    for _ in 0..3 {
-        harness.run(&agent.id, now).await;
-    }
+    harness.run(&agent.id, now).await;
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.conversation.active_turn, historical.then_some(turn));
+    assert!(stopped.conversation.active_turn.is_none());
+    let (stopped, turn, budget) = if historical {
+        let turn = history::retain_unfinished_turn(&database, &stopped).await;
+        let stopped = harness.stored(&agent.id).await;
+        if segmented {
+            let adoption_store = store.as_ref().clone().with_segment_adoption_enabled(true);
+            history::adopt(&adoption_store, &stopped, &coordinator).await;
+        }
+        let stopped = harness.stored(&agent.id).await;
+        assert_eq!(stopped.conversation.active_turn, Some(turn));
+        let budget = OwnerStopBudgetFixture::reserve(&store, &stopped, turn).await;
+        (stopped, turn, Some(budget))
+    } else {
+        (stopped, live_turn.unwrap(), None)
+    };
+    assert_format(&store, &agent.id, segmented).await;
     assert_eq!(
         stopped.conversation.conversation_id,
         ready.conversation.conversation_id
@@ -285,6 +288,11 @@ async fn exercise_owner_stop_restart(
         .unwrap()
         .unwrap();
     let acknowledgement = row.get_document("owner_stop_acknowledgement").unwrap();
+    assert!(store
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .is_none());
     let key = "stop-restart-fixture";
     let missing = if stopped.conversation.active_turn.is_some()
         || stopped.owner_restart_first_message_turn().is_some()
@@ -300,16 +308,24 @@ async fn exercise_owner_stop_restart(
         .insert("operation_id", "unrelated-stop");
     restart_supported.store(true, Ordering::SeqCst);
     let conflict = AgentServiceError::ControlConflict;
-    for (refusal, next_fields) in [
+    for (index, (refusal, next_fields)) in [
         (missing, doc! {"owner_stop_acknowledgement": unrelated}),
         (
             conflict.clone(),
             doc! {"owner_stop_acknowledgement": acknowledgement.clone(), "op_lease.phase": "fencing_rollback"},
         ),
         (conflict, doc! {"op_lease.phase": "executing"}),
-    ] {
+    ].into_iter().enumerate() {
+        if index != 0 {
+            assert!(matches!(
+                store.read_owner_stop_acknowledgement(&stopped).await,
+                Err(layer2_core::sandbox::store::SandboxStoreError::Conflict)
+            ));
+        }
+        let before = agents.find_one(target.clone()).await.unwrap().unwrap();
         assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
         runtime_boundary.assert_restart_not_dispatched();
+        assert_eq!(agents.find_one(target.clone()).await.unwrap(), Some(before));
         assert_eq!(harness.stored(&agent.id).await, stopped);
         if let Some(budget) = &budget {
             budget.assert_held(&store).await;
@@ -320,6 +336,17 @@ async fn exercise_owner_stop_restart(
             .unwrap();
         assert_eq!(updated.modified_count, 1);
     }
+    let restored = store
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.stop.agent_id, stopped.id);
+    assert_eq!(restored.worktree_id, stopped.worktree_id);
+    assert_eq!(
+        Some(restored.conversation_id),
+        stopped.conversation.conversation_id
+    );
     if let Some(budget) = budget {
         let acceptance = restart.restart(&caller, &agent.id, key).await.unwrap();
         if !segmented {
@@ -379,12 +406,11 @@ async fn exercise_owner_stop_restart(
             restarted.conversation.conversation_id,
             stopped.conversation.conversation_id
         );
-        let successor_open =
-            layer3_adapter::AgentProcessAction::Open.operation_id(agent.id.as_str(), 2);
+        let successor_keys = lease.effect_keys(agent.id.as_str());
         assert!(tool_records
             .find_one(doc! {
                 "_id": original_tool.get("_id").unwrap().clone(),
-                "record.request.operation_id": successor_open,
+                "record.request.operation_id": successor_keys.supervisor_operation_key("restart_agent").as_str(),
                 "record.conversation": restarted.conversation.conversation_id.as_deref().unwrap(),
             })
             .await
@@ -446,9 +472,15 @@ async fn exercise_owner_stop_restart(
             assert_eq!(retained.revision, parent_before_restart.revision + 1);
             assert!(retained.last_activity_at > parent_before_restart.last_activity_at);
         }
-        operations
-            .send_message(&caller, &agent.id, "Continue the same conversation".into())
+        let authority = coordinator.local(&agent.id).await.unwrap();
+        authority
+            .run(operations.send_message(
+                &caller,
+                &agent.id,
+                "Continue the same conversation".into(),
+            ))
             .await
+            .unwrap()
             .unwrap();
         let continued = harness.stored(&agent.id).await;
         assert_eq!(continued.status, AgentStatus::Working);
