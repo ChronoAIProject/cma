@@ -1,4 +1,5 @@
-use super::super::lifecycle_command::memory_lifecycle_lease;
+use super::super::lifecycle_command::memory_lifecycle_lease_at;
+use super::transactions::store_clock_ms;
 use super::*;
 
 use crate::now_rfc3339;
@@ -220,7 +221,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         persist_application(
             &mut state,
             apply_image_rotation(&current, &agents, &request, |kind| {
-                memory_lifecycle_lease(&current, kind, &request.requested_at)
+                memory_lifecycle_lease_at(&current, kind, store_clock_ms()?)
             })?,
             request.requested_at,
         )
@@ -372,7 +373,7 @@ fn plan_inactivity_pause(
     proved_empty: bool,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     apply_proved_inactivity_pause(current, activities, request, proved_empty, || {
-        memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &request.requested_at)
+        memory_lifecycle_lease_at(current, MajorOpKind::PauseSandbox, store_clock_ms()?)
     })
 }
 
