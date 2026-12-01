@@ -639,6 +639,28 @@ impl MongoSandboxStore {
         let row = self
             .read_retained_admission(session, expected, AdmissionRequest::Pause)
             .await?;
+        let lease = self
+            .retained_successor(
+                &row,
+                MajorOpKind::PauseSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
+        let pausing = self
+            .stage_retained_pause_parent(session, expected, &row, request, &lease)
+            .await?;
+        Ok((pausing, lease))
+    }
+
+    async fn stage_retained_pause_parent(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        row: &Document,
+        request: RetainedPause<'_>,
+        lease: &ActiveOpLease,
+    ) -> Result<Sandbox, ApplyError> {
         let (cause, eligible_at) = match request.cause {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
@@ -676,7 +698,7 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
+        let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
         fields.insert("runtime_generation", generation);
         fields.insert("runtime_image", &runtime.runtime_version);
         fields.insert("op_pause_cause", cause);
@@ -694,19 +716,11 @@ impl MongoSandboxStore {
             "op_quiescence_target",
             bson::serialize_to_bson(&original).map_err(|error| corrupt(error.to_string()))?,
         );
-        let lease = self
-            .retained_successor(
-                &row,
-                MajorOpKind::PauseSandbox,
-                request.operation_id,
-                request.owner_member,
-            )
-            .await?;
         fields.insert("op_revive_credential_renewal", Bson::Null);
         next.hydrate_operation_lease(Some(lease.clone()));
-        self.stage_retained_operation(session, expected, &next, &lease, fields)
+        self.stage_retained_operation(session, expected, &next, lease, fields)
             .await?;
-        Ok((next, lease))
+        Ok(next)
     }
 
     /// Recover the original provider version or reserve the proposed version
@@ -1738,7 +1752,7 @@ impl MongoSandboxStore {
         if read_sandbox(&parent).map_err(ApplyError::Domain)? != *expected {
             return Err(conflict());
         }
-        let staged_lease = self
+        let lease = self
             .retained_successor(
                 &parent,
                 MajorOpKind::PauseSandbox,
@@ -1768,12 +1782,7 @@ impl MongoSandboxStore {
             let segmented = read_format(row).map_err(ApplyError::Domain)?.is_some();
             if segmented {
                 self.publish_retained_agent_in_scope(
-                    &mut scope,
-                    &staged_lease,
-                    previous,
-                    &change,
-                    request.at,
-                    false,
+                    &mut scope, &lease, previous, &change, request.at, false,
                 )
                 .await?;
             }
@@ -1782,12 +1791,12 @@ impl MongoSandboxStore {
 
         let at = request.at;
         let session = scope.release();
-        let (pausing, lease) = self
-            .stage_retained_pause(session, expected, request)
+        let parent = self
+            .read_retained_admission(session, expected, AdmissionRequest::Pause)
             .await?;
-        if lease.op_fence != staged_lease.op_fence || lease.op_id != staged_lease.op_id {
-            return Err(conflict());
-        }
+        let pausing = self
+            .stage_retained_pause_parent(session, expected, &parent, request, &lease)
+            .await?;
         for (row, previous, change, segmented) in changes {
             let child_fence = self
                 .fence_paused_agent(session, row, previous, &change, &lease, at, segmented)

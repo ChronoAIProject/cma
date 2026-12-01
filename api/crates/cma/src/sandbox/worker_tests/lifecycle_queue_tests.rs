@@ -308,6 +308,22 @@ mod b3_mongo_contracts {
         assert_eq!(waiting.status, SandboxStatus::Pausing);
         assert_eq!(waiting.runtime, active.runtime);
         assert_eq!(waiting.lifecycle.home, active.lifecycle.home);
+        let child = client
+            .database(&database)
+            .collection::<mongodb::bson::Document>("agents")
+            .find_one(mongodb::bson::doc! {"_id": live.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let child_operation = child.get_document("op_lease").unwrap();
+        assert_eq!(
+            child_operation.get_str("op_id").unwrap(),
+            operation.lease.op_id
+        );
+        assert_eq!(
+            child_operation.get_i64("deadline_at_ms").unwrap(),
+            operation.lease.deadline_at_ms
+        );
         adapter.compute_absent.notify_one();
         let receipt = paused.await.unwrap();
         let published = worker
