@@ -8,7 +8,7 @@ use crate::sandbox::binding_lifecycle_test_support::{
 };
 use crate::sandbox::LiveAgentRegistry;
 use crate::store::agent_capacity_recovery::{records, RecoveryService, RestartDecision};
-use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::agent_capacity_recovery::{
     activation::RecoveryActivation,
     ports::{
@@ -234,7 +234,28 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         "restart".into(),
     ));
     let registry = Arc::new(LiveAgentRegistry::default());
-    let worker_store = Arc::new(reopened.clone());
+    let worker_store = Arc::new(
+        reopened
+            .clone()
+            .enable_agent_ownership("restart".into())
+            .await
+            .unwrap(),
+    );
+    let placement = worker_store.fixture_agent_placement(&saved).await;
+    let coordinator = OwnershipCoordinator::register(
+        worker_store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: "restart".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 32,
+        },
+    )
+    .await
+    .unwrap();
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: worker_store.clone(),
@@ -244,14 +265,14 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
             )),
             skills: Arc::new(EmptyAgentSkillResolver),
             updates: DurableAgentUpdateRecorder::new(worker_store.clone()),
-            operations: AgentOperationService::new(worker_store, registry.clone()),
+            operations: AgentOperationService::new(worker_store.clone(), registry.clone()),
             registry,
         },
-        AgentWorkerConfig::new("restart", "capacity-test"),
+        AgentWorkerConfig::new("restart", "capacity-test").with_ownership(Some(coordinator)),
     );
     worker.install_capacity_restart_for_test(router.clone());
-    let connections = worker.scoped_connections(Arc::new(reopened.clone()));
-    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let connections = worker.scoped_connections(worker_store);
+    let buckets = [layer2_core::sandbox_shard_id(placement.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "restart",
         protocol: PROTOCOL_VERSION,
