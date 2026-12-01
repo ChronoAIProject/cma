@@ -13,7 +13,6 @@ use tokio::sync::Semaphore;
 use super::agent_skills::AgentSkillResolver;
 use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 
-#[cfg(test)]
 mod acquisition_backoff;
 mod attempt;
 pub(super) use attempt::ScheduleOutcome;
@@ -246,7 +245,6 @@ pub(crate) struct AgentWorker {
     dependencies: AgentWorkerDependencies,
     config: AgentWorkerConfig,
     scoped_operations: OnceLock<Arc<dyn ScopedAgentOperations>>,
-    #[cfg(test)]
     acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
@@ -273,7 +271,6 @@ impl AgentWorker {
                 .then(startup_holds::StartupHolds::default),
             config,
             scoped_operations: OnceLock::new(),
-            #[cfg(test)]
             acquisition_backoff: acquisition_backoff::Backoff::default(),
             maintenance: reconcile::MaintenanceChecks::default(),
             capacity_restart,
