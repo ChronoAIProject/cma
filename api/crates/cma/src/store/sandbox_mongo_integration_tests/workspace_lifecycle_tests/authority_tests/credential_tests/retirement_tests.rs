@@ -5,7 +5,6 @@ use crate::sandbox::native_retire::{
 use crate::sandbox::IssuanceIdentity;
 use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
 use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
-use std::sync::atomic::Ordering;
 
 async fn start_teardown(f: &Fixture) {
     let mut row = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
@@ -350,65 +349,111 @@ async fn retirement_settles_independent_queued_debt_before_teardown() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a replica set"]
 async fn retirement_unknown_settlement_commit_holds_cleanup_until_successor_rechecks() {
-    let f = Fixture::new("retirement_unknown_gate").await;
-    let app = format!("retirement-gate-{}", uuid::Uuid::new_v4());
-    let mut options =
-        ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())
-            .await
-            .unwrap();
-    options.app_name = Some(app.clone());
-    let client = Client::with_options(options).unwrap();
-    let store = Arc::new(
-        MongoSandboxStore::open(&client, &f.name)
-            .await
-            .unwrap()
-            .with_renewable_work(true),
-    );
-    let (worker, scans) = retirement_fixture::begin_with_store(&f, store).await;
-    start_teardown(&f).await;
-    scans.hold_at.store(2, Ordering::SeqCst);
-    let id = f.claim.id.clone();
-    let runner = worker.clone();
-    let running = tokio::spawn(async move { runner.run_one(&id, SystemTime::now()).await });
-    scans.entered.notified().await;
+    use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
+    use layer2_core::OutboxStatus;
+
+    let mut f = Fixture::new("retirement_unknown_gate").await;
+    let issuing = f.issue(1);
+    f.prepare().await.respond(503, "");
+    assert!(matches!(
+        issuing.await.unwrap(),
+        Ok(Err(CredentialError::Uncertain))
+    ));
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retire-lost-debt-ack",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
+        .store
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap()
+    else {
+        panic!("retirement must preserve the unresolved mint");
+    };
+    let target = RetireTarget {
+        sandbox_id: request.sandbox_id,
+        owner: request.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
     let before = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
     let events = f.store.sandbox_events(&f.claim.id, 0, 100).await.unwrap();
-    f.commit_failpoint(&app, 100).await;
-    scans.resume.notify_one();
-    let result = running.await.unwrap();
-    f.clear_failpoint().await;
-    assert!(result.is_err());
-    let after = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(
-        after.revision,
-        before.revision + 1,
-        "settlement committed despite lost ACK"
-    );
-    assert_eq!(after.work.step, SandboxWorkStep::TeardownRuntime);
-    assert_eq!(after.status, SandboxStatus::Retiring);
-    assert_eq!(
-        f.store.sandbox_events(&f.claim.id, 0, 100).await.unwrap(),
-        events
-    );
-    Kind::Sandbox
-        .set(
-            &f.store,
-            doc! {"work_lease_expires_at":at(-1),"record.work.lease.expires_at":at(-1)},
-        )
-        .await;
-    assert!(worker
-        .run_one(&f.claim.id, SystemTime::now())
-        .await
-        .unwrap());
     assert_eq!(
         f.store
-            .get_sandbox(&f.claim.id)
+            .publish_retirement(&target, now_ms, Duration::ZERO)
             .await
-            .unwrap()
-            .unwrap()
-            .work
-            .step,
-        SandboxWorkStep::MarkRetired
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+
+    let app = format!("retirement-gate-{}", uuid::Uuid::new_v4());
+    let store = retirement_fixture::settlement_store(&f, &app).await;
+    let outbox = store.outbox_debts();
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    let due = outbox.due_in(&[shard], now_ms, 10).await.unwrap();
+    let [debt] = due.as_slice() else {
+        panic!("the exact issuance must be the only payable debt");
+    };
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(debt, "fixture-settlement", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the original settlement claim");
+    };
+    retirement_fixture::lose_settlement_acknowledgement(&f, &app).await;
+    let evidence = AttemptResult::Settled {
+        evidence_id: "a".repeat(64),
+    };
+    let result = outbox.finish_claim(&claim, evidence.clone(), now_ms).await;
+    f.clear_failpoint().await;
+    assert!(result.is_err());
+    let successor = peer(&f.name).await;
+    assert_eq!(
+        successor.get_sandbox(&f.claim.id).await.unwrap(),
+        Some(before)
+    );
+    assert_eq!(
+        successor.sandbox_events(&f.claim.id, 0, 100).await.unwrap(),
+        events
+    );
+    let inventory = successor.outbox_debts().inventory(&[shard]).await.unwrap();
+    assert!(inventory.iter().any(|debt| {
+        debt.kind == CompensationDebtKind::CredentialRevoke
+            && debt.status == OutboxStatus::Settled
+            && debt.count == 1
+    }));
+    assert_eq!(
+        successor
+            .outbox_debts()
+            .finish_claim(&claim, evidence, now_ms)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    let terminal = successor
+        .publish_retirement(&target, now_ms, Duration::ZERO)
+        .await
+        .unwrap();
+    assert!(matches!(terminal, RetirementPublication::Retired { .. }));
+    let after = successor.sandbox_events(&f.claim.id, 0, 100).await.unwrap();
+    assert_eq!(after.len(), events.len() + 1);
+    assert!(after.starts_with(&events));
+    assert_eq!(
+        f.store
+            .publish_retirement(&target, now_ms, Duration::ZERO)
+            .await
+            .unwrap(),
+        terminal
+    );
+    assert_eq!(
+        f.store.sandbox_events(&f.claim.id, 0, 100).await.unwrap(),
+        after
     );
     f.cleanup().await;
 }
