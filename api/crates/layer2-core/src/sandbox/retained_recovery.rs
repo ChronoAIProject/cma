@@ -86,6 +86,7 @@ impl RetainedRecoverySnapshot {
         }
         if sandbox.work.lease.is_some()
             || sandbox.in_flight_operation().is_some()
+            || sandbox.lifecycle.checkpoint_capture.is_some()
             || sandbox.lifecycle.background_checkpoint.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
             || sandbox.lifecycle.unpublished_recovery.is_some()

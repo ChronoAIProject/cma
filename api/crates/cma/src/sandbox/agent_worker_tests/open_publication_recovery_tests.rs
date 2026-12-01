@@ -19,6 +19,7 @@ struct Opening {
     lease: ActiveOpLease,
     conversation: String,
     release: tokio::sync::oneshot::Sender<()>,
+    duplicate_open: tokio::sync::oneshot::Receiver<()>,
     attempt: tokio::task::JoinHandle<
         Result<ScheduleOutcome, crate::sandbox::lifecycle_failure::LifecycleTaskFailure>,
     >,
@@ -48,6 +49,13 @@ impl Opening {
         })
         .await
         .expect("receiver settled within startup custody");
+        // This hook fires in the receiver's apply closure. Arm it again before
+        // releasing the original reply, then pre-release any duplicate reply
+        // so a duplicate effect reports an assertion failure instead of hanging.
+        let (duplicate_open, release_duplicate) = harness
+            .backend
+            .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
+        release_duplicate.send(()).unwrap();
         let pending = harness.stored(&agent.id).await;
         assert_eq!(pending.status, AgentStatus::Starting);
         assert!(pending.conversation.conversation_id.is_none());
@@ -61,6 +69,7 @@ impl Opening {
             lease,
             conversation,
             release,
+            duplicate_open,
             attempt,
         }
     }
@@ -71,7 +80,12 @@ async fn mongo() -> Client {
     Client::with_uri_str(&uri).await.unwrap()
 }
 
-fn assert_original_open(fixture: &ScopedDeleteFixture, agent: &Agent, lease: &ActiveOpLease) {
+fn assert_original_open(
+    fixture: &ScopedDeleteFixture,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    duplicate_open: &mut tokio::sync::oneshot::Receiver<()>,
+) {
     let backend = &fixture.harness.backend;
     let opened = backend.open_agent_complete_observations();
     let first = opened
@@ -86,6 +100,11 @@ fn assert_original_open(fixture: &ScopedDeleteFixture, agent: &Agent, lease: &Ac
             && call.request.request == first.request.request
             && call.request.provenance == first.request.provenance
     }));
+    assert_eq!(
+        duplicate_open.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty),
+        "recovery must not apply a second physical Open",
+    );
 }
 
 async fn retry_original_open(fixture: &ScopedDeleteFixture, agent: &Agent) -> Agent {
@@ -117,6 +136,7 @@ async fn aborted_prepared_snapshot_keeps_one_open_and_finishes_with_fresh_parent
         lease,
         conversation,
         release,
+        mut duplicate_open,
         mut attempt,
     } = Opening::hold(&fixture, agent).await;
     let mut sandbox = harness
@@ -159,7 +179,7 @@ async fn aborted_prepared_snapshot_keeps_one_open_and_finishes_with_fresh_parent
     let retained = fixture.lease(&agent.id).await;
     assert_eq!(retained.op_id, lease.op_id);
     assert_eq!(retained.originating_fence(), lease.originating_fence());
-    assert_original_open(&fixture, &agent, &lease);
+    assert_original_open(&fixture, &agent, &lease, &mut duplicate_open);
 
     let fixture = Arc::try_unwrap(fixture)
         .ok()
@@ -181,7 +201,7 @@ async fn aborted_prepared_snapshot_keeps_one_open_and_finishes_with_fresh_parent
             .name,
         sandbox.name
     );
-    assert_original_open(&fixture.scope, &agent, &lease);
+    assert_original_open(&fixture.scope, &agent, &lease, &mut duplicate_open);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert!(harness.registry.resolve(&Harness::target(&ready)).is_some());
     fixture.scope.database.drop().await.unwrap();
@@ -204,6 +224,7 @@ async fn completed_open_recovery_preserves_first_message_and_owner_title() {
         lease,
         conversation,
         release,
+        mut duplicate_open,
         attempt,
     } = Opening::hold(&fixture, agent).await;
     let mut changed = harness.stored(&agent.id).await;
@@ -244,7 +265,7 @@ async fn completed_open_recovery_preserves_first_message_and_owner_title() {
     assert_eq!(retained.receipt, command.receipt);
     assert_eq!(retained.status, AgentResponseStatus::Queued);
     assert!(harness.backend.prompt_acceptances().is_empty());
-    assert_original_open(&fixture, &agent, &lease);
+    assert_original_open(&fixture, &agent, &lease, &mut duplicate_open);
     fixture.database.drop().await.unwrap();
 }
 
@@ -268,6 +289,7 @@ async fn completed_open_recovery_cannot_use_changed_authority_or_lost_channel() 
             agent,
             lease,
             release,
+            mut duplicate_open,
             attempt,
             ..
         } = Opening::hold(&fixture, agent).await;
@@ -287,7 +309,7 @@ async fn completed_open_recovery_cannot_use_changed_authority_or_lost_channel() 
         assert_ne!(retained.status, AgentStatus::Ready, "{change:?}");
         assert!(retained.conversation.conversation_id.is_none());
         assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), 0);
-        assert_original_open(&fixture, &agent, &lease);
+        assert_original_open(&fixture, &agent, &lease, &mut duplicate_open);
         fixture.database.drop().await.unwrap();
     }
 }
@@ -304,6 +326,7 @@ async fn completed_open_receipt_never_bypasses_a_paused_parents_readiness_check(
         agent,
         lease,
         release,
+        mut duplicate_open,
         attempt,
         ..
     } = Opening::hold(&fixture, agent).await;
@@ -318,6 +341,6 @@ async fn completed_open_receipt_never_bypasses_a_paused_parents_readiness_check(
     assert_ne!(retained.status, AgentStatus::Ready);
     assert!(retained.conversation.conversation_id.is_none());
     assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), 0);
-    assert_original_open(&fixture, &agent, &lease);
+    assert_original_open(&fixture, &agent, &lease, &mut duplicate_open);
     fixture.database.drop().await.unwrap();
 }
