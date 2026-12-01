@@ -357,6 +357,41 @@ pub(in crate::sandbox) mod scoped_startup {
                 .unwrap()
         }
 
+        pub(in crate::sandbox) async fn runtime_status_calls(&self) -> usize {
+            self.harness
+                .backend
+                .requests()
+                .await
+                .iter()
+                .filter(|(handle, request)| {
+                    handle == &self.harness.runtime
+                        && matches!(
+                            request,
+                            layer3_adapter::wire::RequestFrame::RuntimeStatus(_)
+                        )
+                })
+                .count()
+        }
+
+        pub(in crate::sandbox) fn open_calls(&self) -> usize {
+            self.harness
+                .backend
+                .open_agent_complete_observations()
+                .len()
+        }
+
+        pub(in crate::sandbox) fn detach(&self, authority: &Authority) {
+            self.harness.registry.detach_owner(&authority.token);
+        }
+
+        pub(in crate::sandbox) fn is_attached(&self, target: &LiveAgentTarget) -> bool {
+            self.harness.registry.target_is_attached(target)
+        }
+
+        pub(in crate::sandbox) fn store(&self) -> &MongoSandboxStore {
+            self.harness.store.as_ref()
+        }
+
         pub async fn run_startup(&self, id: &AgentId) -> ScheduleOutcome {
             self.run_startup_if_due(id)
                 .await
