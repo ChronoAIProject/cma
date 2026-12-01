@@ -4,16 +4,15 @@ use std::time::SystemTime;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::{AgentId, SandboxId};
-use crate::sandbox::agent_io::AdmissionReceipt;
+use crate::sandbox::agent_io::{AdmissionReceipt, AdmittedAgentCommand};
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, Workspace, Worktree,
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, FirstMessageRecord, Sandbox, SandboxEventKind,
+    Workspace, Worktree,
 };
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
-/// Advisory discovery for runtime-dependent background steps. A directed
-/// probe remains discoverable even when its Sandbox is hidden in ordinary work.
 #[derive(Clone, Copy, Default)]
 pub enum StartupWorkFilter<'a> {
     #[default]
@@ -144,6 +143,13 @@ pub use publication::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 
+#[derive(Clone)]
+pub(super) struct MemoryAgentStartup {
+    pub lease: ActiveOpLease,
+    pub first_command: Option<(FirstMessageRecord, AdmittedAgentCommand)>,
+    pub publication: Option<AgentStartupReady>,
+}
+
 /// Original startup custody and hierarchy read in the claim transaction.
 #[derive(Debug, Clone)]
 pub struct AgentStartupClaim {
@@ -182,10 +188,8 @@ pub enum AgentStartupPublication {
     Superseded,
 }
 
-/// Durable agent work discovery, lease fencing, and atomic publication.
 #[async_trait]
 pub trait AgentWorkerStore: Send + Sync {
-    /// Discover due startup work under one placement revision.
     async fn due_in(
         &self,
         _scope: &WorkScope<'_>,
@@ -199,7 +203,6 @@ pub trait AgentWorkerStore: Send + Sync {
         ))
     }
 
-    /// Claim a startup operation only under current placement and durable custody.
     async fn claim_in(
         &self,
         _scope: &WorkScope<'_>,
@@ -210,7 +213,6 @@ pub trait AgentWorkerStore: Send + Sync {
         Err(SandboxStoreError::InvalidTransaction("scoped startup claim is unsupported").into())
     }
 
-    /// Observe live startup custody, or renew the exact supplied incumbent.
     async fn startup_custody(
         &self,
         _claim: &AgentStartupClaim,
@@ -219,7 +221,6 @@ pub trait AgentWorkerStore: Send + Sync {
         Err(SandboxStoreError::InvalidTransaction("startup custody"))
     }
 
-    /// Atomically publish a verified startup and release its original command.
     async fn publish_startup_ready(
         &self,
         _claim: &AgentStartupClaim,
@@ -231,7 +232,6 @@ pub trait AgentWorkerStore: Send + Sync {
         ))
     }
 
-    /// Read the restart admission and any immutable dispatch from this claim.
     async fn agent_restart_work(
         &self,
         _claimed: &Agent,
