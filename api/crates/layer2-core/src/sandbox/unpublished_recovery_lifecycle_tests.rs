@@ -327,10 +327,33 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
 
 #[test]
 fn recovered_runtime_can_return_to_original_pause_and_retire_before_quiescence() {
-    let mut value = admitted();
-    value.lifecycle.home_recovery.as_mut().unwrap().resume_pause = Some(SandboxRecoveryPause {
-        notice: Some("Paused by you.".into()),
+    let mut held = stalled::stalled_reopen(true);
+    held.sandbox.lifecycle.interruption = Some(crate::sandbox::SandboxInterruption {
+        cause: crate::sandbox::SandboxInterruptionCause::RuntimeRestarted,
+        detected_at: NOW.into(),
+        memory_limit_mib: held.sandbox.profile.content.memory_mib,
     });
+    let pause = SandboxRecoveryPause {
+        notice: Some("Paused by you.".into()),
+    };
+    held.sandbox
+        .lifecycle
+        .home_recovery
+        .as_mut()
+        .unwrap()
+        .resume_pause = Some(pause.clone());
+    held.validate().unwrap();
+    let mut value = apply_unpublished_runtime_recovery(
+        &held,
+        &request(held.clone()),
+        recovery_successor(&held.sandbox),
+    )
+    .unwrap()
+    .sandbox;
+    assert_eq!(
+        value.retained_home_recovery().unwrap().resume_pause,
+        Some(pause)
+    );
     reach_reopen(&mut value);
     finish(&mut value);
     assert_eq!(value.status, SandboxStatus::Pausing);

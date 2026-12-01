@@ -114,6 +114,11 @@ fn failed_allocation_never_recovers_from_high_water_without_exact_retained_evide
     legacy.sandbox.lifecycle.failed_provision = None;
     legacy.sandbox.validate().unwrap();
     assert_eq!(legacy.sandbox.lifecycle.runtime_generation_high_water, 2);
+    assert!(!legacy.sandbox.unpublished_recovery_candidate());
+
+    // A historical row can lack numbered custody and still permit fresh inspection.
+    legacy.sandbox.hydrate_operation_lease(None);
+    legacy.sandbox.lifecycle.next_authority = 2;
     assert!(legacy.sandbox.unpublished_recovery_candidate());
     legacy.validate().unwrap();
     // Selection permits a trusted fresh inspection, never admission from the

@@ -3,7 +3,7 @@ use crate::sandbox::{
     lifecycle::OpExecPhase, next_replacement_runtime_generation, QueuedAgentMessage,
 };
 
-fn stalled_reopen(revive: bool) -> SandboxUnpublishedRecoverySnapshot {
+pub(super) fn stalled_reopen(revive: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut held = snapshot(true);
     if revive {
         held.sandbox.status = SandboxStatus::Reviving;
