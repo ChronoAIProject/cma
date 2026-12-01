@@ -1,9 +1,12 @@
 use super::*;
 
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_skills::{AgentSkillResolutionError, AgentSkillResolver};
 
 use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
-use layer2_core::sandbox::store::WorkspaceStore;
+use layer2_core::sandbox::store::{
+    AgentConnectionRecoveryOutcome, AgentWorkerStore, WorkspaceStore, MAX_PAGE_SIZE,
+};
 use layer2_core::sandbox::{SandboxLifecycleOperation, SandboxRevivePhase};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 
@@ -244,9 +247,31 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             layer2_core::sandbox::AgentSkillInstallStatus::Pending
         );
     } else {
+        let routing = DispatchRouting::fixture();
+        let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
+        let discovery = harness
+            .store
+            .live_agent_connections_in(&scope, None, MAX_PAGE_SIZE)
+            .await
+            .unwrap();
+        let [candidate] = discovery.candidates.as_slice() else {
+            panic!("expected one recovered Agent in the current scope");
+        };
+        assert!(discovery.next.is_none());
+        assert_eq!(candidate.id.agent_id, agent.id);
+        assert!(candidate.id.recovery_eligible);
         assert_eq!(
-            agent_worker.reconcile_connections(settle_at).await.unwrap(),
-            1
+            harness
+                .store
+                .schedule_agent_connection_recovery_in(
+                    &scope,
+                    candidate,
+                    candidate.id.restart_request(rfc3339_at(settle_at)),
+                )
+                .await
+                .unwrap(),
+            AgentConnectionRecoveryOutcome::Scheduled
         );
     }
     assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
