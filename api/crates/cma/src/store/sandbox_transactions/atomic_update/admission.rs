@@ -25,6 +25,7 @@ impl MongoSandboxStore {
         expected: &Sandbox,
         owner_member: &str,
         owner_epoch: u64,
+        admitted_at_ms: i64,
     ) -> Result<Option<(&'session mut ClientSession, Sandbox, ActiveOpLease)>, ApplyError> {
         let Some(target_image) = expected.pending_followup_update() else {
             return Ok(None);
@@ -54,11 +55,6 @@ impl MongoSandboxStore {
             .ok_or_else(conflict)?;
         let intent = read_image_update_intent(&row)?.ok_or_else(conflict)?;
         let operation_id = followup_operation_id(expected, lease);
-        let admitted_at_ms = self
-            .sandbox_phases("active")
-            .server_time_ms()
-            .await
-            .map_err(ApplyError::Domain)?;
         let at = rfc3339_from_millis(admitted_at_ms)?;
         let (session, next, lease, _) = self
             .stage_active_image_update_with_agents(
@@ -388,6 +384,7 @@ impl MongoSandboxStore {
         next.hydrate_pending_followup_update(None)
             .map_err(|_| conflict())?;
         next.lifecycle.runtime_generation_high_water = generation;
+        next.lifecycle.rollback_image = Some(target.original.runtime_version.clone());
         if let Some(evidence) = request.evidence {
             copy_maintenance_evidence(&mut next, evidence);
         }
@@ -458,9 +455,6 @@ fn copy_maintenance_evidence(next: &mut Sandbox, evidence: &Sandbox) {
         next.lifecycle
             .home_recovery
             .clone_from(&evidence.lifecycle.home_recovery);
-        next.lifecycle
-            .rollback_image
-            .clone_from(&evidence.lifecycle.rollback_image);
     }
 }
 
