@@ -279,6 +279,7 @@ async fn competing_consents_settle_once_and_flag_rollback_keeps_only_exact_repla
     });
     let first = Arc::new(store);
     let later = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    later.install_sandbox_admission_routing_fixture().unwrap();
     let off = RetainedReopenService::new(later.clone(), verifier.clone(), false);
     assert!(matches!(
         off.request(&owner, id, parent.revision, "first-key", true)
