@@ -74,6 +74,48 @@ fn standalone_dispatch_requires_an_explicit_confirmed_local_member() {
     }
 }
 
+#[test]
+fn standalone_dispatch_refuses_membership_expired_while_waiting_for_publication() {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    let _entered = runtime.enter();
+    let (router, dispatch) = DispatchRouting::standalone("local".into());
+    let now = Instant::now();
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("local")]), now)
+        .unwrap();
+    let deadline = dispatch.snapshot(now).unwrap().valid_until();
+    assert_eq!(Instant::now(), now);
+    assert!(dispatch.snapshot(deadline).is_none());
+
+    let (calling, wait_for_call) = sync_channel(0);
+    let (finished, wait_for_snapshot) = sync_channel(1);
+    let handle = runtime.handle().clone();
+    std::thread::scope(|scope| {
+        let publication = router.published.lock().unwrap();
+        scope.spawn(move || {
+            let _entered = handle.enter();
+            calling.send(()).unwrap();
+            finished.send(dispatch.snapshot(now).is_none()).unwrap();
+        });
+        wait_for_call.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            wait_for_snapshot.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Timeout),
+        );
+        runtime.block_on(tokio::time::advance(deadline - now));
+        drop(publication);
+        assert!(wait_for_snapshot
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap());
+    });
+}
+
 #[tokio::test(start_paused = true)]
 async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain() {
     let (router, dispatch) = DispatchRouting::standalone("local".into());

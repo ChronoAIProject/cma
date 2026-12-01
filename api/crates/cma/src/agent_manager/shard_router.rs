@@ -189,9 +189,9 @@ impl ShardRouter {
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
-        self.published
-            .lock()
-            .expect("shard publication lock")
+        let published = self.published.lock().expect("shard publication lock");
+        let now = now.max(Instant::now());
+        published
             .view
             .as_ref()
             .filter(|view| now < view.valid_until)
@@ -319,7 +319,7 @@ impl DispatchRouting {
             updates,
         } = &self.source
         else {
-            return self.router.snapshot(now.max(Instant::now()));
+            return self.router.snapshot(now);
         };
         let select = |generation, now| {
             self.router.snapshot(now).filter(|view| {
