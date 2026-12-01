@@ -227,12 +227,15 @@ impl ManagedSandboxCredentials {
                 ));
             }
             if intent.state == IssuanceState::Unknown {
-                return match grant {
+                match &grant {
                     IssuanceGrant::Legacy { .. } => {
-                        self.observe_unknown(sandbox, intent, now).await
+                        return self.observe_unknown(sandbox, intent, now).await;
                     }
-                    IssuanceGrant::Admitted { .. } => Err(CredentialError::Uncertain),
-                };
+                    IssuanceGrant::Admitted { .. } if intent.generation >= generation => {
+                        return Err(CredentialError::Uncertain);
+                    }
+                    IssuanceGrant::Admitted { .. } => {}
+                }
             }
             if intent.generation == generation {
                 if matches!(grant, IssuanceGrant::Admitted { .. })
@@ -416,6 +419,14 @@ impl ManagedSandboxCredentials {
                 "credential dispatch outcome is uncertain; automatic mint retry refused");
             CredentialError::Uncertain
         })?;
+        let grant_fingerprint = match &grant {
+            IssuanceGrant::Admitted {
+                fence: CredentialIssuanceFence::Active(_),
+                ..
+            } => layer2_core::profiles::content_digest(&services)
+                .map_err(|_| CredentialError::Uncertain)?,
+            _ => minted.grant_fingerprint,
+        };
         let material = CredentialMaterial {
             source: sandbox.credential.source.clone(),
             github_route,
@@ -427,7 +438,7 @@ impl ManagedSandboxCredentials {
                 provider_state_version: minted.state_version,
                 issued_at: intent.created_at.clone(),
                 expires_at: rfc3339_at(minted.expires_at),
-                grant_fingerprint: minted.grant_fingerprint,
+                grant_fingerprint,
             },
             value: minted.value,
         };
@@ -469,48 +480,6 @@ impl ManagedSandboxCredentials {
             }
         }
     }
-
-    async fn observe_unknown(
-        &self,
-        sandbox: &Sandbox,
-        intent: &CredentialIssuance,
-        now: SystemTime,
-    ) -> Result<CredentialMaterial, CredentialError> {
-        if intent.next_check_at > rfc3339_at(now) {
-            return Err(CredentialError::Uncertain);
-        }
-        let identity_matches = match &intent.identity {
-            IssuanceIdentity::Prepared {
-                provider_identity, ..
-            } => provider_identity == &self.issuer.provider_identity(),
-            IssuanceIdentity::LegacyUnobserved => true,
-        };
-        let provider_key_name = match intent.identity {
-            IssuanceIdentity::Prepared { .. } => intent.operation_id.as_str(),
-            IssuanceIdentity::LegacyUnobserved => intent.sandbox_id.as_str(),
-        };
-        let observation = match (identity_matches, self.owner_token(sandbox).await) {
-            (true, Ok(token)) => match self.issuer.owned_keys(token.expose()).await {
-                Ok(keys) => IssuanceObservation::MetadataOnly {
-                    matches: keys
-                        .iter()
-                        .filter(|key| key.credential_id == provider_key_name)
-                        .count(),
-                },
-                Err(_) => IssuanceObservation::Unavailable,
-            },
-            // Missing current credentials or a changed endpoint is not proof
-            // that the original effect failed. Keep bounded reconciliation due.
-            _ => IssuanceObservation::Unavailable,
-        };
-        self.custody
-            .observe_issuance(sandbox, intent, observation, now)
-            .await
-            .map_err(custody_error)?;
-        tracing::debug!(sandbox_id = %sandbox.id, generation = intent.generation,
-            "credential observation retained unresolved issuance for reconciliation");
-        // Listing has no secret replay or operation finality contract. Neither
-        // an empty list nor a matching key authorizes a second credential POST.
-        Err(CredentialError::Uncertain)
-    }
 }
+
+mod observation;

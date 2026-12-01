@@ -321,7 +321,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
                 environment_variables: Vec::new(),
             },
         },
-        status: SandboxStatus::Installing,
+        status: SandboxStatus::Provisioning,
         failure: None,
         runtime: None,
         credential: SandboxCredentialState {

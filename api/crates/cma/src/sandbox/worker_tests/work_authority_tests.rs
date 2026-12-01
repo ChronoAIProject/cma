@@ -194,11 +194,7 @@ mod b1_mongo_contracts {
             ),
         );
         worker
-            .install_scoped_operations(
-                store,
-                ActiveCredentialReceiver,
-                fenced_rollback::unused_revive_effects(&fixture),
-            )
+            .install_credential_receiver(store, Arc::new(ActiveCredentialReceiver))
             .unwrap();
         for managed in [false, true] {
             let mut sandbox = harness.create().await;
@@ -322,12 +318,22 @@ mod b1_mongo_contracts {
                 let now_ms = phases.server_time_ms().await.unwrap();
                 let now =
                     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
-                for expires_at in [
-                    now - Duration::from_secs(60),
-                    now + super::CREDENTIAL_EXPIRY_MARGIN,
+                let scope_mismatch =
+                    layer2_core::profiles::content_digest(&[layer2_core::ServiceId::new(
+                        "different-scope",
+                    )])
+                    .unwrap();
+                for (expires_at, scope) in [
+                    (now - Duration::from_secs(60), &pending.grant_fingerprint),
+                    (
+                        now + super::CREDENTIAL_EXPIRY_MARGIN,
+                        &pending.grant_fingerprint,
+                    ),
+                    (now + Duration::from_secs(86_400), &scope_mismatch),
                 ] {
                     let mut expired = pending.clone();
                     expired.expires_at = layer2_core::rfc3339_at(expires_at);
+                    expired.grant_fingerprint = scope.clone();
                     fixture.rows.update_one(
                         doc! { "_id": sandbox.id.as_str() },
                         doc! { "$set": { "record.credential.pending": bson::serialize_to_document(&expired).unwrap() } },
@@ -698,6 +704,10 @@ mod b1_mongo_contracts {
                 .install_managed_credential_maintenance(provider.controller.clone(), custody)
                 .unwrap();
 
+            if cause == "scope" {
+                qualify_previous_unknown_mint(&fixture, &worker, &routing, &before, &provider)
+                    .await;
+            }
             assert_eq!(
                 worker
                     .run_due_in(SystemTime::now(), &routing)
@@ -789,6 +799,92 @@ mod b1_mongo_contracts {
             assert_eq!(provider.mint_requests(), requests);
             fixture.drop_database().await;
         }
+    }
+
+    async fn qualify_previous_unknown_mint(
+        fixture: &Fixture,
+        worker: &super::SandboxWorker,
+        routing: &crate::agent_manager::shard_router::DispatchRouting,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        provider: &crate::sandbox::credential::tests::RoutedCredentialProvider,
+    ) {
+        use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
+        use crate::store::outbox_debts::CredentialTarget;
+        use layer2_core::{CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
+        use std::time::SystemTime;
+
+        let id = sandbox.id.as_str();
+        let previous_op = "previous-revive";
+        let fence = 1_u64;
+        let mint = DeterministicKeyTree::new(id, previous_op, fence)
+            .credential_issuance_key()
+            .to_string();
+        let provider_identity = "a".repeat(64);
+        let request_digest = "b".repeat(64);
+        let at = layer2_core::rfc3339_at(SystemTime::now());
+        let intent = CredentialIssuance {
+            operation_id: mint.clone(),
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            generation: sandbox.credential.key_generation,
+            identity: IssuanceIdentity::Prepared {
+                provider_identity: provider_identity.clone(),
+                request_digest: request_digest.clone(),
+            },
+            original_holder: "previous-revive-holder".into(),
+            original_fence: fence,
+            owner_authority: None,
+            created_at: at.clone(),
+            next_check_at: at,
+            state: IssuanceState::Unknown,
+        };
+        let database = fixture.client.database(&fixture.rows.namespace().db);
+        let intents = database.collection::<bson::Document>("sandbox_credential_issuance");
+        let debts = database.collection::<bson::Document>("outbox_debts");
+        let stored = bson::serialize_to_document(&intent).unwrap();
+        intents
+            .insert_one(doc! { "_id": id, "document_schema_version": 1_i64, "record": &stored })
+            .await
+            .unwrap();
+        let debt_kind = CompensationDebtKind::CredentialRevoke;
+        let debt_key =
+            cma_service_migrations::lifecycle_v2::debt_key(id, debt_kind.as_str(), fence);
+
+        for mismatched in [false, true] {
+            if mismatched {
+                let target = CredentialTarget::Mint {
+                    mint_op_id: mint.clone(),
+                    provider_identity: provider_identity.clone(),
+                    request_digest: "c".repeat(64),
+                };
+                debts.insert_one(doc! {
+                    "_id": &debt_key, "debt_key": &debt_key, "kind": debt_kind.as_str(),
+                    "sandbox_id": id, "resource_id": id, "resource_kind": "sandbox",
+                    "owner_id": sandbox.owner.as_str(), "op_id": previous_op,
+                    "op_fence": 1_i64, "shard_id": i32::from(layer2_core::sandbox_shard_id(id)),
+                    "status": OutboxStatus::Settled.as_str(), "source_guard": bson::Bson::Null,
+                    "created_at_ms": fixture.now_ms, "next_attempt_at_ms": fixture.now_ms,
+                    "attempts": 1_i64,
+                    "payload": { "targets": [bson::serialize_to_document(&target).unwrap()] },
+                    "settlement": { "at_ms": fixture.now_ms, "evidence_id": "previous-mint-cleaned" },
+                }).await.unwrap();
+            }
+            assert!(worker.run_due_in(SystemTime::now(), routing).await.is_err());
+            assert!(provider.mint_requests().is_empty());
+            let row = intents.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+            assert_eq!(row.get_document("record").unwrap(), &stored);
+            fixture.rows.update_one(
+                doc! { "_id": id, "credential_maintenance.member": "fixture-member" },
+                doc! { "$set": { "credential_maintenance.lease_until_ms": fixture.now_ms - 1 } },
+            ).await.unwrap();
+        }
+        debts
+            .update_one(
+                doc! { "_id": debt_key },
+                doc! { "$set": { "payload.targets.0.request_digest": request_digest } },
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

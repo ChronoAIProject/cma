@@ -38,7 +38,7 @@ async fn a_missing_bound_runtime_does_not_allocate_or_fail_installation() {
     let worker = harness.worker_with_adapter("another-replica", adapter.clone());
     assert!(worker.run_one(&created.id, now).await.unwrap());
     let retry = harness.stored(&created.id).await;
-    assert_eq!(retry.status, SandboxStatus::Installing);
+    assert_eq!(retry.status, SandboxStatus::Provisioning);
     assert_eq!(retry.work.step, SandboxWorkStep::RunInstall);
     assert_eq!(retry.runtime, installing.runtime);
     assert!(retry.failure.is_none());

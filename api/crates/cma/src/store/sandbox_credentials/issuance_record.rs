@@ -200,11 +200,23 @@ impl MongoSandboxCredentialStore {
             let filter = if let Some(existing) = existing {
                 let previous = decode(existing)?;
                 if previous.owner != sandbox.owner
-                    || previous.state != IssuanceState::Accepted
                     || previous.generation > sandbox.credential.key_generation
                     || previous.generation >= intent.generation
+                    || previous.operation_id == intent.operation_id
                 {
                     return Ok(false);
+                }
+                if previous.state == IssuanceState::Unknown {
+                    let database = self.client.database(&self.sandboxes.namespace().db);
+                    if !crate::store::sandbox_transactions::settled_revive_mint(
+                        &database,
+                        &mut session,
+                        &previous,
+                    )
+                    .await?
+                    {
+                        return Ok(false);
+                    }
                 }
                 doc! { "_id": sandbox.id.as_str(), "record.operation_id": previous.operation_id }
             } else {

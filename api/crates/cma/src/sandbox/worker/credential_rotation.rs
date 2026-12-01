@@ -80,6 +80,12 @@ pub(crate) fn credential_delivery_projection(
     let Some(binding) = sandbox.runtime.as_ref() else {
         return Ok(None);
     };
+    let effective_scope =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if authority.grant_fingerprint != effective_scope {
+        return Ok(None);
+    }
     let mut next = sandbox.clone();
     if sandbox.credential.source.is_managed() {
         if let Some(previous) = previous {
@@ -159,8 +165,13 @@ impl SandboxWorker {
         if pending.is_none() && cleanup.is_none() && !issue {
             return Ok(false);
         }
-        if pending.is_some() && cleanup.is_none() && !credential_valid_for_delivery(sandbox, now) {
-            return Ok(false);
+        if let Some(pending) = pending.filter(|_| cleanup.is_none()) {
+            if !credential_valid_for_delivery(sandbox, now)
+                || credential_delivery_projection(sandbox, pending, layer2_core::rfc3339_at(now))?
+                    .is_none()
+            {
+                return Ok(false);
+            }
         }
         let grant = CredentialMaintenanceGrant {
             member: member.to_owned(),

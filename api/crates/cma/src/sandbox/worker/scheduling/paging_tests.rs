@@ -1,0 +1,107 @@
+use super::*;
+use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+use crate::sandbox::worker_tests::harness::Harness;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+#[derive(Default)]
+struct Pages {
+    scanned: AtomicUsize,
+    refused: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl ScopedSandboxOperations for Pages {
+    async fn next_due_page(
+        &self,
+        _: &DispatchRouting,
+        revision: u64,
+        _: i64,
+    ) -> Result<Option<SandboxDuePage>, SandboxStoreError> {
+        let page = self.scanned.fetch_add(1, Ordering::Relaxed);
+        let (ids, next) = match page {
+            0 => (
+                (0..crate::sandbox::worker::WORK_BATCH_SIZE)
+                    .map(|i| format!("sandbox-unavailable-{i:02}"))
+                    .collect(),
+                Some(ScopedCursor {
+                    placement_revision: revision,
+                    after: (1, SandboxId("sandbox-unavailable-49".into())),
+                }),
+            ),
+            1 => (vec!["sandbox-ready".into()], None),
+            _ => panic!("sweep continued after the final page"),
+        };
+        let candidates = ids
+            .into_iter()
+            .map(|id| ScopedCandidate {
+                shard_id: layer2_core::sandbox_shard_id(&id),
+                sandbox_id: SandboxId(id.clone()),
+                id: SandboxId(id),
+                placement_revision: revision,
+            })
+            .collect();
+        Ok(Some(DuePage { candidates, next }))
+    }
+
+    async fn claim_in(
+        &self,
+        _: &DispatchRouting,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<SandboxId>,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        if candidate.id.as_str() != "sandbox-ready" {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+            return Ok(None);
+        }
+        Ok(Some(OperationContext {
+            sandbox_id: candidate.id.clone(),
+            resource: OperationResource::Sandbox,
+            lease: ActiveOpLease::successor(
+                None,
+                "fixture-revive".into(),
+                MajorOpKind::ReviveSandbox,
+                scope.member_instance_id.into(),
+                1,
+            )
+            .unwrap(),
+            owner_epoch: 1,
+            runtime_generation: 1,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: "fixture-allocation".into(),
+                claim: None,
+                controller: None,
+            },
+        }))
+    }
+
+    async fn execute_claimed(
+        &self,
+        _: &SandboxWorker,
+        claim: &OperationContext,
+    ) -> Result<Outcome, SandboxStoreError> {
+        assert_eq!(claim.sandbox_id.as_str(), "sandbox-ready");
+        Ok(Outcome::Published)
+    }
+}
+
+#[tokio::test]
+async fn unavailable_first_page_does_not_hide_claimable_sandbox() {
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let pages = Arc::new(Pages::default());
+    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(pages.scanned.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        pages.refused.load(Ordering::Relaxed),
+        usize::from(super::super::WORK_BATCH_SIZE)
+    );
+}
