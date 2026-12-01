@@ -118,7 +118,7 @@ async fn converge_with_issuer(
     }
 }
 fn channel_floor_issuer() -> Result<String> {
-    std::env::var(crate::CMAEG_NYXID_BASE_URL)
+    crate::effective_config::unicode(&crate::effective_config::registry::CMAEG_NYXID_BASE_URL)
         .map(|issuer| issuer.trim_end_matches('/').to_owned())
         .map_err(|_| "CMAEG_NYXID_BASE_URL is required for the Channel create fence floor")
 }

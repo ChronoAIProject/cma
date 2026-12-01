@@ -14,6 +14,7 @@ use crate::http::{self, problems::protocol_headers};
 
 pub fn management_router(state: ManagementState) -> Router {
     Router::new()
+        .merge(http::effective_config::routes())
         .merge(crate::github::http::routes())
         .route(
             "/v1/channels/{channel_id}/partition",
