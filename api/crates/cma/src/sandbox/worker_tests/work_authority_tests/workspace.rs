@@ -196,14 +196,16 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         ..PreparationProbe::default()
     });
     let owner = workspace_worker(&h, "owner-a", probe.clone(), fixture.homes.clone());
+    let successor_probe = Arc::new(PreparationProbe {
+        backend: h.backend.clone(),
+        requests: probe.requests.clone(),
+        pause: Some(PausePoint::BeforeReply),
+        ..PreparationProbe::default()
+    });
     let successor = workspace_worker(
         &h,
         "owner-b",
-        Arc::new(PreparationProbe {
-            backend: h.backend.clone(),
-            requests: probe.requests.clone(),
-            ..PreparationProbe::default()
-        }),
+        successor_probe.clone(),
         fixture.homes.clone(),
     );
     let id = workspace.id.clone();
@@ -214,34 +216,53 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
     let (handle, original) = probe.blocked_dispatch.lock().unwrap().take().unwrap();
     fixture.assert_runtime(&original);
     let first_claim = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    let (admitted, originating_fence) = h.store.workspace_operation(&first_claim).await.unwrap();
+    assert_eq!(original.authority_fence, admitted.op_fence);
     let fault_at = tokio::time::Instant::now();
     owner_task.abort();
     assert!(owner_task.await.unwrap_err().is_cancelled());
     tokio::time::advance(Duration::from_secs(WORK_LEASE_SECONDS)).await;
     tokio::task::yield_now().await;
-    assert!(successor
-        .run_one(&workspace.id, now + Duration::from_secs(WORK_LEASE_SECONDS))
+    let takeover = now + Duration::from_secs(WORK_LEASE_SECONDS);
+    let successor_task = tokio::spawn({
+        let worker = successor.clone();
+        let id = workspace.id.clone();
+        async move { worker.run_one(&id, takeover).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), successor_probe.entered.notified())
         .await
-        .unwrap());
+        .expect("successor did not reach the reply boundary");
     let takeover_at = tokio::time::Instant::now();
     assert!(takeover_at - fault_at <= Duration::from_secs(WORK_LEASE_SECONDS));
+    let claimed = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
+    assert_eq!(claimed.status, WorkspaceStatus::Preparing);
+    let (current, origin_after_takeover) = h.store.workspace_operation(&claimed).await.unwrap();
+    assert_eq!(current.owner_member, "owner-b");
+    assert_eq!(current.op_id, admitted.op_id);
+    assert_eq!(current.deadline_at_ms, admitted.deadline_at_ms);
+    assert_eq!(origin_after_takeover, originating_fence);
+    assert_eq!(
+        h.store.workspace_operation(&first_claim).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        h.backend.initialize_workspace(&handle, &original).await,
+        Err(AdapterError::StaleFence {
+            current_fence: current.op_fence,
+        })
+    );
+    successor_probe.release.notify_one();
+    assert_eq!(successor_task.await.unwrap(), Ok(true));
     let ready = successor
-        .run_until_ready(&workspace.id, now + Duration::from_secs(WORK_LEASE_SECONDS))
+        .run_until_ready(&workspace.id, takeover)
         .await
         .unwrap()
         .workspace;
     assert_eq!(ready.id, workspace.id);
     assert_eq!(ready.status, WorkspaceStatus::Ready);
     assert!(ready.work.lease.is_none());
-    assert!(!successor
-        .run_one(&workspace.id, now + Duration::from_secs(WORK_LEASE_SECONDS))
-        .await
-        .unwrap());
-    assert_eq!(
-        h.store.workspace_operation(&first_claim).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let successor_fence = {
+    assert!(!successor.run_one(&workspace.id, takeover).await.unwrap());
+    {
         let requests = probe.requests.lock().unwrap();
         let [initialized] = requests.as_slice() else {
             panic!("expected exactly one Workspace initialization");
@@ -252,15 +273,9 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         );
         assert_eq!(initialized.request, original.request);
         assert_eq!(initialized.provenance, original.provenance);
+        assert_eq!(initialized.authority_fence, current.op_fence);
         assert!(initialized.authority_fence > original.authority_fence);
-        initialized.authority_fence
-    };
-    assert_eq!(
-        h.backend.initialize_workspace(&handle, &original).await,
-        Err(AdapterError::StaleFence {
-            current_fence: successor_fence,
-        })
-    );
+    }
     let events = h
         .store
         .sandbox_events(&workspace.sandbox_id, 0, 50)
