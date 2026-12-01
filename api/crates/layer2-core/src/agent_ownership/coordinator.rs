@@ -350,7 +350,9 @@ impl OwnershipCoordinator {
         };
         let target = authority.placement_target().ok_or(OwnershipError::Stale)?;
         let preferred = placement.preferred_member(&target.sandbox_id, membership)?;
-        Ok(preferred.is_some_and(|preferred| preferred.instance_id != self.instance_id))
+        Ok(preferred.is_some_and(|preferred| {
+            preferred.instance_id != self.instance_id && preferred.can_claim(membership.now_ms)
+        }))
     }
 
     /// Select cleanup at consumption time: the renewal watch may discard

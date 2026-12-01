@@ -54,6 +54,65 @@ async fn full_parent_member_refuses_claim_without_rerouting() {
     );
 }
 
+#[tokio::test]
+async fn cooperative_handoff_waits_for_capacity_on_the_parent_member() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
+    ] {
+        let store = std::sync::Arc::new(MemoryOwnershipStore::at_fixed_time(1));
+        let parent = SandboxId("handoff-parent".into());
+        let destination = winner(&store, &parent, &membership(&["a", "b"]));
+        let incumbent = if destination == "a" { "b" } else { "a" };
+        let coordinator = OwnershipCoordinator::register_with_policy(
+            store.clone(),
+            member(incumbent),
+            false,
+            policy,
+        )
+        .await
+        .unwrap();
+        let agent = AgentId("retained-agent".into());
+        store.set_parent(agent.clone(), parent.clone());
+        let authority = coordinator.acquire(&agent).await.unwrap().unwrap();
+
+        let mut peer = member(&destination);
+        peer.max_owned_agents = 1;
+        store.register(peer).await.unwrap();
+        let filler = AgentId("filler".into());
+        store.set_parent(filler.clone(), parent.clone());
+        let filler = store.acquire(&filler, &destination).await.unwrap().unwrap();
+        assert_eq!(
+            winner(&store, &parent, &store.membership().await.unwrap()),
+            destination
+        );
+        assert!(coordinator.maintain().await.unwrap().is_empty());
+        assert!(authority.is_current());
+        assert_eq!(
+            store.owner(&agent).await.unwrap().unwrap().token,
+            authority.token
+        );
+
+        store.release(&filler.token).await.unwrap();
+        assert_eq!(
+            winner(&store, &parent, &store.membership().await.unwrap()),
+            destination
+        );
+        let handoffs = coordinator.maintain().await.unwrap();
+        let [candidate] = handoffs.as_slice() else {
+            panic!("the incumbent should be eligible for handoff");
+        };
+        assert!(std::sync::Arc::ptr_eq(candidate, &authority));
+        coordinator
+            .handoff(candidate, async { Ok(()) })
+            .await
+            .unwrap();
+        let replacement = store.acquire(&agent, &destination).await.unwrap().unwrap();
+        assert_eq!(replacement.token.instance_id, destination);
+        assert!(replacement.token.epoch > authority.token.epoch);
+    }
+}
+
 #[test]
 fn incompatible_live_protocol_blocks_the_entire_membership_until_expiry() {
     let store = MemoryOwnershipStore::at_fixed_time(1);
