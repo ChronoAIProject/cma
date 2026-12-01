@@ -26,11 +26,22 @@ async fn independent_reconcilers_preserve_one_unknown_obligation() {
             .unwrap(),
     );
     let controller =
-        ManagedSandboxCredentials::new(fixture.issuer.clone(), Arc::new(Tokens), custody);
+        ManagedSandboxCredentials::new(fixture.issuer.clone(), Arc::new(Tokens), custody.clone());
     let independent = MongoSandboxStore::open(&client, &fixture.name)
         .await
         .unwrap();
-    let second = fixture.issue_with(independent, controller, 9);
+    assert_eq!(
+        independent
+            .read_admitted_sandbox_operation(
+                &fixture.claim.id,
+                layer2_core::sandbox_shard_id(fixture.claim.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .as_ref(),
+        fixture.operation.as_ref(),
+    );
+    let second = fixture.issue_with(independent, custody, controller, 1);
     let second_read = fixture.peer.next().await;
     assert_eq!(second_read.method, axum::http::Method::GET);
     assert_eq!(second_read.uri.path(), "/api/v1/api-keys");
@@ -86,7 +97,12 @@ async fn provider_change_and_unavailable_observation_never_authorize_mint() {
     fixture.due_observation().await;
     assert!(matches!(
         fixture
-            .issue_with(fixture.store.clone(), controller, 2)
+            .issue_with(
+                fixture.store.clone(),
+                fixture.custody.clone(),
+                controller,
+                1
+            )
             .await
             .unwrap()
             .unwrap(),
@@ -138,7 +154,7 @@ async fn successor_cannot_store_a_result_using_predecessor_dispatch_custody() {
         value: SecretValue::new(format!("fixture_{}", uuid::Uuid::new_v4())),
     };
     assert_ne!(
-        fixture.claim.work.lease.as_ref().unwrap().fence,
+        fixture.claim.operation_lease().unwrap().op_fence,
         intent.original_fence
     );
     assert!(fixture
