@@ -1,5 +1,172 @@
 use super::*;
 
+pub(super) async fn enable_startup_budget(database: &mongodb::Database) {
+    use layer2_core::budget::{BudgetPolicy, BudgetSettings, PlatformBudgetPolicy};
+    use mongodb::bson::{doc, Document};
+
+    let settings = BudgetSettings {
+        enabled: true,
+        platform: Some(PlatformBudgetPolicy {
+            period_cap: 10_000,
+            period_start: "2026-01-01T00:00:00Z".into(),
+            period_end: "2100-01-01T00:00:00Z".into(),
+            warning_percent: 80,
+            stop_percent: 100,
+            protected_reserve: 0,
+            lag_allowance: 0,
+            cloud: None,
+        }),
+        default_policy: Some(BudgetPolicy {
+            owner_day_limit: 100,
+            turn_limit: 10,
+            max_calls_per_turn: 10,
+            day_timezone: "UTC".into(),
+            input_token_units: 1,
+            output_token_units: 1,
+            max_unobserved_units: 1,
+            usage_timeout_seconds: 60,
+        }),
+        ..Default::default()
+    };
+    settings.validate().unwrap();
+    let result = database
+        .collection::<Document>("platform_settings")
+        .update_one(
+            doc! {"_id": "platform"},
+            doc! {"$set": {"settings.model_budget": mongodb::bson::serialize_to_bson(&settings).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
+}
+
+pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::ids::AgentCommandId;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use layer2_core::sandbox::AgentOperationDelivery;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
+    let mut fixture = Fixture::new(mongodb::Client::with_uri_str(uri).await.unwrap()).await;
+    let agent = fixture
+        .harness
+        .admit_with_first_message("crash-before-write", Vec::new(), Some("Run once"))
+        .await;
+    fixture.run_startup(&agent.id).await;
+    assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+    let ready = fixture.harness.stored(&agent.id).await;
+    let command = fixture.command(&agent).await.unwrap();
+    let lease_fence = u64::try_from(command.get_i64("startup_release_fence").unwrap()).unwrap();
+    let id = AgentCommandId(command.get_str("_id").unwrap().into());
+    let authority = fixture.authority(&agent).await;
+    fixture.harness.registry.detach_owner(&authority.token);
+    let (entered, before_write) = tokio::sync::oneshot::channel();
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    let gate = Arc::new(Mutex::new(Some((entered, cancelled))));
+    let input = ConversationInputSender::spawn(1, move |input| {
+        let gate = gate.lock().unwrap().take();
+        async move {
+            assert!(matches!(
+                input,
+                ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
+            ));
+            let (entered, cancelled) =
+                gate.expect("only the original dispatch can reach the writer");
+            entered.send(()).unwrap();
+            cancelled.await.unwrap();
+            Err(AdapterError::PromptNotWritten(
+                "fixture writer retired".into(),
+            ))
+        }
+    });
+    let (_updates, receive) = mpsc::channel(4);
+    authority
+        .run(async {
+            let registry = &fixture.harness.registry;
+            let attachment = registry
+                .attach(
+                    agent.id.clone(),
+                    ready.conversation.conversation_id.clone().unwrap(),
+                    ready.conversation.runtime_generation.unwrap(),
+                    lease_fence,
+                    ready.capabilities.clone(),
+                    input,
+                    receive,
+                    Arc::new(NoopRecorder),
+                )
+                .unwrap();
+            registry.publish_and_activate(&attachment).unwrap();
+        })
+        .await
+        .unwrap();
+    let worker = super::sdk_conformance_tests::command_worker_for_startup(
+        &fixture.harness,
+        "crashed-command",
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let run = authority.run(worker.run_scheduled(&id));
+        tokio::pin!(run);
+        tokio::select! {
+            reached = before_write => reached.expect("dispatch reached its writer"),
+            result = &mut run => panic!("dispatch completed before the write boundary: {result:?}"),
+        }
+        let bound = fixture
+            .harness
+            .store
+            .get_command(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(bound.work.dispatch.is_some());
+        assert_eq!(
+            fixture
+                .harness
+                .stored(&agent.id)
+                .await
+                .conversation
+                .operation
+                .unwrap()
+                .state,
+            AgentOperationDelivery::DispatchFenced
+        );
+    })
+    .await
+    .expect("bounded pause after the durable dispatch bind");
+    // The worker disappeared before the proof returned. A later worker can
+    // reconcile the binding, but has no durable permission to send again.
+    cancel.send(()).unwrap();
+    let original = fixture
+        .harness
+        .store
+        .get_command(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    let successor = super::sdk_conformance_tests::command_worker_for_startup(
+        &fixture.harness,
+        "successor-after-crash",
+    )
+    .await;
+    authority
+        .run(successor.run_scheduled(&id))
+        .await
+        .unwrap()
+        .unwrap();
+    let retained = fixture
+        .harness
+        .store
+        .get_command(&id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.receipt, original.receipt);
+    assert_eq!(retained.work.dispatch, original.work.dispatch);
+    assert!(fixture.harness.backend.prompt_acceptances().is_empty());
+    assert!(fixture.wake.is_empty());
+    fixture.database.drop().await.unwrap();
+}
+
 pub(super) async fn recover_startup_attachment(
     fixture: &mut super::first_message_contention_tests::scoped_startup::Fixture,
     ready: &Agent,

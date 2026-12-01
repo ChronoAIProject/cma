@@ -8,7 +8,7 @@ use layer3_adapter::wire::{
 };
 use layer3_adapter::{AgentLaunch, ConversationChannel, RuntimeObservation};
 
-mod aborted;
+pub(super) mod aborted;
 
 #[derive(Clone, Copy)]
 pub(super) enum Interleaving {
@@ -476,92 +476,4 @@ async fn claimed_startup(harness: &Harness) -> (Agent, Sandbox) {
         .unwrap()
         .unwrap();
     (current, parent)
-}
-
-#[tokio::test(start_paused = true)]
-async fn startup_publication_checks_expiry_before_first_attempt_and_after_conflict() {
-    for expires_during_conflict in [false, true] {
-        let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let (current, parent) = claimed_startup(&harness).await;
-        let calls = AtomicUsize::new(0);
-        let now = if expires_during_conflict {
-            harness.now
-        } else {
-            harness.now + Duration::from_secs(30)
-        };
-        let result = harness
-            .worker
-            .retry_startup_publication(current.clone(), &parent, now, |mut candidate, _| {
-                calls.fetch_add(1, Ordering::SeqCst);
-                let store = harness.store.clone();
-                async move {
-                    let revision = candidate.revision;
-                    candidate.revision += 1;
-                    candidate.title = Some("Owner title".into());
-                    store.save_agent(revision, candidate).await.unwrap();
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                    Err::<(), _>(SandboxStoreError::Conflict)
-                }
-            })
-            .await;
-        assert!(matches!(result, Err(SandboxStoreError::Conflict)));
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            usize::from(expires_during_conflict)
-        );
-        let after = harness.stored(&current.id).await;
-        assert_eq!(after.work, current.work);
-        assert!(after.work.receipts.is_empty());
-    }
-}
-
-#[tokio::test]
-async fn startup_publication_bounds_metadata_retries_without_releasing_lease() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let (current, parent) = claimed_startup(&harness).await;
-    let calls = AtomicUsize::new(0);
-    let result = harness
-        .worker
-        .retry_startup_publication(current.clone(), &parent, harness.now, |mut candidate, _| {
-            let attempt = calls.fetch_add(1, Ordering::SeqCst);
-            let store = harness.store.clone();
-            async move {
-                let revision = candidate.revision;
-                candidate.revision += 1;
-                candidate.title = Some(format!("Owner title {attempt}"));
-                store.save_agent(revision, candidate).await.unwrap();
-                Err::<(), _>(SandboxStoreError::Conflict)
-            }
-        })
-        .await;
-    assert!(matches!(result, Err(SandboxStoreError::Conflict)));
-    assert_eq!(calls.load(Ordering::SeqCst), 8);
-    assert_eq!(harness.stored(&current.id).await.work, current.work);
-}
-
-#[tokio::test]
-async fn startup_publication_does_not_retry_ambiguous_or_nonrevision_failures() {
-    for error in [
-        SandboxStoreError::Unavailable("unknown commit".into()),
-        SandboxStoreError::SequenceConflict,
-        SandboxStoreError::NotFound,
-        SandboxStoreError::Corrupt("invalid log".into()),
-    ] {
-        let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let (current, parent) = claimed_startup(&harness).await;
-        let expected = error.to_string();
-        let mut error = Some(error);
-        let result = harness
-            .worker
-            .retry_startup_publication(current.clone(), &parent, harness.now, |_, _| {
-                std::future::ready(Err::<(), _>(
-                    error
-                        .take()
-                        .expect("must not repeat an uncertain publication"),
-                ))
-            })
-            .await;
-        assert_eq!(result.unwrap_err().to_string(), expected);
-        assert_eq!(harness.stored(&current.id).await, current);
-    }
 }

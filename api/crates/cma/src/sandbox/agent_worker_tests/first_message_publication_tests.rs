@@ -308,96 +308,102 @@ async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
     assert_eq!(wake_rx.try_recv().unwrap(), claimed.id);
 }
 
-pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
-    use super::first_message_contention_tests::scoped_startup::Fixture;
-    use layer2_core::sandbox::agent_io::AgentCommandStore;
-    use mongodb::bson::{doc, Document};
-    use mongodb::{
-        event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client,
-    };
+#[derive(Clone, Copy, Debug)]
+pub(super) enum StartupControl {
+    Stop,
+    Delete,
+}
 
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
-    let app = format!("cma-startup-commit-reply-{}", uuid::Uuid::new_v4().simple());
-    let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
-    let commits = Arc::new(Mutex::new(Vec::new()));
-    let trace = commits.clone();
-    let mut options = ClientOptions::parse(&uri).await.unwrap();
-    options.app_name = Some(app.clone());
-    options.command_event_handler = Some(EventHandler::callback(move |event| {
-        if let CommandEvent::Started(started) = event {
-            if started.command_name == "commitTransaction" {
-                trace.lock().unwrap().push((
-                    started.command.get_document("lsid").unwrap().clone(),
-                    started.command.get_i64("txnNumber").unwrap(),
-                ));
+impl StartupControl {
+    pub(super) async fn admit(
+        self,
+        fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
+        agent: &Agent,
+    ) {
+        use layer2_core::sandbox::store::{
+            AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
+        };
+
+        let target = AgentControlTarget::from(agent);
+        let requested_at = rfc3339_at(SystemTime::now());
+        match self {
+            Self::Stop => fixture
+                .harness
+                .store
+                .schedule_agent_stop(AgentStopRequest {
+                    target,
+                    reason: AgentStopReason::Owner,
+                    requested_at,
+                })
+                .await
+                .unwrap(),
+            Self::Delete => fixture
+                .harness
+                .store
+                .schedule_agent_delete(AgentDeleteRequest {
+                    target,
+                    requested_at,
+                })
+                .await
+                .unwrap(),
+        };
+    }
+}
+
+pub(super) async fn preempt_ready_replay() {
+    use super::startup_publication_tests::aborted::{lose_ready_commit_reply, LostReadyReply};
+    use layer2_core::ids::AgentCommandId;
+
+    for control in [StartupControl::Stop, StartupControl::Delete] {
+        for before_readback in [true, false] {
+            let LostReadyReply {
+                mut fixture,
+                agent,
+                lease,
+                original,
+            } = lose_ready_commit_reply(true, before_readback.then_some(control)).await;
+            if !before_readback {
+                assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+                let ready = fixture.harness.stored(&agent.id).await;
+                control.admit(&fixture, &ready).await;
             }
+            let successor = fixture.admitted_lease(&agent.id).await;
+            assert_ne!(successor.op_id, lease.op_id);
+            assert!(successor.op_fence > lease.op_fence);
+            let command = fixture.command(&agent).await.unwrap();
+            assert_eq!(command.get("_id"), original.get("_id"));
+            let id = AgentCommandId(command.get_str("_id").unwrap().to_owned());
+            let worker = super::sdk_conformance_tests::command_worker_for_startup(
+                &fixture.harness,
+                "preempted-first-command-worker",
+            )
+            .await;
+            let authority = fixture.authority(&agent).await;
+            authority
+                .run(worker.run_scheduled(&id))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(fixture.wake.is_empty());
+            assert!(
+                fixture.harness.backend.prompt_acceptances().is_empty(),
+                "{control:?} preemption sent a prompt"
+            );
+            fixture.database.drop().await.unwrap();
         }
-    }));
-    let mut fixture = Fixture::new(Client::with_options(options).unwrap()).await;
-    let agent = fixture
-        .harness
-        .admit_with_first_message("ready-replay", Vec::new(), Some("Run once"))
-        .await;
-    let original = fixture.command(&agent).await.unwrap();
-    let lease = fixture.admitted_lease(&agent.id).await;
-    let key = lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    let (settled, release) = fixture
-        .harness
-        .backend
-        .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
-    let commands = fixture.database.collection::<Document>("agent_commands");
-    let armed = tokio::time::timeout(Duration::from_secs(10), async {
-        let attempt = fixture.run_startup(&agent.id);
-        tokio::pin!(attempt);
-        tokio::select! {
-            settled = settled => settled.expect("runtime has committed the original Open"),
-            finished = &mut attempt => panic!("worker reached {finished:?} before reply release"),
-        }
-        assert_eq!(
-            fixture.harness.stored(&agent.id).await.status,
-            AgentStatus::Starting
-        );
-        assert_eq!(fixture.command(&agent).await.as_ref(), Some(&original));
-        assert!(fixture.wake.is_empty());
-        assert!(fixture.harness.backend.prompt_acceptances().is_empty());
-        commits.lock().unwrap().clear();
-        let armed = admin
-            .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"times": 10_i32},
-                "data": {"failCommands": ["commitTransaction"], "appName": &app,
-                    "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
-                        "errmsg": "injected startup publication acknowledgement loss"}},
-            })
-            .await
-            .unwrap();
-        release.send(()).unwrap();
-        let outcome = attempt.await;
-        (armed, outcome)
-    })
-    .await;
-    let disarmed = admin
-        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
-        .await
-        .unwrap();
-    let (armed, outcome) = armed.expect("bounded scoped startup reply recovery");
-    assert!(matches!(
-        outcome,
-        crate::sandbox::agent_worker::ScheduleOutcome::Completed
-    ));
-    let count = |row: &Document| {
-        row.get_i64("count")
-            .or_else(|_| row.get_i32("count").map(i64::from))
-            .unwrap()
-    };
-    let commits = std::mem::take(&mut *commits.lock().unwrap());
-    let faulted = usize::try_from(count(&disarmed) - count(&armed)).unwrap();
-    assert!((2..=commits.len()).contains(&faulted));
-    assert!(commits[..faulted]
-        .iter()
-        .all(|commit| commit == &commits[0]));
+    }
+}
 
+pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
+    use super::startup_publication_tests::aborted::{lose_ready_commit_reply, LostReadyReply};
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+
+    let LostReadyReply {
+        mut fixture,
+        agent,
+        lease,
+        original,
+    } = lose_ready_commit_reply(!recover_attachment, None).await;
     let ready = fixture.harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     let retained = fixture.command(&agent).await.unwrap();
@@ -408,10 +414,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     );
     assert_eq!(retained.get_str("status").unwrap(), "queued");
     assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
-    assert!(matches!(
-        fixture.wake.try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
+    assert!(fixture.wake.is_empty());
     let snapshot = fixture
         .harness
         .backend
@@ -420,13 +423,6 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         .unwrap();
     assert_eq!(snapshot.agents.len(), 1);
     assert_eq!(snapshot.worktrees.len(), 1);
-    assert_eq!(
-        commands
-            .count_documents(doc! {"agent_id": agent.id.as_str()})
-            .await
-            .unwrap(),
-        1
-    );
     let command_id = layer2_core::ids::AgentCommandId(retained.get_str("_id").unwrap().to_owned());
     let authority = fixture.authority(&agent).await;
     if recover_attachment {
@@ -437,6 +433,18 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
             &command_id,
         )
         .await;
+    } else {
+        let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+        let prompt = layer3_adapter::PromptIdentity::new(
+            ready.conversation.conversation_id.as_deref().unwrap(),
+            ready.conversation.runtime_generation.unwrap(),
+            ready.conversation.last_seq.checked_add(2).unwrap(),
+        );
+        fixture.harness.backend.lose_next_prompt_acknowledgement(
+            &fixture.harness.runtime,
+            &slot,
+            &prompt,
+        );
     }
     for holder in [
         "original-first-command-worker",

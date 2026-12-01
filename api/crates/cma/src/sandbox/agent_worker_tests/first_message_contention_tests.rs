@@ -156,7 +156,7 @@ pub(super) mod scoped_startup {
         AgentStartupWriteCustody, AgentStartupWrites,
     };
     use crate::sandbox::agent_worker::ScheduleOutcome;
-    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Phase};
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof, RollbackCause,
     };
@@ -330,6 +330,13 @@ pub(super) mod scoped_startup {
         }
 
         pub async fn run_startup_if_due(&self, id: &AgentId) -> Option<ScheduleOutcome> {
+            self.try_run_startup_if_due(id).await.unwrap()
+        }
+
+        pub async fn try_run_startup_if_due(
+            &self,
+            id: &AgentId,
+        ) -> Result<Option<ScheduleOutcome>, LifecycleTaskFailure> {
             let now = SystemTime::now();
             let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
             let scope = placement.work_scope().unwrap();
@@ -339,19 +346,19 @@ pub(super) mod scoped_startup {
                 .due_work_in(now, 8, &scope)
                 .await
                 .unwrap();
-            let candidate = due.iter().find(|candidate| &candidate.id == id)?;
-            Some(
-                self.harness
-                    .worker
-                    .run_scheduled_outcome_in(
-                        candidate,
-                        now,
-                        &LifecycleAttempt::new(Phase::Execution, Some(id)),
-                        &self.routing,
-                    )
-                    .await
-                    .unwrap(),
-            )
+            let Some(candidate) = due.iter().find(|candidate| &candidate.id == id) else {
+                return Ok(None);
+            };
+            self.harness
+                .worker
+                .run_scheduled_outcome_in(
+                    candidate,
+                    now,
+                    &LifecycleAttempt::new(Phase::Execution, Some(id)),
+                    &self.routing,
+                )
+                .await
+                .map(Some)
         }
 
         pub async fn command(&self, agent: &Agent) -> Option<Document> {
@@ -387,12 +394,14 @@ pub(super) mod scoped_startup {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn c3_first_prompt_commits_with_ready() {
+    use super::startup_publication_tests::aborted::startup_hold;
     use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
     for first in [Some("Original startup prompt"), None] {
         let mut fixture =
             scoped_startup::Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
+        super::first_message_cases::enable_startup_budget(&fixture.database).await;
         let agent = fixture
             .harness
             .admit_with_first_message("atomic-ready", Vec::new(), first)
@@ -406,6 +415,8 @@ async fn c3_first_prompt_commits_with_ready() {
             .backend
             .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
         let before = fixture.command(&agent).await;
+        let hold = startup_hold(&fixture, &agent).await;
+        assert_eq!(hold.is_some(), first.is_some());
         assert_eq!(
             before
                 .as_ref()
@@ -453,6 +464,7 @@ async fn c3_first_prompt_commits_with_ready() {
             Some(conversation.as_str())
         );
         let after = fixture.command(&agent).await;
+        assert_eq!(startup_hold(&fixture, &agent).await, hold);
         if let Some(before) = before {
             let after = after.expect("original command survives Ready publication");
             assert_eq!(after.get("_id"), before.get("_id"));
@@ -473,8 +485,11 @@ async fn c3_first_prompt_commits_with_ready() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3f_ready_commit_loss_does_not_resend_first_command() {
     super::first_message_publication_tests::ready_commit_reply_loss(false).await;
+    super::startup_publication_tests::aborted::unconfirmed_ready_stays_in_recovery().await;
+    super::first_message_publication_tests::preempt_ready_replay().await;
+    super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding().await;
 }
