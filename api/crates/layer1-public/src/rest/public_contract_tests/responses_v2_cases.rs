@@ -1,5 +1,5 @@
 use super::Scenario;
-use crate::responses::v2::tests::{context, fixture};
+use crate::responses::v2::tests::{context, fixture, paged_fixture};
 use axum::Extension;
 use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
@@ -13,8 +13,20 @@ use layer2_core::{
 
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let mode = name.strip_prefix("responses_v2_")?;
-    assert!(["owner", "output_owner", "foreign", "anonymous", "failed"].contains(&mode));
-    let f = fixture().await;
+    assert!([
+        "owner",
+        "output_owner",
+        "foreign",
+        "anonymous",
+        "failed",
+        "paged"
+    ]
+    .contains(&mode));
+    let f = if mode == "paged" {
+        paged_fixture().await
+    } else {
+        fixture().await
+    };
     let agent = f
         .store
         .get_agent(&AgentId("agt_fixture".into()))

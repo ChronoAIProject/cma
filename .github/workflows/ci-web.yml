@@ -290,6 +290,23 @@ jobs:
           path: "${{ runner.temp }}/cma-sandbox-filter"
           retention-days: 1
       -
+        name: "Local Artifacts and Settings focus contracts"
+        id: artifacts_settings_focus
+        timeout-minutes: 5
+        env:
+          CMA_ARTIFACTS_SETTINGS_EVIDENCE_DIR: "${{ runner.temp }}/cma-artifacts-settings-focus"
+        run: |
+          node node_modules/playwright/cli.js test --config e2e/artifacts-settings-focus.config.ts --list
+          node node_modules/playwright/cli.js test --config e2e/artifacts-settings-focus.config.ts
+      -
+        name: "Artifacts and Settings focus failure evidence"
+        if: "failure() && steps.artifacts_settings_focus.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "artifacts-settings-focus-failure"
+          path: "${{ runner.temp }}/cma-artifacts-settings-focus"
+          retention-days: 1
+      -
         name: "Local New agent request isolation"
         id: new_agent_request
         timeout-minutes: 5

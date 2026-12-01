@@ -172,37 +172,43 @@ impl Dispatcher {
         plan: &AdmittedPlan,
         target: &StoredTarget,
         lease: &mut Lease,
+        acknowledgement_at: Option<tokio::time::Instant>,
     ) -> Result<Option<u64>, ExecutionError> {
         const BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
         if lease.state.binding_preparation.is_none() {
             let current = self.current(plan, target).await?;
             self.journal.renew(lease).await?;
             self.journal.guard(lease).await?;
-            let observed = tokio::time::timeout(BUDGET, async {
-                use super::generation_provenance::GenerationProvenance;
-                match self
-                    .journal
-                    .inherited_binding_generation(&self.plans, plan, target)
-                    .await?
-                {
-                    GenerationProvenance::Fresh => {
-                        self.port.inspect_binding(plan, target, &current).await
+            let inspect = async {
+                tokio::time::timeout(BUDGET, async {
+                    use super::generation_provenance::GenerationProvenance;
+                    match self
+                        .journal
+                        .inherited_binding_generation(&self.plans, plan, target)
+                        .await?
+                    {
+                        GenerationProvenance::Fresh => {
+                            self.port.inspect_binding(plan, target, &current).await
+                        }
+                        GenerationProvenance::Inherited {
+                            original_admission_id,
+                            original_target_id,
+                            generation,
+                        } => Ok(BindingPreparation::Inherited {
+                            version: 1,
+                            binding_id: target.launch.provider.binding_id.to_string(),
+                            original_admission_id,
+                            original_target_id,
+                            generation,
+                        }),
                     }
-                    GenerationProvenance::Inherited {
-                        original_admission_id,
-                        original_target_id,
-                        generation,
-                    } => Ok(BindingPreparation::Inherited {
-                        version: 1,
-                        binding_id: target.launch.provider.binding_id.to_string(),
-                        original_admission_id,
-                        original_target_id,
-                        generation,
-                    }),
-                }
-            })
-            .await
-            .map_err(|_| ExecutionError::Unavailable)??;
+                })
+                .await
+                .map_err(|_| ExecutionError::Unavailable)?
+            };
+            let observed = self
+                .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, inspect)
+                .await?;
             self.journal
                 .pin_binding_preparation(lease, plan, target, observed)
                 .await?;
@@ -218,10 +224,14 @@ impl Dispatcher {
             if lease.state.event_expires_at <= (self.journal.clock)() {
                 return Err(ExecutionError::Expired);
             }
-            let receipt =
+            let reserve = async {
                 tokio::time::timeout(BUDGET, self.port.reserve_binding(target, &current, &intent))
                     .await
-                    .map_err(|_| ExecutionError::Unavailable)??;
+                    .map_err(|_| ExecutionError::Unavailable)?
+            };
+            let receipt = self
+                .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, reserve)
+                .await?;
             self.journal
                 .record_binding_preparation(lease, plan, target, receipt)
                 .await?;
@@ -289,8 +299,14 @@ impl Dispatcher {
         // Pending has no prepared body or durable start marker. A Prepared
         // target may already have posted from another owner and been refused.
         let first_attempt = lease.state.phase == Phase::Pending;
+        let acknowledgement_at = matches!(lease.state.phase, Phase::Pending | Phase::Prepared)
+            .then(|| self.preparation_acknowledgement_at(plan, target, &current))
+            .flatten();
         if first_attempt {
-            if let Err(error) = self.prepare_pending(plan, target, lease, current).await {
+            if let Err(error) = self
+                .prepare_pending(plan, target, lease, current.clone(), acknowledgement_at)
+                .await
+            {
                 self.observe_preparation_failure(plan, target, &error).await;
                 return Err(error);
             }
@@ -300,7 +316,22 @@ impl Dispatcher {
         // Media/conversation preparation has its own bound. Renew the still
         // owned lease so it cannot consume the subsequent acceptance budget.
         self.journal.renew(lease).await?;
-        if let Err(error) = self.port.prepare_continuations(plan, target, &body).await {
+        let continuations = self.port.prepare_continuations(plan, target, &body);
+        let acknowledgement_at = acknowledgement_at.filter(|_| {
+            body.delivery.destination.is_origin()
+                && readiness_acknowledgement::allows_acknowledgement(&body.delivery.policy)
+        });
+        if let Err(error) = self
+            .wait_for_preparation(
+                plan,
+                target,
+                lease,
+                &current,
+                acknowledgement_at,
+                continuations,
+            )
+            .await
+        {
             self.observe_preparation_failure(plan, target, &error).await;
             return Err(error);
         }
