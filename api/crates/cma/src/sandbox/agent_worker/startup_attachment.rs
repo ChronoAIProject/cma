@@ -28,9 +28,8 @@ impl AgentWorker {
             )
         });
         let (updates, mut receiver) = mpsc::channel(UPDATE_BUFFER);
-        let quiet = recovered_prompt.is_none()
-            && agent.status == layer2_core::sandbox::AgentStatus::Ready
-            && agent.work.step == AgentWorkStep::PublishConnection;
+        let quiet =
+            recovered_prompt.is_none() && agent.status == layer2_core::sandbox::AgentStatus::Ready;
         let restoring = async {
             let channel = self
                 .reconnect(
@@ -258,11 +257,7 @@ impl AgentWorker {
         agent: &Agent,
         context: &AgentContext,
     ) -> Result<AgentOpenRequest, WorkerFailure> {
-        let open = agent
-            .work
-            .receipts
-            .iter()
-            .find(|receipt| receipt.step == AgentWorkStep::OpenConversation);
+        let open = agent.work.original_open.as_ref();
         let numbered = open
             .and_then(|receipt| {
                 layer3_adapter::AgentProcessAction::Open
@@ -380,9 +375,8 @@ pub(in super::super) fn validated_open_request(
     let request = initial_open_request(agent, context);
     if agent
         .work
-        .receipts
-        .iter()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+        .original_open
+        .as_ref()
         .filter(|receipt| {
             receipt.operation_id == request.operation_id
                 && receipt.request_sha256 == request.request_sha256

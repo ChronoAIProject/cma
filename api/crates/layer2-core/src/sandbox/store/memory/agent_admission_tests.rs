@@ -352,7 +352,7 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     {
         let mut state = store.lock();
         state.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
-        state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Installing;
+        state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
     }
     assert_eq!(
         store.admit_agent(admission("sandbox-not-ready")).await,

@@ -99,10 +99,7 @@ fn eligible(
             .is_some_and(|skill| skill.status == AgentSkillInstallStatus::Pending)
         && sandbox.id == agent.sandbox_id
         && sandbox.owner == agent.owner
-        && (matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::CredentialRotating
-        ) || sandbox.restored_connection_is_ready(agent))
+        && (sandbox.status == SandboxStatus::Active || sandbox.restored_connection_is_ready(agent))
         && sandbox.lifecycle.checkpoint_capture.is_none()
         && sandbox.credential.delivered
         && sandbox.runtime.as_ref().is_some_and(|runtime| {
