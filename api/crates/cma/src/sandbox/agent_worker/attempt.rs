@@ -1,6 +1,6 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
-use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
 
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
@@ -60,7 +60,7 @@ impl AgentWorker {
     pub(in crate::sandbox) async fn run_scheduled_outcome_in(
         &self,
         candidate: &ScopedCandidate<AgentId>,
-        _now: SystemTime,
+        now: SystemTime,
         attempt: &LifecycleAttempt,
         routing: &DispatchRouting,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
@@ -76,55 +76,98 @@ impl AgentWorker {
             .scoped_operations
             .get()
             .ok_or_else(|| attempt.store(Origin::Claim, scoped_store_unavailable()))?;
-        let Some(claim) = operations
-            .claim_in(&scope, candidate, attempt.workspace_wait_revision())
+        let ownership = self.config.ownership.as_ref().ok_or_else(|| {
+            attempt.store(
+                Origin::OwnershipAcquire,
+                SandboxStoreError::Unavailable("Agent receiver ownership is unavailable".into()),
+            )
+        })?;
+        let target = AgentPlacementTarget {
+            agent_id: candidate.id.clone(),
+            sandbox_id: candidate.sandbox_id.clone(),
+        };
+        let Some(authority) = ownership
+            .acquire_target(&target)
             .await
-            .map_err(|error| attempt.store(Origin::Claim, error))?
+            .map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
         else {
-            if let Some(revision) = attempt.workspace_wait_revision() {
-                if self
-                    .workspace_wait_retry_superseded(&candidate.id, revision)
-                    .await
-                {
-                    return Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded);
-                }
-            }
             return Ok(ScheduleOutcome::Idle);
         };
-        if !claim.matches_candidate(candidate, scope.member_instance_id) {
+        if authority.placement_target() != Some(&target)
+            || authority.token.agent_id != candidate.id
+            || authority.token.instance_id != scope.member_instance_id
+            || authority.token.protocol != scope.protocol
+        {
             return Err(attempt.store(
-                Origin::Claim,
-                SandboxStoreError::InvalidTransaction("Agent claim returned different lineage"),
+                Origin::OwnershipAcquire,
+                SandboxStoreError::InvalidTransaction(
+                    "Agent receiver custody has different lineage",
+                ),
             ));
         }
         let scope_is_current = || {
-            routing
-                .snapshot(tokio::time::Instant::now())
-                .is_some_and(|view| {
-                    view.work_scope().is_some_and(|scope| {
-                        scope.member_instance_id == claim.context.lease.owner_member
-                            && scope.accepts(candidate)
+            authority.is_current()
+                && routing
+                    .snapshot(tokio::time::Instant::now())
+                    .is_some_and(|view| {
+                        view.work_scope().is_some_and(|scope| {
+                            scope.member_instance_id == authority.token.instance_id
+                                && scope.protocol == authority.token.protocol
+                                && scope.accepts(candidate)
+                        })
                     })
-                })
         };
-        if !scope_is_current() {
-            return Ok(ScheduleOutcome::Idle);
-        }
-        use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
-        let outcome = claim
-            .execute(operations.as_ref(), &scope_is_current)
-            .await
-            .map_err(|error| {
-                let error = match error {
-                    ExecError::Store(error) => error,
-                    other => SandboxStoreError::Corrupt(other.to_string()),
+        authority
+            .run(async {
+                if !scope_is_current() {
+                    return Ok(ScheduleOutcome::Idle);
+                }
+                let Some(claim) = operations
+                    .claim_in(&scope, candidate, now, attempt.workspace_wait_revision())
+                    .await
+                    .map_err(|error| attempt.store(Origin::Claim, error))?
+                else {
+                    if let Some(revision) = attempt.workspace_wait_revision() {
+                        if self
+                            .workspace_wait_retry_superseded(&candidate.id, revision)
+                            .await
+                        {
+                            return Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded);
+                        }
+                    }
+                    return Ok(ScheduleOutcome::Idle);
                 };
-                attempt.store(Origin::Execute, error)
-            })?;
-        Ok(match outcome {
-            Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
-            _ => ScheduleOutcome::Completed,
-        })
+                if !claim.matches_candidate(candidate, scope.member_instance_id)
+                    || claim.context.owner_epoch != authority.token.epoch
+                {
+                    return Err(attempt.store(
+                        Origin::Claim,
+                        SandboxStoreError::InvalidTransaction(
+                            "Agent claim returned different lineage",
+                        ),
+                    ));
+                }
+                if !scope_is_current() {
+                    return Ok(ScheduleOutcome::Idle);
+                }
+                use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+                let outcome = claim
+                    .execute(operations.as_ref(), &scope_is_current)
+                    .await
+                    .map_err(|error| {
+                        let error = match error {
+                            ExecError::Store(error) => error,
+                            other => SandboxStoreError::Corrupt(other.to_string()),
+                        };
+                        attempt.store(Origin::Execute, error)
+                    })?;
+                Ok(match outcome {
+                    Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
+                    _ => ScheduleOutcome::Completed,
+                })
+            })
+            .await
+            .map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?
     }
 
     /// Keep the startup/cleanup execution state machine behind a boxed boundary

@@ -83,6 +83,7 @@ pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
         &self,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
         workspace_wait_revision: Option<u64>,
     ) -> Result<Option<AgentOperationClaim>, SandboxStoreError>;
 
