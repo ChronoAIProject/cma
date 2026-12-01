@@ -1,6 +1,6 @@
 //! Reopen a retained conversation under its admitted runtime and current work lease.
 #[cfg(test)]
-use super::support::{claimed_fence, PublicationParents, WorkerFailure};
+use super::support::{claimed_fence, PublicationParents};
 use super::{
     restart_teardown::runtime_identity,
     support::{runtime_options, AgentContext},
@@ -110,7 +110,7 @@ impl AgentWorker {
         let (updates, mut receiver) = tokio::sync::mpsc::channel(256);
         let request = restart_request(&claimed, source, &restart_lease, &open)
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let handshake = self.restart_and_attach(&claimed, &context, &request, &open, updates);
+        let handshake = self.restart_and_attach(&claimed, &context, &request, &open, None, updates);
         let timeout = self.config.open_timeout.min(remaining);
         let channel = tokio::time::timeout(
             timeout,
@@ -206,6 +206,7 @@ impl AgentWorker {
         context: &AgentContext,
         request: &RestartAgentRequest,
         open: &AgentOpenRequest,
+        stream_id: Option<uuid::Uuid>,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> Result<(DurableAgentControlReceipt, ConversationChannel), AdapterError> {
         let adapter = &self.dependencies.adapter;
@@ -228,7 +229,7 @@ impl AgentWorker {
             boot_id: provenance.runtime.boot_id.clone(),
             rt_op_id: response.receipt.rt_op_id.clone(),
             conversation_id: response.receipt.reopened.conversation_id.clone(),
-            stream_id: None,
+            stream_id,
         };
         let channel = with_hosted_attachment_identity(
             identity,
@@ -264,19 +265,6 @@ impl AgentWorker {
                 .await
                 .and_then(|status| status.ready_process_identity())
                 .is_ok_and(|identity| identity == runtime_identity(pin))
-    }
-
-    #[cfg(test)]
-    async fn retry_restart(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
-        self.handle_failure(
-            agent,
-            WorkerFailure::retryable(
-                "agent_restart_pending",
-                "the admitted Agent restart is awaiting exact runtime confirmation",
-            ),
-            now,
-        )
-        .await
     }
 }
 
@@ -422,8 +410,15 @@ impl AgentWorker {
                     "retained Restart receiver is unavailable".into(),
                 ));
             }
-            self.restart_and_attach(agent, &context, &request, &dispatch.attachment, updates)
-                .await
+            self.restart_and_attach(
+                agent,
+                &context,
+                &request,
+                &dispatch.attachment,
+                dispatch.stream_id,
+                updates,
+            )
+            .await
         };
         let (acknowledgement, channel) = match tokio::time::timeout(timeout, effect).await {
             Ok(Ok(result)) => result,

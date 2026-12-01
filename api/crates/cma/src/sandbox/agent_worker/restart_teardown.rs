@@ -264,6 +264,23 @@ impl AgentWorker {
         )
         .await
     }
+
+    #[cfg(test)]
+    pub(super) async fn retry_restart(
+        &self,
+        agent: Agent,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        self.handle_failure(
+            agent,
+            WorkerFailure::retryable(
+                "agent_restart_pending",
+                "the admitted Agent restart is awaiting exact runtime confirmation",
+            ),
+            now,
+        )
+        .await
+    }
 }
 
 impl AgentWorker {

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub(in crate::store) const PINNED_RESTART_DISPATCH: &str = "agent_restart_dispatch";
 pub(in crate::store) const SETTLED_RESTART_DISPATCH: &str = "agent_restart_open_qualification";
+pub(in crate::store) const ACTIVE_RESTART_STREAM: &str = "control_restart_stream_v1";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +25,8 @@ pub(crate) struct PinnedRestartDispatch {
     pub(crate) payload: RestartAgentPayload,
     pub(crate) provenance: MutationProvenance,
     pub(crate) attachment: AgentOpenRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stream_id: Option<uuid::Uuid>,
 }
 
 impl PinnedRestartDispatch {
@@ -52,6 +55,7 @@ impl PinnedRestartDispatch {
             && self.attachment.operation_id == self.payload.rt_op_id
             && self.attachment.resume_conversation.as_deref() == Some(conversation_id)
             && self.attachment.has_valid_sha256()
+            && self.stream_id.is_none_or(|id| !id.is_nil())
             && layer2_core::profiles::content_digest(&self.payload)
                 .is_ok_and(|digest| digest == self.payload_sha256)
     }
@@ -123,6 +127,12 @@ impl MongoSandboxStore {
                 payload: request.request,
                 provenance: provenance.clone(),
                 attachment,
+                stream_id: row
+                    .get(ACTIVE_RESTART_STREAM)
+                    .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+                    .transpose()
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                    .flatten(),
             },
         };
         if pinned.provenance != provenance || !pinned.matches(agent, lease) {
@@ -173,6 +183,29 @@ impl MongoSandboxStore {
             CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(fail(error)),
         }
     }
+}
+
+pub(super) fn retained_stream(
+    row: &Document,
+    agent: &Agent,
+) -> Result<Option<uuid::Uuid>, SandboxStoreError> {
+    let checkpoint = crate::store::agent_conversation_store::checkpoint::read(row)?;
+    let Some(output) = checkpoint
+        .filter(|checkpoint| {
+            Some(checkpoint.runtime_generation) == agent.conversation.runtime_generation
+                && Some(checkpoint.native_conversation_id.as_str())
+                    == agent.conversation.conversation_id.as_deref()
+                && checkpoint.after_seq <= agent.conversation.last_seq
+        })
+        .and_then(|checkpoint| checkpoint.output)
+    else {
+        return Ok(None);
+    };
+    uuid::Uuid::parse_str(&output.stream_id)
+        .ok()
+        .filter(|id| !id.is_nil() && id.to_string() == output.stream_id)
+        .map(Some)
+        .ok_or_else(|| SandboxStoreError::Corrupt("invalid retained Restart stream".into()))
 }
 
 pub(super) fn plan(
@@ -238,4 +271,49 @@ pub(super) fn plan(
         predecessor_stop_operation: source.stop.operation_id.clone(),
     };
     Ok((next, acceptance))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::agent_conversation_store::checkpoint;
+    use crate::store::agent_log_segments::mongo_tests::fixtures;
+    use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
+    use layer3_adapter::RuntimeOutputSource;
+
+    #[test]
+    fn restart_collects_stream_only_from_the_retained_conversation_generation() {
+        let mut agent = fixtures::agent();
+        agent.conversation.conversation_id = Some("retained-conversation".into());
+        agent.conversation.runtime_generation = Some(7);
+        let stream = uuid::Uuid::parse_str("93111111-1111-4111-8111-111111111111").unwrap();
+        let checkpoint = AgentMessageCheckpoint {
+            version: 1,
+            update_id: "93111111-1111-4111-8111-111111111112".into(),
+            update_fingerprint: "a".repeat(64),
+            native_conversation_id: "retained-conversation".into(),
+            runtime_generation: 7,
+            active_turn: None,
+            after_seq: agent.conversation.last_seq,
+            assembly: Default::default(),
+            outcome: AgentUpdateOutcome {
+                appended: vec![],
+                turn_closed: false,
+            },
+            output: Some(RuntimeOutputSource {
+                stream_id: stream.to_string(),
+                cursor: 3,
+                native_conversation_id: "retained-conversation".into(),
+                payload_sha256: "b".repeat(64),
+            }),
+        };
+        let mut row = Document::new();
+        checkpoint::set_field(&mut row, &checkpoint).unwrap();
+        assert_eq!(retained_stream(&row, &agent).unwrap(), Some(stream));
+        agent.conversation.runtime_generation = Some(8);
+        assert_eq!(retained_stream(&row, &agent).unwrap(), None);
+        agent.conversation.runtime_generation = Some(7);
+        agent.conversation.conversation_id = Some("replacement-conversation".into());
+        assert_eq!(retained_stream(&row, &agent).unwrap(), None);
+    }
 }

@@ -230,6 +230,15 @@ async fn apply(
             .map_err(AgentControlStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
+    let stream = plan::retained_stream(row, &current.agent)
+        .map_err(store_error)
+        .map_err(ApplyError::Domain)?;
+    fields.insert(
+        plan::ACTIVE_RESTART_STREAM,
+        record_bson(&stream)
+            .map_err(AgentControlStoreError::Corrupt)
+            .map_err(ApplyError::Domain)?,
+    );
     crate::store::agent_conversation_store::carry_checkpoint_fields(
         row,
         &current.agent,

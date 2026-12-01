@@ -5,7 +5,10 @@ use crate::store::{
     },
     agent_control_transaction::{
         restart::{
-            plan::{PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH},
+            plan::{
+                PinnedRestartDispatch, ACTIVE_RESTART_STREAM, PINNED_RESTART_DISPATCH,
+                SETTLED_RESTART_DISPATCH,
+            },
             ACTIVE_RESTART_FIELD,
         },
         restart_dispatch::{read_work, DISPATCH_FIELD},
@@ -247,6 +250,25 @@ impl MongoSandboxStore {
             CONNECTION_FIELD,
             record_bson(attachment).map_err(SandboxStoreError::Corrupt)?,
         );
+        let binding = snapshot
+            .sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let runtime_attachment = doc! {
+            "version": 1_i64,
+            "runtime_id": &binding.runtime_id,
+            "provision_generation": signed(provenance.runtime.generation, "provision generation")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "boot_id": &provenance.runtime.boot_id,
+            "rt_op_id": &response.receipt.rt_op_id,
+            "authority_fence": fence,
+            "conversation_id": reopened_conversation,
+            "conversation_generation": signed(accepted.next_incarnation, "conversation generation")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "stream_id": dispatch.stream_id.map(|id| id.to_string()),
+        };
+        fields.insert("runtime_attachment", &runtime_attachment);
         let receipt = record_bson(acknowledgement).map_err(SandboxStoreError::Corrupt)?;
         fields.insert("agent_restart_finality", receipt.clone());
         fields.insert(SETTLED_RESTART_DISPATCH, &pinned);
@@ -268,6 +290,7 @@ impl MongoSandboxStore {
             },
             doc! {"$set": fields, "$unset": {
                 ACTIVE_RESTART_FIELD: "", DISPATCH_FIELD: "", PINNED_RESTART_DISPATCH: "",
+                (ACTIVE_RESTART_STREAM): "",
             }},
         ).await.map_err(guard_error)?;
         if outcome != TransitionOutcome::Applied {
@@ -283,6 +306,7 @@ impl MongoSandboxStore {
                     .find_one(doc! {
                         "_id": agent.id.as_str(), "status": "ready",
                         "agent_settled_operation": settled, "agent_restart_finality": receipt,
+                        "runtime_attachment": runtime_attachment,
                         SETTLED_RESTART_DISPATCH: pinned,
                     })
                     .read_concern(mongodb::options::ReadConcern::majority())
