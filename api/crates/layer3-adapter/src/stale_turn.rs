@@ -1,7 +1,9 @@
 //! Runtime evidence for settling an already accepted prompt.
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentSlot, PromptIdentity, RuntimeHandle, RuntimeOutputSource};
+use crate::{
+    wire::v4::StaleTurnStopRequest, AgentSlot, PromptIdentity, RuntimeHandle, RuntimeOutputSource,
+};
 
 pub const SEAL_VERSION: u32 = 1;
 pub const MAX_SEAL_BYTES: usize = 4_096;
@@ -135,11 +137,12 @@ pub trait StaleTurnProducer: Send + Sync {
         max_evidence_bytes: usize,
     ) -> Result<StaleTurnEvidence, StaleTurnHold>;
 
-    /// Submit one exact stop after the caller has revalidated ownership and eligibility.
+    /// Submit one exact stop with the same admitted key on every retry and takeover.
+    /// The caller must first revalidate ownership and eligibility.
     /// Acknowledgement only confirms submission. Observe the ordered result separately.
     async fn request_stale_turn_stop(
         &self,
-        _target: &StaleTurnTarget,
+        _request: &StaleTurnStopRequest,
     ) -> Result<(), StaleTurnHold> {
         Err(StaleTurnHold::Unsupported)
     }

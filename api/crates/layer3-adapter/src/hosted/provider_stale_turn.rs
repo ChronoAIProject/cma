@@ -4,6 +4,7 @@ use crate::stale_turn::{
     StaleTurnEvidence, StaleTurnHold, StaleTurnProducer, StaleTurnSeal, StaleTurnTarget,
     MAX_SEAL_BYTES,
 };
+use crate::wire::v4::StaleTurnStopRequest;
 
 const SEAL_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -33,6 +34,7 @@ impl ProviderHostedControlTransport {
         &self,
         target: &StaleTurnTarget,
         action: &str,
+        body: &(impl serde::Serialize + Sync),
         max_bytes: usize,
     ) -> Result<(http::StatusCode, Vec<u8>), StaleTurnHold> {
         let Some(image_digest) = self.stale_turn_image.as_deref() else {
@@ -86,7 +88,7 @@ impl ProviderHostedControlTransport {
             let url = endpoint
                 .stale_turn(target.slot.as_str(), action)
                 .map_err(|_| StaleTurnHold::Unconfirmed)?;
-            let body = serde_json::to_vec(target).map_err(|_| StaleTurnHold::Unconfirmed)?;
+            let body = serde_json::to_vec(body).map_err(|_| StaleTurnHold::Unconfirmed)?;
             let reply = self
                 .native_http_for(
                     &endpoint,
@@ -129,8 +131,16 @@ impl ProviderHostedControlTransport {
 
 #[async_trait::async_trait]
 impl StaleTurnProducer for ProviderHostedControlTransport {
-    async fn request_stale_turn_stop(&self, target: &StaleTurnTarget) -> Result<(), StaleTurnHold> {
-        let (status, _) = self.stale_turn_exchange(target, "stop", 0).await?;
+    async fn request_stale_turn_stop(
+        &self,
+        request: &StaleTurnStopRequest,
+    ) -> Result<(), StaleTurnHold> {
+        if !super::super::reply::valid_sha256(&request.rt_op_id) {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        let (status, _) = self
+            .stale_turn_exchange(&request.target, "stop", request, 0)
+            .await?;
         if status == http::StatusCode::ACCEPTED {
             Ok(())
         } else {
@@ -144,7 +154,12 @@ impl StaleTurnProducer for ProviderHostedControlTransport {
         max_evidence_bytes: usize,
     ) -> Result<StaleTurnEvidence, StaleTurnHold> {
         let (status, body) = self
-            .stale_turn_exchange(target, "observe", MAX_SEAL_BYTES.min(max_evidence_bytes))
+            .stale_turn_exchange(
+                target,
+                "observe",
+                target,
+                MAX_SEAL_BYTES.min(max_evidence_bytes),
+            )
             .await?;
         if status != http::StatusCode::OK {
             return Err(StaleTurnHold::Unconfirmed);
