@@ -1,7 +1,7 @@
 //! Durable early hierarchy publication and exact restart ownership.
 use super::*;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
-use layer2_core::sandbox::{Agent, AgentStatus, AgentWorkStep, Workspace, WorkspaceOrigin};
+use layer2_core::sandbox::{Agent, AgentStatus, Workspace, WorkspaceOrigin};
 use layer2_core::WorkspaceId;
 use mongodb::bson::{doc, DateTime, Document};
 
@@ -48,7 +48,6 @@ async fn bootstrap_facade_publishes_exact_hierarchy_before_runtime_and_replays_l
             .map(|message| &message.text),
         recorded.input.setup_message.as_ref()
     );
-    assert_eq!(agent.work.step, AgentWorkStep::WaitForWorkspace);
     assert_eq!(agent.sandbox_id, f.sandbox.id);
     assert_eq!(workspace.status, WorkspaceStatus::Preparing);
     assert_eq!(workspace.resolved_commit, None);
@@ -60,6 +59,10 @@ async fn bootstrap_facade_publishes_exact_hierarchy_before_runtime_and_replays_l
     assert_eq!(workspace.profile.revision, f.workspace_profile.revision);
     assert_eq!(recorded.agent_id.as_deref(), Some(agent.id.as_str()));
     let parent = f.store.get_sandbox(&f.sandbox.id).await.unwrap().unwrap();
+    assert_eq!(
+        agent.bootstrap_lineage(&parent, &workspace),
+        Some(recorded.id.as_str())
+    );
     assert!(parent.revision > f.sandbox.revision);
     let mut expected_parent = f.sandbox.clone();
     expected_parent.revision = parent.revision;
@@ -146,6 +149,10 @@ async fn bootstrap_facade_active_parent_replay_retains_original_agent_and_exact_
     let (recorded, agent, workspace) = f.published().await;
     cancel(task).await;
     let mut parent = f.store.get_sandbox(&f.sandbox.id).await.unwrap().unwrap();
+    assert_eq!(
+        agent.bootstrap_lineage(&parent, &workspace),
+        Some(recorded.id.as_str())
+    );
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.revision += 1;
@@ -200,9 +207,8 @@ async fn bootstrap_facade_active_parent_replay_retains_original_agent_and_exact_
         work(&missing_mark),
     );
     let (_, recovered, recovered_workspace) = f.published().await;
-    assert_eq!(recovered.id, agent.id);
+    assert_eq!(recovered, agent);
     assert_eq!(recovered_workspace.id, workspace.id);
-    assert_eq!(recovered.work.step, AgentWorkStep::WaitForWorkspace);
     assert!(!lost_mark.is_finished());
     cancel(lost_mark).await;
     // Recorded-id replay does not ask an Active parent to create another
@@ -222,17 +228,7 @@ async fn bootstrap_facade_active_parent_replay_retains_original_agent_and_exact_
         .save_worktree(worktree_revision, ready_worktree)
         .await
         .unwrap();
-    let mut ready_agent = agent.clone();
-    ready_agent.work.step = AgentWorkStep::None;
-    ready_agent.conversation.conversation_id = Some("original-conversation".into());
-    ready_agent.conversation.runtime_generation = Some(1);
-    ready_agent
-        .transition(AgentStatus::Ready, layer2_core::now_rfc3339(), None)
-        .unwrap();
-    f.store
-        .save_agent(agent.revision, ready_agent)
-        .await
-        .unwrap();
+    fixture::publish_ready_agent(&f.store, agent.clone(), layer2_core::now_rfc3339()).await;
     let id = tokio::time::timeout(
         Duration::from_secs(5),
         f.restart()
