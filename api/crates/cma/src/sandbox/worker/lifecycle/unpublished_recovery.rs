@@ -1,12 +1,16 @@
-use std::time::{Instant, SystemTime};
+#[cfg(test)]
+use std::time::Instant;
+use std::time::SystemTime;
 
+#[cfg(test)]
+use layer2_core::sandbox::{
+    store::SandboxLifecycleAgentScope,
+    work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
+    SandboxEventKind,
+};
 use layer2_core::{
     rfc3339_at,
-    sandbox::{
-        store::SandboxLifecycleAgentScope,
-        work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
-        Sandbox, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence,
-    },
+    sandbox::{Sandbox, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence},
 };
 use layer3_adapter::{
     AdapterError, RecoveryConversation, RuntimeAdoptionRequest, RuntimeHandle,
@@ -14,7 +18,9 @@ use layer3_adapter::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-use super::super::{support::WorkerFailure, SandboxWorker};
+#[cfg(test)]
+use super::super::support::WorkerFailure;
+use super::super::SandboxWorker;
 use super::home_recovery::retained_revive_successor;
 #[cfg(test)]
 use super::support::lifecycle_lease;
@@ -249,6 +255,7 @@ fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxS
     recovery_failure(error)
 }
 
+#[cfg(test)]
 fn quiescence_failure(error: &SandboxStoreError, attempts: u32) -> WorkerFailure {
     let (kind, budget) = if matches!(error, SandboxStoreError::Corrupt(_)) {
         (WorkRetryFailure::ExternalAction, WORK_RETRY_EXTERNAL_BUDGET)
