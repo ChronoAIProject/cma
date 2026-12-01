@@ -162,6 +162,7 @@ pub(super) async fn verify_offline_export_in_mongo(client: &Client, database: &s
     store.create_sandbox(original.clone()).await.unwrap();
     let agent = lifecycle_queue_tests::ready_agent(&original, now);
     store.create_agent(agent.clone()).await.unwrap();
+    let events_before_export = store.sandbox_events(&original.id, 0, 25).await.unwrap();
 
     let worker = |store: Arc<MongoSandboxStore>| {
         OfflineSnapshotExport::new(
@@ -186,6 +187,10 @@ pub(super) async fn verify_offline_export_in_mongo(client: &Client, database: &s
     let uploaded = store.get_sandbox(&original.id).await.unwrap().unwrap();
     let uploaded = uploaded.lifecycle.background_checkpoint.as_ref().unwrap();
     assert!(uploaded.progress.uploaded.is_some());
+    assert_eq!(
+        store.sandbox_events(&original.id, 0, 25).await.unwrap(),
+        events_before_export,
+    );
     let upload_fence = uploaded.work.next_fence - 1;
     assert_eq!(
         worker(store.clone())
