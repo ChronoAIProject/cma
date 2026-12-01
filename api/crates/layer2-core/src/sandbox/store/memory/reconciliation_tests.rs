@@ -520,7 +520,7 @@ async fn lost_runtime_never_reopens_an_agent_with_prior_owner_stop_intent() {
 }
 
 #[tokio::test]
-async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotation_target() {
+async fn replacement_loss_advances_the_write_fence_and_preserves_operation_identity() {
     for kind in [MajorOpKind::ReviveSandbox, MajorOpKind::UpdateSandboxImage] {
         for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
             let live = agent("agt_a", "conversation-a", 1);
@@ -562,9 +562,17 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
             );
             let next = store.get_sandbox(&original.id).await.unwrap().unwrap();
             let recovery = next.in_flight_operation().unwrap();
-            assert!(recovery.op_fence > lease.op_fence);
-            assert_ne!(recovery.op_id, lease.op_id);
+            assert_eq!(recovery.op_fence, lease.op_fence + 1);
+            assert_eq!(recovery.op_id, lease.op_id);
             assert_eq!(recovery.op_kind, kind);
+            assert_eq!(recovery.phase, phase);
+            assert_eq!(recovery.originating_fence(), lease.originating_fence());
+            assert_eq!(recovery.deadline_at_ms, lease.deadline_at_ms);
+            assert_eq!(
+                recovery.effect_keys(original.id.as_str()),
+                lease.effect_keys(original.id.as_str())
+            );
+            assert_eq!(next.lifecycle.home, original.lifecycle.home);
             assert!(next.runtime.is_none());
             assert_eq!(
                 next.retained_home_recovery().unwrap().home_identity,
