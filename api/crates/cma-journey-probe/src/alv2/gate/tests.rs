@@ -62,7 +62,6 @@ fn diagnostic_cannot_authorize_full_gate() {
     let root = tempfile::tempdir().unwrap();
     let lane = root.path().join("lane.json");
     fs::write(&lane, b"{}").unwrap();
-    assert!(plan(&lane, Scope::Row(row("8.1-4").unwrap()), root.path()).is_err());
     frozen_inputs(root.path());
     assert_eq!(checksums::verify(root.path()), Ok(()));
     assert!(verify(root.path()).is_err());

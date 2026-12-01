@@ -29,7 +29,7 @@ async fn main() -> std::process::ExitCode {
 
 async fn run() -> Result<(), &'static str> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let Some(result) = alv2::dispatch(&args) {
+    if let Some(result) = alv2::dispatch(&args).await {
         return result;
     }
     let [command, config, rest @ ..] = args.as_slice() else {
