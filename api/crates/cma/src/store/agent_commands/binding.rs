@@ -6,7 +6,7 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{Agent, AgentStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
@@ -352,7 +352,6 @@ impl MongoSandboxStore {
             return Err(CommandLedgerError::Invalid.into());
         }
         let evidence = op.evidence(self, parent_status, tx).await?;
-        use layer2_core::sandbox::lifecycle::AgentStatus;
         let expected = match (&outcome, parent_status) {
             (ReviveSettlement::Runnable, _) => AgentStatus::Ready,
             (ReviveSettlement::Failed(_), SandboxStatus::Paused) => AgentStatus::Paused,
@@ -412,7 +411,7 @@ async fn revive_agent_status(
     operation: &CommandReviveOperation<'_>,
     agent: &AgentId,
     tx: &mut ClientSession,
-) -> Result<layer2_core::sandbox::lifecycle::AgentStatus, ApplyError> {
+) -> Result<AgentStatus, ApplyError> {
     let agent = store
         .agents
         .find_one(doc! {"_id": agent.as_str()})
