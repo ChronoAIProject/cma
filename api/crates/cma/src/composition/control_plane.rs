@@ -479,6 +479,7 @@ impl ControlPlaneComposition {
             agent_relay: relay,
             shard_router: shard_membership.router(),
             shard_membership: Some(shard_membership),
+            outbox: None,
             auth,
             bindings,
             bots,
