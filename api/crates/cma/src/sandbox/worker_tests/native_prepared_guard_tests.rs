@@ -247,7 +247,10 @@ async fn native_prepared_claim_guard_success_keeps_completed_effect_and_schedule
     }
 }
 
-pub(super) async fn assert_prepared_terminal_transactions(client: &mongodb::Client, prefix: &str) {
+pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transactions(
+    client: &mongodb::Client,
+    prefix: &str,
+) {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
