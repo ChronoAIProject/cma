@@ -201,6 +201,9 @@ async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
         } else {
             None
         };
+        let original_id = original
+            .as_ref()
+            .map(|command| command.receipt.envelope.command_id.clone());
         install_new_operation_fence(&store, &selected).await;
         assert_eq!(
             store.reserve_command_at_sandbox_fence(request, fence).await,
@@ -211,6 +214,26 @@ async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
         assert_eq!(
             store.agent_commands.count_documents(doc! {}).await.unwrap(),
             u64::from(already_admitted),
+        );
+        // Simulate an older grant that persisted the same notification intent
+        // before capture was introduced. It may recover only a durable command.
+        let mut historical = selected;
+        historical.progress.sandbox_operation_fence = None;
+        store
+            .agent_access_requests
+            .replace_one(doc! {"_id": &historical.id}, document(&historical).unwrap())
+            .await
+            .unwrap();
+        let recovered = store.prepare_access_notification(lease).await.unwrap();
+        assert_eq!(recovered.notification_key(), historical.notification_key());
+        assert_eq!(recovered.progress.notification_command_id, original_id);
+        assert_eq!(
+            recovered.phase,
+            if already_admitted {
+                AgentAccessPhase::Notifying
+            } else {
+                AgentAccessPhase::Failed
+            }
         );
         client.database(&name).drop().await.unwrap();
     }

@@ -95,6 +95,78 @@ async fn sandbox(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandb
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_captures_the_proved_revive_fence() {
+    let (client, name, store, mut record) = super::super::tests::approved_fixture().await;
+    let mut current = sandbox(&store, &record).await;
+    let approved = record.approved_services().unwrap().to_vec();
+    current.credential.reaches = approved;
+    let credential = current.credential.current.clone().unwrap();
+    assert!(credential.generation > 0);
+
+    let mut revive = ActiveOpLease::successor(
+        None,
+        "completed-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        now_millis(),
+    )
+    .unwrap();
+    record.phase = AgentAccessPhase::Reviving;
+    record.progress.pause_operation_id = Some("previous-pause".into());
+    record.progress.revive_operation_id = Some(revive.op_id.clone());
+    record.progress.grant_generation_floor = Some(credential.generation - 1);
+    store
+        .agent_access_requests
+        .replace_one(doc! {"_id": &record.id}, document(&record).unwrap())
+        .await
+        .unwrap();
+    let mut progress = record.progress.clone();
+    progress.delivered_runtime = current.runtime.clone();
+    progress.delivered_credential = Some(credential);
+    let access_lease = record.lease.as_ref().unwrap();
+    let expected_op_id = revive.op_id.clone();
+    for (operation_id, phase) in [
+        ("different-revive", OpExecPhase::Executing),
+        (expected_op_id.as_str(), OpExecPhase::FencingRollback),
+        (expected_op_id.as_str(), OpExecPhase::Executing),
+    ] {
+        revive.op_id = operation_id.into();
+        revive.phase = phase;
+        let mut fields = sandbox_replacement_fields(&current).unwrap();
+        fields.insert("op_lease", record_bson(&revive).unwrap());
+        store
+            .sandboxes
+            .update_one(doc! {"_id": current.id.as_str()}, doc! {"$set": fields})
+            .await
+            .unwrap();
+        let result = store
+            .advance_access_request(
+                access_lease,
+                AgentAccessPhase::Reviving,
+                AgentAccessPhase::Notifying,
+                progress.clone(),
+            )
+            .await;
+        if operation_id == expected_op_id && phase == OpExecPhase::Executing {
+            let notifying = result.unwrap();
+            assert_eq!(notifying.phase, AgentAccessPhase::Notifying);
+            assert_eq!(
+                notifying.progress.sandbox_operation_fence,
+                Some(revive.op_fence)
+            );
+            assert_eq!(
+                store.read_access_request(&record.id).await.unwrap(),
+                Some(notifying)
+            );
+        } else {
+            assert_eq!(result, Err(AgentAccessError::Conflict));
+        }
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_access_grant_is_atomic_restart_durable_and_exactly_replayable() {
     let (client, name, store, record) = paused_fixture().await;
     let lease = record.lease.as_ref().unwrap();
