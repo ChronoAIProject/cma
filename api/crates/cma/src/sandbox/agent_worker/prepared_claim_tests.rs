@@ -58,3 +58,155 @@ fn prepared_claim_accepts_only_the_next_claim_and_owner_startup_metadata() {
         );
     }
 }
+
+#[test]
+fn prepared_transfer_binds_the_original_boot_slot_and_conversation() {
+    use super::super::prepared_open_ready::verify_prepared_transfer;
+    use crate::store::agent_access_fixtures as seed;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
+    use layer2_core::sandbox::{RuntimeBinding, SandboxHome};
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, CredentialPlan, MutationProvenance,
+        PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, PrepareAgentResourcesRequest,
+        PrepareAgentResourcesResponse, PreparedAgentResources, RuntimeIdentity, WorktreeTarget,
+    };
+    use layer3_adapter::{ConversationId, HomeVolumePolicy, HomeVolumeReceipt, RuntimeCredential};
+
+    let mut sandbox = seed::sandbox("prepared-transfer");
+    let workspace = seed::workspace(&sandbox, "prepared-transfer");
+    let created = seed::admission(&workspace, "prepared-transfer")
+        .materialize(&workspace)
+        .unwrap();
+    let mut home = SandboxHome::reserve(
+        &sandbox.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture".into(),
+            capacity_gib: 64,
+            template_name: "fixture-seed".into(),
+            template_generation: "fixture-v1".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-volume".into(),
+        storage_generation: "fixture-volume-v1".into(),
+    })
+    .unwrap();
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    sandbox.lifecycle.home = Some(Box::new(home));
+    let boot_id = "c".repeat(32);
+    sandbox.runtime = Some(RuntimeBinding {
+        runtime_id: "prepared-runtime".into(),
+        runtime_version: "fixture-image".into(),
+        boot_id: Some(boot_id.clone()),
+        provision_generation: Some(4),
+        bound_at: seed::NOW.into(),
+    });
+    let lease = |key: &str, kind| {
+        ActiveOpLease::successor(None, key.into(), kind, "fixture-owner".into(), 1_000).unwrap()
+    };
+    let transfer_lease = lease(
+        "prepared-sandbox-transfer",
+        MajorOpKind::ClaimPreparedSandbox,
+    );
+    let mut startup = AgentStartupClaim {
+        lease: lease("original-agent-start", MajorOpKind::StartAgent),
+        receiver_epoch: Some(5),
+        agent: created.agent,
+        sandbox,
+        sandbox_fence: Some(transfer_lease.op_fence),
+        workspace,
+        workspace_fence: None,
+        worktree: created.worktree,
+        first_command: None,
+        first_command_hold: None,
+    };
+    let conversation_id = ConversationId::new("retained-prepared-conversation");
+    startup.lease.op_fence = 9;
+    startup.agent.work.warm_conversation_id = Some(conversation_id.to_string());
+    let options = crate::sandbox::runtime_mapping::runtime_options(
+        &startup.agent,
+        &startup.sandbox,
+        &startup.worktree,
+    );
+    let key = transfer_lease
+        .effect_keys(startup.sandbox.id.as_str())
+        .supervisor_operation_key("prepare_agent_resources");
+    let request = PrepareAgentResourcesRequest::new_v4(
+        transfer_lease.op_fence,
+        PrepareAgentResourcesPayload {
+            rt_op_id: key.to_string(),
+            credential: CredentialPlan {
+                value: RuntimeCredential::new("fixture-credential"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+            resources: AgentResourcePlan {
+                agent_id: options.slot.clone(),
+                worktree: WorktreeTarget {
+                    workspace: startup.workspace.name.clone(),
+                    name: startup.worktree.name.clone(),
+                },
+                base: startup.workspace.resolved_commit.clone().unwrap(),
+                files: vec![],
+                symlinks: vec![],
+                skills: vec![],
+            },
+            conversation_id: conversation_id.clone(),
+            launch: AgentProcessPlan {
+                program: "fixture-agent".into(),
+                args: vec![],
+                env: Default::default(),
+            },
+        },
+        MutationProvenance {
+            originating_fence: transfer_lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: startup.sandbox.id.to_string(),
+                generation: 4,
+                home_identity,
+                boot_id,
+            },
+            workspace_id: Some(startup.workspace.id.to_string()),
+        },
+    );
+    let response = PrepareAgentResourcesResponse::new(
+        transfer_lease.op_fence,
+        PrepareAgentResourcesReceipt {
+            rt_op_id: key.to_string(),
+            resources: PreparedAgentResources {
+                agent_id: options.slot,
+                worktree_path: startup.worktree.path.clone(),
+                branch: startup.worktree.branch.clone(),
+                base_commit: request.request.resources.base.clone(),
+                home: options.home_directory,
+            },
+            conversation_id,
+            output_stream_id: uuid::Uuid::from_u128(11),
+        },
+    );
+    let verified =
+        verify_prepared_transfer(&startup, &transfer_lease, &request, &response).unwrap();
+    assert_eq!(verified.attachment.rt_op_id, key.as_str());
+    assert_eq!(verified.attachment.authority_fence, transfer_lease.op_fence);
+    assert_eq!(
+        verified.attachment.stream_id,
+        Some(response.receipt.output_stream_id)
+    );
+    assert_eq!(verified.conversation_generation, 1);
+    assert_eq!(
+        verify_prepared_transfer(&startup, &transfer_lease, &request, &response).unwrap(),
+        verified
+    );
+    let mut stale = response;
+    stale.receipt.conversation_id = ConversationId::new("other-conversation");
+    assert_eq!(
+        verify_prepared_transfer(&startup, &transfer_lease, &request, &stale),
+        Err(SandboxStoreError::Conflict)
+    );
+}

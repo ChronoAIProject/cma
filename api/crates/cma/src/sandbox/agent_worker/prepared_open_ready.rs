@@ -172,3 +172,128 @@ fn prepared_ready_mutation(
 
 #[cfg(test)]
 mod tests;
+
+/// Native attachment retained by the prepared transfer. Its receiver fence is
+/// the Sandbox transfer fence. The separate Agent startup fence owns Ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::sandbox) struct VerifiedPreparedTransfer {
+    pub(in crate::sandbox) attachment: layer3_adapter::hosted::HostedAttachmentIdentity,
+    pub(in crate::sandbox) conversation_generation: u64,
+    pub(in crate::sandbox) worktree: layer3_adapter::wire::v4::PreparedAgentResources,
+    pub(in crate::sandbox) command_id: Option<layer2_core::ids::AgentCommandId>,
+    pub(in crate::sandbox) command_hold: Option<String>,
+}
+
+/// Verify the prepared receiver and original Agent before proposing Ready.
+/// Phase C must recheck the Agent startup lease and its own command custody.
+pub(in crate::sandbox) fn verify_prepared_transfer(
+    startup: &layer2_core::sandbox::store::AgentStartupClaim,
+    transfer_lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    request: &layer3_adapter::wire::v4::PrepareAgentResourcesRequest,
+    reply: &layer3_adapter::wire::v4::PrepareAgentResourcesResponse,
+) -> Result<VerifiedPreparedTransfer, SandboxStoreError> {
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+
+    let agent = &startup.agent;
+    let sandbox = &startup.sandbox;
+    let workspace = &startup.workspace;
+    let worktree = &startup.worktree;
+    let binding = sandbox
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::Conflict)?;
+    let home_identity = home.identity().map_err(|_| SandboxStoreError::Conflict)?;
+    let provenance = request
+        .provenance
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let transfer_key = transfer_lease
+        .effect_keys(sandbox.id.as_str())
+        .supervisor_operation_key("prepare_agent_resources");
+    let expected = crate::sandbox::runtime_mapping::runtime_options(agent, sandbox, worktree);
+    let received = &reply.receipt.resources;
+    let conversation = reply.receipt.conversation_id.to_string();
+    let command = startup.first_command.as_ref();
+    if transfer_lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+        || transfer_lease.phase != OpExecPhase::Executing
+        || startup.lease.op_kind != MajorOpKind::StartAgent
+        || startup.lease.phase != OpExecPhase::Executing
+        || agent.status != AgentStatus::Starting
+        || agent.requested_stop_reason.is_some()
+        || agent.sandbox_id != sandbox.id
+        || agent.workspace_id != workspace.id
+        || agent.worktree_id != worktree.id
+        || agent.owner != sandbox.owner
+        || agent.owner != workspace.owner
+        || agent.owner != worktree.owner
+        || workspace.sandbox_id != sandbox.id
+        || worktree.workspace_id != workspace.id
+        || worktree.sandbox_id != sandbox.id
+        || worktree.agent_id.as_ref() != Some(&agent.id)
+        || request.authority_fence != transfer_lease.op_fence
+        || reply.authority_fence != request.authority_fence
+        || provenance.originating_fence != transfer_lease.originating_fence()
+        || provenance.runtime.sandbox_id != sandbox.id.as_str()
+        || Some(provenance.runtime.generation) != binding.provision_generation
+        || provenance.runtime.generation == 0
+        || !binding.valid_boot_id()
+        || Some(provenance.runtime.boot_id.as_str()) != binding.boot_id.as_deref()
+        || provenance.runtime.home_identity != home_identity
+        || provenance.workspace_id.as_deref() != Some(workspace.id.as_str())
+        || request.request.rt_op_id != transfer_key.as_str()
+        || reply.receipt.rt_op_id != transfer_key.as_str()
+        || request.request.resources.agent_id != expected.slot
+        || request.request.resources.worktree.workspace != workspace.name
+        || request.request.resources.worktree.name != worktree.name
+        || workspace.resolved_commit.as_ref() != Some(&request.request.resources.base)
+        || received.base_commit != request.request.resources.base
+        || (!worktree.base_commit.is_empty() && received.base_commit != worktree.base_commit)
+        || received.agent_id != expected.slot
+        || received.worktree_path != worktree.path
+        || received.branch != worktree.branch
+        || received.home != expected.home_directory
+        || request.request.conversation_id != reply.receipt.conversation_id
+        || agent.work.warm_conversation_id.as_deref() != Some(conversation.as_str())
+        || conversation.is_empty()
+        || conversation.len() > 512
+        || conversation.trim() != conversation
+        || conversation.chars().any(char::is_control)
+        || reply.receipt.output_stream_id.is_nil()
+        || startup.first_command_hold.as_ref().is_some_and(|hold| {
+            !command
+                .is_some_and(|receipt| hold == &format!("command:{}", receipt.envelope.command_id))
+        })
+        || command.is_some_and(|receipt| {
+            receipt.envelope.agent_id != agent.id || receipt.validate_integrity().is_err()
+        })
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let generation = agent
+        .conversation
+        .runtime_generation
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or(SandboxStoreError::Conflict)?;
+    Ok(VerifiedPreparedTransfer {
+        attachment: layer3_adapter::hosted::HostedAttachmentIdentity {
+            runtime: layer3_adapter::RuntimeHandle(binding.runtime_id.clone()),
+            slot: received.agent_id.clone(),
+            authority_fence: reply.authority_fence,
+            boot_id: provenance.runtime.boot_id.clone(),
+            rt_op_id: reply.receipt.rt_op_id.clone(),
+            conversation_id: reply.receipt.conversation_id.clone(),
+            stream_id: Some(reply.receipt.output_stream_id),
+        },
+        conversation_generation: generation,
+        worktree: received.clone(),
+        command_id: command.map(|receipt| receipt.envelope.command_id.clone()),
+        command_hold: startup.first_command_hold.clone(),
+    })
+}
