@@ -28,6 +28,7 @@ const suites = [
       "parked-task-deletion",
       "home-navigation-simplification",
       "retired-agent",
+      "dialog-focus",
     ],
   },
   {
