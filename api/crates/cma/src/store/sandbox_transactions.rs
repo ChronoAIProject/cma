@@ -491,22 +491,41 @@ async fn reconcile(
                     doc! { "status": "retired", "purge_after": purge_after },
                 ),
             };
+            let expected_receipt = mongodb::bson::serialize_to_document(receipt)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             filter.extend(doc! {
                 "_id": receipt.sandbox_id.as_str(),
                 "owner": receipt.owner.as_str(),
                 "owner_slot_released": true,
-                "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                "retirement_seal.receipt": &expected_receipt,
             });
-            Ok(store
+            let row = store
                 .sandboxes
                 .find_one(filter)
-                .projection(doc! { "_id": 1 })
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut session)
                 .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .is_some())
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            if row
+                .get_document("retirement_seal")
+                .and_then(|seal| seal.get_document("receipt"))
+                .ok()
+                != Some(&expected_receipt)
+            {
+                return Ok(false);
+            }
+            let sandbox = read_sandbox(&row)?;
+            Ok(sandbox.id == receipt.sandbox_id
+                && sandbox.owner == receipt.owner
+                && sandbox.retirement_released_owner_slot()
+                && matches!(
+                    sandbox.status,
+                    layer2_core::sandbox::SandboxStatus::Retiring
+                        | layer2_core::sandbox::SandboxStatus::Retired
+                ))
         }
         _ => Err(SandboxStoreError::Corrupt(
             "transaction receipt kind does not match its command".into(),
