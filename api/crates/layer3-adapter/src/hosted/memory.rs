@@ -227,6 +227,8 @@ impl HostedBackend for InMemoryHostedBackend {
             RequestFrame::ToolProxyStatus(_) => Err(AdapterError::Unsupported(
                 "this runtime has no credential tool proxy".into(),
             )),
+            #[allow(unreachable_patterns)] // The wire enum still includes retired lifecycle tags.
+            _ => refused(operation, "unsupported_control_operation"),
         }?;
         if self.take_lost_response(operation) {
             return Err(AdapterError::Unavailable(format!(
