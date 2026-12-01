@@ -5,9 +5,7 @@ use crate::store::native_warm_pools::retirement::unsettled_subreason_tests::{
 };
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use crate::store::sandboxes::sandbox_document;
-use layer2_core::sandbox::{
-    SandboxHome, SandboxReviveFailureClass, SandboxSupersededHome, SandboxWorkStep,
-};
+use layer2_core::sandbox::{SandboxHome, SandboxReviveFailureClass, SandboxSupersededHome};
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolStatus};
 
 async fn claim_for_scan(
@@ -108,7 +106,7 @@ async fn safe_unsettled_exemptions_unblock_zero_replica_retiring_pool() {
         let mut sbx = active_sandbox(id);
         sbx.status = status;
         sbx.runtime = None;
-        sbx.work.step = SandboxWorkStep::None;
+
         if status == SandboxStatus::Failed {
             sbx.failure =
                 Some(SandboxReviveFailureClass::ProvisioningFailed.typed_failure("pre-selection"));
@@ -125,7 +123,7 @@ async fn safe_unsettled_exemptions_unblock_zero_replica_retiring_pool() {
 
     let mut ephemeral = active_sandbox("ephemeral-parked-update");
     ephemeral.runtime.as_mut().unwrap().runtime_version = old_image.clone();
-    ephemeral.work.step = SandboxWorkStep::None;
+
     ephemeral.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
         Some(sample_failure()),
@@ -138,7 +136,7 @@ async fn safe_unsettled_exemptions_unblock_zero_replica_retiring_pool() {
 
     let mut legacy = active_sandbox("legacy-parked-update");
     legacy.runtime.as_mut().unwrap().runtime_version = old_image.clone();
-    legacy.work.step = SandboxWorkStep::None;
+
     legacy.lifecycle.home = Some(Box::new(legacy_bound_home(&legacy)));
     legacy.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
@@ -154,7 +152,7 @@ async fn safe_unsettled_exemptions_unblock_zero_replica_retiring_pool() {
     cleaned_retiring.id = layer2_core::SandboxId("cleaned-retiring".into());
     cleaned_retiring.status = SandboxStatus::Retiring;
     cleaned_retiring.runtime = None;
-    cleaned_retiring.work.step = SandboxWorkStep::None;
+
     {
         let home = cleaned_retiring.lifecycle.home.as_mut().unwrap();
         home.request.sandbox_id = cleaned_retiring.id.to_string();
@@ -228,26 +226,24 @@ async fn fenced_deferrals_persist_exact_subreason_in_mongo_and_surface_on_view()
     )
     .await;
 
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-        let mut pre_select = active_sandbox("pre-select-fenced");
-        pre_select.status = status;
-        pre_select.runtime = None;
-        assert_sandbox_defers(
-            &db,
-            &store,
-            &old.id,
-            &image,
-            &pre_select,
-            "no_native_pool",
-            |_| {},
-        )
-        .await;
-    }
+    let mut pre_select = active_sandbox("pre-select-fenced");
+    pre_select.status = SandboxStatus::Provisioning;
+    pre_select.runtime = None;
+    assert_sandbox_defers(
+        &db,
+        &store,
+        &old.id,
+        &image,
+        &pre_select,
+        "no_native_pool",
+        |_| {},
+    )
+    .await;
 
     let mut unassigned = base.clone();
     unassigned.status = SandboxStatus::Failed;
     unassigned.runtime = None;
-    unassigned.work.step = SandboxWorkStep::None;
+
     unassigned.failure =
         Some(SandboxReviveFailureClass::ProvisioningFailed.typed_failure("unassigned"));
     unassigned.lifecycle.home.as_mut().unwrap().receipt = None;
