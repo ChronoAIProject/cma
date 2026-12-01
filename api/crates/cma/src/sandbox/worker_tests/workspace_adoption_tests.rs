@@ -388,7 +388,7 @@ async fn adoption_failures_keep_parent_categories_and_prevent_workspace_effects(
         (
             AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
                 image: runtime_image(),
-                expected: "3".into(),
+                expected: "4".into(),
                 found: Some("2".into()),
             }),
             Some("terminal_security"),
