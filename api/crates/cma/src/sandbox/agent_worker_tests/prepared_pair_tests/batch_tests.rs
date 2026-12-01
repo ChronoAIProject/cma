@@ -6,18 +6,21 @@ use std::sync::atomic::AtomicBool;
 mod continuation_tests;
 use continuation_tests::ReplayChange;
 
-struct ObservedAdapter {
+pub(super) struct ObservedAdapter {
     inner: Arc<dyn SandboxAdapter>,
     store: Arc<InMemorySandboxStore>,
     agent_id: AgentId,
     support: AtomicBool,
-    inspections: AtomicUsize,
-    batches: AtomicUsize,
-    individual: AtomicUsize,
-    lose_response: AtomicBool,
-    refuse_inspection: AtomicBool,
+    pub(super) inspections: AtomicUsize,
+    pub(super) batches: AtomicUsize,
+    pub(super) individual: AtomicUsize,
+    pub(super) lose_response: AtomicBool,
+    pub(super) requests: Mutex<Vec<v4::PrepareAgentResourcesRequest>>,
+    pub(super) receipts: Mutex<Vec<v4::PrepareAgentResourcesResponse>>,
+    pub(super) refuse_inspection: AtomicBool,
     opens: AtomicUsize,
     refuse_open: AtomicBool,
+    admit_first_prompt: AtomicBool,
     after_replay: Mutex<Option<ReplayChange>>,
 }
 
@@ -33,23 +36,12 @@ impl SandboxAdapter for ObservedAdapter {
                 "fresh process proof unavailable".into(),
             ));
         }
-        let mut inspected = self
+        let inspected = self
             .inner
             .inspect_runtime(request)
             .await?
             .ok_or_else(|| AdapterError::Unavailable("inspected runtime is absent".into()))?;
-        // This port fixture supplies the observed capability for the exact
-        // in-memory runtime. Production obtains it from authenticated status.
-        inspected.status = Some(
-            serde_json::from_value(serde_json::json!({
-                "sandbox_id":request.spec.sandbox_id, "generation":request.generation,
-                "home_identity":"a".repeat(43), "boot_id":"a".repeat(32),
-                "installation_ready":true, "credential_ready":true,
-                "restore_pending":false, "agent_processes":1,
-                "agent_resource_preparation":self.support.load(Ordering::SeqCst)
-            }))
-            .unwrap(),
-        );
+        assert!(inspected.status.is_some());
         Ok(Some(inspected))
     }
 
@@ -59,6 +51,12 @@ impl SandboxAdapter for ObservedAdapter {
         request: &v4::PrepareAgentResourcesRequest,
     ) -> layer3_adapter::Result<v4::PrepareAgentResourcesResponse> {
         self.batches.fetch_add(1, Ordering::SeqCst);
+        self.requests.lock().unwrap().push(request.clone());
+        if !self.support.load(Ordering::SeqCst) {
+            return Err(AdapterError::Unsupported(
+                "retained runtime refused prepared resource transfer".into(),
+            ));
+        }
         let agent = self.store.get_agent(&self.agent_id).await.unwrap().unwrap();
         assert_eq!(
             agent.work.cleanup_debt.len(),
@@ -89,6 +87,10 @@ impl SandboxAdapter for ObservedAdapter {
             Some(request.request.conversation_id.0.as_ref())
         );
         let receipt = self.inner.prepare_agent_resources(handle, request).await?;
+        self.receipts.lock().unwrap().push(receipt.clone());
+        if self.admit_first_prompt.swap(false, Ordering::SeqCst) {
+            self.admit_first_prompt(&agent).await;
+        }
         let change = self.after_replay.lock().unwrap().take();
         if let Some(change) = change {
             change.apply(self).await;
@@ -206,7 +208,11 @@ impl SandboxAdapter for ObservedAdapter {
     }
 }
 
-fn use_adapter(harness: &mut Harness, agent: &Agent, supported: bool) -> Arc<ObservedAdapter> {
+pub(super) fn use_adapter(
+    harness: &mut Harness,
+    agent: &Agent,
+    supported: bool,
+) -> Arc<ObservedAdapter> {
     let adapter = Arc::new(ObservedAdapter {
         inner: harness.adapter.clone(),
         store: harness.store.clone(),
@@ -216,9 +222,12 @@ fn use_adapter(harness: &mut Harness, agent: &Agent, supported: bool) -> Arc<Obs
         batches: AtomicUsize::new(0),
         individual: AtomicUsize::new(0),
         lose_response: AtomicBool::new(false),
+        requests: Mutex::new(Vec::new()),
+        receipts: Mutex::new(Vec::new()),
         refuse_inspection: AtomicBool::new(false),
         opens: AtomicUsize::new(0),
         refuse_open: AtomicBool::new(false),
+        admit_first_prompt: AtomicBool::new(false),
         after_replay: Mutex::new(None),
     });
     let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
@@ -250,18 +259,20 @@ async fn prepared_batch_uses_only_freshly_advertised_capability_and_keeps_both_r
             .await
             .unwrap();
         assert_eq!(adapter.inspections.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            adapter.batches.load(Ordering::SeqCst),
-            usize::from(supported)
-        );
-        assert_eq!(
-            adapter.individual.load(Ordering::SeqCst),
-            if supported { 0 } else { 2 }
-        );
+        assert_eq!(adapter.batches.load(Ordering::SeqCst), 1);
+        assert_eq!(adapter.individual.load(Ordering::SeqCst), 0);
         let completed = harness.stored(&agent.id).await;
-        assert_eq!(completed.work.step, AgentWorkStep::OpenConversation);
-        assert_eq!(completed.work.receipts.len(), 2);
-        assert!(completed.work.cleanup_debt.is_empty());
+        if supported {
+            assert_eq!(adapter.receipts.lock().unwrap().len(), 1);
+            assert_eq!(completed.work.step, AgentWorkStep::OpenConversation);
+            assert_eq!(completed.work.receipts.len(), 2);
+            assert!(completed.work.cleanup_debt.is_empty());
+        } else {
+            assert!(adapter.receipts.lock().unwrap().is_empty());
+            assert!(completed.work.receipts.is_empty());
+            assert!(completed.conversation.conversation_id.is_none());
+            assert_ne!(completed.status, AgentStatus::Ready);
+        }
     }
 }
 
@@ -295,17 +306,22 @@ async fn prepared_batch_lost_reply_keeps_debts_without_fallback_and_reinspects_o
             .await
             .unwrap();
         assert_eq!(adapter.inspections.load(Ordering::SeqCst), 2);
-        assert_eq!(
-            adapter.batches.load(Ordering::SeqCst),
-            if retained_support { 2 } else { 1 }
-        );
-        assert_eq!(
-            adapter.individual.load(Ordering::SeqCst),
-            if retained_support { 0 } else { 2 }
-        );
+        assert_eq!(adapter.batches.load(Ordering::SeqCst), 2);
+        assert_eq!(adapter.individual.load(Ordering::SeqCst), 0);
         let completed = harness.stored(&agent.id).await;
-        assert_eq!(completed.work.receipts.len(), 2);
-        assert!(completed.work.cleanup_debt.is_empty());
+        if retained_support {
+            assert_eq!(completed.work.receipts.len(), 2);
+            assert!(completed.work.cleanup_debt.is_empty());
+            let receipts = adapter.receipts.lock().unwrap();
+            assert_eq!(receipts.len(), 2);
+            assert_eq!(receipts[0].receipt, receipts[1].receipt);
+        } else {
+            assert_eq!(adapter.receipts.lock().unwrap().len(), 1);
+            assert_eq!(completed.work.cleanup_debt.len(), 2);
+            assert!(completed.work.receipts.is_empty());
+            assert!(completed.conversation.conversation_id.is_none());
+            assert_ne!(completed.status, AgentStatus::Ready);
+        }
     }
 }
 
@@ -326,6 +342,49 @@ async fn prepared_batch_refuses_missing_fresh_inspection_without_any_resource_ef
 }
 
 impl ObservedAdapter {
+    pub(super) fn first_message_after_replay(&self) {
+        self.admit_first_prompt.store(true, Ordering::SeqCst);
+    }
+
+    async fn admit_first_prompt(&self, agent: &Agent) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let result = self
+            .store
+            .admit_agent_reusing_profile(AgentAdmission {
+                binding: None,
+                created_by: None,
+                owner: agent.owner.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                agent_id: AgentId::generate(),
+                worktree_id: WorktreeId::generate(),
+                profile: agent.profile.clone(),
+                capabilities: agent.capabilities.clone(),
+                title: None,
+                first_message: Some(
+                    FirstMessageRecord::new(
+                        "trigger-race",
+                        "Inspect the workspace",
+                        &agent.updated_at,
+                    )
+                    .unwrap(),
+                ),
+                origin: AgentOrigin::Trigger {
+                    trigger_id: "trigger-race".into(),
+                    launch_id: "launch-race".into(),
+                },
+                creation_key: "trigger-race".into(),
+                event_at: agent.updated_at.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(result, AgentAdmissionResult::Existing(_)));
+        let mut current = self.store.get_agent(&agent.id).await.unwrap().unwrap();
+        let revision = current.revision;
+        current.title = Some("Owner's title during startup".into());
+        current.revision += 1;
+        self.store.save_agent(revision, current).await.unwrap();
+    }
+
     async fn observe_open(&self, fence: u64) -> layer3_adapter::Result<()> {
         self.opens.fetch_add(1, Ordering::SeqCst);
         let agent = self.store.get_agent(&self.agent_id).await.unwrap().unwrap();
