@@ -279,27 +279,31 @@ fn settled(
     {
         return Ok(None);
     }
-    let Ok(settlement) = row.get_document("agent_settled_operation") else {
-        return Ok(None);
-    };
     let Ok(lease) = row.get_document("op_lease") else {
         return Ok(None);
     };
-    if number(lease, "op_fence") != Some(expected.write_fence)
-        || number(settlement, "op_fence") != Some(expected.write_fence)
-        || number(settlement, "observation_generation")
-            .is_none_or(|generation| generation > agent.revision)
-    {
+    if number(lease, "op_fence") != Some(expected.write_fence) {
         return Ok(None);
     }
-    if let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)? {
-        if settlement.get_str("operation_id").ok() == Some(dispatch.operation_id.as_str())
+    if let Some(settlement) = row
+        .get_document("agent_settled_operation")
+        .ok()
+        .filter(|settlement| number(settlement, "op_fence") == Some(expected.write_fence))
+    {
+        let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)? else {
+            return Ok(None);
+        };
+        let qualified = settlement.get_str("operation_id").ok()
+            == Some(dispatch.operation_id.as_str())
+            && number(settlement, "observation_generation")
+                .is_some_and(|generation| generation <= agent.revision)
             && restart_matches(lineage, expected, &dispatch)?
-        {
-            return Ok(
-                restart_finality(row, expected, agent)?.then_some(OpenPublication::Published)
-            );
-        }
+            && restart_finality(row, expected, agent)?;
+        return Ok(qualified.then_some(OpenPublication::Published));
+    }
+    // Startup clears the active lease fields after writing its own Ready receipt.
+    if lease.contains_key("op_id") {
+        return Ok(None);
     }
     let Ok(witness) = row.get_document("startup_ready_receipt") else {
         return Ok(None);
@@ -308,14 +312,14 @@ fn settled(
         return Ok(None);
     };
     let pinned = field::<MutationProvenance>(witness, "open_provenance")?;
-    let operation_id = settlement.get_str("operation_id").map_err(corrupt)?;
+    let operation_id = witness.get_str("operation_id").map_err(corrupt)?;
     let effect = DeterministicKeyTree::new(
         agent.id.as_str(),
         operation_id,
         expected.provenance.originating_fence,
     )
     .supervisor_operation_key("open_agent_complete");
-    let qualified = witness.get_str("operation_id").ok() == Some(operation_id)
+    let qualified = !operation_id.is_empty()
         && number(witness, "originating_fence") == Some(expected.provenance.originating_fence)
         && witness.get_str("open_request_sha256").ok() == Some(expected.request_sha256)
         && witness.get_str("agent_created_at").ok() == Some(agent.created_at.as_str())
