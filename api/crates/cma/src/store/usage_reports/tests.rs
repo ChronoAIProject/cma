@@ -6,6 +6,7 @@ mod projection_lifecycle;
 mod projection_scale;
 mod publication_fence;
 mod publication_races;
+mod report_expiry;
 mod transaction_retries;
 use super::*;
 use futures_util::TryStreamExt;

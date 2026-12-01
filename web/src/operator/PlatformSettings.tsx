@@ -16,7 +16,7 @@ import {
 import { spendEditors, type CancelableSpendSection } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
 import { budgetChanged, spendBudget, spendListConflict, type SpendBudget } from './spendBudget';
-import { validateSpendBudget, type SpendErrors } from './spendValidation';
+import { updateSpendErrors, validateSpendBudget, type SpendErrors } from './spendValidation';
 import { SettingCard, SettingsOverview } from './SettingCard';
 import { settingsInventory } from './settingsInventory';
 import { settingEditors } from './settingsEditors';
@@ -249,19 +249,11 @@ function SettingsEditor({
     requestWritesAvailable: availability.model_request_budget_writes_available === true,
     platformWritesAvailable: availability.platform_spend_writes_available === true,
     errors: spendErrors,
-    onChange: (model_budget) => {
+    onChange: (model_budget, edit) => {
       update({ ...draft, model_budget });
-      setSpendErrors((previous) => {
-        const keys = Object.keys(previous);
-        if (keys.length === 0) return previous;
-        const next = validateSpendBudget(model_budget);
-        return Object.fromEntries(
-          keys.flatMap((key) => {
-            const message = next[key];
-            return message === undefined ? [] : [[key, message]];
-          }),
-        );
-      });
+      setSpendErrors((previous) =>
+        updateSpendErrors(previous, spendBudget(draft.model_budget), model_budget, edit),
+      );
     },
     onCancelSection: (section, model_budget) => {
       if (budgetChanged(draft.model_budget, model_budget)) {
@@ -274,11 +266,9 @@ function SettingsEditor({
       );
     },
   });
+  const hasSpendErrors = Object.keys(spendErrors).length > 0;
   const hasSpendFieldAlert =
-    Object.keys(spendErrors).length > 0 &&
-    !spendErrors.enabled &&
-    !spendErrors.owners &&
-    !spendErrors.request_models;
+    hasSpendErrors && !spendErrors.enabled && !spendErrors.owners && !spendErrors.request_models;
   return (
     <form
       ref={formRef}
@@ -408,7 +398,13 @@ function SettingsEditor({
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || needsReview !== undefined || spendSaveBlocked || hasNumericErrors}
+          disabled={
+            busy ||
+            needsReview !== undefined ||
+            spendSaveBlocked ||
+            hasNumericErrors ||
+            hasSpendErrors
+          }
           icon={<IconCheckOutline16 />}
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}

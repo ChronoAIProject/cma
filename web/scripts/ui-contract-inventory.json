@@ -1,0 +1,34 @@
+[
+  {
+    "issue": 5023,
+    "source": "src/trigger-publisher/QuickMessageFields.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL quick message removal restores its keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 5026,
+    "source": "src/services/channelForm/Fields.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL Gateway StringList removal restores its keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 4999,
+    "source": "src/agent/files/FileExplorerControls.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+    "status": "migrated"
+  },
+  {
+    "issue": 5085,
+    "source": "src/agent/files/FileExplorerControls.tsx",
+    "primitive": "useFocusRecovery",
+    "browserSpec": "focus-recovery.check.ts",
+    "scenario": "LOCAL Files cancel and error dismissal restore their keyboard sequence",
+    "status": "migrated"
+  }
+]

@@ -7,9 +7,12 @@ import {
   routeDocumentCapacity,
 } from './documents-capacity.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { registerDocumentCommentDraftCases } from './documents-comment-drafts.cases';
 import { registerDocumentRedesignCases } from './redesign-document.cases';
+import './documents.link-checklist';
 
 registerDocumentRedesignCases();
+registerDocumentCommentDraftCases();
 
 test('LOCAL unsaved title uses native refresh and tab-close confirmation after user input', async ({
   page,

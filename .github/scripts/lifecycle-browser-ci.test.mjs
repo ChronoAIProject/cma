@@ -29,6 +29,7 @@ const suites = [
       "resource-lifecycle-progress",
       "resource-lifecycle-shell",
       "resource-lifecycle-overview",
+      "resource-cpu-label",
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
       "agent-stop-deletion",
@@ -175,6 +176,7 @@ const documentFiles = [
   "documents-image-insertion.check.ts",
   "documents-outline.check.ts",
   "documents-quota.check.ts",
+  "documents-editor-validation.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
 
