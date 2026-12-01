@@ -1,11 +1,11 @@
 use super::*;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame, WireFailure,
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireFailure};
 use layer3_adapter::{
-    AgentLaunch, ContentBlock, ConversationChannel, PromptIdentity, RuntimeObservation,
+    AgentSlot, ContentBlock, ConversationChannel, PromptIdentity, RuntimeObservation,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -18,6 +18,14 @@ struct RuntimeBoundary {
     close_refusal: Arc<Mutex<Option<&'static str>>>,
     replay_restart_history: bool,
     touch_sandbox_on_restart: Option<(Arc<MongoSandboxStore>, layer2_core::SandboxId)>,
+    restarted_session: Mutex<Option<RestartedSession>>,
+}
+
+struct RestartedSession {
+    runtime: RuntimeHandle,
+    slot: AgentSlot,
+    conversation: String,
+    cwd: String,
 }
 
 #[async_trait::async_trait]
@@ -86,19 +94,67 @@ impl HostedBackend for RuntimeBoundary {
         }
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        let response = self.backend.exchange_mutation(handle, request).await?;
+        if let (HostedMutation::Restart(restart), HostedMutationReceipt::Restart(receipt)) =
+            (request, &response)
+        {
+            let agent = &restart.request.agent;
+            assert_eq!(receipt.authority_fence, restart.authority_fence);
+            assert_eq!(receipt.receipt.rt_op_id, restart.request.rt_op_id);
+            assert_eq!(receipt.receipt.reopened.agent_id, agent.agent_id);
+            assert_eq!(
+                receipt.receipt.reopened.conversation_id,
+                agent.conversation_id
+            );
+            *self.restarted_session.lock().unwrap() = Some(RestartedSession {
+                runtime: handle.clone(),
+                slot: agent.agent_id.clone(),
+                conversation: agent.conversation_id.0.to_string(),
+                cwd: agent.cwd.clone(),
+            });
+        }
+        Ok(response)
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        let replay_history = self.replay_restart_history && launch.restart_runtime.is_some();
-        let (channel, receipt) = self
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        let channel = self
             .backend
-            .open_agent(handle, launch, resume, settings, updates.clone())
+            .attach_agent(
+                handle,
+                slot,
+                authority_fence,
+                conversation,
+                cwd,
+                settings,
+                updates.clone(),
+            )
             .await?;
+        let replay_history = self.replay_restart_history
+            && self
+                .restarted_session
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|session| {
+                    &session.runtime == handle
+                        && &session.slot == slot
+                        && session.conversation == conversation
+                        && session.cwd == cwd
+                });
         if replay_history {
             owner_stop::replay_retained_history(
                 channel.conversation_id.as_deref().unwrap(),
@@ -140,13 +196,10 @@ impl HostedBackend for RuntimeBoundary {
                 Ok(())
             }
         });
-        Ok((
-            ConversationChannel {
-                input,
-                conversation_id: channel.conversation_id,
-            },
-            receipt,
-        ))
+        Ok(ConversationChannel {
+            input,
+            conversation_id: channel.conversation_id,
+        })
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
@@ -203,6 +256,7 @@ async fn exercise_restart(phase: &str) {
             close_refusal: Arc::new(Mutex::new(None)),
             replay_restart_history: false,
             touch_sandbox_on_restart: None,
+            restarted_session: Mutex::default(),
         }),
         CodexSandboxSpec::default(),
     ));
