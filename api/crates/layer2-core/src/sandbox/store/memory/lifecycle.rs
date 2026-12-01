@@ -158,7 +158,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .lock()
             .sandboxes
             .values()
-            .filter(|sandbox| sandbox.work.is_due(now))
+            .filter(|sandbox| work_due(sandbox, now))
             .map(|sandbox| sandbox.id.clone())
             .collect();
         ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -177,10 +177,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         let Some(current) = state.sandboxes.get(id) else {
             return Ok(None);
         };
-        if !current.work.is_due(&now)
-            || current.lifecycle.checkpoint_capture.is_some()
-            || current.retirement_archive_pending()
-        {
+        if !work_due(current, &now) {
             return Ok(None);
         }
         let mut claimed = current.clone();
@@ -314,6 +311,28 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         }
         Ok(())
     }
+}
+
+fn work_due(sandbox: &Sandbox, now: &str) -> bool {
+    (sandbox.in_flight_operation().is_some() || retired_purge_due(sandbox, now))
+        && sandbox.work.is_due(now)
+        && sandbox.lifecycle.checkpoint_capture.is_none()
+        && !sandbox.retirement_archive_pending()
+}
+
+fn retired_purge_due(sandbox: &Sandbox, now: &str) -> bool {
+    use crate::sandbox::lifecycle::MajorOpKind;
+
+    sandbox.status == SandboxStatus::Retired
+        && sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
+        && sandbox
+            .purge_after
+            .as_deref()
+            .and_then(crate::seconds_from_rfc3339)
+            .zip(crate::seconds_from_rfc3339(now))
+            .is_some_and(|(deadline, now)| deadline <= now)
 }
 
 fn name_in_use(state: &State, owner: &SubjectId, name: &str) -> bool {
