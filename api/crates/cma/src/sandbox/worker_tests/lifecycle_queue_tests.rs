@@ -69,6 +69,8 @@ mod b3_mongo_contracts {
     struct SuspensionObservation {
         checking_absence: tokio::sync::Notify,
         compute_absent: tokio::sync::Notify,
+        cancellation_boot: std::sync::Mutex<Option<String>>,
+        fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
     }
 
     #[async_trait::async_trait]
@@ -142,6 +144,51 @@ mod b3_mongo_contracts {
             self.compute_absent.notified().await;
             Ok(())
         }
+
+        async fn fence_runtime_transition(
+            &self,
+            request: &layer3_adapter::RuntimeAdoptionRequest,
+            permit: &layer3_adapter::RuntimeTransitionPermit,
+        ) -> layer3_adapter::Result<()> {
+            assert_eq!(request.handle, permit.runtime);
+            assert_eq!(request.generation, permit.generation);
+            *self.fenced_permit.lock().unwrap() = Some(permit.clone());
+            Ok(())
+        }
+
+        async fn inspect_runtime(
+            &self,
+            request: &layer3_adapter::RuntimeAdoptionRequest,
+        ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+            assert!(self.fenced_permit.lock().unwrap().is_some());
+            let boot_id = self.cancellation_boot.lock().unwrap().clone().unwrap();
+            let status = serde_json::from_value(serde_json::json!({
+                "sandbox_id": request.spec.sandbox_id,
+                "generation": request.generation,
+                "home_identity": request.spec.home_volume.as_ref().unwrap().identity().unwrap(),
+                "boot_id": boot_id,
+                "installation_ready": true,
+                "credential_ready": true,
+                "restore_pending": false,
+                "agent_processes": 0,
+            }))
+            .unwrap();
+            Ok(Some(layer3_adapter::RuntimeInspection {
+                observation: layer3_adapter::RuntimeObservation {
+                    sandbox_id: request.spec.sandbox_id.clone(),
+                    generation: request.generation,
+                    handle: request.handle.clone(),
+                    image_sha256: "fixture-image".into(),
+                    spec_fingerprint: "fixture-spec".into(),
+                    runtime_contract: layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                    lifecycle: layer3_adapter::RuntimeLifecycle {
+                        state: "Running".into(),
+                        reason: None,
+                    },
+                },
+                status: Some(status),
+            }))
+        }
     }
 
     #[tokio::test]
@@ -182,6 +229,95 @@ mod b3_mongo_contracts {
         for agent in terminal_agents {
             assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
         }
+        client.database(&database).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
+        use crate::sandbox::worker::fenced_timeout::{
+            Confirmed, RollbackCause, TimeoutPersistence,
+        };
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_pause_cancel_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let (active, operation, terminal_agents) = store.admit_retained_pause_fixture().await;
+        let adapter = Arc::new(SuspensionObservation::default());
+        {
+            let worker = retained_worker(store.clone(), adapter.clone()).await;
+            let pending = worker.execute_retained_pause(&store, &operation);
+            tokio::pin!(pending);
+            tokio::select! {
+                () = adapter.checking_absence.notified() => {}
+                result = &mut pending => panic!("Pause returned before the provider observation: {:?}", result.err()),
+            }
+        }
+        let cause = RollbackCause::EffectRefused;
+        assert_eq!(
+            store
+                .sandbox_phases("pausing")
+                .mark_fencing_rollback(&operation, Some(cause))
+                .await
+                .unwrap(),
+            Confirmed::Applied(cause)
+        );
+        let peer = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let readback = Arc::new(MongoSandboxStore::open(&peer, &database).await.unwrap());
+        let current = readback.get_sandbox(&active.id).await.unwrap().unwrap();
+        let rollback = readback
+            .read_admitted_sandbox_operation(
+                &active.id,
+                layer2_core::sandbox_shard_id(active.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let restarted = retained_worker(readback.clone(), adapter.clone()).await;
+        *adapter.cancellation_boot.lock().unwrap() = Some("b".repeat(32));
+        assert!(restarted
+            .fence_retained_pause_for_cancellation(&readback, &rollback, &current)
+            .await
+            .is_err());
+        assert_eq!(
+            readback.get_sandbox(&active.id).await.unwrap(),
+            Some(current.clone())
+        );
+        *adapter.cancellation_boot.lock().unwrap() =
+            active.runtime.as_ref().unwrap().boot_id.clone();
+        let proof = restarted
+            .fence_retained_pause_for_cancellation(&readback, &rollback, &current)
+            .await
+            .unwrap()
+            .expect("current original runtime can serve");
+        let result = restarted
+            .publish_cancelled_retained_pause(
+                &readback,
+                &rollback,
+                proof,
+                cause,
+                &layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, Confirmed::Applied(()));
+        let restored = store.get_sandbox(&active.id).await.unwrap().unwrap();
+        assert_eq!(restored.status, SandboxStatus::Active);
+        assert_eq!(restored.runtime, active.runtime);
+        assert_eq!(restored.lifecycle.home, active.lifecycle.home);
+        for agent in terminal_agents {
+            assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
+        }
+        let permit = adapter.fenced_permit.lock().unwrap().clone().unwrap();
+        assert_eq!(
+            permit.operation_id,
+            operation
+                .keys()
+                .supervisor_operation_key("pause.suspend")
+                .as_str()
+        );
         client.database(&database).drop().await.unwrap();
     }
 
