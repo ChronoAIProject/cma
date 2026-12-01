@@ -1,6 +1,12 @@
 use super::*;
-use crate::store::agent_tool_open::{self, OpenIdentity, OpenPublication};
+use crate::store::{
+    agent_control_transaction::restart::plan::{
+        PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
+    },
+    agent_tool_open::{self, OpenIdentity, OpenPublication},
+};
 use layer2_core::resource_access::ResourceLineage;
+use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::AgentStatus;
 use layer3_adapter::wire::v4::MutationProvenance;
 
@@ -57,5 +63,80 @@ impl MongoAgentAccessToolSource {
             layer2_core::sandbox::store::SandboxStoreError::Corrupt(_) => Error::Refused,
             _ => Error::Unavailable,
         })
+    }
+
+    pub(in crate::store) fn is_restart_attachment(request: &AgentOpenRequest) -> bool {
+        request.resume_conversation.is_some()
+            && layer3_adapter::AgentProcessAction::Open
+                .incarnation(request.options.slot.as_str(), &request.operation_id)
+                != Some(1)
+    }
+
+    pub(super) async fn verify_open_in(
+        &self,
+        snapshot: &AgentProvenanceSnapshot,
+        request: &AgentOpenRequest,
+        fence: u64,
+        session: &mut ClientSession,
+    ) -> Result<()> {
+        if !Self::is_restart_attachment(request) {
+            return validation::request(snapshot, request, fence);
+        }
+        Self::restart_attachment_in(
+            &self.store,
+            session,
+            &snapshot.resource.lineage,
+            request,
+            fence,
+        )
+        .await?
+        .map(|_| ())
+        .ok_or(Error::Refused)
+    }
+
+    pub(super) async fn restart_attachment_in(
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+        lineage: &ResourceLineage,
+        request: &AgentOpenRequest,
+        fence: u64,
+    ) -> Result<Option<OpenPublication>> {
+        let Some(agent) = lineage.agent.as_ref() else {
+            return Ok(None);
+        };
+        let Some(row) = store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .projection(doc! {PINNED_RESTART_DISPATCH: 1, SETTLED_RESTART_DISPATCH: 1})
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        for field in [PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH] {
+            let Some(value) = row.get(field) else {
+                continue;
+            };
+            let dispatch: PinnedRestartDispatch =
+                mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| Error::Refused)?;
+            if dispatch.attachment != *request || dispatch.write_fence != fence {
+                continue;
+            }
+            return agent_tool_open::read_verified(
+                store,
+                session,
+                lineage,
+                &OpenIdentity {
+                    effect_id: &dispatch.payload.rt_op_id,
+                    request_sha256: &dispatch.payload_sha256,
+                    provenance: &dispatch.provenance,
+                    conversation_id: request.resume_conversation.as_deref(),
+                    write_fence: fence,
+                },
+            )
+            .await
+            .map_err(|_| Error::Unavailable);
+        }
+        Ok(None)
     }
 }
