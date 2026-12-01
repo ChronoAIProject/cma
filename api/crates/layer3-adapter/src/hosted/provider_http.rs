@@ -118,9 +118,87 @@ pub(super) fn runtime_failure(failure: WireFailure) -> AdapterError {
     super::reply::failure_error(failure)
 }
 
+pub(super) fn decode_workspace_discard(
+    request: &crate::wire::v4::InitializeWorkspaceRequest,
+    bytes: &[u8],
+) -> AdapterError {
+    use crate::wire::v4::InitializeWorkspaceFailureResponse;
+
+    match serde_json::from_slice(bytes) {
+        Ok(InitializeWorkspaceFailureResponse::Discarded(evidence))
+            if evidence.rt_op_id == request.request.rt_op_id
+                && evidence.workspace_id == request.request.workspace.workspace_id
+                && evidence.name == request.request.workspace.name
+                && evidence.authority_fence == request.authority_fence =>
+        {
+            AdapterError::InitializeWorkspaceDiscarded(evidence)
+        }
+        _ => AdapterError::Rejected("runtime returned invalid Workspace discard evidence".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_discard_evidence_must_match_every_request_identity() {
+        use crate::wire::v4::{
+            CommandPlan, InitializeWorkspaceFailureEvidence, InitializeWorkspaceFailureResponse,
+            InitializeWorkspacePayload, WorkspacePlan,
+        };
+        use crate::wire::FencedRequest;
+
+        let request = FencedRequest {
+            authority_fence: 7,
+            request: InitializeWorkspacePayload {
+                rt_op_id: "a".repeat(64),
+                workspace: WorkspacePlan {
+                    workspace_id: "workspace-1".into(),
+                    name: "workspace".into(),
+                    source: crate::WorkspaceSource::Init,
+                    clone_depth: 1,
+                    repository_connection_id: None,
+                },
+                setup: CommandPlan {
+                    commands: vec![],
+                    timeout_seconds: 1,
+                    total_timeout_seconds: 1,
+                    output_limit_bytes: 1024,
+                },
+            },
+            provenance: None,
+        };
+        let evidence = InitializeWorkspaceFailureEvidence {
+            rt_op_id: request.request.rt_op_id.clone(),
+            workspace_id: request.request.workspace.workspace_id.clone(),
+            name: request.request.workspace.name.clone(),
+            authority_fence: request.authority_fence,
+            reason: "setup failed".into(),
+        };
+        let response = serde_json::to_value(InitializeWorkspaceFailureResponse::Discarded(
+            evidence.clone(),
+        ))
+        .unwrap();
+        assert_eq!(
+            decode_workspace_discard(&request, &serde_json::to_vec(&response).unwrap()),
+            AdapterError::InitializeWorkspaceDiscarded(evidence)
+        );
+        for (field, changed) in [
+            ("rt_op_id", serde_json::json!("b".repeat(64))),
+            ("workspace_id", serde_json::json!("workspace-2")),
+            ("name", serde_json::json!("other")),
+            ("authority_fence", serde_json::json!(8)),
+            ("code", serde_json::json!("unrelated_failure")),
+        ] {
+            let mut response = response.clone();
+            response[field] = changed;
+            assert!(matches!(
+                decode_workspace_discard(&request, &serde_json::to_vec(&response).unwrap()),
+                AdapterError::Rejected(_)
+            ));
+        }
+    }
 
     #[test]
     fn only_exact_nonretryable_identity_codes_report_an_identity_conflict() {
