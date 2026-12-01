@@ -5,12 +5,15 @@ use layer2_core::sandbox::agent_io::{
     AgentCommand, AgentCommandService, AgentCommandStore, AgentResponseStatus, CommandSubmission,
     CommandSubmissionSource,
 };
-use layer2_core::sandbox::{
-    AgentConversationError, AgentMessageAssembly, AgentUpdateOutcome, AgentUpdateRecorder,
+use layer2_core::sandbox::store::{
+    AgentConversationStore, AgentLogStore, AgentMessageCheckpoint, AgentMessageSnapshot,
+    AgentStore, Page, SandboxStoreError,
 };
+use layer2_core::sandbox::{AgentLogEntry, AgentUpdateOutcome};
 use layer3_adapter::{
     PromptIdentity, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate,
 };
+use std::sync::atomic::AtomicBool;
 use tokio::sync::Notify;
 
 use crate::sandbox::agent_worker_tests::first_message_cases::enable_startup_budget;
@@ -57,7 +60,12 @@ async fn exercise_setup_output_conflict() {
         .attachment
         .authority_fence;
     fixture.detach(&owner);
-    let stale_recording = Arc::new(StaleRecording::default());
+    let stale_recording = Arc::new(CheckpointConflict {
+        store: h.store.clone(),
+        armed: AtomicBool::new(true),
+        entered: Notify::new(),
+        release: Notify::new(),
+    });
     let setup_writes = Arc::new(AtomicUsize::new(0));
     let setup_written = Arc::new(Notify::new());
     let release_writer = Arc::new(Notify::new());
@@ -94,7 +102,7 @@ async fn exercise_setup_output_conflict() {
                     agent.capabilities.clone(),
                     input,
                     updates,
-                    stale_recording.clone(),
+                    DurableAgentUpdateRecorder::new(stale_recording.clone()),
                 )
                 .unwrap();
             h.registry.publish_and_activate(&old).unwrap();
@@ -252,26 +260,102 @@ async fn exercise_setup_output_conflict() {
     fixture.database.drop().await.unwrap();
 }
 
-#[derive(Default)]
-struct StaleRecording {
+// Hold one checkpoint CAS while the setup command changes the Agent snapshot.
+// Recovery then uses the fixture's regular recorder and Mongo store.
+struct CheckpointConflict {
+    store: Arc<crate::store::MongoSandboxStore>,
+    armed: AtomicBool,
     entered: Notify,
     release: Notify,
 }
 
 #[async_trait::async_trait]
-impl AgentUpdateRecorder for StaleRecording {
-    async fn record_update(
+impl AgentStore for CheckpointConflict {
+    async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.store.create_agent(agent).await
+    }
+    async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
+        self.store.get_agent(id).await
+    }
+    async fn save_agent(&self, revision: u64, agent: Agent) -> Result<(), SandboxStoreError> {
+        self.store.save_agent(revision, agent).await
+    }
+    async fn list_agents(
         &self,
-        _: &AgentId,
-        _: u64,
-        _: &mut AgentMessageAssembly,
-        update: &ConversationUpdate,
-        _: String,
-    ) -> Result<AgentUpdateOutcome, AgentConversationError> {
-        assert_eq!(update.delivery_receipt().unwrap().source.cursor, 1);
-        self.entered.notify_one();
-        self.release.notified().await;
-        Err(AgentConversationError::InvalidState("stale checkpoint"))
+        owner: &SubjectId,
+        page: &PageRequest,
+    ) -> Result<Page<Agent>, SandboxStoreError> {
+        self.store.list_agents(owner, page).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentLogStore for CheckpointConflict {
+    async fn append_agent_log(
+        &self,
+        id: &AgentId,
+        at: String,
+        kind: AgentLogKind,
+    ) -> Result<AgentLogEntry, SandboxStoreError> {
+        self.store.append_agent_log(id, at, kind).await
+    }
+    async fn agent_log(
+        &self,
+        id: &AgentId,
+        after: u64,
+        limit: u16,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.agent_log(id, after, limit).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentConversationStore for CheckpointConflict {
+    async fn agent_message_snapshot(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentMessageSnapshot>, SandboxStoreError> {
+        self.store.agent_message_snapshot(id).await
+    }
+    async fn agent_message_checkpoint(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
+        self.store.agent_message_checkpoint(id).await
+    }
+    async fn commit_agent_message_update(
+        &self,
+        current: Agent,
+        previous: Option<AgentMessageCheckpoint>,
+        next: AgentMessageCheckpoint,
+        mutation: Option<AgentConversationMutation>,
+    ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
+        if next
+            .output
+            .as_ref()
+            .is_some_and(|source| source.cursor == 1)
+            && self.armed.swap(false, Ordering::SeqCst)
+        {
+            self.entered.notify_one();
+            self.release.notified().await;
+            return Err(SandboxStoreError::Conflict);
+        }
+        self.store
+            .commit_agent_message_update(current, previous, next, mutation)
+            .await
+    }
+
+    async fn commit_agent_conversation(
+        &self,
+        mutation: AgentConversationMutation,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.commit_agent_conversation(mutation).await
+    }
+    async fn pending_agent_approvals(
+        &self,
+        id: &AgentId,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.store.pending_agent_approvals(id).await
     }
 }
 
