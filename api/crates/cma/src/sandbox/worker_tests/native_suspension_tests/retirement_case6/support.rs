@@ -59,6 +59,15 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn seed_acce
     sandbox: &Sandbox,
     op_id: &str,
 ) {
+    seed_accepted_mint_at_issuer(database, sandbox, op_id, &"a".repeat(64)).await;
+}
+
+pub(super) async fn seed_accepted_mint_at_issuer(
+    database: &mongodb::Database,
+    sandbox: &Sandbox,
+    op_id: &str,
+    issuer: &str,
+) {
     use mongodb::bson::{doc, Document};
 
     database
@@ -67,7 +76,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn seed_acce
             "_id": sandbox.id.as_str(), "record": {
                 "operation_id": op_id, "sandbox_id": sandbox.id.as_str(),
                 "owner": sandbox.owner.as_str(), "generation": 1_i64,
-                "identity": { "kind": "prepared", "provider_identity": "a".repeat(64),
+                "identity": { "kind": "prepared", "provider_identity": issuer,
                               "request_digest": "b".repeat(64) },
                 "original_holder": "fixture-create-manager", "original_fence": 1_i64,
                 "created_at": &sandbox.created_at, "next_check_at": &sandbox.created_at,

@@ -1,3 +1,5 @@
+use super::super::super::faults::RecordingRetirementProvider;
+use super::super::super::support::open_manager;
 use super::SealedFixture;
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
@@ -10,7 +12,11 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{AgentStatus, AgentStopReason, SandboxStatus};
 use mongodb::bson::{doc, DateTime, Document};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+
+mod receiver;
+use receiver::{RecordingStop, StopProof};
 
 pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_agent_only_process_finality(
 ) {
@@ -18,18 +24,19 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
 }
 
 async fn exercise_agent_stop(hold_debt: bool) {
-    use crate::sandbox::live_agent_stopper::DurableAgentControlReceipt;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::agent_skills::EmptyAgentSkillResolver;
+    use crate::sandbox::agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies};
+    use crate::sandbox::live_agents::LiveAgentRegistry;
+    use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
-    use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-    use layer3_adapter::wire::v4::{
-        MutationProvenance, RuntimeIdentity, StopAgentPayload, StopAgentReceipt,
-    };
-    use layer3_adapter::wire::{FencedReceipt, FencedRequest};
-    use layer3_adapter::AgentSlot;
-    use mongodb::bson::{serialize_to_bson, serialize_to_document};
+    use layer2_core::agent_ownership::AgentPlacementTarget;
+    use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
+    use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
 
-    let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    const MEMBER: &str = "fixture-member";
+    let (database, _) = MongoSandboxStore::open_routed_retirement_fixture().await;
+    let (store, manager) = open_manager(&database, MEMBER, "http://127.0.0.1:1".into()).await;
     let held_retirement = if hold_debt {
         let seed = store
             .seed_native_retirement_fixture("sbx_b5b_held_debt")
@@ -80,141 +87,121 @@ async fn exercise_agent_stop(hold_debt: bool) {
         .await
         .unwrap()
         .unwrap();
-    let binding = parent.runtime.as_mut().unwrap();
-    let boot_id = "0123456789abcdef0123456789abcdef";
-    binding.boot_id = Some(boot_id.into());
+    let provider = RecordingRetirementProvider::new(&mut parent).await;
+    let binding = parent.runtime.as_ref().unwrap();
     let generation = binding.provision_generation.unwrap();
+    let boot_id = binding.boot_id.clone().unwrap();
     let prior = parent.revision;
     parent.revision += 1;
     store.save_sandbox(prior, parent.clone()).await.unwrap();
     let now = SystemTime::now();
-    let at = rfc3339_at(now);
     let mut target = lifecycle_queue_tests::ready_agent(&parent, now);
     target.conversation.runtime_generation = Some(generation);
     let workspace = lifecycle_recovery_tests::workspace_for(&target, now);
     store.create_workspace(workspace.clone()).await.unwrap();
     store.create_agent(target.clone()).await.unwrap();
+    store
+        .create_worktree(layer2_core::sandbox::Worktree {
+            id: target.worktree_id.clone(),
+            workspace_id: workspace.id.clone(),
+            sandbox_id: parent.id.clone(),
+            owner: parent.owner.clone(),
+            name: "wt-1".into(),
+            path: format!("{}/.worktrees/wt-1", workspace.path),
+            branch: "cma/wt-1".into(),
+            base_commit: "a".repeat(40),
+            status: layer2_core::sandbox::WorktreeStatus::Ready,
+            agent_id: Some(target.id.clone()),
+            revision: 1,
+        })
+        .await
+        .unwrap();
     let mut sibling = lifecycle_queue_tests::ready_agent(&parent, now);
     sibling.workspace_id = workspace.id.clone();
     sibling.creation_key = "fixture-stopping-sibling".into();
     sibling.conversation.runtime_generation = Some(generation);
     store.create_agent(sibling.clone()).await.unwrap();
-    target
-        .request_stop(AgentStopReason::Owner, at.clone())
+    let admitted = store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&target),
+            reason: AgentStopReason::Owner,
+            requested_at: rfc3339_at(now),
+        })
+        .await
         .unwrap();
-    let lease = ActiveOpLease::successor(
-        None,
-        "fixture-agent-stop".into(),
-        MajorOpKind::StopAgent,
-        "fixture-agent-owner".into(),
-        DateTime::now().timestamp_millis(),
-    )
-    .unwrap();
-    let agents = database.collection::<Document>("agents");
-    let filter = doc! { "_id": target.id.as_str() };
-    assert_eq!(agents.update_one(filter.clone(), doc! { "$set": {
-        "status": "stopping", "revision": i64::try_from(target.revision).unwrap(),
-        "record": serialize_to_bson(&target).unwrap(), "op_lease": serialize_to_document(&lease).unwrap(),
-    }}).await.unwrap().matched_count, 1);
-    let mut stopped = target.clone();
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            at.clone(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    let fields = doc! {
-        "status": "stopped", "revision": i64::try_from(stopped.revision).unwrap(),
-        "record": serialize_to_bson(&stopped).unwrap(),
-    };
-    let provenance = MutationProvenance {
-        originating_fence: lease.originating_fence(),
-        runtime: RuntimeIdentity {
-            sandbox_id: parent.id.to_string(),
-            generation,
-            boot_id: boot_id.into(),
-            home_identity: member.home.attachment().unwrap().identity().unwrap(),
+    assert_eq!(admitted.agent().status, AgentStatus::Stopping);
+    let receiver = Arc::new(RecordingStop::new(provider.adapter(), &sibling.id));
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: receiver.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: registry.clone(),
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry),
         },
-        workspace_id: Some(workspace.id.to_string()),
-    };
-    let operation = lease
-        .effect_keys(target.id.as_str())
-        .supervisor_operation_key("stop_agent");
-    let slot = AgentSlot::new(target.id.as_str());
-    let request = FencedRequest::new_v4(
-        lease.op_fence,
-        StopAgentPayload {
-            rt_op_id: operation.to_string(),
-            slot: slot.clone(),
-        },
-        provenance.clone(),
+        AgentWorkerConfig::new(MEMBER, "test").with_ownership(Some(manager.coordinator.clone())),
     );
+    let controls = worker.mongo_controls(store.clone());
+    let routing = DispatchRouting::fixture();
+    let view = routing.snapshot(tokio::time::Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let now = SystemTime::now();
+    let candidates = controls
+        .due_control_in(&scope, now, 2, &Default::default())
+        .await
+        .unwrap();
+    let [candidate] = candidates.as_slice() else {
+        panic!("only the selected Agent must be due for Stop");
+    };
+    assert_eq!(candidate.id, target.id);
+    let authority = manager
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: target.id.clone(),
+            sandbox_id: parent.id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let claim = authority
+        .run(controls.claim_control_in(&scope, candidate, now, None))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let lease = &claim.context.lease;
+
     let before = retirement_snapshot(&database, &parent).await;
     assert_eq!(before.hierarchy["agents"].len(), 2);
     assert!(before.debts.is_empty());
-    let mut session = database.client().start_session().await.unwrap();
-    for (fence, candidate_slot, live_processes) in [
-        (lease.op_fence + 1, slot.clone(), 0),
-        (lease.op_fence, AgentSlot::new(sibling.id.as_str()), 0),
-        (lease.op_fence, slot.clone(), 1),
+    for proof in [
+        StopProof::WrongFence,
+        StopProof::SiblingSlot,
+        StopProof::LiveProcess,
     ] {
-        let response = FencedReceipt::new(
-            fence,
-            StopAgentReceipt {
-                rt_op_id: operation.to_string(),
-                slot: candidate_slot,
-                live_processes,
-            },
-        );
-        assert!(DurableAgentControlReceipt::stop(&request, response.clone()).is_err());
-        let unqualified = DurableAgentControlReceipt::Stop {
-            provenance: provenance.clone(),
-            response,
-        };
-        session.start_transaction().await.unwrap();
-        let result = store
-            .publish_owner_stop_with_acknowledgement(
-                &mut session,
-                &target,
-                &lease,
-                &unqualified,
-                at.clone(),
-                fields.clone(),
-            )
-            .await;
-        assert!(matches!(result, Err(GuardedWriteError::Invalid(_))));
-        session.abort_transaction().await.unwrap();
+        receiver.reply_with(proof);
+        assert!(matches!(
+            authority.run(controls.run_control(&claim)).await.unwrap(),
+            Err(ExecError::MismatchedProof)
+        ));
         assert_eq!(retirement_snapshot(&database, &parent).await, before);
     }
-    let exact = DurableAgentControlReceipt::stop(
-        &request,
-        FencedReceipt::new(
-            lease.op_fence,
-            StopAgentReceipt {
-                rt_op_id: operation.to_string(),
-                slot,
-                live_processes: 0,
-            },
-        ),
-    )
-    .unwrap();
-    session.start_transaction().await.unwrap();
-    assert_eq!(
-        store
-            .publish_owner_stop_with_acknowledgement(
-                &mut session,
-                &target,
-                &lease,
-                &exact,
-                at,
-                fields,
-            )
+    receiver.reply_with(StopProof::Exact);
+    assert!(matches!(
+        authority
+            .run(controls.run_control(&claim))
             .await
+            .unwrap()
             .unwrap(),
-        TransitionOutcome::Applied
-    );
-    session.commit_transaction().await.unwrap();
+        Outcome::Published
+    ));
+    receiver.assert_requests(&claim, &parent, &target.id);
+
+    let stopped = store.get_agent(&target.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
     let sealed = store
         .read_owner_stop_acknowledgement(&stopped)
         .await
@@ -232,33 +219,37 @@ async fn exercise_agent_stop(hold_debt: bool) {
     let mut after = retirement_snapshot(&database, &parent).await;
     let filter_target = |row: &Document| row.get_str("_id").unwrap() != target.id.as_str();
     let mut expected = before;
-    expected
-        .hierarchy
-        .get_mut("agents")
-        .unwrap()
-        .retain(filter_target);
-    after
-        .hierarchy
-        .get_mut("agents")
-        .unwrap()
-        .retain(filter_target);
+    for snapshot in [&mut expected, &mut after] {
+        snapshot
+            .hierarchy
+            .get_mut("agents")
+            .unwrap()
+            .retain(filter_target);
+        // Stop qualifies its original hierarchy by writing the control marker
+        // and sequence. The persisted lineage and every other field must match.
+        for row in std::iter::once(&mut snapshot.parent)
+            .chain(snapshot.hierarchy.get_mut("workspaces").unwrap())
+        {
+            row.remove("last_agent_control_operation");
+            row.remove("agent_control_write_sequence");
+        }
+        for row in snapshot.hierarchy.get_mut("worktrees").unwrap() {
+            if row.get_str("_id").unwrap() == target.worktree_id.as_str() {
+                row.remove("last_agent_control_operation");
+                row.remove("agent_control_write_sequence");
+            }
+        }
+    }
     assert_eq!(after, expected);
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(parent));
     if let Some((parent, held_debts)) = held_retirement {
         assert_eq!(
             retirement_snapshot(&database, &parent).await.debts,
             held_debts
         );
     }
-    assert_eq!(
-        agents
-            .find_one(filter)
-            .await
-            .unwrap()
-            .unwrap()
-            .get_str("status")
-            .unwrap(),
-        "stopped"
-    );
+    authority.revoke();
+    manager.drain().await.unwrap();
     database.drop().await.unwrap();
 }
 

@@ -1,6 +1,33 @@
 use super::*;
 
 impl RecordingRetirementProvider {
+    pub(crate) async fn settle_original_home(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        home: &DebtCandidate,
+        member: &str,
+        now: i64,
+    ) {
+        let trace = self.trace_position();
+        let release = self.home_release(home);
+        let writer = store.outbox_debts();
+        let ClaimOutcome::Claimed(claim) = writer
+            .claim_in(home, member, now, now + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("the original Home debt must be claimable");
+        };
+        let result = settle_claimed_home(&release, home, &claim, &|| true)
+            .await
+            .unwrap();
+        self.assert_original_deleted(trace);
+        assert_eq!(
+            writer.finish_claim(&claim, result, now).await.unwrap(),
+            WriteDisposition::Applied(OutboxStatus::Settled)
+        );
+    }
+
     pub(crate) fn trace_position(&self) -> (usize, usize) {
         let state = self.native.api.state.lock().unwrap();
         (state.calls.len(), state.assignments.len())

@@ -2,8 +2,8 @@ use super::SealedFixture;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
 use crate::sandbox::worker::SandboxWorker;
-use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::{
-    open_manager, sealed_retirement_worker,
+use crate::sandbox::worker_tests::native_suspension_tests::{
+    retirement_case6::open_manager, sealed_retirement_worker,
 };
 use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
 use crate::store::MongoSandboxStore;

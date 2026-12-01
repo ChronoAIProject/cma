@@ -1,17 +1,17 @@
-use super::super::super::support::{open_manager, register_manager, seed_accepted_mint};
+use super::super::super::faults::RecordingRetirementProvider;
+use super::super::super::support::{open_manager, register_manager, seed_accepted_mint_at_issuer};
+use crate::dependency_test_support::Peer;
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
 use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
 use crate::sandbox::worker_tests::lifecycle_queue_tests;
-use crate::store::outbox_debts::{
-    AttemptResult, ClaimOutcome, CredentialTarget, DebtPayload, HomeReleaseTarget, WriteDisposition,
-};
+use crate::store::outbox_debts::{CredentialTarget, DebtPayload, HomeReleaseTarget};
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::MaintenancePolicy;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::{
-    sandbox_shard_id, AgentId, CompensationDebtKind, DeterministicKeyTree, OutboxStatus, SandboxId,
+    sandbox_shard_id, AgentId, CompensationDebtKind, DeterministicKeyTree, SandboxId,
 };
 use mongodb::{bson::DateTime, Client};
 use std::time::{Duration, SystemTime};
@@ -23,6 +23,8 @@ use tokio::{
     time::timeout,
 };
 
+mod effects;
+
 const MONGO_URI: &str = "CHRONO_TEST_MONGODB_URI";
 const CRASH_DATABASE: &str = "CMA_TEST_B5B_CRASH_DATABASE";
 const CRASH_AGENT: &str = "CMA_TEST_B5B_CRASH_AGENT";
@@ -30,7 +32,7 @@ const CRASH_RELAY: &str = "CMA_TEST_B5B_CRASH_RELAY";
 const CRASH_BEFORE_SEAL: &str = "CMA_TEST_B5B_CRASH_BEFORE_SEAL";
 const CRASH_SANDBOX: &str = "sbx_b5b_process_loss";
 const CRASH_MEMBER: &str = "fixture-retire-child";
-const SURVIVOR: &str = "fixture-retire-survivor";
+const SURVIVOR: &str = "fixture-member";
 const CRASH_OPERATION: &str = "fixture-owner-delete";
 const ORIGINAL_MINT: &str = "fixture-original-mint";
 const BOUND: Duration = Duration::from_secs(25);
@@ -167,17 +169,24 @@ async fn exercise(test: &str, before_seal: bool) {
     }
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let seeded = store.seed_native_retirement_fixture(CRASH_SANDBOX).await;
-    let sandbox = store
+    let mut sandbox = store
         .get_sandbox(&seeded.sandbox_id)
         .await
         .unwrap()
         .unwrap();
+    let provider = RecordingRetirementProvider::new(&mut sandbox).await;
+    let revision = sandbox.revision;
+    sandbox.revision += 1;
+    store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     let (_, channel) = store
         .seed_b5_owned_route(&database, &sandbox, "process-loss", "c")
         .await;
-    seed_accepted_mint(&database, &sandbox, ORIGINAL_MINT).await;
+    let mut peer = Peer::start().await;
+    let issuer = effects::fixture_issuer(&peer);
+    let issuer_identity = issuer.provider_identity();
+    seed_accepted_mint_at_issuer(&database, &sandbox, ORIGINAL_MINT, &issuer_identity).await;
     let mut agent = lifecycle_queue_tests::ready_agent(&sandbox, SystemTime::now());
-    agent.conversation.runtime_generation = seeded.runtime.provision_generation;
+    agent.conversation.runtime_generation = sandbox.runtime.as_ref().unwrap().provision_generation;
     store.create_agent(agent.clone()).await.unwrap();
     store.seed_b5_command(&sandbox, &agent, false).await;
     let before = retirement_snapshot(&database, &sandbox).await;
@@ -321,7 +330,10 @@ async fn exercise(test: &str, before_seal: bool) {
         .unwrap();
     assert_eq!(candidates.len(), 3);
     let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &receipt.op_id, receipt.op_fence);
-    let homes = crate::sandbox::native_retire::original_home_targets(&seeded.home).unwrap();
+    let homes = crate::sandbox::native_retire::original_home_targets(
+        sandbox.lifecycle.home.as_deref().unwrap(),
+    )
+    .unwrap();
     let [HomeReleaseTarget::Confirmed(original_home)] = homes.as_slice() else {
         panic!("fixture must own one confirmed native home");
     };
@@ -343,8 +355,8 @@ async fn exercise(test: &str, before_seal: bool) {
                     targets.as_slice(),
                     &[CredentialTarget::Mint {
                         mint_op_id: ORIGINAL_MINT.into(),
-                        provider_identity: "a".repeat(64),
-                        request_digest: "b".repeat(64),
+                        provider_identity: issuer_identity.clone(),
+                        request_digest: effects::MINT_DIGEST.into(),
                     }]
                 )
             }
@@ -352,31 +364,27 @@ async fn exercise(test: &str, before_seal: bool) {
                 assert_eq!(targets, std::slice::from_ref(&channel))
             }
             DebtPayload::Home(target) if kind == CompensationDebtKind::HomeStorageRelease => {
-                assert_eq!(target, original_home)
+                assert_eq!(target, original_home);
             }
             other => panic!("unexpected original settlement target: {other:?}"),
         }
-        let ClaimOutcome::Claimed(claim) = writer
-            .claim_in(candidate, SURVIVOR, request.now_ms, request.now_ms + 60_000)
-            .await
-            .unwrap()
-        else {
-            panic!("the survivor must claim the original debt");
-        };
-        assert_eq!(
-            writer
-                .finish_claim(
-                    &claim,
-                    AttemptResult::Settled {
-                        evidence_id: format!("fixture-confirmed-{}", kind.as_str()),
-                    },
-                    request.now_ms
-                )
-                .await
-                .unwrap(),
-            WriteDisposition::Applied(OutboxStatus::Settled)
-        );
     }
+    let home = candidates
+        .iter()
+        .find(|candidate| candidate.kind == CompensationDebtKind::HomeStorageRelease)
+        .unwrap();
+    let trace = provider.trace_position();
+    effects::replay(
+        &mut peer,
+        issuer,
+        &survivor_database,
+        &store,
+        &sandbox,
+        &channel,
+        provider.home_release(home),
+    )
+    .await;
+    provider.assert_original_deleted(trace);
     let terminal = store
         .publish_retirement(&target, request.now_ms, RETENTION)
         .await

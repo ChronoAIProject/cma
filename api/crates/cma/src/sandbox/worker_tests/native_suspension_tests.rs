@@ -15,7 +15,9 @@ mod retained_reopen_tests;
 mod retire_action_matrix_tests;
 mod retirement_case6;
 pub(crate) use retirement_case6::exercise_native_retirement_finality;
-pub(crate) use retirement_case6::{restart_retirement_capture_fixture, restart_retirement_fixture};
+pub(crate) use retirement_case6::{
+    restart_retirement_capture_fixture, restart_retirement_fixture, sealed_retirement_worker,
+};
 mod retirement_credentials_tests;
 mod retirement_retry_tests;
 mod retirement_tests;

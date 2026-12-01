@@ -1,3 +1,4 @@
+use super::faults::RecordingRetirementProvider;
 use super::*;
 
 pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_advertised_retirement(
@@ -10,7 +11,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         retirement_fixture_lease, seed_retained_retirement_predecessor,
     };
     use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
-    use crate::store::MongoSandboxStore;
+    use crate::store::{outbox_debts::DebtPayload, MongoSandboxStore};
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{SandboxLifecycleAction, SandboxLifecycleResult, TypedFailure};
@@ -38,29 +39,37 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         (SandboxStatus::Failed, None),
     ];
     for (index, (status, kind)) in cases.into_iter().enumerate() {
-        let mut source = fixture.harness.create().await;
+        let (mut source, existing_revision) = if status == SandboxStatus::Active {
+            let seed = store
+                .seed_native_retirement_fixture("sbx_b5b_matrix_active")
+                .await;
+            let source = store.get_sandbox(&seed.sandbox_id).await.unwrap().unwrap();
+            let revision = source.revision;
+            (source, Some(revision))
+        } else {
+            (fixture.harness.create().await, None)
+        };
         source.name = format!("fixture matrix {index}");
         let at = source.created_at.clone();
         let now = SystemTime::now();
         let now_ms = DateTime::now().timestamp_millis();
         let admitted_at_ms = i64::try_from(seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
         let member = "fixture-matrix-predecessor";
-        match status {
+        let provider = match status {
             SandboxStatus::Pausing
             | SandboxStatus::Paused
             | SandboxStatus::Reviving
             | SandboxStatus::Rotating => {
                 seed_retained_retirement_predecessor(&mut source, status, member, admitted_at_ms);
+                None
             }
             SandboxStatus::Provisioning => {
                 let lease =
                     retirement_fixture_lease(&source, kind.unwrap(), member, admitted_at_ms);
                 source.hydrate_operation_lease(Some(lease));
+                None
             }
-            SandboxStatus::Active => {
-                source.status = status;
-                settle_fixture_sandbox_work(at, &mut source);
-            }
+            SandboxStatus::Active => Some(RecordingRetirementProvider::new(&mut source).await),
             SandboxStatus::Failed => {
                 source
                     .transition(
@@ -72,17 +81,22 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
                         }),
                     )
                     .unwrap();
+                None
             }
             _ => unreachable!(),
-        }
+        };
         let lease = source.operation_lease().cloned();
         assert_eq!(
             source.in_flight_operation().map(|lease| lease.op_kind),
             kind
         );
-        source.revision = 1;
+        source.revision = existing_revision.map_or(1, |revision| revision + 1);
         source.validate().unwrap();
-        store.create_sandbox(source.clone()).await.unwrap();
+        if let Some(revision) = existing_revision {
+            store.save_sandbox(revision, source.clone()).await.unwrap();
+        } else {
+            store.create_sandbox(source.clone()).await.unwrap();
+        }
         let current = store.get_sandbox(&source.id).await.unwrap().unwrap();
         assert_eq!(current.status, status);
         let has_action = |parent: &Sandbox, owner| {
@@ -136,7 +150,29 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
             RetirementOutcome::Replayed(receipt.clone())
         );
         assert_eq!(retirement_snapshot(&database, &source).await, committed);
-        if source.lifecycle.home.is_some() {
+        if let Some(provider) = provider {
+            let now = DateTime::now().timestamp_millis();
+            let debts = store
+                .outbox_debts()
+                .due_in(
+                    &[layer2_core::sandbox_shard_id(source.id.as_str())],
+                    now,
+                    10,
+                )
+                .await
+                .unwrap();
+            let [home] = debts.as_slice() else {
+                panic!("expected one native Home debt");
+            };
+            let DebtPayload::Home(target) = &home.payload else {
+                panic!("expected the original native Home");
+            };
+            assert_eq!(target.home, source.lifecycle.home.as_ref().unwrap().request);
+            assert_eq!(home.origin_fence, Some(receipt.op_fence));
+            provider
+                .settle_original_home(&store, home, request.member, now)
+                .await;
+        } else if source.lifecycle.home.is_some() {
             settle_single_retirement_home(&store, &source.id, DateTime::now().timestamp_millis())
                 .await;
         }
