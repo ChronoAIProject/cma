@@ -12,12 +12,6 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
     admit(&mut value, 'b');
     suspend(&mut value);
     provision(&mut value, 'b');
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_credential_delivery(HOLDER, f, NOW.into())
-    });
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
-    });
     let update = value.in_flight_operation().unwrap().clone();
     value
         .park_failed_runtime_update(

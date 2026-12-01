@@ -108,6 +108,7 @@ fn failed_sandbox() -> (Sandbox, SandboxLifecycleResult) {
     let failed_at = crate::rfc3339_at(at(2));
     let failure = SandboxReviveFailureClass::RestoreFailed
         .typed_failure("runtime rejected lifecycle operation");
+    sandbox.lifecycle.cancel_operation();
     sandbox
         .transition(SandboxStatus::Failed, failed_at.clone(), Some(failure))
         .unwrap();
@@ -284,11 +285,14 @@ fn history_recovers_admission_and_rejects_ambiguous_or_completed_work() {
             to: SandboxStatus::Pausing,
         },
     };
-    for status in [
-        SandboxStatus::Pausing,
-        SandboxStatus::Reviving,
-        SandboxStatus::Rotating,
+    let pause = sandbox.operation_lease().unwrap().clone();
+    for (status, kind) in [
+        (SandboxStatus::Pausing, MajorOpKind::PauseSandbox),
+        (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox),
+        (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage),
     ] {
+        let operation = lease(None, &pause.op_id, kind, &event.appended_at);
+        sandbox.hydrate_operation_lease(Some(operation));
         event.kind = SandboxEventKind::StatusChanged {
             from: SandboxStatus::Active,
             to: status,
@@ -298,6 +302,12 @@ fn history_recovers_admission_and_rejects_ambiguous_or_completed_work() {
         assert_eq!(Some(admission.operation_id), original.operation_id);
         assert_eq!(Some(admission.requested_at), original.started_at);
     }
+    sandbox.hydrate_operation_lease(Some(pause));
+    assert!(SandboxLifecycleAdmission::from_history(&sandbox, &[event.clone()], &[]).is_none());
+    event.kind = SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Active,
+        to: SandboxStatus::Pausing,
+    };
     let settled = crate::sandbox::SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq: 1,

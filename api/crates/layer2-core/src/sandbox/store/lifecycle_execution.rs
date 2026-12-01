@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
     SandboxStatus,
@@ -464,12 +464,18 @@ fn keeps_operation_custody(current: &Sandbox, next: &Sandbox) -> bool {
     if current.operation_lease() == next.operation_lease() {
         return true;
     }
-    matches!(
-        current.status,
-        SandboxStatus::Reviving | SandboxStatus::Rotating
-    ) && current.in_flight_operation().is_some()
+    if let Some(lease) = current.in_flight_operation().filter(|lease| {
+        lease.op_kind == MajorOpKind::UpdateSandboxImage
+            && lease.phase == OpExecPhase::Executing
+            && next.status == SandboxStatus::Rotating
+    }) {
+        let mut rollback = lease.clone();
+        rollback.phase = OpExecPhase::FencingRollback;
+        return next.in_flight_operation() == Some(&rollback);
+    }
+    current.status == SandboxStatus::Active
         && next.status == SandboxStatus::Pausing
-        && next.operation_lease().is_some_and(|lease| {
+        && next.in_flight_operation().is_some_and(|lease| {
             current
                 .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
                 .is_ok()
