@@ -118,7 +118,7 @@ impl super::AgentWorker {
             authority_fence: receipt.authority_fence,
             boot_id,
             rt_op_id: receipt.effect_key.clone(),
-            conversation_id: layer3_adapter::ConversationId(receipt.conversation_id.clone().into()),
+            conversation_id: layer3_adapter::ConversationId::new(receipt.conversation_id.as_str()),
             stream_id: observed.stream_id,
         };
         let request = AgentOpenRequest::new(
