@@ -5,11 +5,20 @@ use crate::sandbox::{SandboxSignInState, SandboxStatus};
 
 #[test]
 fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evidence() {
-    let (current, worktree) = claimed_operation(
+    let (mut current, worktree) = claimed_operation(
         MajorOpKind::StartAgent,
         AgentStatus::Starting,
         WorktreeStatus::Creating,
     );
+    let effect = current
+        .operation_lease()
+        .unwrap()
+        .effect_keys(current.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    current
+        .work
+        .cleanup_debt
+        .push(AgentCleanupDebt::open(effect.to_string(), "a".repeat(64)));
     let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
     sandbox.id = current.sandbox_id.clone();
     sandbox.owner = current.owner.clone();
@@ -70,6 +79,18 @@ fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evid
             validation(&forged),
             Err(SandboxStoreError::Conflict),
             "{field}"
+        );
+    }
+
+    for debt in [
+        None,
+        Some(AgentCleanupDebt::open("foreign".into(), "a".repeat(64))),
+    ] {
+        let mut foreign = current.clone();
+        foreign.work.cleanup_debt = debt.into_iter().collect();
+        assert_eq!(
+            super::super::apply_agent_sign_in(&sandbox, &foreign, &mutation),
+            Err(SandboxStoreError::Conflict)
         );
     }
 

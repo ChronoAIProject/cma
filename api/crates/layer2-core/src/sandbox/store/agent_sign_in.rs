@@ -21,6 +21,7 @@ pub fn apply_agent_sign_in(
             lease.op_kind == MajorOpKind::StartAgent
                 && lease.phase == OpExecPhase::Executing
                 && lease.op_fence == mutation.fence
+                && lease.op_fence == current.operation_fence()
                 && lease.owner_member == mutation.holder
         });
     let opened = startup
@@ -30,6 +31,7 @@ pub fn apply_agent_sign_in(
         return Ok(None);
     }
     if !startup
+        || (notice && !super::agent_work_evidence_validation::open_intent_matches(current))
         || sandbox.id != current.sandbox_id
         || sandbox.owner != current.owner
         || sandbox.status != SandboxStatus::Active

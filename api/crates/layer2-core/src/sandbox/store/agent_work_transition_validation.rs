@@ -46,7 +46,7 @@ pub(super) fn validate_position(
     };
     if positioned
         && lease.phase == OpExecPhase::Executing
-        && agent.failure.is_none()
+        && (agent.status == AgentStatus::Deleting || agent.failure.is_none())
         && agent.deleted_at.is_none()
     {
         Ok(())
