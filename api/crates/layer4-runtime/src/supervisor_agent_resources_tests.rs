@@ -180,15 +180,19 @@ pub(crate) mod v4_slots {
             bridge.retained_output.stream_id()
         }
 
-        pub(in crate::supervisor) async fn stop(&self, fence: u64) {
-            let request = ControlRequest::StopAgent(self.request(
+        fn stop_request(&self, fence: u64) -> ControlRequest {
+            ControlRequest::StopAgent(self.request(
                 fence,
                 fence,
                 StopAgentPayload {
                     rt_op_id: format!("{fence:064x}"),
                     slot: AgentSlot::new(SLOT),
                 },
-            ));
+            ))
+        }
+
+        pub(in crate::supervisor) async fn stop(&self, fence: u64) {
+            let request = self.stop_request(fence);
             let response: ControlResponse = self
                 .post("/runtime/control", &request)
                 .await

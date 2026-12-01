@@ -90,8 +90,12 @@ async fn advance_slot_generation(mut fixture: SlotFixture) -> SlotFixture {
 
 #[tokio::test]
 async fn v4_slot_successor_generation_reopens_only_under_its_own_provenance() {
+    use crate::supervisor::agent::receipts::SlotBinding;
+
     let fixture = SlotFixture::new().await;
     let opened = fixture.opened().await.receipt;
+    let slot = AgentSlot::new(SLOT);
+    let old_binding = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
     let previous_open = fixture.open(1, 'a', "1");
     let previous_stop = ControlRequest::StopAgent(fixture.request(
         4,
@@ -156,6 +160,18 @@ async fn v4_slot_successor_generation_reopens_only_under_its_own_provenance() {
         &fixture.supervisor.bridge(SLOT).await.unwrap(),
         &current
     ));
+    let current_binding = SlotBinding::read(&fixture.config, &slot).unwrap().unwrap();
+    old_binding.write(&fixture.config).unwrap();
+    let refused = fixture
+        .post("/runtime/control", &fixture.stop_request(3))
+        .await;
+    assert!(!refused.status().is_success());
+    assert_eq!(
+        refused.json::<serde_json::Value>().await.unwrap()["code"],
+        "agent_process_finality_unconfirmed"
+    );
+    assert!(!current.is_ended());
+    current_binding.write(&fixture.config).unwrap();
     fixture.stop(3).await;
 }
 
