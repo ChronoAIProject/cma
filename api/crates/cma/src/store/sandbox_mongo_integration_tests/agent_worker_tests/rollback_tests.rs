@@ -213,9 +213,10 @@ async fn agent_work_late_event_conflict_rolls_back_agent_worktree_and_logs() {
         appended_at: at.clone(),
         kind: SandboxEventKind::Created,
     };
+    let conflicting_document = event_document(&conflicting).unwrap();
     store
         .sandbox_events
-        .insert_one(event_document(&conflicting).unwrap())
+        .insert_one(&conflicting_document)
         .await
         .unwrap();
 
@@ -242,7 +243,15 @@ async fn agent_work_late_event_conflict_rolls_back_agent_worktree_and_logs() {
             .sandbox_events(&claim.sandbox.id, 0, 100)
             .await
             .unwrap(),
-        events.into_iter().chain([conflicting]).collect::<Vec<_>>()
+        events
+    );
+    assert_eq!(
+        store
+            .sandbox_events
+            .find_one(doc! { "_id": conflicting_document.get_str("_id").unwrap() })
+            .await
+            .unwrap(),
+        Some(conflicting_document)
     );
     let sandbox_row = store
         .sandboxes
