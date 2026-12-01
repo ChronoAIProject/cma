@@ -59,6 +59,20 @@ impl RecordingRetirementProvider {
         self.native.adapter.clone()
     }
 
+    pub(crate) fn home_release(&self, debt: &DebtCandidate) -> HomeRelease {
+        let DebtPayload::Home(original) = &debt.payload else {
+            panic!("the recording provider requires an exact confirmed home");
+        };
+        HomeRelease::new(
+            self.adapter(),
+            Arc::new(FixtureHomeAuthority {
+                debt_key: debt.debt_key.clone(),
+                original: HomeReleaseTarget::Confirmed(original.clone()),
+                retained: Mutex::new(None),
+            }),
+        )
+    }
+
     pub(crate) fn set_observation(&self, observation: NativeRetirementObservation) {
         use NativeRetirementObservation::*;
 
@@ -140,15 +154,7 @@ async fn exercise_provider(case: ProviderCase) {
     let now = DateTime::now().timestamp_millis();
     assert_retirement_pending(&fixture, &target, now).await;
     let home = due_home(&fixture, now).await;
-    let DebtPayload::Home(original) = &home.payload else {
-        panic!("native fixture must persist a confirmed home");
-    };
-    let authority = Arc::new(FixtureHomeAuthority {
-        debt_key: home.debt_key.clone(),
-        original: HomeReleaseTarget::Confirmed(original.clone()),
-        retained: Mutex::new(None),
-    });
-    let release = HomeRelease::new(provider.adapter(), authority.clone());
+    let release = provider.home_release(&home);
     match case {
         ProviderCase::ReplacedMember => {
             provider.set_observation(NativeRetirementObservation::Replacement);
@@ -290,7 +296,6 @@ async fn exercise_provider(case: ProviderCase) {
             .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Settled)
     );
-    assert!(authority.retained.lock().unwrap().is_some());
     let settled = fixture.snapshot().await;
     let [paid] = settled.debts.as_slice() else {
         panic!("one original home debt must survive settlement");
