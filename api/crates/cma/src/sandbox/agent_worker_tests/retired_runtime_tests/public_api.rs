@@ -1,5 +1,10 @@
-use super::paused_stop::{retire_paused_parent_with_pending_stop, stop_lease};
+use super::super::cleanup_scheduling_tests::ScopedDeleteFixture;
+use super::paused_stop::{
+    park_parent, publish_retirement, ready_agent, release_original_home, seal_retirement,
+};
 use super::*;
+use crate::sandbox::native_retire::RetirementPublication;
+use crate::store::MongoSandboxStore;
 use axum::{
     body::Body,
     http::{Method, Request, StatusCode},
@@ -25,7 +30,7 @@ impl OperationStore for Operations {
     }
 }
 
-fn router(harness: &Harness) -> Router {
+fn router(harness: &Harness<MongoSandboxStore>) -> Router {
     crate::projections::AgentProjectionServices::new(
         layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
         harness.store.clone(),
@@ -55,11 +60,12 @@ async fn call(app: &Router, agent: &Agent, method: Method, suffix: &str) -> Stat
 }
 
 #[tokio::test]
-async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn public_owner_controls_and_retirement_preserve_provider_finality() {
     for state in ["absent", "present", "unavailable"] {
-        let harness = Harness::with_generation(Arc::new(EmptyAgentSkillResolver), 4).await;
-        let admitted = harness.admit("public-missing-runtime", Vec::new()).await;
-        let ready = harness.drive_ready(&admitted.id).await;
+        let fixture = ScopedDeleteFixture::new().await;
+        let harness = &fixture.harness;
+        let ready = ready_agent(&fixture, "public-missing-runtime").await;
         let unrelated_id = SandboxId::generate();
         let mut unrelated = sandbox(&unrelated_id, ready.owner.clone(), &rfc3339_at(harness.now));
         let unrelated_adapter = super::super::skill_home::attach(
@@ -140,98 +146,66 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
             call(&app, &ready, Method::DELETE, "").await,
             StatusCode::CONFLICT
         );
-        retire_paused_parent_with_pending_stop(&harness, &ready, state != "present", None).await;
+        park_parent(harness, &ready, true).await;
+        let paused = harness.stored(&ready.id).await;
         assert_eq!(
-            call(&app, &ready, Method::POST, "/stop").await,
-            StatusCode::ACCEPTED
+            call(&app, &paused, Method::POST, "/stop").await,
+            StatusCode::CONFLICT
         );
-        let admitted = harness.stored(&ready.id).await;
-        let original_stop = stop_lease(&admitted).clone();
+        assert_eq!(harness.stored(&ready.id).await, paused);
+
+        if state != "present" {
+            harness.adapter.teardown(&harness.runtime).await.unwrap();
+        }
+        let before = harness.backend.requests().await;
+        let seal = seal_retirement(&harness.store, &paused).await;
+        let deleted = harness.stored(&ready.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert_eq!(deleted.work.original_open, ready.work.original_open);
+        assert_eq!(
+            deleted.conversation.conversation_id,
+            ready.conversation.conversation_id
+        );
+        assert_eq!(
+            publish_retirement(&harness.store, &seal).await,
+            RetirementPublication::Pending
+        );
+
         harness
             .backend
             .set_inventory_unavailable(state == "unavailable");
-        harness
-            .worker
-            .run_one(&ready.id, SystemTime::now())
-            .await
-            .unwrap();
-        let stopped = harness.stored(&ready.id).await;
-        // Even the unavailable-inventory case must leave the unrelated runtime
-        // intact; restore only the fixture probe to inspect the same identity.
-        harness.backend.set_inventory_unavailable(false);
-        assert_eq!(
-            harness
-                .adapter
-                .runtime_inventory()
-                .await
+        let inventory = harness.adapter.runtime_inventory().await;
+        match state {
+            "present" => assert!(inventory
                 .unwrap()
-                .into_iter()
-                .find(|value| value.sandbox_id == unrelated_id.as_str()),
-            Some(unrelated_before.clone())
-        );
-        if state != "absent" {
-            let retry = stop_lease(&stopped);
-            assert_eq!(retry.op_id, original_stop.op_id);
-            assert_eq!(retry.originating_fence(), original_stop.originating_fence());
-            assert!(stopped.stopped_at.is_none());
-            assert!(
-                stopped.work.attempts > 0,
-                "{state} must record the refused cleanup attempt"
-            );
-            assert_eq!(
-                call(&app, &ready, Method::DELETE, "").await,
-                StatusCode::CONFLICT
-            );
-            continue;
+                .iter()
+                .any(|runtime| runtime.sandbox_id == ready.sandbox_id.as_str())),
+            "unavailable" => assert!(inventory.is_err()),
+            "absent" => {
+                let inventory = inventory.unwrap();
+                assert!(inventory
+                    .iter()
+                    .all(|runtime| runtime.sandbox_id != ready.sandbox_id.as_str()));
+                release_original_home(harness, &seal).await;
+            }
+            _ => unreachable!(),
         }
-        assert_eq!(stopped.status, AgentStatus::Stopped);
-        assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
-        assert_eq!(
-            stopped.conversation.conversation_id,
-            ready.conversation.conversation_id
-        );
-        assert!(stopped.operation_lease().is_none());
-        assert!(stopped.operation_fence() >= original_stop.op_fence);
-        assert_eq!(stopped.work.original_open, ready.work.original_open);
-        // The provider is independently absent; finish the parent fixture's
-        // remaining finality steps before exercising record-only deletion.
-        let mut parent = harness
-            .store
-            .get_sandbox(&ready.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let revision = parent.revision;
-        parent.credential.current = None;
-        parent.credential.delivered = false;
-        let at = rfc3339_at(SystemTime::now());
-        parent
-            .transition(SandboxStatus::Retired, at.clone(), None)
-            .unwrap();
-        parent.purge_after = Some(at.clone());
-        parent.work = SandboxWorkState::settled(at);
-        harness.store.save_sandbox(revision, parent).await.unwrap();
+        let publication = publish_retirement(&harness.store, &seal).await;
+        if state == "absent" {
+            assert!(matches!(publication, RetirementPublication::Retired { .. }));
+        } else {
+            assert_eq!(publication, RetirementPublication::Pending);
+        }
+
         for _ in 0..2 {
             assert_eq!(
-                call(&app, &ready, Method::DELETE, "").await,
+                call(&app, &deleted, Method::DELETE, "").await,
                 StatusCode::ACCEPTED
             );
         }
-        let effects = harness.backend.requests().await;
-        harness
-            .worker
-            .run_one(&ready.id, SystemTime::now())
-            .await
-            .unwrap();
-        let deleted = harness.stored(&ready.id).await;
-        assert_eq!(deleted.status, AgentStatus::Deleted);
-        assert!(deleted.operation_lease().is_none());
-        assert_eq!(deleted.work.original_open, ready.work.original_open);
-        assert_eq!(
-            harness.backend.requests().await,
-            effects,
-            "cleanup cannot restart work or invent runtime receipts"
-        );
+        assert_eq!(harness.stored(&ready.id).await, deleted);
+        assert_eq!(harness.backend.requests().await, before);
+        harness.backend.set_inventory_unavailable(false);
         assert_eq!(
             harness
                 .adapter
@@ -242,5 +216,6 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
                 .find(|value| value.sandbox_id == unrelated_id.as_str()),
             Some(unrelated_before)
         );
+        fixture.database.drop().await.unwrap();
     }
 }
