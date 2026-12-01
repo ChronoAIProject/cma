@@ -113,14 +113,8 @@ fn connection_proposal(claimed: &Agent, now: SystemTime) -> AgentWorkMutation {
     let lease = claimed.work.lease.as_ref().unwrap();
     let at = rfc3339_at(now);
     let mut next = claimed.clone();
-    next.work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            retained_position("dispatch_first_message"),
-            at.clone(),
-        )
-        .unwrap();
+    assert!(next.work.owns(&lease.holder, lease.fence));
+    next.work.settle(at.clone());
     next.revision += 1;
     next.updated_at.clone_from(&at);
     AgentWorkMutation {
@@ -177,14 +171,9 @@ async fn stage_retained_ready(fixture: &Fixture) -> Agent {
         });
     next.conversation.conversation_id = next.work.warm_conversation_id.clone();
     next.conversation.runtime_generation = Some(1);
-    next.work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            retained_position("publish_ready"),
-            stamp.clone(),
-        )
-        .unwrap();
+    assert!(next.work.owns(&lease.holder, lease.fence));
+    next.work.settle(stamp.clone());
+    next.hydrate_operation_lease(claimed.operation_lease().cloned());
     next.revision += 1;
     next.updated_at.clone_from(&stamp);
     fixture
@@ -387,7 +376,11 @@ async fn selected_full_legacy_connection_publishes_the_original_step() {
     let done = current(&fixture).await;
     assert_eq!(done.conversation, full.conversation);
     assert!(done.work.lease.is_none());
-    assert_eq!(done.work.step.operation_name(), "dispatch_first_message");
+    assert_eq!(
+        done.conversation.first_message.as_ref().unwrap().state,
+        layer2_core::sandbox::FirstMessageDelivery::Queued
+    );
+    assert!(done.operation_lease().is_none());
     assert_eq!(preserved_prefix(&fixture, 10_000).await, prefix);
     fixture.cleanup().await;
 }

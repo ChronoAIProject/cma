@@ -110,11 +110,6 @@ impl Fixture {
 }
 
 use crate::sandbox::agent_worker::prepared_replay::transfer_fixture::PreparedTransferFixture;
-// Seed the pre-cutover work position only when replaying retained rows.
-fn retained_position<T: serde::de::DeserializeOwned>(name: &str) -> T {
-    serde_json::from_value(serde_json::Value::String(name.to_owned())).unwrap()
-}
-
 fn retained_ready_proposal(
     claimed: &Agent,
     worktree: &layer2_core::sandbox::Worktree,
@@ -135,14 +130,8 @@ fn retained_ready_proposal(
     let conversation_id = next.work.warm_conversation_id.clone().unwrap();
     next.conversation.conversation_id = Some(conversation_id.clone());
     next.conversation.runtime_generation = Some(1);
-    next.work
-        .advance(
-            &lease.holder,
-            lease.fence,
-            retained_position("publish_connection"),
-            at.to_owned(),
-        )
-        .unwrap();
+    assert!(next.work.owns(&lease.holder, lease.fence));
+    next.work.settle(at.to_owned());
     next.transition(AgentStatus::Ready, at.to_owned(), None)
         .unwrap();
     let mut tree = worktree.clone();
