@@ -1143,7 +1143,7 @@ mod b5_mongo_contracts {
                 .await
                 .unwrap(),
             RetirementOutcome::Retired {
-                receipt,
+                receipt: receipt.clone(),
                 purge_after: row.get_str("purge_after").unwrap().into(),
             }
         );
