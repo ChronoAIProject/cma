@@ -406,6 +406,7 @@ struct WorkspaceEffectState {
     target: Option<WorkspaceEffectTarget>,
     agents: Vec<AgentId>,
     worktrees: Vec<WorktreeId>,
+    directory_removal: Option<WorkspaceDirectoryRemoval>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -415,6 +416,13 @@ struct WorkspaceEffectTarget {
     generation: u64,
     boot: String,
     home: String,
+}
+
+#[derive(Clone)]
+#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
+struct WorkspaceDirectoryRemoval {
+    home_identity: String,
+    paths: Vec<(String, String)>,
 }
 
 #[derive(Clone, Default)]
