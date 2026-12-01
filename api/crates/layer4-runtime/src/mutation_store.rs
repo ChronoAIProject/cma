@@ -10,7 +10,7 @@ use crate::failure::{Result, RuntimeError};
 use crate::mutation_journal as v1;
 #[cfg(test)]
 use crate::mutation_journal::{Operation, Status};
-use crate::mutation_ledger::Ledger;
+use crate::mutation_ledger::{Ledger, Mutation};
 #[cfg(test)]
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
@@ -78,6 +78,15 @@ impl Store {
         self.verify()?;
         if let Some(retirement) = &self.retirement {
             retirement.require_ready().await?;
+        }
+        Ok(())
+    }
+
+    /// Check the verified retirement archive after the caller's fence preflight.
+    pub(crate) async fn authorize_retired_mutation(&self, mutation: &Mutation) -> Result<()> {
+        self.verify()?;
+        if let Some(retirement) = &self.retirement {
+            retirement.authorize_retired_mutation(mutation).await?;
         }
         Ok(())
     }
