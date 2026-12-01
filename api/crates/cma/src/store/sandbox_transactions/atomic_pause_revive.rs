@@ -968,29 +968,40 @@ impl MongoSandboxStore {
             FenceCheck::StaleFence => return Err(conflict()),
             FenceCheck::Superseded => return Err(conflict()),
         }
+        let next = &mutation.sandbox;
+        let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+        fields.insert("op_revive_receipt_sha256", receipt_sha256);
+        let outcomes = mutation
+            .agents
+            .iter()
+            .map(|change| (&change.agent, change.expected_revision, &change.logs))
+            .collect::<Vec<_>>();
+        let encode = |error: bson::error::Error| corrupt(error.to_string());
+        let phases = self.sandbox_phases(SandboxStatus::Reviving.as_str());
+        let terminal = phases.prepare_phase_c(
+            ctx,
+            doc! {"$set": fields},
+            doc! {
+                "dispatch_sha256": dispatch_sha256,
+                "receipt_sha256": receipt_sha256,
+                "agents": bson::serialize_to_bson(&outcomes).map_err(encode)?,
+                "tombstones": bson::serialize_to_bson(&tombstones).map_err(encode)?,
+                "events": bson::serialize_to_bson(&mutation.events).map_err(encode)?,
+                "previous_revision": signed(current.revision, "Sandbox revision").map_err(corrupt)?,
+            },
+        ).map_err(ApplyError::Domain)?;
+        let published = phases
+            .publish_terminal_in_session(&terminal, session)
+            .await?;
+        if published != Confirmed::Applied(()) {
+            return Ok(published);
+        }
         for (row, agent, change) in legacy {
             self.publish_legacy_retained_agent(session, row, agent, change, &mutation.appended_at)
                 .await?;
         }
-        self.clear_retained_reopen_tombstones(session, &current, ctx.lease.op_fence, &tombstones)
+        self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
             .await?;
-        let next = &mutation.sandbox;
-        let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
-        fields.insert("op_revive_receipt_sha256", receipt_sha256);
-        let published = transition_with_fence_where(
-            &self.sandboxes,
-            session,
-            id,
-            ctx.lease.op_fence,
-            SandboxStatus::Reviving.as_str(),
-            predicate,
-            doc! {"$set": fields},
-        )
-        .await
-        .map_err(guarded_error)?;
-        if published != TransitionOutcome::Applied {
-            return Ok(published.into());
-        }
         self.settle_published_revive_commands(session, ctx, &mutation)
             .await?;
         crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
