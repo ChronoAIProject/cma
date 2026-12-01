@@ -5,7 +5,7 @@ use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentStore, SandboxEventStore,
     SandboxMutationGuard, SandboxStore,
 };
-use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxStatus};
+use layer2_core::sandbox::{AgentLogKind, AgentStatus, RuntimeBinding, SandboxStatus};
 use mongodb::bson::doc;
 
 use super::*;
@@ -23,10 +23,68 @@ pub(super) async fn record(store: &MongoSandboxStore, id: &str) -> AgentAccessRe
     .unwrap()
 }
 
+impl MongoSandboxStore {
+    pub(in crate::store) async fn bind_access_pause_fixture(
+        &self,
+        sandbox_id: &SandboxId,
+    ) -> RuntimeBinding {
+        use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+
+        let mut sandbox = self.get_sandbox(sandbox_id).await.unwrap().unwrap();
+        assert_eq!(sandbox.status, SandboxStatus::Active);
+        let home = native_home(sandbox_id);
+        let mut runtime = sandbox.runtime.take().unwrap();
+        runtime.runtime_version = home
+            .native_pool
+            .as_ref()
+            .unwrap()
+            .request
+            .pool
+            .spec
+            .image
+            .uri
+            .clone();
+        runtime.boot_id = Some("a".repeat(32));
+        sandbox.lifecycle.runtime_generation_high_water = runtime.provision_generation.unwrap();
+        sandbox.lifecycle.home = Some(Box::new(home));
+        sandbox.runtime = Some(runtime.clone());
+        super::revival_tests::save_parent(self, &sandbox).await;
+        let updated = self
+            .sandboxes
+            .update_one(
+                doc! {"_id": sandbox_id.as_str()},
+                doc! {"$set": {"owner_epoch": 1_i64}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+        runtime
+    }
+}
+
+pub(super) async fn bind_approved_pause_fixture(
+    store: &MongoSandboxStore,
+    approved: &mut AgentAccessRecord,
+) {
+    approved.requester.runtime = store
+        .bind_access_pause_fixture(&approved.requester.sandbox_id)
+        .await;
+    let updated = store
+        .agent_access_requests
+        .replace_one(
+            doc! {"_id": &approved.id},
+            access::document(approved).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn consented_pause_atomically_records_operation_and_replays_after_store_restart() {
-    let (client, name, store, approved) = approved_fixture().await;
+    let (client, name, store, mut approved) = approved_fixture().await;
+    bind_approved_pause_fixture(&store, &mut approved).await;
     let lease = approved.lease.as_ref().unwrap();
     let sandbox_id = &approved.requester.sandbox_id;
     let before = store.get_sandbox(sandbox_id).await.unwrap().unwrap();
@@ -35,37 +93,29 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
         .await
         .unwrap()
         .len();
-    assert_eq!(
-        store.schedule_access_request_pause(lease).await.unwrap(),
-        SandboxMaintenanceOutcome::Scheduled
-    );
+    let (admitted, id) = store
+        .schedule_consented_access_pause(lease, sandbox_id, "fixture-manager", 1)
+        .await
+        .unwrap();
+    assert_eq!(admitted, SandboxMaintenanceOutcome::Scheduled);
     let paused = store.get_sandbox(sandbox_id).await.unwrap().unwrap();
     assert_eq!(paused.status, SandboxStatus::Pausing);
     assert_eq!(paused.revision, before.revision + 1);
     let saved = record(&store, &approved.id).await;
     assert_eq!(saved.phase, AgentAccessPhase::Pausing);
-    assert_eq!(
-        saved.progress.pause_operation_id.as_deref(),
-        Some(
-            paused
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .operation_id
-                .as_str()
-        )
-    );
+    let admitted = paused.operation_lease().unwrap();
+    assert_eq!(admitted.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(id.as_deref(), Some(admitted.op_id.as_str()));
+    assert_eq!(saved.progress.pause_operation_id, id);
     assert_eq!(saved.decision, approved.decision);
     assert_eq!(saved.requester, approved.requester);
     let restarted = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
         restarted
-            .schedule_access_request_pause(lease)
+            .schedule_consented_access_pause(lease, sandbox_id, "fixture-manager", 1)
             .await
             .unwrap(),
-        SandboxMaintenanceOutcome::AlreadyScheduled
+        (SandboxMaintenanceOutcome::AlreadyScheduled, id.clone())
     );
     assert_eq!(
         restarted.get_sandbox(sandbox_id).await.unwrap().unwrap(),
@@ -82,17 +132,16 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     assert_eq!(record(&restarted, &approved.id).await, saved);
     let mut completed = paused;
     completed.status = SandboxStatus::Paused;
-    completed.runtime = None;
+    completed.lifecycle.suspended_runtime = completed.runtime.take().map(Box::new);
     completed.lifecycle.operation = None;
-    completed.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        layer2_core::now_rfc3339(),
-    );
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
     assert_eq!(
-        store.schedule_access_request_pause(lease).await.unwrap(),
-        SandboxMaintenanceOutcome::AlreadyScheduled
+        store
+            .schedule_consented_access_pause(lease, sandbox_id, "fixture-manager", 1)
+            .await
+            .unwrap(),
+        (SandboxMaintenanceOutcome::AlreadyScheduled, id)
     );
     let newer = ActiveOpLease::successor(
         completed.operation_lease(),
@@ -106,7 +155,9 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
     assert_eq!(
-        store.schedule_access_request_pause(lease).await,
+        store
+            .schedule_consented_access_pause(lease, sandbox_id, "fixture-manager", 1)
+            .await,
         Err(AgentAccessError::Conflict)
     );
     client.database(&name).drop().await.unwrap();

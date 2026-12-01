@@ -248,32 +248,7 @@ async fn stale_additive_approval_cannot_pause_after_a_different_request_expands_
 async fn routed_consented_pause_binds_children_and_progress_to_one_operation() {
     let (client, name, store, mut approved) = approved_fixture().await;
     let sandbox_id = approved.requester.sandbox_id.clone();
-    let mut running = store.get_sandbox(&sandbox_id).await.unwrap().unwrap();
-    super::revival_tests::qualify_paused_home(&mut running, &approved);
-    running.runtime = running
-        .lifecycle
-        .suspended_runtime
-        .take()
-        .map(|runtime| *runtime);
-    running.lifecycle.home_recovery = None;
-    approved.requester.runtime = running.runtime.clone().unwrap();
-    super::revival_tests::save_parent(&store, &running).await;
-    store
-        .sandboxes
-        .update_one(
-            doc! {"_id": sandbox_id.as_str()},
-            doc! {"$set": {"owner_epoch": 1_i64}},
-        )
-        .await
-        .unwrap();
-    store
-        .agent_access_requests
-        .replace_one(
-            doc! {"_id": &approved.id},
-            access::document(&approved).unwrap(),
-        )
-        .await
-        .unwrap();
+    super::tests::bind_approved_pause_fixture(&store, &mut approved).await;
     let lease = approved.lease.as_ref().unwrap();
     let events = store
         .sandbox_events(&sandbox_id, 0, 100)
