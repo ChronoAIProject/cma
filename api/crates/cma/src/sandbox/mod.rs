@@ -4,6 +4,10 @@ pub(crate) mod agent_process_proof;
 mod agent_scheduler;
 mod agent_skills;
 mod agent_worker;
+pub(crate) use agent_worker::support::{
+    effects::AgentPurgePlan,
+    lifecycle_failure::{AgentStartupWriteCustody, AgentStartupWrites},
+};
 mod capacity_scheduler;
 #[allow(
     dead_code,

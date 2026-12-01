@@ -49,6 +49,8 @@ mod agent_provenance;
 mod agent_provenance_backfill;
 mod agent_provenance_inventory;
 mod agent_reads;
+#[path = "agent_log_segments/startup_failure.rs"]
+mod agent_startup_failure;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
@@ -362,4 +364,21 @@ pub(crate) async fn open_pointer_fixture_lifecycle_store(
     let mut store = MongoAgentLifecycleStore::open(database).await?;
     store.released_lanes = Some(released.lanes.clone());
     Ok(store)
+}
+
+impl MongoSandboxStore {
+    pub(crate) fn scoped_agent_startup_writes(
+        self: &std::sync::Arc<Self>,
+    ) -> Option<crate::sandbox::AgentStartupWrites> {
+        let ownership = self.agent_ownership.clone()?;
+        let custody = std::sync::Arc::new(
+            agent_startup_failure::MongoAgentStartupWriteCustody::new(self.clone()),
+        );
+        Some(crate::sandbox::AgentStartupWrites::new(
+            self.client.clone(),
+            self.agents.clone(),
+            custody,
+            ownership,
+        ))
+    }
 }
