@@ -138,7 +138,7 @@ async fn paused_agent_admission_replays_one_revival_after_store_reopen() {
         Some(reviving.clone())
     );
     let mut during = admission(&workspace, "during_revival");
-    during.event_at = CHILD_ADMITTED_AT.into();
+    during.event_at = "2026-09-05T00:00:02Z".into();
     reopened.admit_agent(during).await.unwrap();
     assert_eq!(
         reopened.get_sandbox(&paused.id).await.unwrap(),
@@ -469,6 +469,9 @@ async fn operator_stop_keeps_profile_agent_reuse_and_its_launch_revival_exactly_
     assert_eq!(reopened.agents.count_documents(doc! {}).await.unwrap(), 1);
     client.database(&database).drop().await.unwrap();
 }
+
+#[path = "creation_revival/retained_reuse.rs"]
+mod retained_reuse;
 
 #[path = "creation_revival/startup_fixture.rs"]
 mod startup_fixture;
