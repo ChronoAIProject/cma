@@ -29,115 +29,127 @@ impl AgentControlStore for InMemorySandboxStore {
         &self,
         request: AgentStopRequest,
     ) -> Result<AgentControlResult, AgentControlStoreError> {
-        let mut state = self.lock();
-        let current = control_agent(&state, &request.target)?.clone();
-
-        let parent = &state.sandboxes[&current.sandbox_id];
-        if current.status == AgentStatus::Stopping {
-            if !has_executing_control(&current, MajorOpKind::StopAgent) {
-                return Err(AgentControlStoreError::Corrupt(
-                    "stopping Agent lacks its admitted Stop operation".into(),
-                ));
-            }
-            if current.requested_stop_reason.as_ref() == Some(&request.reason)
-                || request.replays_retirement_stop(&current, parent)
-            {
-                return Ok(AgentControlResult::Existing(current));
-            }
-            return Err(AgentControlStoreError::StopReasonConflict);
-        }
-
-        require_exact_target(&current, &request.target)?;
-        match admit(
-            AdmissionState::new(parent.status),
-            AdmissionRequest::StopAgent(current.status),
-        ) {
-            AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
-            AdmissionDecision::Idempotent if current.status == AgentStatus::Stopped => {
-                return if current.stop_reason.as_ref() == Some(&request.reason) {
-                    Ok(AgentControlResult::Existing(current))
-                } else {
-                    Err(AgentControlStoreError::StopReasonConflict)
-                };
-            }
-            _ => return Err(status_conflict(&current)),
-        }
-        if current.stop_reason.is_some()
-            || current.stopped_at.is_some()
-            || current.deleted_at.is_some()
-            || current.requested_stop_reason.is_some()
-        {
-            return Err(AgentControlStoreError::Corrupt(
-                "live Agent contains inconsistent Stop data".into(),
-            ));
-        }
-        let route = format!("agent-stop-{}", request.reason.as_str());
-        let lease = control_lease(&state, &current, &route, MajorOpKind::StopAgent)?;
-        let mut next = current;
-        next.request_stop(request.reason, request.requested_at)
-            .map_err(|_| AgentControlStoreError::Conflict)?;
-        next.hydrate_operation_lease(Some(lease));
-        super::startup_commands::settle_pending_startup_for_stop(&mut state, &mut next)
-            .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-        state.agents.insert(next.id.clone(), next.clone());
-        Ok(AgentControlResult::Scheduled(next))
+        stage_workspace_removal_stop(&mut self.lock(), request)
     }
 
     async fn schedule_agent_delete(
         &self,
         request: AgentDeleteRequest,
     ) -> Result<AgentControlResult, AgentControlStoreError> {
-        let mut state = self.lock();
-        let current = control_agent(&state, &request.target)?.clone();
-        let parent = &state.sandboxes[&current.sandbox_id];
-
-        if current.status == AgentStatus::Deleted {
-            return if current.operation_lease().is_none() {
-                Ok(AgentControlResult::Existing(current))
-            } else {
-                Err(AgentControlStoreError::Corrupt(
-                    "deleted Agent still has active operation custody".into(),
-                ))
-            };
-        }
-        if current.status == AgentStatus::Deleting {
-            return if has_executing_control(&current, MajorOpKind::DeleteAgent) {
-                Ok(AgentControlResult::Existing(current))
-            } else {
-                Err(AgentControlStoreError::Corrupt(
-                    "deleting Agent lacks its admitted Delete operation".into(),
-                ))
-            };
-        }
-        require_exact_target(&current, &request.target)?;
-        match admit(
-            AdmissionState::new(parent.status),
-            AdmissionRequest::DeleteAgent(current.status),
-        ) {
-            AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
-            AdmissionDecision::Idempotent if parent.status == SandboxStatus::Retiring => {
-                return Ok(AgentControlResult::Existing(current));
-            }
-            _ => return Err(status_conflict(&current)),
-        }
-        if matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed) {
-            if let Some(lease) = current.operation_lease() {
-                return Err(AgentControlStoreError::WorkConflict {
-                    op_kind: lease.op_kind,
-                });
-            }
-        }
-        let lease = control_lease(&state, &current, "agent-delete", MajorOpKind::DeleteAgent)?;
-        let mut next = current;
-        next.request_delete(request.requested_at)
-            .map_err(|_| AgentControlStoreError::Conflict)?;
-        next.requested_stop_reason = None;
-        next.hydrate_operation_lease(Some(lease));
-        super::startup_commands::settle_pending_startup_for_stop(&mut state, &mut next)
-            .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-        state.agents.insert(next.id.clone(), next.clone());
-        Ok(AgentControlResult::Scheduled(next))
+        stage_workspace_removal_delete(&mut self.lock(), request)
     }
+}
+
+pub(super) fn stage_workspace_removal_stop(
+    state: &mut State,
+    request: AgentStopRequest,
+) -> Result<AgentControlResult, AgentControlStoreError> {
+    let current = control_agent(state, &request.target)?.clone();
+
+    let parent = &state.sandboxes[&current.sandbox_id];
+    if current.status == AgentStatus::Stopping {
+        if !has_executing_control(&current, MajorOpKind::StopAgent) {
+            return Err(AgentControlStoreError::Corrupt(
+                "stopping Agent lacks its admitted Stop operation".into(),
+            ));
+        }
+        if current.requested_stop_reason.as_ref() == Some(&request.reason)
+            || request.replays_retirement_stop(&current, parent)
+        {
+            return Ok(AgentControlResult::Existing(current));
+        }
+        return Err(AgentControlStoreError::StopReasonConflict);
+    }
+
+    require_exact_target(&current, &request.target)?;
+    match admit(
+        AdmissionState::new(parent.status),
+        AdmissionRequest::StopAgent(current.status),
+    ) {
+        AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
+        AdmissionDecision::Idempotent if current.status == AgentStatus::Stopped => {
+            return if current.stop_reason.as_ref() == Some(&request.reason) {
+                Ok(AgentControlResult::Existing(current))
+            } else {
+                Err(AgentControlStoreError::StopReasonConflict)
+            };
+        }
+        _ => return Err(status_conflict(&current)),
+    }
+    if current.stop_reason.is_some()
+        || current.stopped_at.is_some()
+        || current.deleted_at.is_some()
+        || current.requested_stop_reason.is_some()
+    {
+        return Err(AgentControlStoreError::Corrupt(
+            "live Agent contains inconsistent Stop data".into(),
+        ));
+    }
+    let route = format!("agent-stop-{}", request.reason.as_str());
+    let lease = control_lease(state, &current, &route, MajorOpKind::StopAgent)?;
+    let mut next = current;
+    next.request_stop(request.reason, request.requested_at)
+        .map_err(|_| AgentControlStoreError::Conflict)?;
+    next.hydrate_operation_lease(Some(lease));
+    super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
+        .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
+    state.agents.insert(next.id.clone(), next.clone());
+    Ok(AgentControlResult::Scheduled(next))
+}
+
+pub(super) fn stage_workspace_removal_delete(
+    state: &mut State,
+    request: AgentDeleteRequest,
+) -> Result<AgentControlResult, AgentControlStoreError> {
+    let current = control_agent(state, &request.target)?.clone();
+    let parent = &state.sandboxes[&current.sandbox_id];
+
+    if current.status == AgentStatus::Deleted {
+        return if current.operation_lease().is_none() {
+            Ok(AgentControlResult::Existing(current))
+        } else {
+            Err(AgentControlStoreError::Corrupt(
+                "deleted Agent still has active operation custody".into(),
+            ))
+        };
+    }
+    if current.status == AgentStatus::Deleting {
+        return if has_executing_control(&current, MajorOpKind::DeleteAgent) {
+            Ok(AgentControlResult::Existing(current))
+        } else {
+            Err(AgentControlStoreError::Corrupt(
+                "deleting Agent lacks its admitted Delete operation".into(),
+            ))
+        };
+    }
+    require_exact_target(&current, &request.target)?;
+    match admit(
+        AdmissionState::new(parent.status),
+        AdmissionRequest::DeleteAgent(current.status),
+    ) {
+        AdmissionDecision::Admit | AdmissionDecision::Preempt => {}
+        AdmissionDecision::Idempotent if parent.status == SandboxStatus::Retiring => {
+            return Ok(AgentControlResult::Existing(current));
+        }
+        _ => return Err(status_conflict(&current)),
+    }
+    if matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed) {
+        if let Some(lease) = current.operation_lease() {
+            return Err(AgentControlStoreError::WorkConflict {
+                op_kind: lease.op_kind,
+            });
+        }
+    }
+    let lease = control_lease(state, &current, "agent-delete", MajorOpKind::DeleteAgent)?;
+    let mut next = current;
+    next.request_delete(request.requested_at)
+        .map_err(|_| AgentControlStoreError::Conflict)?;
+    next.requested_stop_reason = None;
+    next.hydrate_operation_lease(Some(lease));
+    super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
+        .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
+    state.agents.insert(next.id.clone(), next.clone());
+    Ok(AgentControlResult::Scheduled(next))
 }
 
 impl InMemorySandboxStore {
