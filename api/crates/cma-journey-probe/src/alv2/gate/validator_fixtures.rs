@@ -1,4 +1,5 @@
 mod clocks;
+mod inputs;
 
 use super::{coverage, timing};
 use crate::alv2::{
