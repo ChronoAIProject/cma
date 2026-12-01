@@ -28,8 +28,6 @@ mod agent;
 mod agent_resources;
 #[path = "adapter_attachment.rs"]
 mod attachment;
-#[path = "adapter_checkpoint.rs"]
-mod checkpoint;
 #[path = "adapter_context.rs"]
 mod context;
 #[path = "adapter_credential.rs"]
