@@ -51,9 +51,9 @@ impl SandboxWorker {
     async fn run_one_inner(
         &self,
         id: &SandboxId,
-        _now: SystemTime,
+        now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        self.run_fixture_operation(id, &DispatchRouting::fixture())
+        self.run_fixture_operation(id, &DispatchRouting::fixture(), now)
             .await
     }
 }

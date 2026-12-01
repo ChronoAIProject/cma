@@ -57,6 +57,7 @@ impl ScopedSandboxOperations for Pages {
         _: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
+        _: SystemTime,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if self.claim_error {
             return Err(SandboxStoreError::Corrupt("stored claim is invalid".into()));
@@ -101,6 +102,7 @@ impl ScopedSandboxOperations for Pages {
         &self,
         _: &SandboxWorker,
         claim: &OperationContext,
+        _: SystemTime,
     ) -> Result<Outcome, SandboxStoreError> {
         assert_eq!(claim.sandbox_id.as_str(), "sandbox-ready");
         self.executed.fetch_add(1, Ordering::Relaxed);
