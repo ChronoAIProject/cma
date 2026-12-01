@@ -300,6 +300,39 @@ mod b1_mongo_contracts {
                         .unwrap(),
                     1
                 );
+                harness.credentials.fail_revokes(1);
+                assert!(matches!(
+                    worker.run_due_in(SystemTime::now(), &routing).await,
+                    Err(SandboxStoreError::Unavailable(_))
+                ));
+                let waiting = fixture
+                    .store
+                    .get_sandbox(&sandbox.id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(waiting, delivered);
+                assert_eq!(
+                    custody
+                        .count_documents(previous_filter.clone())
+                        .await
+                        .unwrap(),
+                    1
+                );
+                assert_eq!(
+                    worker
+                        .run_due_in(SystemTime::now(), &routing)
+                        .await
+                        .unwrap(),
+                    0
+                );
+                // Advance this fixture's persisted cleanup lease instead of waiting 15 seconds.
+                let expired = phases.server_time_ms().await.unwrap() - 1;
+                let released = fixture.rows.update_one(
+                    doc! { "_id": sandbox.id.as_str(), "credential_maintenance.member": work_scope.member_instance_id },
+                    doc! { "$set": { "credential_maintenance.lease_until_ms": expired } },
+                ).await.unwrap();
+                assert_eq!(released.modified_count, 1);
                 assert_eq!(
                     worker
                         .run_due_in(SystemTime::now(), &routing)
@@ -307,10 +340,8 @@ mod b1_mongo_contracts {
                         .unwrap(),
                     1
                 );
-                assert_eq!(
-                    harness.actions.snapshot(),
-                    [format!("revoke:{}", previous.provider_key_id)]
-                );
+                let revoke = format!("revoke:{}", previous.provider_key_id);
+                assert_eq!(harness.actions.snapshot(), [revoke.clone(), revoke]);
             } else {
                 assert!(delivered.credential.revoke_debt.is_empty());
             }
