@@ -371,6 +371,10 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                 "{case}, replicas={replicas}",
             );
         }
+        super::native_prepared_guard_tests::assert_prepared_terminal_transactions(
+            &client, &database,
+        )
+        .await;
         db.drop().await.unwrap();
     }
 }
