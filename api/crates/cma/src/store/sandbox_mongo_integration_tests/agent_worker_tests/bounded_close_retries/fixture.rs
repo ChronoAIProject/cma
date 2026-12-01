@@ -115,7 +115,7 @@ impl Fixture {
             store.agent_log.insert_many(rows).await.unwrap();
         }
         agent.conversation.last_seq = history - 1;
-        agent.work.schedule(AgentWorkStep::None, NOW.into());
+        agent.work.settle(NOW.into());
         agent.revision += 1;
         let mut fields = agent_replacement_fields(&agent).unwrap();
         fields.insert("last_seq", (history - 1) as i64);
