@@ -242,7 +242,7 @@ async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry(
         .iter()
         .filter_map(|request| match request {
             layer3_adapter::hosted::HostedMutation::OpenComplete(_) => {
-                Some(super::ledger_hold_tests::request_identity(request))
+                Some(super::ledger_hold_tests::request_identity(&request))
             }
             _ => None,
         })
