@@ -117,6 +117,115 @@ impl AgentWorkerStore for InMemorySandboxStore {
             .map_err(AgentWorkClaimError::from)
     }
 
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: std::time::SystemTime,
+        limit: u16,
+        receiver_holds: &std::collections::BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        if !(1..=MAX_PAGE_SIZE).contains(&limit) {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        if scope.protocol != crate::agent_ownership::PROTOCOL_VERSION {
+            return Ok(Vec::new());
+        }
+        let now = crate::rfc3339_at(now);
+        let state = self.lock();
+        let mut candidates: Vec<_> = state
+            .agents
+            .values()
+            .filter(|agent| {
+                agent.status == AgentStatus::Ready
+                    && agent.requested_stop_reason.is_none()
+                    && !receiver_holds.contains(&agent.id)
+                    && agent.work.skill_is_due(&now)
+            })
+            .filter_map(|agent| {
+                let candidate = ScopedCandidate {
+                    id: agent.id.clone(),
+                    sandbox_id: agent.sandbox_id.clone(),
+                    shard_id: crate::sandbox_shard_id(agent.sandbox_id.as_str()),
+                    placement_revision: scope.placement_revision,
+                };
+                scope
+                    .accepts(&candidate)
+                    .then_some((&agent.work.ready_at, candidate))
+            })
+            .collect();
+        candidates.sort_unstable_by(|(left_at, left), (right_at, right)| {
+            (left_at, &left.id).cmp(&(right_at, &right.id))
+        });
+        Ok(candidates
+            .into_iter()
+            .take(usize::from(limit))
+            .map(|(_, candidate)| candidate)
+            .collect())
+    }
+
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: std::time::SystemTime,
+        lease_duration: std::time::Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        if !scope.accepts(candidate)
+            || crate::sandbox_shard_id(candidate.sandbox_id.as_str()) != candidate.shard_id
+            || scope.protocol != crate::agent_ownership::PROTOCOL_VERSION
+            || scope.member_instance_id.trim().is_empty()
+            || lease_duration.as_secs() == 0
+        {
+            return Ok(None);
+        }
+        let expires_at = now
+            .checked_add(lease_duration)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let now = crate::rfc3339_at(now);
+        let mut state = self.lock();
+        let Some(current) = state.agents.get(&candidate.id) else {
+            return Ok(None);
+        };
+        if current.sandbox_id != candidate.sandbox_id
+            || current.status != AgentStatus::Ready
+            || current.requested_stop_reason.is_some()
+            || !current.work.skill_is_due(&now)
+        {
+            return Ok(None);
+        }
+        let mut claimed = current.clone();
+        claimed
+            .work
+            .claim_skill(
+                scope.member_instance_id.to_owned(),
+                &now,
+                crate::rfc3339_at(expires_at),
+            )
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let Some(sandbox) = state.sandboxes.get(&current.sandbox_id) else {
+            return Ok(None);
+        };
+        let Some(workspace) = state.workspaces.get(&current.workspace_id) else {
+            return Ok(None);
+        };
+        let Some(worktree) = state.worktrees.get(&current.worktree_id) else {
+            return Ok(None);
+        };
+        if crate::sandbox::store::AgentSkillResultGuard::capture(
+            &claimed, sandbox, workspace, worktree,
+        )
+        .is_err()
+        {
+            return Ok(None);
+        }
+        claimed.revision = claimed
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        state.agents.insert(claimed.id.clone(), claimed.clone());
+        Ok(Some(claimed))
+    }
+
     async fn startup_custody(
         &self,
         claim: &AgentStartupClaim,
@@ -241,8 +350,20 @@ impl AgentWorkerStore for InMemorySandboxStore {
             })
             .filter(|agent| filter.startup.includes(agent))
             .filter(|agent| {
-                !(filter.receiver_holds.contains(&agent.id)
-                    && crate::sandbox::AgentWorkStep::RECEIVER_PACED.contains(&agent.work.step))
+                let waits_for_receiver = match agent.status {
+                    AgentStatus::Starting => agent.requested_stop_reason.is_none(),
+                    AgentStatus::Ready => {
+                        agent.requested_stop_reason.is_none()
+                            && (agent.work.pending_skill().is_some()
+                                || agent
+                                    .conversation
+                                    .first_message
+                                    .as_ref()
+                                    .is_some_and(|first| !first.is_terminal()))
+                    }
+                    _ => false,
+                };
+                !(filter.receiver_holds.contains(&agent.id) && waits_for_receiver)
             })
             .filter(|agent| {
                 !filter
