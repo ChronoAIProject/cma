@@ -61,6 +61,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let mut next = parent.clone();
             next.status = SandboxStatus::Active;
+            next.credential = sandbox(parent.id.as_str()).credential;
             next.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
             next.updated_at = MINUTE.into();
             next.revision += 1;
@@ -129,6 +130,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let active = store.get_sandbox(&parent.id).await.unwrap().unwrap();
             assert_eq!(active.status, SandboxStatus::Active);
+            assert!(active.credential.delivered);
             assert_eq!(active.updated_at, MINUTE);
             assert!(!active.work.step.is_pending());
         }
