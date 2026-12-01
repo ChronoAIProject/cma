@@ -14,7 +14,7 @@ use axum::{
 };
 use layer2_core::{
     profiles::{SkillRef, SkillSource},
-    sandbox::{Agent, AgentSkillInstallStatus},
+    sandbox::{Agent, AgentEffect, AgentSkillInstallStatus},
     AgentId, SkillId,
 };
 use serde::{Deserialize, Serialize};
@@ -72,7 +72,7 @@ impl From<Agent> for AgentSkillsView {
             .work
             .receipts
             .iter()
-            .any(|r| r.step == layer2_core::sandbox::AgentWorkStep::MaterializeHome);
+            .any(|receipt| receipt.effect == AgentEffect::MaterializeHome);
         let mut items = agent
             .work
             .resolved_skills
