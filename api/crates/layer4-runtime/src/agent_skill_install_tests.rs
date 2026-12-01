@@ -1,6 +1,5 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::MetadataExt as _;
 fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
     let base = std::env::temp_dir().join(format!("cma-live-skill-{}", uuid::Uuid::new_v4()));
     let config = RuntimeConfig::for_test(base);

@@ -2,6 +2,7 @@ use super::*;
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeMap,
+    io::Write as _,
     sync::{LazyLock, Mutex},
 };
 pub(super) static FAULTS: LazyLock<Mutex<BTreeMap<PathBuf, &'static str>>> =
