@@ -220,13 +220,13 @@ impl SandboxTransactionStore for MongoSandboxStore {
                     ..
                 }
             );
-        let stop_wake = self.commit_aggregate_transaction(transaction).await?;
+        let (stop_wake, retirement) = self.commit_aggregate_transaction(transaction).await?;
         if child_stop_wake {
             self.agent_admitted.notify_one();
         }
         // The successful return includes positively reconciled ambiguous commits.
         // A hint grants no authority; discovery and claims still use durable state.
-        if wake || stop_wake {
+        if wake || stop_wake || retirement.is_some() {
             self.sandbox_admitted.notify_one();
         }
         if parent_ready {
@@ -246,7 +246,13 @@ impl MongoSandboxStore {
     async fn commit_aggregate_transaction(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<bool, SandboxTransactionError> {
+    ) -> Result<
+        (
+            bool,
+            Option<crate::sandbox::native_retire::RetirementReceipt>,
+        ),
+        SandboxTransactionError,
+    > {
         validate_transaction(&transaction)?;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -291,8 +297,14 @@ impl MongoSandboxStore {
                 return Err(error.into());
             }
             let stop_wake = matches!(&receipt, Receipt::SaveSandbox(_, _, _, Some(_)));
+            let retirement = match &receipt {
+                Receipt::SaveWorkspace(_, Some(RetirementOutcome::Sealed(receipt))) => {
+                    Some(receipt.clone())
+                }
+                _ => None,
+            };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(stop_wake),
+                CommitOutcome::Committed => return Ok((stop_wake, retirement)),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
                     let snapshot_time = session.operation_time().ok_or_else(|| {
@@ -310,7 +322,7 @@ impl MongoSandboxStore {
                                 SandboxTransactionError::Unresolved(error.to_string())
                             })?
                         {
-                            Ok(stop_wake)
+                            Ok((stop_wake, retirement))
                         } else {
                             Err(SandboxTransactionError::Unresolved(format!(
                                 "sandbox transaction commit remained unknown: {unresolved}"
