@@ -170,8 +170,8 @@ async fn held_storage_generation_survives_a_conflicting_inventory_alias() {
     let orphan = &local.rows[1];
     reconciler.reconcile_home(orphan).await.unwrap();
     assert_eq!(
-        *local.removed.lock().unwrap(),
-        [orphan.request.volume_id.clone()]
+        local.removed.lock().unwrap().as_slice(),
+        std::slice::from_ref(&orphan.request.volume_id)
     );
 }
 
