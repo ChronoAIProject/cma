@@ -201,7 +201,10 @@ pub(super) async fn assert_migrated_home_requires_original_allocation_evidence()
         true,
     ));
     let mut invalid_native = native.clone();
-    invalid_native.get_document_mut("legacy_home").unwrap().remove("native_pool");
+    invalid_native
+        .get_document_mut("legacy_home")
+        .unwrap()
+        .remove("native_pool");
     replace(
         &mut invalid_native,
         "legacy_home.receipt.native_authority.claim.request.runtime_generation",
@@ -403,14 +406,26 @@ pub(super) async fn assert_intervening_settlement_preserved(
         doc! {"claim_revision": [claim.revision as i64]},
         doc! {"claim.expires_at_ms": [claim.expires_at_ms]},
     ] {
-        fixture.rows().update_one(doc! {"_id": key}, doc! {"$set": changed}).await.unwrap();
+        fixture
+            .rows()
+            .update_one(doc! {"_id": key}, doc! {"$set": changed})
+            .await
+            .unwrap();
         let contradictory = fixture.row(key).await;
         assert_eq!(
-            fixture.store.finish_claim(claim, outcome.clone(), now).await.unwrap(),
+            fixture
+                .store
+                .finish_claim(claim, outcome.clone(), now)
+                .await
+                .unwrap(),
             WriteDisposition::Superseded
         );
         assert_eq!(fixture.row(key).await, contradictory);
-        fixture.rows().replace_one(doc! {"_id": key}, acquired.clone()).await.unwrap();
+        fixture
+            .rows()
+            .replace_one(doc! {"_id": key}, acquired.clone())
+            .await
+            .unwrap();
     }
     let marker = doc! {"at_ms": now, "evidence_id": "intervening-receipt"};
     fixture
@@ -1190,7 +1205,9 @@ async fn d1_outbox_home_group_preserves_each_original_allocation() {
     let fixture = Fixture::open().await;
     fixture.migrate().await;
     let retire = origin("sandbox-home-group", 8);
-    fixture.put_parent(&retire, "retiring", "retire_sandbox").await;
+    fixture
+        .put_parent(&retire, "retiring", "retire_sandbox")
+        .await;
     let request = layer3_adapter::HomeVolumeRequest {
         volume_id: "confirmed-volume".into(),
         sandbox_id: retire.sandbox_id.to_string(),
@@ -1231,63 +1248,149 @@ async fn d1_outbox_home_group_preserves_each_original_allocation() {
         malformed.allocation_uid = uid.to_owned();
         let mut tx = fixture.tx().await;
         assert!(matches!(
-            fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeStorageRelease(Box::new(malformed))], 3).await,
+            fixture
+                .store
+                .upsert_pending(
+                    &mut tx,
+                    &retire,
+                    &[PendingIntent::HomeStorageRelease(Box::new(malformed))],
+                    3
+                )
+                .await,
             Err(WriterError::Invalid(_))
         ));
         tx.abort_transaction().await.unwrap();
     }
     let mut tx = fixture.tx().await;
     assert_eq!(
-        fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeReleaseGroup(targets.clone())], 3).await.unwrap(),
+        fixture
+            .store
+            .upsert_pending(
+                &mut tx,
+                &retire,
+                &[PendingIntent::HomeReleaseGroup(targets.clone())],
+                3
+            )
+            .await
+            .unwrap(),
         [InsertOutcome::Inserted]
     );
     targets.reverse();
     assert_eq!(
-        fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeReleaseGroup(targets.clone())], 4).await.unwrap(),
+        fixture
+            .store
+            .upsert_pending(
+                &mut tx,
+                &retire,
+                &[PendingIntent::HomeReleaseGroup(targets.clone())],
+                4
+            )
+            .await
+            .unwrap(),
         [InsertOutcome::Existing(OutboxStatus::Pending)]
     );
     assert!(matches!(
-        fixture.store.upsert_pending(&mut tx, &retire, &[PendingIntent::HomeReleaseGroup(targets[..1].to_vec())], 5).await,
+        fixture
+            .store
+            .upsert_pending(
+                &mut tx,
+                &retire,
+                &[PendingIntent::HomeReleaseGroup(targets[..1].to_vec())],
+                5
+            )
+            .await,
         Err(WriterError::DuplicateConflict)
     ));
     tx.commit_transaction().await.unwrap();
     assert_eq!(fixture.rows().count_documents(doc! {}).await.unwrap(), 1);
     let groups = ExpectedDebtGroups {
-        credential: no_effect(), channel: no_effect(),
-        home: ExpectedDebtGroup::Debts { debts: vec![debt(&retire, HOME)] },
+        credential: no_effect(),
+        channel: no_effect(),
+        home: ExpectedDebtGroup::Debts {
+            debts: vec![debt(&retire, HOME)],
+        },
     };
     seal_groups(&fixture, &retire, &groups, &[CREDENTIAL, CHANNEL]).await;
     let now = fixture.server_ms().await;
     let stored = fixture.row(&key).await;
-    fixture.rows().update_one(doc! {"_id": &key}, doc! {"$set": {
-        "payload.targets.0.target.allocation_uid": "unrelated-storage-generation",
-    }}).await.unwrap();
+    fixture
+        .rows()
+        .update_one(
+            doc! {"_id": &key},
+            doc! {"$set": {
+                "payload.targets.0.target.allocation_uid": "unrelated-storage-generation",
+            }},
+        )
+        .await
+        .unwrap();
     assert_eq!(
-        fixture.store.due_in(&[retire.shard_id()], now, 1).await.unwrap()[0].payload,
+        fixture
+            .store
+            .due_in(&[retire.shard_id()], now, 1)
+            .await
+            .unwrap()[0]
+            .payload,
         DebtPayload::Invalid(AttemptError::InvalidPayload)
     );
-    fixture.rows().replace_one(doc! {"_id": &key}, stored).await.unwrap();
-    let candidate = fixture.store.due_in(&[retire.shard_id()], now, 1).await.unwrap().pop().unwrap();
+    fixture
+        .rows()
+        .replace_one(doc! {"_id": &key}, stored)
+        .await
+        .unwrap();
+    let candidate = fixture
+        .store
+        .due_in(&[retire.shard_id()], now, 1)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
     assert_eq!(candidate.payload, DebtPayload::HomeGroup(targets.clone()));
-    let ClaimOutcome::Claimed(claim) = fixture.store.claim_in(&candidate, "fixture-claim", now, now + 60_000).await.unwrap() else {
+    let ClaimOutcome::Claimed(claim) = fixture
+        .store
+        .claim_in(&candidate, "fixture-claim", now, now + 60_000)
+        .await
+        .unwrap()
+    else {
         panic!("expected group claim");
     };
-    let finality = targets.into_iter().map(|target| HomeReleaseFinality {
-        observed: matches!(target, HomeReleaseTarget::Reservation(_)).then(|| reservation.clone()),
-        evidence_id: match &target {
-            HomeReleaseTarget::Confirmed(_) => "confirmed-absence",
-            HomeReleaseTarget::Reservation(_) => "unclaimed-reservation",
-        }.into(),
-        target,
-    }).collect::<Vec<_>>();
+    let finality = targets
+        .into_iter()
+        .map(|target| HomeReleaseFinality {
+            observed: matches!(target, HomeReleaseTarget::Reservation(_))
+                .then(|| reservation.clone()),
+            evidence_id: match &target {
+                HomeReleaseTarget::Confirmed(_) => "confirmed-absence",
+                HomeReleaseTarget::Reservation(_) => "unclaimed-reservation",
+            }
+            .into(),
+            target,
+        })
+        .collect::<Vec<_>>();
     for invalid in [
-        AttemptResult::Settled { evidence_id: "generic".into() },
-        AttemptResult::HomeGroupSettled { finality: finality[..1].to_vec() },
+        AttemptResult::Settled {
+            evidence_id: "generic".into(),
+        },
+        AttemptResult::HomeGroupSettled {
+            finality: finality[..1].to_vec(),
+        },
     ] {
-        assert!(matches!(fixture.store.finish_claim(&claim, invalid, now).await, Err(WriterError::Invalid(_))));
+        assert!(matches!(
+            fixture.store.finish_claim(&claim, invalid, now).await,
+            Err(WriterError::Invalid(_))
+        ));
     }
     assert_eq!(
-        fixture.store.finish_claim(&claim, AttemptResult::HomeGroupSettled { finality: finality.clone() }, now).await.unwrap(),
+        fixture
+            .store
+            .finish_claim(
+                &claim,
+                AttemptResult::HomeGroupSettled {
+                    finality: finality.clone()
+                },
+                now
+            )
+            .await
+            .unwrap(),
         WriteDisposition::Applied(OutboxStatus::Settled)
     );
     for (evidence, closed) in [(finality[..1].to_vec(), false), (finality, true)] {
@@ -1295,8 +1398,16 @@ async fn d1_outbox_home_group_preserves_each_original_allocation() {
             "settlement.home_group_finality": mongodb::bson::serialize_to_bson(&evidence).unwrap(),
         }}).await.unwrap();
         let mut tx = fixture.tx().await;
-        let gate = fixture.store.settled_for_fence(&mut tx, &retire, &groups).await.unwrap();
-        let owner = fixture.store.settled_for_owner(&mut tx, &retire.owner_id).await.unwrap();
+        let gate = fixture
+            .store
+            .settled_for_fence(&mut tx, &retire, &groups)
+            .await
+            .unwrap();
+        let owner = fixture
+            .store
+            .settled_for_owner(&mut tx, &retire.owner_id)
+            .await
+            .unwrap();
         assert_eq!(gate.is_closed(), closed);
         assert_eq!(owner.is_closed(), closed);
         tx.abort_transaction().await.unwrap();
