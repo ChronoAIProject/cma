@@ -1,7 +1,6 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
 use layer2_core::sandbox::store::AgentStore;
-use layer2_core::sandbox::AgentWorkStep;
 
 const AT: &str = "2026-09-05T00:00:00Z";
 
@@ -203,8 +202,8 @@ async fn single_append_receipt_refuses_absent_mismatched_and_uncommitted_rows() 
             agent_id: agent.id.clone(),
             seq: 2,
             appended_at: AT.into(),
-            kind: AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            kind: AgentLogKind::ModeChanged {
+                mode: "code".into(),
             },
         };
         let mut absent_agent = expected.clone();
