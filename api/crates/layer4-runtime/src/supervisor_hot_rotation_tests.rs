@@ -1,3 +1,4 @@
+use crate::install::InstallIntent;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,8 +9,8 @@ use axum::routing::post;
 use axum::Router;
 use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, InstallRequest,
-    RuntimeCredential, WorkspaceRequest, WorkspaceSource, WorktreeRequest,
+    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential,
+    WorkspaceRequest, WorkspaceSource, WorktreeRequest,
 };
 use tokio::sync::{mpsc, Mutex};
 
@@ -167,15 +168,10 @@ async fn hot_credential_rotation_preserves_open_stream_process_and_conversation(
     });
     drop(reserved);
     let supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "rotation-install",
-                Vec::new()
-            )))
-            .await,
-        ResponseFrame::Install(_)
-    ));
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new("rotation-install", Vec::new()))
+        .await
+        .unwrap();
     let key = |generation| format!("rotation-fixture-value-{generation}");
     assert!(matches!(
         rotate(&supervisor, 1, &key(1)).await,
