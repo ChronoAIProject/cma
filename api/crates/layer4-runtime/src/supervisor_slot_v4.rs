@@ -97,6 +97,14 @@ impl SlotProcess {
         self.confirmed.get() == Some(conversation)
     }
 
+    pub(in crate::supervisor) fn verified_writer_identity(&self) -> Option<(i32, u64)> {
+        #[cfg(target_os = "linux")]
+        if let SlotCustody::Verified(group) = &self.custody {
+            return Some(group.identity());
+        }
+        None
+    }
+
     pub async fn confirm(&self, expected: Option<&ConversationId>) -> Result<ConversationId> {
         if let Some(confirmed) = self.confirmed.get() {
             if expected.is_some_and(|expected| expected != confirmed)
@@ -317,7 +325,6 @@ impl Supervisor {
                     "live bridge disagrees with the recorded slot writer",
                 ));
             }
-            #[cfg(target_os = "linux")]
             let siblings = self
                 .agents
                 .read()
@@ -328,14 +335,9 @@ impl Supervisor {
                     if Arc::ptr_eq(&process, sibling) {
                         return None;
                     }
-                    match &sibling.custody {
-                        SlotCustody::Verified(group) => Some(group.identity()),
-                        SlotCustody::Unconfirmed(_) => None,
-                    }
+                    sibling.verified_writer_identity()
                 })
                 .collect::<Vec<_>>();
-            #[cfg(not(target_os = "linux"))]
-            let siblings = [];
             process.quiesce(&siblings).await?;
             if let Some(binding) = binding.take() {
                 if let Err(refusal) = self.clear_slot_writer(permit, binding).await? {
