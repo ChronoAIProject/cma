@@ -237,7 +237,9 @@ async fn exercise_workspace_removal(segmented: bool) {
     let ready = harness.drive_ready(&agent.id).await;
     if segmented {
         enable_segments(&store, &ready).await;
-        let marker = AgentLogKind::AvailableCommandsSet { commands: vec![] };
+        let marker = AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::None,
+        };
         let identity = AgentLogPublicationIdentity {
             key: "ws-removal-adoption".into(),
             appended_at: layer2_core::now_rfc3339(),
