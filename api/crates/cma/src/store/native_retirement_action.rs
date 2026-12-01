@@ -1,4 +1,10 @@
 //! Local retirement companions and readers for historical runtime custody.
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::store::sandbox_transactions::atomic_retire::{
+    publish_in_transaction, seal_in_transaction,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};
@@ -29,6 +35,7 @@ pub(in crate::store) use capture::{
     debt_writer_error, validate_expected_debts, RetirementInventory,
 };
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
+pub(in crate::store) use transaction::slot_release_origin;
 
 /// Inventory is captured under the winning parent write and before local
 /// references are disabled, so a concurrent publisher cannot escape the seal.
@@ -353,39 +360,135 @@ pub(in crate::store) fn retirement_origin_fence(
     }
 }
 
-pub(in crate::store) fn settled_home(
+pub(in crate::store) fn settled_home_fields(
     row: &Document,
     sandbox_id: &SandboxId,
-) -> Result<Option<SandboxHome>, crate::store::sandbox_transactions::ApplyError> {
+) -> Result<Document, crate::store::sandbox_transactions::ApplyError> {
+    use layer2_core::sandbox::SandboxSupersededHome;
+    use mongodb::bson::{self, Bson};
     let lifecycle = row
         .get_document("record")
         .and_then(|record| record.get_document("lifecycle"))
         .map_err(transaction::child_error)?;
-    let Some(original) = lifecycle
-        .get("home")
-        .filter(|home| **home != mongodb::bson::Bson::Null)
-    else {
-        return Ok(None);
-    };
-    let mut home: SandboxHome =
-        mongodb::bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
+    let mut fields = Document::new();
+    if let Some(original) = lifecycle.get("home").filter(|home| **home != Bson::Null) {
+        let mut home: SandboxHome =
+            bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
+        mark_home_released(&mut home, sandbox_id)?;
+        fields.insert(
+            "record.lifecycle.home",
+            record_bson(&home).map_err(transaction::child_error)?,
+        );
+    }
+    if let Some(original) = lifecycle.get("superseded_homes") {
+        let mut homes: Vec<SandboxSupersededHome> =
+            bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
+        for entry in &mut homes {
+            mark_home_released(&mut entry.home, sandbox_id)?;
+        }
+        fields.insert(
+            "record.lifecycle.superseded_homes",
+            record_bson(&homes).map_err(transaction::child_error)?,
+        );
+    }
+    Ok(fields)
+}
+
+fn mark_home_released(
+    home: &mut SandboxHome,
+    sandbox_id: &SandboxId,
+) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
     home.validate(sandbox_id)
         .map_err(transaction::child_error)?;
     let attachment = home.attachment();
     if let Some(native) = home.native_pool.as_mut() {
         if native.cleanup.is_none() {
-            let attachment = attachment.as_ref().ok_or_else(|| {
-                transaction::child_error("settled native home has no original attachment")
-            })?;
-            native.cleanup = Some(
-                crate::sandbox::home::native_retirement_cleanup(attachment)
-                    .map_err(transaction::child_error)?,
-            );
+            native.cleanup = Some(match attachment.as_ref() {
+                Some(attachment) if attachment.receipt.native_authority.is_some() => {
+                    crate::sandbox::home::native_retirement_cleanup(attachment)
+                        .map_err(transaction::child_error)?
+                }
+                _ => layer3_adapter::agent_sandbox::NativePoolCleanup {
+                    request: native.request.clone(),
+                    claim: native.claim.clone(),
+                    members: Vec::new(),
+                },
+            });
         }
         native.cleaned = true;
     }
     home.released = true;
-    home.validate(sandbox_id)
-        .map_err(transaction::child_error)?;
-    Ok(Some(home))
+    home.validate(sandbox_id).map_err(transaction::child_error)
+}
+
+impl MongoSandboxStore {
+    #[cfg(test)]
+    pub(crate) async fn seal_retirement(
+        &self,
+        request: &RetireRequest<'_>,
+    ) -> Result<RetirementOutcome, SandboxStoreError> {
+        self.seal_retirement_with_wake(request, |_, _| {}).await
+    }
+
+    pub(crate) async fn seal_retirement_with_wake(
+        &self,
+        request: &RetireRequest<'_>,
+        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
+    ) -> Result<RetirementOutcome, SandboxStoreError> {
+        let outcome = self
+            .retirement_transaction(
+                async |tx| seal_in_transaction(self, tx, request).await,
+                async |result| {
+                    let (receipt, status) = match result {
+                        RetirementOutcome::Sealed(receipt) | RetirementOutcome::Replayed(receipt) =>
+                            (receipt, doc! { "status": { "$in": ["retiring", "retired"] } }),
+                        RetirementOutcome::Retired { receipt, purge_after } =>
+                            (receipt, doc! { "status": "retired", "purge_after": purge_after }),
+                    };
+                    let mut filter = status;
+                    filter.extend(doc! {
+                        "_id": request.sandbox_id.as_str(),
+                        "owner": request.owner.as_str(),
+                        "retirement_seal.receipt": record_bson(receipt).map_err(SandboxStoreError::Corrupt)?,
+                        "owner_slot_released": true,
+                    });
+                    self.retirement_readback(filter).await
+                },
+            )
+            .await?;
+        if matches!(
+            outcome,
+            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
+        ) {
+            wake(request.sandbox_id, &outcome);
+        }
+        Ok(outcome)
+    }
+
+    pub(crate) async fn publish_retirement(
+        &self,
+        target: &RetireTarget<'_>,
+        now_ms: i64,
+        retention: std::time::Duration,
+    ) -> Result<RetirementPublication, SandboxStoreError> {
+        self.retirement_transaction(
+            async |tx| publish_in_transaction(self, tx, target, now_ms, retention).await,
+            async |result| {
+                let RetirementPublication::Retired { purge_after } = result else {
+                    return Ok(false);
+                };
+                self.retirement_readback(doc! {
+                    "_id": target.sandbox_id.as_str(),
+                    "owner": target.owner.as_str(),
+                    "status": "retired",
+                    "op_lease.op_id": target.op_id,
+                    "op_lease.op_fence": signed(target.write_fence, "retirement publication fence")
+                        .map_err(SandboxStoreError::Corrupt)?,
+                    "purge_after": purge_after,
+                })
+                .await
+            },
+        )
+        .await
+    }
 }

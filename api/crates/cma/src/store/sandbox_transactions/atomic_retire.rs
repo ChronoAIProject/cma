@@ -11,7 +11,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus}
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::SandboxEventKind;
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Bson, DateTime, Document};
 use mongodb::ClientSession;
 use serde::Serialize;
 
@@ -22,7 +22,8 @@ use crate::sandbox::native_retire::{
 };
 
 use crate::store::native_retirement_action::{
-    debt_writer_error, retirement_origin_fence, settled_home, validate_expected_debts,
+    debt_writer_error, retirement_origin_fence, settled_home_fields, slot_release_origin,
+    validate_expected_debts,
 };
 use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 const SEAL: &str = "retirement_seal";
@@ -108,13 +109,7 @@ impl Parent {
     }
 
     fn archive_pending(&self) -> Result<bool, ApplyError> {
-        let record = self.row.get_document("record").map_err(corrupt)?;
-        let lifecycle = record.get_document("lifecycle").map_err(corrupt)?;
-        match lifecycle.get("retirement_archive") {
-            None | Some(Bson::Null) => Ok(false),
-            Some(Bson::Document(archive)) => Ok(archive.get_document("verified").is_err()),
-            Some(_) => Err(corrupt("retirement archive is invalid")),
-        }
+        crate::store::retirement_archive::archive_pending(&self.row).map_err(corrupt)
     }
 }
 
@@ -201,17 +196,10 @@ pub(in crate::store) async fn seal_in_transaction(
         "record.work.ready_at": &now,
         "record.work.attempts": 0,
     });
-    if parent.row.get_bool("owner_slot_released").ok() != Some(true)
-        && !parent.row.contains_key(SLOT_RELEASE_ORIGIN)
-    {
-        fields.insert(
-            SLOT_RELEASE_ORIGIN,
-            doc! {
-                "op_id": &receipt.op_id,
-                "op_fence": i64::try_from(receipt.op_fence).map_err(corrupt)?,
-            },
-        );
-    }
+    fields.insert(
+        SLOT_RELEASE_ORIGIN,
+        slot_release_origin(&parent.row, &receipt)?,
+    );
     let mutation = doc! {
         "$set": fields,
         "$unset": {
@@ -349,9 +337,7 @@ pub(in crate::store) async fn publish_in_transaction(
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let purge_after = retirement_time(now_ms, retention).map_err(ApplyError::Domain)?;
     let mut fields = status_fields(&parent, SandboxStatus::Retired, &at)?;
-    if let Some(home) = settled_home(&parent.row, target.sandbox_id)? {
-        fields.insert("record.lifecycle.home", encode(&home)?);
-    }
+    fields.extend(settled_home_fields(&parent.row, target.sandbox_id)?);
     fields.extend(doc! {
         "retired_at": &at,
         "record.retired_at": &at,
@@ -433,8 +419,16 @@ pub(in crate::store) async fn retirement_allows_removal(
         return Ok(false);
     }
     let deadline = parent.row.get_str("purge_after").map_err(corrupt)?;
-    if retention_now.is_some_and(|now| now < deadline) {
-        return Ok(false);
+    let record = parent.row.get_document("record").map_err(corrupt)?;
+    if record.get_str("purge_after").map_err(corrupt)? != deadline {
+        return Err(corrupt("retirement deadline projections disagree"));
+    }
+    let deadline = DateTime::parse_rfc3339_str(deadline).map_err(corrupt)?;
+    if let Some(now) = retention_now {
+        let now = DateTime::parse_rfc3339_str(now).map_err(corrupt)?;
+        if now < deadline {
+            return Ok(false);
+        }
     }
     let seal = parent.seal(target.sandbox_id, target.owner, lease)?;
     Ok(store

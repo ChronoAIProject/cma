@@ -128,6 +128,43 @@ fn retirement_inventory_round_trips_exact_expected_groups_and_refuses_extra_fiel
     assert!(bson::deserialize_from_document::<ExpectedDebtGroups>(document).is_err());
 }
 
+#[test]
+fn migrated_slot_release_remains_anchored_to_the_original_counter() {
+    use crate::sandbox::native_retire::RetirementReceipt;
+    use crate::store::native_retirement_action::transaction::slot_release_origin;
+    let accepted = origin();
+    let receipt = RetirementReceipt {
+        sandbox_id: accepted.sandbox_id,
+        owner: accepted.owner_id,
+        op_id: accepted.op_id,
+        op_fence: accepted.op_fence,
+        accepted_at_ms: 1_000,
+    };
+    for counter in [Bson::Int32(19), Bson::Int64(19)] {
+        let mut migrated = doc! {
+            "status": "failed",
+            "record": { "work": { "next_fence": counter } },
+            "owner_slot_released": true,
+        };
+        let expected = doc! { "op_id": Bson::Null, "op_fence": 18_i64 };
+        assert_eq!(slot_release_origin(&migrated, &receipt).unwrap(), expected);
+        migrated.insert(
+            "quota_release_acknowledgement",
+            doc! {
+                "op_id": Bson::Null, "origin_fence": 18_i64,
+            },
+        );
+        assert_eq!(slot_release_origin(&migrated, &receipt).unwrap(), expected);
+        migrated.insert("owner_slot_release_origin", expected.clone());
+        migrated.insert("status", "retiring");
+        assert_eq!(slot_release_origin(&migrated, &receipt).unwrap(), expected);
+        migrated.insert("owner_slot_released", false);
+        assert!(slot_release_origin(&migrated, &receipt).is_err());
+        migrated.insert("owner_slot_released", "true");
+        assert!(slot_release_origin(&migrated, &receipt).is_err());
+    }
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn assert_b5_startup_interrupted(
         &self,

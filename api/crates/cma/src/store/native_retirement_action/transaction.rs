@@ -1,22 +1,172 @@
 use super::*;
-use crate::sandbox::native_retire::{
-    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
-};
-use crate::store::outbox_debts::Origin;
-use crate::store::sandbox_mongo::is_duplicate_key;
-use crate::store::sandbox_transactions::atomic_retire::{
-    publish_in_transaction, seal_in_transaction,
-};
+use crate::store::outbox_debts::{CredentialTarget, HomeTarget, Origin};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus, WorkspaceWorkStep};
+use layer2_core::CompensationDebtKind;
 use layer2_core::WorkspaceId;
 use mongodb::bson::Bson;
 use mongodb::Collection;
+use std::collections::BTreeSet;
+
+pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
+    let value = match row.get(field) {
+        Some(Bson::Int32(value)) => i64::from(*value),
+        Some(Bson::Int64(value)) => *value,
+        _ => return Err(child_error(format!("invalid integer field {field}"))),
+    };
+    u64::try_from(value)
+        .ok()
+        .filter(|value| *value != 0)
+        .ok_or_else(|| child_error(format!("invalid positive integer field {field}")))
+}
+
+pub(super) async fn inherited_reference(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    row: &Document,
+    retire: &Origin,
+    kind: layer2_core::CompensationDebtKind,
+) -> Result<crate::store::outbox_debts::DebtRef, ApplyError> {
+    use crate::store::outbox_debts::DebtRef;
+    use layer2_core::DeterministicKeyTree;
+
+    let invalid = || child_error("retirement predecessor debt has inconsistent identity");
+    let key = row.get_str("_id").map_err(child_error)?;
+    let fence = positive_integer(row, "op_fence")?;
+    if row.get_str("owner_id").ok() != Some(retire.owner_id.as_str())
+        || row.get_str("sandbox_id").ok() != Some(retire.sandbox_id.as_str())
+        || row.get_str("debt_key").ok() != Some(key)
+    {
+        return Err(invalid());
+    }
+    let expected = match (
+        row.get("resource_kind"),
+        row.get("resource_id"),
+        row.get("op_id"),
+    ) {
+        (None, None, None) => cma_service_migrations::lifecycle_v2::debt_key(
+            retire.sandbox_id.as_str(),
+            kind.as_str(),
+            fence,
+        ),
+        (Some(Bson::String(resource)), Some(Bson::String(id)), Some(Bson::String(op_id))) => {
+            if [id, op_id]
+                .into_iter()
+                .any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
+            {
+                return Err(invalid());
+            }
+            match resource.as_str() {
+                "sandbox" if id == retire.sandbox_id.as_str() && fence < retire.op_fence => {}
+                "workspace" | "agent" => {
+                    if kind != layer2_core::CompensationDebtKind::ChannelUnbind {
+                        return Err(invalid());
+                    }
+                    let collection = if resource == "workspace" {
+                        &store.workspaces
+                    } else {
+                        &store.agents
+                    };
+                    let child = collection
+                        .find_one(doc! { "_id": id })
+                        .session(&mut *tx)
+                        .await
+                        .map_err(ApplyError::Driver)?
+                        .ok_or_else(invalid)?;
+                    if child.get_str("owner").ok() != Some(retire.owner_id.as_str())
+                        || child.get_str("sandbox_id").ok() != Some(retire.sandbox_id.as_str())
+                    {
+                        return Err(invalid());
+                    }
+                }
+                _ => return Err(invalid()),
+            }
+            DeterministicKeyTree::new(id.as_str(), op_id.as_str(), fence)
+                .compensation_debt_key(kind)
+        }
+        _ => return Err(invalid()),
+    };
+    if key != expected {
+        return Err(invalid());
+    }
+    Ok(DebtRef {
+        key: key.into(),
+        kind,
+        origin_fence: fence,
+    })
+}
 
 pub(super) fn child_error(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(in crate::store) fn slot_release_origin(
+    parent: &Document,
+    fresh: &crate::sandbox::native_retire::RetirementReceipt,
+) -> Result<Document, ApplyError> {
+    let invalid = || child_error("owner slot release authority is inconsistent");
+    let stored = parent.get("owner_slot_release_origin");
+    let acknowledged = parent.get("quota_release_acknowledgement");
+    let released = match parent.get("owner_slot_released") {
+        Some(Bson::Boolean(value)) => *value,
+        None => false,
+        _ => return Err(invalid()),
+    };
+    let (op_id, fence) = match (released, stored) {
+        (false, None) if acknowledged.is_none() => (Bson::from(&fresh.op_id), fresh.op_fence),
+        (true, Some(Bson::Document(origin))) => {
+            let op_id = origin
+                .get("op_id")
+                .filter(|value| valid_release_op(value))
+                .ok_or_else(invalid)?;
+            (op_id.clone(), positive_integer(origin, "op_fence")?)
+        }
+        (true, None) if parent.get_str("status").ok() == Some("failed") => {
+            if let Some(Bson::Document(_)) = parent.get("op_lease") {
+                let lease: ActiveOpLease =
+                    mongodb::bson::deserialize_from_bson(parent["op_lease"].clone())
+                        .map_err(child_error)?;
+                if !matches!(
+                    lease.op_kind,
+                    MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+                ) {
+                    return Err(invalid());
+                }
+                let fence = super::retirement_origin_fence(parent, &lease)?;
+                (Bson::String(lease.op_id), fence)
+            } else {
+                let work = parent
+                    .get_document("record")
+                    .and_then(|row| row.get_document("work"))
+                    .map_err(child_error)?;
+                let fence = positive_integer(work, "next_fence")?
+                    .checked_sub(1)
+                    .filter(|fence| *fence > 0)
+                    .ok_or_else(invalid)?;
+                (Bson::Null, fence)
+            }
+        }
+        _ => return Err(invalid()),
+    };
+    if !valid_release_op(&op_id) || fence == 0 {
+        return Err(invalid());
+    }
+    if let Some(ack) = acknowledged {
+        let ack = ack.as_document().ok_or_else(invalid)?;
+        if ack.get("op_id") != Some(&op_id) || positive_integer(ack, "origin_fence")? != fence {
+            return Err(invalid());
+        }
+    }
+    Ok(doc! { "op_id": op_id, "op_fence": i64::try_from(fence).map_err(child_error)? })
+}
+
+fn valid_release_op(value: &Bson) -> bool {
+    matches!(value, Bson::Null)
+        || value
+            .as_str()
+            .is_some_and(|id| !id.trim().is_empty() && !id.chars().any(char::is_control))
 }
 
 pub(super) async fn close_hierarchy(
@@ -132,60 +282,40 @@ pub(super) async fn preempt_child(
 
 impl MongoSandboxStore {
     #[cfg(test)]
-    pub(crate) async fn seal_retirement(
-        &self,
-        request: &RetireRequest<'_>,
-    ) -> Result<RetirementOutcome, SandboxStoreError> {
-        self.seal_retirement_with_wake(request, |_, _| {}).await
-    }
-
-    pub(crate) async fn seal_retirement_with_wake(
-        &self,
-        request: &RetireRequest<'_>,
-        wake: impl FnOnce(&SandboxId, &RetirementOutcome),
-    ) -> Result<RetirementOutcome, SandboxStoreError> {
-        let outcome = self
-            .retirement_transaction(async |tx| seal_in_transaction(self, tx, request).await)
-            .await?;
-        if matches!(
-            outcome,
-            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_)
-        ) {
-            wake(request.sandbox_id, &outcome);
-        }
-        Ok(outcome)
-    }
-
-    pub(crate) async fn publish_retirement(
-        &self,
-        target: &RetireTarget<'_>,
-        now_ms: i64,
-        retention: std::time::Duration,
-    ) -> Result<RetirementPublication, SandboxStoreError> {
-        self.retirement_transaction(async |tx| {
-            publish_in_transaction(self, tx, target, now_ms, retention).await
-        })
-        .await
-    }
-
-    #[cfg(test)]
     pub(crate) async fn check_retirement_removal(
         &self,
         target: &crate::sandbox::native_retire::RetireTarget<'_>,
         now: Option<&str>,
     ) -> Result<bool, SandboxStoreError> {
-        self.retirement_transaction(async |tx| {
-            crate::store::sandbox_transactions::atomic_retire::retirement_allows_removal(
-                self, tx, target, now,
-            )
-            .await
-        })
+        self.retirement_transaction(
+            async |tx| {
+                crate::store::sandbox_transactions::atomic_retire::retirement_allows_removal(
+                    self, tx, target, now,
+                )
+                .await
+            },
+            async |_| Ok(false),
+        )
         .await
+    }
+
+    pub(super) async fn retirement_readback(
+        &self,
+        filter: Document,
+    ) -> Result<bool, SandboxStoreError> {
+        self.sandboxes
+            .find_one(filter)
+            .projection(doc! { "_id": 1 })
+            .read_concern(ReadConcern::majority())
+            .await
+            .map(|row| row.is_some())
+            .map_err(unavailable)
     }
 
     pub(in crate::store) async fn retirement_transaction<T>(
         &self,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
+        confirm: impl AsyncFn(&T) -> Result<bool, SandboxStoreError>,
     ) -> Result<T, SandboxStoreError> {
         let mut tx = self.client.start_session().await.map_err(unavailable)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -196,11 +326,7 @@ impl MongoSandboxStore {
                 Err(error) => {
                     tx.abort_guarded().await.map_err(unavailable)?;
                     match error {
-                        ApplyError::Driver(error)
-                            if is_transient(&error) || is_duplicate_key(&error) =>
-                        {
-                            continue
-                        }
+                        ApplyError::Driver(error) if retryable_body_error(&error) => continue,
                         ApplyError::Driver(error) => return Err(unavailable(error)),
                         ApplyError::Domain(error) => return Err(error),
                     }
@@ -208,9 +334,14 @@ impl MongoSandboxStore {
             };
             match commit_transaction(&mut tx).await {
                 CommitOutcome::Committed => return Ok(result),
-                // A fresh snapshot checks the persisted seal and exact fence
-                // before doing any work after an ambiguous result.
-                CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) => continue,
+                CommitOutcome::Retry(_) => continue,
+                CommitOutcome::Unknown(error) => {
+                    return if confirm(&result).await? {
+                        Ok(result)
+                    } else {
+                        Err(unavailable(error))
+                    };
+                }
                 CommitOutcome::Failed(error) => return Err(unavailable(error)),
             }
         }
@@ -222,4 +353,132 @@ impl MongoSandboxStore {
 
 fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[derive(Default)]
+pub(super) struct HistoricalObligations {
+    pub(super) keys: BTreeSet<String>,
+    pub(super) credential: Vec<CredentialTarget>,
+    pub(super) unobserved_mint: bool,
+    homes: Vec<Document>,
+}
+
+impl HistoricalObligations {
+    pub(super) fn record(
+        &mut self,
+        row: &Document,
+        kind: CompensationDebtKind,
+    ) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
+        let payload = row.get_document("payload").map_err(child_error)?;
+        match kind {
+            CompensationDebtKind::HomeStorageRelease => self.homes.push(payload.clone()),
+            CompensationDebtKind::ChannelUnbind => {}
+            CompensationDebtKind::CredentialRevoke => {
+                if row.contains_key("resource_kind") {
+                    let targets: Vec<CredentialTarget> = mongodb::bson::deserialize_from_bson(
+                        payload
+                            .get("targets")
+                            .ok_or_else(|| child_error("missing credential targets"))?
+                            .clone(),
+                    )
+                    .map_err(child_error)?;
+                    self.credential.extend(targets);
+                    return Ok(());
+                }
+                if let Some(keys) = payload.get("legacy_provider_key_ids") {
+                    let keys: Vec<String> =
+                        mongodb::bson::deserialize_from_bson(keys.clone()).map_err(child_error)?;
+                    self.keys.extend(keys);
+                }
+                self.unobserved_mint |= payload.get_bool("legacy_unobserved").ok() == Some(true);
+                if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
+                    self.credential.push(CredentialTarget::Mint {
+                        mint_op_id: mint_op_id.into(),
+                        provider_identity: payload
+                            .get_str("provider_identity")
+                            .map_err(child_error)?
+                            .into(),
+                        request_digest: payload
+                            .get_str("request_digest")
+                            .map_err(child_error)?
+                            .into(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn unpaid_home(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<HomeTarget>, crate::store::sandbox_transactions::ApplyError> {
+        let invalid = || child_error("original home obligations are not fully covered");
+        let mut unpaid = None;
+        let mut native = Vec::new();
+        for home in sandbox
+            .lifecycle
+            .home
+            .iter()
+            .map(Box::as_ref)
+            .chain(
+                sandbox
+                    .lifecycle
+                    .superseded_homes
+                    .iter()
+                    .map(|entry| entry.home.as_ref()),
+            )
+            .filter(|home| !home.released)
+        {
+            home.validate(&sandbox.id).map_err(child_error)?;
+            let target = super::capture::original_home_target(home)?;
+            let historical = record_bson(home).map_err(child_error)?;
+            let exact_prior = self.covers("legacy_home", &historical)
+                || target.as_ref().is_some_and(|target| {
+                    self.homes.iter().any(|payload| {
+                        mongodb::bson::deserialize_from_document::<HomeTarget>(payload.clone())
+                            .ok()
+                            .as_ref()
+                            == Some(target)
+                    })
+                });
+            if let Some(target) = target {
+                native.push(format!(
+                    "agent-sandbox:{}:{}",
+                    target.allocation_id, target.allocation_uid
+                ));
+                if !exact_prior {
+                    if unpaid.as_ref().is_some_and(|existing| existing != &target) {
+                        return Err(invalid());
+                    }
+                    unpaid = Some(target);
+                }
+            } else if !exact_prior {
+                return Err(invalid());
+            }
+        }
+        for runtime in sandbox
+            .runtime
+            .iter()
+            .chain(sandbox.lifecycle.suspended_runtime.as_deref())
+        {
+            let identity = record_bson(runtime).map_err(child_error)?;
+            if !native.contains(&runtime.runtime_id) && !self.covers("legacy_runtime", &identity) {
+                return Err(invalid());
+            }
+        }
+        if let Some(reservation) = &sandbox.lifecycle.runtime_provision {
+            let identity = record_bson(reservation).map_err(child_error)?;
+            if !self.covers("legacy_runtime_provision", &identity) {
+                return Err(invalid());
+            }
+        }
+        Ok(unpaid)
+    }
+
+    fn covers(&self, field: &str, expected: &mongodb::bson::Bson) -> bool {
+        self.homes
+            .iter()
+            .any(|payload| payload.get(field) == Some(expected))
+    }
 }

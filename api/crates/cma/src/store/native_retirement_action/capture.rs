@@ -55,8 +55,7 @@ pub(in crate::store) fn validate_expected_debts(
                     && keys.len() == debts.len()
                     && debts.iter().all(|debt| {
                         debt.kind == kind
-                            && debt.origin_fence <= origin.op_fence
-                            && (debt.origin_fence == origin.op_fence) == (debt.key == admitted_key)
+                            && (debt.key != admitted_key || debt.origin_fence == origin.op_fence)
                     })
             }
         };
@@ -183,6 +182,7 @@ pub(super) async fn retirement_inventory(
     let sandbox: Sandbox = decode(parent, "record")?;
     let database = store.client.database(&store.sandboxes.namespace().db);
     let mut inventory = RetirementInventory::default();
+    let mut historical = super::transaction::HistoricalObligations::default();
 
     let mut earlier = database
         .collection::<Document>("outbox_debts")
@@ -200,14 +200,11 @@ pub(super) async fn retirement_inventory(
         .transpose()
         .map_err(RetirementApplyError::Driver)?
     {
-        let fence = u64::try_from(row.get_i64("op_fence").map_err(invalid)?).map_err(invalid)?;
         let kind: CompensationDebtKind = decode(&row, "kind")?;
-        let key = row.get_str("_id").map_err(invalid)?;
-        if fence >= retire.op_fence || row.get_str("debt_key").ok() != Some(key) {
-            return Err(invalid(
-                "retirement predecessor debt has inconsistent identity",
-            ));
-        }
+        let reference =
+            super::transaction::inherited_reference(store, tx, &row, retire, kind).await?;
+        let fence = reference.origin_fence;
+        let key = &reference.key;
         if kind == CredentialRevoke
             && row
                 .get_document("payload")
@@ -241,7 +238,7 @@ pub(super) async fn retirement_inventory(
                 write_fence,
             };
             let mint_key = origin.key_tree().credential_issuance_key();
-            if origin.debt_key(CredentialRevoke) != key
+            if origin.debt_key(CredentialRevoke) != *key
                 || row
                     .get_document("payload")
                     .map_err(invalid)?
@@ -264,11 +261,7 @@ pub(super) async fn retirement_inventory(
             });
             continue;
         }
-        let reference = DebtRef {
-            key: key.into(),
-            kind,
-            origin_fence: fence,
-        };
+        historical.record(&row, kind)?;
         match kind {
             CredentialRevoke => inventory.prior_credential.push(reference),
             ChannelUnbind => inventory.prior_channel.push(reference),
@@ -304,13 +297,16 @@ pub(super) async fn retirement_inventory(
                     return Err(invalid("retirement issuer authority conflicts"));
                 }
                 provider_identity = Some(issuer.clone());
-                inventory.credential.push(CredentialTarget::Mint {
+                let mint = CredentialTarget::Mint {
                     mint_op_id: issuance.operation_id,
                     provider_identity: issuer,
                     request_digest,
-                });
+                };
+                if !historical.credential.contains(&mint) {
+                    inventory.credential.push(mint);
+                }
             }
-            IssuanceIdentity::LegacyUnobserved if inventory.prior_credential.is_empty() => {
+            IssuanceIdentity::LegacyUnobserved if !historical.unobserved_mint => {
                 return Err(invalid("unobserved historical mint has no migration debt"));
             }
             IssuanceIdentity::LegacyUnobserved => {}
@@ -330,37 +326,26 @@ pub(super) async fn retirement_inventory(
                 .map(|debt| &debt.provider_key_id),
         )
         .filter(|_| sandbox.credential.source.is_managed())
+        .filter(|key| !historical.keys.contains(key.as_str()))
     {
         let issuer = provider_identity
             .clone()
             .ok_or_else(|| invalid("managed key has no exact issuer authority"))?;
-        inventory.credential.push(CredentialTarget::Key {
+        let target = CredentialTarget::Key {
             provider_identity: issuer,
             provider_key_id: key.clone(),
-        });
+        };
+        if !historical.credential.contains(&target) {
+            inventory.credential.push(target);
+        }
     }
-    match sandbox.lifecycle.home.as_deref() {
-        Some(home) if !home.released => inventory.home = original_home_target(home)?,
-        _ => {}
-    }
-    if inventory.home.is_none()
-        && inventory.prior_home.is_empty()
-        && (sandbox.runtime.is_some()
-            || sandbox.lifecycle.suspended_runtime.is_some()
-            || sandbox.lifecycle.runtime_provision.is_some()
-            || sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .is_some_and(|home| !home.released)
-            || !sandbox.lifecycle.superseded_homes.is_empty())
-    {
-        return Err(invalid("original home authority is unavailable"));
-    }
+    inventory.home = historical.unpaid_home(&sandbox)?;
     Ok(inventory)
 }
 
-fn original_home_target(home: &SandboxHome) -> Result<Option<HomeTarget>, RetirementApplyError> {
+pub(super) fn original_home_target(
+    home: &SandboxHome,
+) -> Result<Option<HomeTarget>, RetirementApplyError> {
     let Some(receipt) = &home.receipt else {
         return Ok(None);
     };

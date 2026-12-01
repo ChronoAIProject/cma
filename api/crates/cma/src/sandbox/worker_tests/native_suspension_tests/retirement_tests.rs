@@ -373,6 +373,23 @@ mod b5_mongo_contracts {
             .check_retirement_removal(&target, Some(row.get_str("purge_after").unwrap()))
             .await
             .unwrap());
+        for (instant, allowed) in [
+            ("2027-01-15T09:00:59.999+01:00", false),
+            ("2027-01-15T09:01:00+01:00", true),
+            ("2027-01-15T07:01:00.001-01:00", true),
+        ] {
+            assert_eq!(
+                store
+                    .check_retirement_removal(&target, Some(instant))
+                    .await
+                    .unwrap(),
+                allowed,
+            );
+        }
+        assert!(store
+            .check_retirement_removal(&target, Some("invalid"))
+            .await
+            .is_err());
         assert_eq!(
             store
                 .seal_retirement_with_wake(

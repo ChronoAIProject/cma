@@ -25,7 +25,10 @@ mod census_catalog;
 mod completion;
 mod export;
 mod schema;
+pub(in crate::store) use completion::archive_pending;
+#[cfg(test)]
 pub(crate) use export::capture;
+pub(crate) use export::read_census;
 #[cfg(test)]
 pub(crate) use schema::manifest_collections;
 pub(crate) use schema::{matches_current, schema_sha256, validate_manifest_census};
@@ -36,6 +39,7 @@ pub(super) use tests::{prepare_source, verify_legal_consent_census};
 const ORIGINAL: &str = "retirement_archive_original_v1";
 const MANIFEST: &str = "retirement_archive_manifest_v1";
 const RESTORE: &str = "retirement_archive_restore_v1";
+const RESTORE_EVIDENCE: &str = "retirement_archive_restore_evidence_v1";
 
 pub(crate) struct ArchiveStore {
     pub client: Client,
