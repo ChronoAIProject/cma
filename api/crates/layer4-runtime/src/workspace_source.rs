@@ -17,7 +17,7 @@ pub(crate) mod staging;
 #[allow(dead_code)]
 pub(crate) mod trash;
 
-fn require_unpublished_workspace(
+pub(crate) fn require_unpublished_workspace(
     config: &crate::config::RuntimeConfig,
     request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
 ) -> Result<()> {
@@ -65,7 +65,7 @@ fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata
     Ok(original)
 }
 
-fn verified_discard_checkout(
+pub(crate) fn verified_discard_checkout(
     home: &Path,
     checkout: &Path,
     workspace_id: &str,
@@ -78,8 +78,6 @@ fn verified_discard_checkout(
             "workspace checkout differs from its checkpoint",
         ));
     }
-    #[cfg(all(test, target_os = "linux"))]
-    crate::supervisor::Supervisor::run_workspace_discard_hook(checkout);
     let owned = trash::OwnedPath::capture(home, checkout)
         .map_err(|error| discard_unconfirmed(error.detail))?;
     if !owned.matches(&verified) {
@@ -90,7 +88,7 @@ fn verified_discard_checkout(
     Ok(owned)
 }
 
-fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {
+pub(crate) fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::unavailable("workspace_cleanup_unconfirmed", detail)
 }
 
@@ -146,7 +144,7 @@ pub(crate) fn validate_staging_request(
     Ok(())
 }
 
-fn staging_digest(
+pub(crate) fn staging_digest(
     payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
 ) -> Result<String> {
     use sha2::{Digest, Sha256};
@@ -160,7 +158,7 @@ fn staging_digest(
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn read_staging_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+pub(crate) fn read_staging_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
 

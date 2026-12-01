@@ -1,5 +1,9 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
-use std::path::Path;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use crate::fs_durability;
 
 use crate::failure::{Result, RuntimeError};
 use crate::paths::{path_is_directory, safe_component};
@@ -96,4 +100,79 @@ fn unsafe_path() -> RuntimeError {
         "workspace_removal_path_unsafe",
         "Workspace removal requires exact real directories and a regular immutable identity marker",
     )
+}
+
+pub(crate) fn trash_root(home: &Path) -> Result<PathBuf> {
+    if !fs::symlink_metadata(home).map_err(trash_io_error)?.is_dir() {
+        return Err(trash_identity_error());
+    }
+    let root = home.join(".trash");
+    match fs::symlink_metadata(&root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match fs_durability::create_dir(&root) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(trash_io_error(error)),
+            }
+        }
+        Err(error) => return Err(trash_io_error(error)),
+        Ok(_) => {}
+    }
+    checked_directory(home, Path::new(".trash"))?;
+    Ok(root)
+}
+
+pub(crate) fn checked_directory(home: &Path, relative: &Path) -> Result<fs::Metadata> {
+    let home_metadata = fs::symlink_metadata(home).map_err(trash_io_error)?;
+    if !home_metadata.is_dir() {
+        return Err(trash_identity_error());
+    }
+    let mut actual = home_metadata;
+    let mut path = home.to_path_buf();
+    let device = actual.dev();
+    let mount = fs_durability::mount_identity(home).map_err(trash_io_error)?;
+    for part in relative.components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return Err(trash_identity_error());
+        }
+        path.push(part);
+        actual = fs::symlink_metadata(&path).map_err(trash_io_error)?;
+        if !actual.is_dir()
+            || actual.dev() != device
+            || fs_durability::mount_identity(&path).map_err(trash_io_error)? != mount
+        {
+            return Err(trash_identity_error());
+        }
+    }
+    Ok(actual)
+}
+
+pub(crate) fn validate_tree(path: &Path, device: u64, mount: u64) -> Result<()> {
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).map_err(trash_io_error)? {
+            let entry = entry.map_err(trash_io_error)?;
+            let metadata = fs::symlink_metadata(entry.path()).map_err(trash_io_error)?;
+            if metadata.dev() != device
+                || fs_durability::mount_identity(&entry.path()).map_err(trash_io_error)? != mount
+            {
+                return Err(trash_identity_error());
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn trash_identity_error() -> RuntimeError {
+    RuntimeError::rejected(
+        "workspace_trash_identity_changed",
+        "trash requires the exact owned directory on the home filesystem",
+    )
+}
+
+pub(crate) fn trash_io_error(error: std::io::Error) -> RuntimeError {
+    RuntimeError::unavailable("workspace_trash_unavailable", error.to_string())
 }

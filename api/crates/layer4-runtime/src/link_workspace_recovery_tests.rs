@@ -1,20 +1,27 @@
+#[cfg(target_os = "linux")]
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::MetadataExt;
 
+#[cfg(target_os = "linux")]
 use layer3_adapter::wire::v4::{
-    InitializeWorkspaceFailureResponse, InitializeWorkspaceReceipt, InitializeWorkspaceResponse,
-    INITIALIZE_WORKSPACE_DISCARDED_STATUS, INITIALIZE_WORKSPACE_PATH,
+    InitializeWorkspaceFailureResponse, InitializeWorkspaceReceipt,
+    INITIALIZE_WORKSPACE_DISCARDED_STATUS,
 };
+use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 
+#[cfg(target_os = "linux")]
 use crate::failure::RuntimeError;
+#[cfg(target_os = "linux")]
 use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
+#[cfg(target_os = "linux")]
 use crate::supervisor::mutation_fingerprint;
 #[cfg(target_os = "linux")]
 use crate::supervisor::Supervisor;
+#[cfg(target_os = "linux")]
+use crate::workspace_source::trash;
 use crate::workspace_source::{
     staging,
     tests::{stage_request, RecoveryFixture},
-    trash,
 };
 
 #[tokio::test]
@@ -123,9 +130,10 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
     );
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
-    for sweep_before_restart in [false, true] {
+    for window in ["pending", "held", "moved", "swept"] {
         let (mut fixture, _sweeper_lock) = recovery_with_paused_sweep().await;
 
         let mut request = stage_request();
@@ -143,6 +151,15 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
             historical_workspace: Some(request.workspace.name.clone()),
             historical_worktree: None,
         };
+        let home = &fixture.config.home;
+        let directory = home.join(".cma/staging").join(&request.rt_op_id);
+        let checkout = directory.join("checkout").join(&request.workspace.name);
+        let marker = directory.join("discarded.json");
+        let pending = directory.join("test-pending.json");
+        let (saved_marker, pending_copy) = (marker.clone(), pending.clone());
+        Supervisor::set_workspace_discard_hook(&checkout, move || {
+            fs::copy(saved_marker, pending_copy).unwrap();
+        });
         // Run the real fenced effect and leave its admission Started.
         let interrupted = fixture
             .supervisor()
@@ -170,17 +187,33 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
             .unwrap_err();
         assert_eq!(interrupted.code, "fixture_interrupted");
 
-        let home = &fixture.config.home;
-        let directory = home.join(".cma/staging").join(&request.rt_op_id);
-        let checkout = directory.join("checkout").join(&request.workspace.name);
-        let marker = directory.join("discarded.json");
         let discard = fs::read(&marker).unwrap();
+        let pending = fs::read(&pending).unwrap();
         assert!(!checkout.exists());
-        assert_eq!(fs::read_dir(home.join(".trash")).unwrap().count(), 1);
-        if sweep_before_restart {
-            assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 1);
+        let trash = home.join(".trash");
+        let isolated = fs::read_dir(&trash)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let saved = directory.join("saved-checkout");
+        match window {
+            "swept" => assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 1),
+            "pending" => {
+                fs::rename(&isolated, &saved).unwrap();
+                fs::remove_file(directory.join("stage.json")).unwrap();
+                fs::write(&marker, &pending).unwrap();
+            }
+            "held" => {
+                let name = isolated.file_name().unwrap().to_str().unwrap();
+                fs::rename(&isolated, trash.join(format!(".{name}"))).unwrap();
+                fs::remove_file(directory.join("stage.json")).unwrap();
+                fs::write(&marker, &pending).unwrap();
+                assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 0);
+            }
+            _ => {}
         }
-
         let mut successor = stage_request();
         successor.rt_op_id = "d".repeat(64);
         successor.workspace.workspace_id = "workspace-successor".into();
@@ -192,42 +225,58 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
         let live = home.join(&request.workspace.name);
         let inode = live.metadata().unwrap().ino();
         fs::write(live.join("successor-content"), b"retained").unwrap();
-        let trash = home.join(".trash");
 
         fixture.restart().await;
         fixture.restore_credentials().await;
         let current = fixture.envelope(3, 1, &request);
 
-        fs::remove_file(&marker).unwrap();
-        assert!(
-            staging::discard(&fixture.config, &request)
-                .unwrap_err()
-                .retryable
-        );
-        let missing = fixture.post(INITIALIZE_WORKSPACE_PATH, &current).await;
-        assert_eq!(missing.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
-        assert!(!marker.exists());
-        let foreign_intent = fixture
-            .config
-            .home
-            .join(".cma/staging")
-            .join(&successor.rt_op_id)
-            .join("intent.json");
-        let conflict = fs::read(foreign_intent).unwrap();
-        fs::write(&marker, &conflict).unwrap();
-        assert!(
-            staging::discard(&fixture.config, &request)
-                .unwrap_err()
-                .retryable
-        );
-        let conflicting = fixture.post(INITIALIZE_WORKSPACE_PATH, &current).await;
-        assert_eq!(
-            conflicting.status(),
-            reqwest::StatusCode::SERVICE_UNAVAILABLE
-        );
-        assert_eq!(fs::read(&marker).unwrap(), conflict);
-
-        fs::write(&marker, &discard).unwrap();
+        if window == "pending" {
+            assert_retryable_cleanup(&fixture, &current).await;
+            assert_eq!(fs::read(&marker).unwrap(), pending);
+            assert_eq!(fs::read(saved.join("partial.log")).unwrap(), b"partial");
+            fs::create_dir_all(checkout.join(".git/info")).unwrap();
+            fs::write(
+                checkout.join(".git/info/cma-workspace-id"),
+                &request.workspace.workspace_id,
+            )
+            .unwrap();
+            fs::write(checkout.join("partial.log"), b"replacement").unwrap();
+            assert_retryable_cleanup(&fixture, &current).await;
+            assert_eq!(fs::read(&marker).unwrap(), pending);
+            assert_eq!(
+                fs::read(checkout.join("partial.log")).unwrap(),
+                b"replacement"
+            );
+            fs::rename(&checkout, directory.join("retained-replacement")).unwrap();
+            fs::rename(&saved, &checkout).unwrap();
+        } else if window == "swept" {
+            for (path, bad_record) in [
+                (directory.join("intent.json"), Some(b"malformed".as_slice())),
+                (directory.join("intent.json"), None),
+                (directory.join("stage.json"), Some(b"{}".as_slice())),
+            ] {
+                let original = fs::read(&path).unwrap();
+                if let Some(bad_record) = bad_record {
+                    fs::write(&path, bad_record).unwrap();
+                } else {
+                    fs::remove_file(&path).unwrap();
+                }
+                assert_retryable_cleanup(&fixture, &current).await;
+                assert_eq!(fs::read(&marker).unwrap(), discard);
+                fs::write(&path, original).unwrap();
+            }
+            fs::remove_file(&marker).unwrap();
+            assert_retryable_cleanup(&fixture, &current).await;
+            let legacy = fs::read(directory.join("intent.json")).unwrap();
+            fs::write(&marker, &legacy).unwrap();
+            assert_retryable_cleanup(&fixture, &current).await;
+            assert_eq!(fs::read(&marker).unwrap(), legacy);
+            fs::write(&marker, b"malformed").unwrap();
+            assert_retryable_cleanup(&fixture, &current).await;
+            fs::write(&marker, &discard).unwrap();
+        } else if window == "moved" {
+            fs::copy(directory.join("intent.json"), &marker).unwrap();
+        }
         for _ in 0..2 {
             let response = fixture.post(INITIALIZE_WORKSPACE_PATH, &current).await;
             assert_eq!(response.status(), INITIALIZE_WORKSPACE_DISCARDED_STATUS);
@@ -245,7 +294,7 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
         assert_eq!(fs::read(&marker).unwrap(), discard);
         assert_eq!(
             fs::read_dir(trash).unwrap().count(),
-            usize::from(!sweep_before_restart)
+            usize::from(window != "swept")
         );
         assert_eq!(live.metadata().unwrap().ino(), inode);
         assert_eq!(
@@ -255,6 +304,18 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
     }
 }
 
+#[cfg(target_os = "linux")]
+async fn assert_retryable_cleanup(fixture: &RecoveryFixture, request: &serde_json::Value) {
+    let response = fixture.post(INITIALIZE_WORKSPACE_PATH, request).await;
+    assert_eq!(
+        response.status(),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        response.text().await.unwrap()
+    );
+}
+
+#[cfg(target_os = "linux")]
 async fn recovery_with_paused_sweep() -> (RecoveryFixture, fs::File) {
     let mut fixture = RecoveryFixture::unstarted();
     let sweeper_lock = OpenOptions::new()
@@ -354,7 +415,13 @@ async fn workspace_discard_over_http_requires_exact_staged_checkout() {
         let trash = config.home.join(".trash");
         if matches!(case, MatchingIdentity) {
             assert_eq!(response.status(), INITIALIZE_WORKSPACE_DISCARDED_STATUS);
-            assert_eq!(fs::read(&discard).unwrap(), intent_bytes);
+            let proof: serde_json::Value =
+                serde_json::from_slice(&fs::read(&discard).unwrap()).unwrap();
+            assert_eq!(
+                proof["intent"],
+                serde_json::from_slice::<serde_json::Value>(&intent_bytes).unwrap()
+            );
+            assert_eq!(proof["checkout"]["state"], "Isolated");
             assert!(!checkout.exists());
             let mut entries = fs::read_dir(&trash).unwrap();
             let entry = entries.next().unwrap().unwrap().path();
@@ -374,7 +441,14 @@ async fn workspace_discard_over_http_requires_exact_staged_checkout() {
             "workspace_cleanup_unconfirmed",
             "{case:?}"
         );
-        assert!(!discard.exists(), "{case:?}");
+        if matches!(case, ReplacedAfterVerification) {
+            let proof: serde_json::Value =
+                serde_json::from_slice(&fs::read(&discard).unwrap()).unwrap();
+            assert_eq!(proof["checkout"]["state"], "Pending");
+            assert_eq!(proof["checkout"]["identity"][1], inode);
+        } else {
+            assert!(!discard.exists(), "{case:?}");
+        }
         assert!(
             !trash.exists() || fs::read_dir(trash).unwrap().next().is_none(),
             "{case:?}"

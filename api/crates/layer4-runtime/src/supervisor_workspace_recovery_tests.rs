@@ -6,6 +6,58 @@ use crate::workspace_source::{
 use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::time::Duration;
 
+#[tokio::test]
+async fn workspace_setup_checkpoint_loss_does_not_repeat_commands() {
+    let mut fixture = RecoveryFixture::new().await;
+    fixture.bootstrap().await;
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf run >> executions; exit 7".into()];
+    let directory = fixture
+        .config
+        .home
+        .join(".cma/staging")
+        .join(&request.rt_op_id);
+    let checkout = directory.join("checkout").join(&request.workspace.name);
+    let executions = checkout.join("executions");
+    assert!(staging::prepare(&fixture.config, &request).await.is_err());
+    assert_eq!(std::fs::read(&executions).unwrap(), b"run");
+    std::fs::remove_file(directory.join("stage.json")).unwrap();
+    let marker = directory.join("setup-started.json");
+    let setup = std::fs::read(&marker).unwrap();
+
+    fixture.restart().await;
+    fixture.restore_credentials().await;
+    let current = fixture.envelope(3, 1, &request);
+    let cleanup = fixture.post(INITIALIZE_WORKSPACE_PATH, &current).await;
+    assert_eq!(cleanup.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(std::fs::read(&executions).unwrap(), b"run");
+    assert!(!directory.join("stage.json").exists());
+    assert!(!directory.join("discarded.json").exists());
+    assert_eq!(std::fs::read(marker).unwrap(), setup);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn workspace_discard_requires_supported_setup_finality() {
+    let fixture = RecoveryFixture::new().await;
+    fixture.bootstrap().await;
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
+    let envelope = fixture.envelope(1, 1, &request);
+    failed(&fixture, &envelope, "command_writer_unconfirmed").await;
+    let directory = fixture
+        .config
+        .home
+        .join(".cma/staging")
+        .join(&request.rt_op_id);
+    let retained = directory.join("checkout").join(&request.workspace.name);
+    assert_eq!(
+        std::fs::read(retained.join("partial.log")).unwrap(),
+        b"partial"
+    );
+    assert!(!directory.join("discarded.json").exists());
+}
+
 async fn receipt(
     fixture: &RecoveryFixture,
     envelope: &serde_json::Value,

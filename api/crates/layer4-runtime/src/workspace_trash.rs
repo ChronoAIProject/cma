@@ -10,6 +10,10 @@ use layer3_adapter::AgentSlot;
 use sha2::{Digest, Sha256};
 
 use crate::failure::{Result, RuntimeError};
+use crate::workspace_removal_paths::{
+    checked_directory, trash_identity_error as unsafe_path, trash_io_error as io_error, trash_root,
+    validate_tree,
+};
 use crate::{fs_durability, paths};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,14 +79,8 @@ fn finality_unconfirmed() -> RuntimeError {
 }
 
 impl OwnedPath {
-    /// The caller holds the resource's writer guard and has verified its lineage.
     pub(crate) fn capture(home: &Path, path: &Path) -> Result<Self> {
-        let relative = path.strip_prefix(home).map_err(|_| unsafe_path())?;
-        let relative =
-            paths::safe_relative(relative.to_str().ok_or_else(unsafe_path)?, "owned path")?;
-        if relative.starts_with(".trash") {
-            return Err(unsafe_path());
-        }
+        let relative = Self::relative(home, path)?;
         let metadata = checked_directory(home, &relative)?;
         Ok(Self {
             relative,
@@ -91,13 +89,34 @@ impl OwnedPath {
         })
     }
 
+    pub(crate) fn expected(home: &Path, path: &Path, (device, inode): (u64, u64)) -> Result<Self> {
+        Ok(Self {
+            relative: Self::relative(home, path)?,
+            device,
+            inode,
+        })
+    }
+
+    pub(crate) fn identity(&self) -> (u64, u64) {
+        (self.device, self.inode)
+    }
+
+    fn relative(home: &Path, path: &Path) -> Result<PathBuf> {
+        let relative = path.strip_prefix(home).map_err(|_| unsafe_path())?;
+        let relative =
+            paths::safe_relative(relative.to_str().ok_or_else(unsafe_path)?, "owned path")?;
+        if relative.starts_with(".trash") {
+            return Err(unsafe_path());
+        }
+        Ok(relative)
+    }
+
     pub(super) fn matches(&self, metadata: &fs::Metadata) -> bool {
         metadata.is_dir() && metadata.dev() == self.device && metadata.ino() == self.inode
     }
 }
 
-/// The parent mutation must already have fenced child admissions and joined
-/// every owned child process. This call is the physical publication callback.
+/// Publish removal after fencing child admissions and joining their processes.
 pub(crate) fn remove_workspace(
     home: &Path,
     request: &RemoveWorkspacePayload,
@@ -121,13 +140,12 @@ pub(crate) fn remove_workspace(
     {
         crate::workspace_removal_paths::Presence::Absent
         | crate::workspace_removal_paths::Presence::Successor => {
-            // Repair both parent syncs when the previous attempt lost its
-            // reply after the rename (the sweeper may have reclaimed it).
             sync_move_parents(home, home)?;
             Ok(receipt)
         }
         crate::workspace_removal_paths::Presence::Original => {
-            let target = OwnedPath::capture(home, &path)?;
+            let target =
+                super::verified_discard_checkout(home, &path, &request.workspace_id, None)?;
             atomic_move_to_trash(home, &target, &request.rt_op_id)?;
             Ok(receipt)
         }
@@ -144,20 +162,67 @@ pub(crate) fn atomic_move_to_trash(
     target: &OwnedPath,
     operation_id: &str,
 ) -> Result<TrashMove> {
+    move_to_trash(home, target, operation_id, false)
+}
+
+pub(crate) fn hold_in_trash(home: &Path, target: &OwnedPath, operation: &str) -> Result<()> {
+    move_to_trash(home, target, operation, true).map(|_| ())
+}
+
+pub(crate) fn has_trash_entry(
+    home: &Path,
+    target: &OwnedPath,
+    operation: &str,
+    held: bool,
+) -> Result<bool> {
+    let root = trash_root(home)?;
+    let path = destination(&root, target, operation, held)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if target.matches(&metadata) => Ok(true),
+        Ok(_) => Err(unsafe_path()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
+/// The caller has already persisted completion and can tolerate a prior sweep.
+pub(crate) fn release_held_trash(home: &Path, target: &OwnedPath, operation: &str) -> Result<()> {
+    let root = trash_root(home)?;
+    let held = destination(&root, target, operation, true)?;
+    if has_trash_entry(home, target, operation, true)? {
+        let ready = destination(&root, target, operation, false)?;
+        fs_durability::rename_noreplace(&held, &ready).map_err(io_error)?;
+    }
+    has_trash_entry(home, target, operation, false)?;
+    fs_durability::sync_directory(&root).map_err(io_error)
+}
+
+fn destination(root: &Path, target: &OwnedPath, operation_id: &str, held: bool) -> Result<PathBuf> {
     paths::safe_component(operation_id, "trash operation ID")?;
+    let digest = Sha256::digest(target.relative.as_os_str().as_encoded_bytes());
+    let prefix = if held { "." } else { "" };
+    Ok(root.join(format!(
+        "{prefix}{operation_id}-{digest:x}-{:x}-{:x}",
+        target.device, target.inode
+    )))
+}
+
+fn move_to_trash(
+    home: &Path,
+    target: &OwnedPath,
+    operation_id: &str,
+    held: bool,
+) -> Result<TrashMove> {
     let start = Instant::now();
     let root = trash_root(home)?;
     let source = home.join(&target.relative);
-    let digest = Sha256::digest(target.relative.as_os_str().as_encoded_bytes());
-    let destination = root.join(format!(
-        "{operation_id}-{digest:x}-{:x}-{:x}",
-        target.device, target.inode
-    ));
+    let destination = destination(&root, target, operation_id, held)?;
     match fs::symlink_metadata(&destination) {
         Ok(metadata) => {
-            if !target.matches(&metadata)
-                || fs::symlink_metadata(&source).is_ok_and(|metadata| target.matches(&metadata))
-            {
+            if !target.matches(&metadata) {
+                return Err(unsafe_path());
+            }
+            if fs::symlink_metadata(&source).is_ok_and(|metadata| target.matches(&metadata)) {
                 return Err(unsafe_path());
             }
             fs_durability::sync_parent(&source).map_err(io_error)?;
@@ -168,7 +233,14 @@ pub(crate) fn atomic_move_to_trash(
             if !target.matches(&actual) {
                 return Err(unsafe_path());
             }
+            #[cfg(all(test, target_os = "linux"))]
+            crate::supervisor::Supervisor::run_workspace_discard_hook(&source);
             fs_durability::rename_noreplace(&source, &destination).map_err(io_error)?;
+            let isolated = fs::symlink_metadata(&destination).map_err(io_error)?;
+            if !target.matches(&isolated) {
+                fs_durability::rename_noreplace(&destination, &source).map_err(io_error)?;
+                return Err(unsafe_path());
+            }
         }
         Err(error) => return Err(io_error(error)),
     }
@@ -221,6 +293,9 @@ impl SweepCursor {
 fn reclaim_entry(root: &Path, entry: fs::DirEntry) -> Result<()> {
     let name = entry.file_name();
     let name = name.to_str().ok_or_else(unsafe_path)?;
+    if name.starts_with('.') {
+        return Err(unsafe_path());
+    }
     let mut fields = name.rsplitn(4, '-');
     let number = |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
     let inode = number(fields.next()).ok_or_else(unsafe_path)?;
@@ -297,81 +372,6 @@ pub(crate) async fn run_sweeper(home: PathBuf, mut shutdown: tokio::sync::watch:
             }
         }
     }
-}
-
-fn trash_root(home: &Path) -> Result<PathBuf> {
-    if !fs::symlink_metadata(home).map_err(io_error)?.is_dir() {
-        return Err(unsafe_path());
-    }
-    let root = home.join(".trash");
-    match fs::symlink_metadata(&root) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match fs_durability::create_dir(&root) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(io_error(error)),
-            }
-        }
-        Err(error) => return Err(io_error(error)),
-        Ok(_) => {}
-    }
-    checked_directory(home, Path::new(".trash"))?;
-    Ok(root)
-}
-
-fn checked_directory(home: &Path, relative: &Path) -> Result<fs::Metadata> {
-    let home_metadata = fs::symlink_metadata(home).map_err(io_error)?;
-    if !home_metadata.is_dir() {
-        return Err(unsafe_path());
-    }
-    let mut actual = home_metadata;
-    let mut path = home.to_path_buf();
-    let device = actual.dev();
-    let mount = fs_durability::mount_identity(home).map_err(io_error)?;
-    for part in relative.components() {
-        if !matches!(part, std::path::Component::Normal(_)) {
-            return Err(unsafe_path());
-        }
-        path.push(part);
-        actual = fs::symlink_metadata(&path).map_err(io_error)?;
-        if !actual.is_dir()
-            || actual.dev() != device
-            || fs_durability::mount_identity(&path).map_err(io_error)? != mount
-        {
-            return Err(unsafe_path());
-        }
-    }
-    Ok(actual)
-}
-
-fn validate_tree(path: &Path, device: u64, mount: u64) -> Result<()> {
-    let mut pending = vec![path.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(directory).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            let metadata = fs::symlink_metadata(entry.path()).map_err(io_error)?;
-            if metadata.dev() != device
-                || fs_durability::mount_identity(&entry.path()).map_err(io_error)? != mount
-            {
-                return Err(unsafe_path());
-            }
-            if metadata.is_dir() {
-                pending.push(entry.path());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn unsafe_path() -> RuntimeError {
-    RuntimeError::rejected(
-        "workspace_trash_identity_changed",
-        "trash requires the exact owned directory on the home filesystem",
-    )
-}
-
-fn io_error(error: std::io::Error) -> RuntimeError {
-    RuntimeError::unavailable("workspace_trash_unavailable", error.to_string())
 }
 
 #[cfg(test)]
