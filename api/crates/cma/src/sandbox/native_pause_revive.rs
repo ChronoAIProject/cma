@@ -23,11 +23,12 @@ pub(in crate::sandbox) use super::pause::RetainedPauseReceipt;
 pub(in crate::sandbox) use super::unpublished_recovery::RetainedReviveRollback;
 
 pub(in crate::sandbox) struct RetainedReviveBatch {
-    payload_sha256: String,
-    credential: SandboxCredentialState,
-    renewed_credential: Option<SandboxCredentialAuthority>,
-    credential_custody: Option<(Arc<MongoSandboxCredentialStore>, SandboxCredentialAuthority)>,
-    dispatched: super::conversations::DispatchedRetainedReopen,
+    pub(super) payload_sha256: String,
+    pub(super) credential: SandboxCredentialState,
+    pub(super) renewed_credential: Option<SandboxCredentialAuthority>,
+    pub(super) credential_custody:
+        Option<(Arc<MongoSandboxCredentialStore>, SandboxCredentialAuthority)>,
+    pub(super) dispatched: super::conversations::DispatchedRetainedReopen,
 }
 
 impl RetainedReviveRollback {
@@ -113,86 +114,12 @@ impl RetainedReviveRollback {
     }
 }
 
-impl RetainedReviveBatch {
-    pub(in crate::sandbox) async fn publish(
-        self,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
-        now_ms: i64,
-        at: &str,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        use sha2::{Digest, Sha256};
-
-        let encoded = serde_json::to_vec(self.dispatched.receipt())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let result = format!("{:x}", Sha256::digest(encoded));
-        store
-            .publish_retained_revive(
-                ctx,
-                &self.payload_sha256,
-                &result,
-                self.credential_custody
-                    .as_ref()
-                    .map(|(custody, authority)| (custody.as_ref(), authority)),
-                |current| {
-                    if current.sandbox.credential != self.credential
-                        || current.credential_renewal
-                            != self
-                                .renewed_credential
-                                .as_ref()
-                                .map(|authority| authority.generation)
-                    {
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    let authority = ReopenAuthority {
-                        lease: &current.lease,
-                        originating_fence: ctx.lease.originating_fence(),
-                        owner_epoch: ctx.owner_epoch,
-                        runtime: current.receiver,
-                        attempt: ReopenAttempt::Revive,
-                        now_ms,
-                    };
-                    let verified = self
-                        .dispatched
-                        .verify_publication(&authority, &current.runtime, &current.agents)
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                    let reopen = VerifiedReviveBatch {
-                        sandbox: current.sandbox,
-                        agents: current.agents,
-                        runtime: authority.runtime,
-                        handle: current.runtime,
-                        renewed_credential: self.renewed_credential,
-                        verified,
-                    };
-                    let mutation = reopen.prepare_publication(at)?;
-                    let attachments = reopen
-                        .agents
-                        .iter()
-                        .filter_map(|agent| {
-                            let prior_stream = current.output_streams.get(&agent.id).copied();
-                            reopen
-                                .verified
-                                .attachment_identity(&agent.id, prior_stream)
-                                .map(|identity| (agent.id.clone(), identity))
-                        })
-                        .collect();
-                    Ok((
-                        mutation,
-                        reopen.verified.acknowledged_tombstones().to_vec(),
-                        attachments,
-                    ))
-                },
-            )
-            .await
-    }
-}
-
 pub(super) struct VerifiedReviveBatch {
     pub(super) sandbox: Sandbox,
     pub(super) agents: Vec<layer2_core::sandbox::Agent>,
     pub(super) runtime: RuntimeIdentity,
     pub(super) handle: RuntimeHandle,
-    renewed_credential: Option<SandboxCredentialAuthority>,
+    pub(super) renewed_credential: Option<SandboxCredentialAuthority>,
     pub(super) verified: super::publish_active::VerifiedRetainedReopen,
 }
 

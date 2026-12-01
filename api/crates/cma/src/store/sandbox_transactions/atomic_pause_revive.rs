@@ -78,6 +78,10 @@ struct ReviveCredentialRenewal {
 
 impl ReviveCredentialRenewal {
     fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, ApplyError> {
+        Self::admitted_proof(row, sandbox).map(|proof| proof.map(|renewal| renewal.generation))
+    }
+
+    fn admitted_proof(row: &Document, sandbox: &Sandbox) -> Result<Option<Self>, ApplyError> {
         let Some(value) = row
             .get("op_revive_credential_renewal")
             .filter(|value| *value != &Bson::Null)
@@ -91,7 +95,7 @@ impl ReviveCredentialRenewal {
         {
             return Err(conflict());
         }
-        Ok(Some(renewal.generation))
+        Ok(Some(renewal))
     }
 
     fn capture(sandbox: &Sandbox, deadline_at_ms: i64) -> Result<Option<Self>, ApplyError> {
@@ -141,6 +145,8 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) runtime: layer3_adapter::RuntimeHandle,
     pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(crate) credential_renewal: Option<u64>,
+    pub(crate) admitted_credential_scope: Option<String>,
+    pub(crate) issued_credential: Option<layer2_core::sandbox::SandboxCredentialAuthority>,
     pub(crate) output_streams: BTreeMap<layer2_core::AgentId, uuid::Uuid>,
 }
 

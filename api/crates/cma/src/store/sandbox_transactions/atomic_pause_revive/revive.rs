@@ -13,7 +13,7 @@ use mongodb::ClientSession;
 use std::collections::BTreeMap;
 
 use super::super::transaction::retained_operation_fields;
-use super::readback::read_revive_authority;
+use super::readback::{read_revive_authority, read_revive_credential};
 use super::{
     conflict, corrupt, db_unavailable, domain_error, guarded_error, retained_publication_filter,
     CurrentRevivePublication, RetainedAgentPublication, ReviveCredentialRenewal,
@@ -106,6 +106,7 @@ impl MongoSandboxStore {
         credential: Option<(
             &crate::store::MongoSandboxCredentialStore,
             &layer2_core::sandbox::SandboxCredentialAuthority,
+            layer3_adapter::wire::v4::CredentialPlan,
         )>,
         verify: impl FnOnce(
             CurrentRevivePublication,
@@ -215,6 +216,14 @@ impl MongoSandboxStore {
                     output_streams.insert(agent.id.clone(), stream);
                 }
             }
+            let renewal = ReviveCredentialRenewal::admitted_proof(&row, &current)?;
+            let issued_credential = if let Some((custody, authority, plan)) = &credential {
+                Some(read_revive_credential(&mut scope, custody, &current, authority, plan).await?)
+            } else if renewal.is_some() {
+                return Err(conflict());
+            } else {
+                None
+            };
             let (mutation, tombstones, attachments) = verify(CurrentRevivePublication {
                 lease: bson::deserialize_from_document(
                     row.get_document("op_lease")
@@ -224,7 +233,9 @@ impl MongoSandboxStore {
                 .map_err(|error| corrupt(error.to_string()))?,
                 sandbox: current.clone(),
                 agents: agents.clone(),
-                credential_renewal: ReviveCredentialRenewal::admitted(&row, &current)?,
+                credential_renewal: renewal.as_ref().map(|proof| proof.generation),
+                admitted_credential_scope: renewal.map(|proof| proof.scope_sha256),
+                issued_credential: issued_credential.clone(),
                 output_streams,
                 runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
                 receiver: layer3_adapter::wire::v4::RuntimeIdentity {
@@ -237,6 +248,10 @@ impl MongoSandboxStore {
             .map_err(ApplyError::Domain)?;
             let attachments = revive_attachment_fields(&mutation, attachments)?;
             let next = &mutation.sandbox;
+            let confirmed_authority = issued_credential.as_ref().or(current.credential.current.as_ref());
+            if next.credential.current.as_ref() != confirmed_authority {
+                return Err(conflict());
+            }
             let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
             fields.insert("op_revive_receipt_sha256", receipt_sha256);
             let outcomes = mutation
@@ -294,22 +309,6 @@ impl MongoSandboxStore {
                 }
             }
             let session = scope.release();
-            if let Some((custody, authority)) = credential {
-                let material = custody.get_in_session(&current.id, authority.generation, session)
-                    .await
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
-                    .ok_or_else(conflict)?;
-                if material.sandbox_id != current.id
-                    || material.owner != current.owner
-                    || material.source != current.credential.source
-                    || material.authority != *authority
-                    || !material.matches_source()
-                    || !material.matches_connection(&current)
-                    || next.credential.current.as_ref() != Some(authority)
-                {
-                    return Err(conflict());
-                }
-            }
             for (row, agent, change, attachment) in legacy {
                 self.publish_legacy_retained_agent(
                     session, row, agent, change, &mutation.appended_at,

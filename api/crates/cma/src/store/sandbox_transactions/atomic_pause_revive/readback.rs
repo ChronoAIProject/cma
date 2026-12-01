@@ -227,3 +227,31 @@ pub(super) fn retained_snapshot_matches(
     }
     Ok(actual == expected)
 }
+
+pub(super) async fn read_revive_credential(
+    scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+    custody: &crate::store::MongoSandboxCredentialStore,
+    current: &Sandbox,
+    authority: &layer2_core::sandbox::SandboxCredentialAuthority,
+    plan: &layer3_adapter::wire::v4::CredentialPlan,
+) -> Result<layer2_core::sandbox::SandboxCredentialAuthority, ApplyError> {
+    let material = custody
+        .get_in_scope(&current.id, authority.generation, scope)
+        .await
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string())))?
+        .ok_or_else(conflict)?;
+    if material.sandbox_id != current.id
+        || material.owner != current.owner
+        || material.source != current.credential.source
+        || material.authority != *authority
+        || !material.matches_source()
+        || !material.matches_connection(current)
+    {
+        return Err(conflict());
+    }
+    let issued = material.authority.clone();
+    if material.into_runtime_plan() != *plan {
+        return Err(conflict());
+    }
+    Ok(issued)
+}

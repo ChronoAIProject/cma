@@ -28,6 +28,10 @@ impl DispatchedRetainedReopen {
         &self.response
     }
 
+    pub(super) fn credential_plan(&self) -> &layer3_adapter::wire::v4::CredentialPlan {
+        &self.batch.request().request.credential
+    }
+
     pub(super) fn into_parts(
         self,
     ) -> (
