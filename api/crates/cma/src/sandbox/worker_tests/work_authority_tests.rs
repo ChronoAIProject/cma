@@ -1108,6 +1108,18 @@ mod b1_mongo_contracts {
         assert_eq!(issued.authority, replay.authority);
         assert_eq!(issued.authority.generation, 1);
         assert_eq!(issued.value.expose(), replay.value.expose());
+        tx.start_transaction().await.unwrap();
+        for expected in [replay.authority.clone(), {
+            let mut mismatched = replay.authority.clone();
+            mismatched.provider_state_version += 1;
+            mismatched
+        }] {
+            let result = custody
+                .accepted_create_mint_in_session(&mut tx, &sandbox, &ctx, &expected)
+                .await;
+            assert_eq!(result.is_ok(), expected == replay.authority);
+        }
+        tx.abort_guarded().await.unwrap();
         let requests = provider.mint_requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0]["name"], format!("cma:test:{}", key.as_str()));
