@@ -2,6 +2,11 @@ use super::*;
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
     fill_normal_capacity, fingerprint,
 };
+use layer2_core::agent_ownership::{
+    Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use std::time::{Duration, SystemTime};
 
 mod failure_prefix_tests;
 mod retry_tests;
@@ -10,6 +15,174 @@ mod terminal_boundary_tests;
 mod terminal_overflow_tests;
 mod terminal_tests;
 mod terminal_transaction_tests;
+
+struct ScopedControl {
+    authority: Authority,
+    candidate: ScopedCandidate<AgentId>,
+}
+
+impl ScopedControl {
+    fn new(agent: &Agent) -> Self {
+        Self {
+            authority: Authority::new(
+                OwnershipToken {
+                    agent_id: agent.id.clone(),
+                    instance_id: "worker".into(),
+                    epoch: 1,
+                    protocol: PROTOCOL_VERSION,
+                },
+                tokio::time::Instant::now() + Duration::from_secs(120),
+            ),
+            candidate: ScopedCandidate {
+                id: agent.id.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+                shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+                placement_revision: 1,
+            },
+        }
+    }
+
+    async fn claim(
+        &self,
+        store: &MongoSandboxStore,
+        now: SystemTime,
+    ) -> (Agent, Sandbox, Workspace, Worktree, ActiveOpLease) {
+        let buckets = [self.candidate.shard_id];
+        let scope = WorkScope {
+            member_instance_id: &self.authority.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: self.candidate.placement_revision,
+        };
+        let (agent, parent, workspace, tree, lease, status, epoch) = self
+            .authority
+            .run(store.claim_scoped_agent_control(&scope, &self.candidate, now))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(agent.status, status);
+        assert_eq!(epoch, self.authority.token.epoch);
+        (agent, parent, workspace, tree, lease)
+    }
+}
+
+async fn retain_native_home(store: &MongoSandboxStore, agent: &Agent) {
+    let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let home =
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id);
+    let runtime = parent.runtime.as_mut().unwrap();
+    runtime.boot_id = Some("a".repeat(32));
+    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+    runtime.runtime_version = home
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .request
+        .pool
+        .spec
+        .image
+        .uri
+        .clone();
+    parent.lifecycle.home = Some(Box::new(home));
+    parent.revision += 1;
+    let updated = store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap()},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+}
+
+fn control_provenance(
+    parent: &Sandbox,
+    workspace: &Workspace,
+    lease: &ActiveOpLease,
+) -> layer3_adapter::wire::v4::MutationProvenance {
+    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
+    let runtime = parent.runtime.as_ref().unwrap();
+    let home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    MutationProvenance {
+        originating_fence: lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: parent.id.to_string(),
+            generation: runtime.provision_generation.unwrap(),
+            home_identity: home.identity().unwrap(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+        },
+        workspace_id: Some(workspace.id.to_string()),
+    }
+}
+
+async fn settle_stop(
+    store: &MongoSandboxStore,
+    control: &ScopedControl,
+    claim: &(Agent, Sandbox, Workspace, Worktree, ActiveOpLease),
+) {
+    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
+    use layer3_adapter::{wire::v4::StopAgentReceipt, wire::FencedReceipt, AgentSlot};
+
+    let (agent, parent, workspace, tree, lease) = claim;
+    let parents = AgentWorkPublicationParents {
+        sandbox_revision: parent.revision,
+        workspace_revision: workspace.revision,
+        worktree_revision: tree.revision,
+        lineage: AgentWorkPublicationLineage::Authorized,
+    };
+    let effect = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("stop_agent");
+    let stop = |fence| DurableAgentControlReceipt::Stop {
+        provenance: control_provenance(parent, workspace, lease),
+        response: FencedReceipt::new(
+            fence,
+            StopAgentReceipt {
+                rt_op_id: effect.to_string(),
+                slot: AgentSlot::new(agent.id.as_str()),
+                live_processes: 0,
+            },
+        ),
+    };
+    let at = layer2_core::now_rfc3339();
+    assert_eq!(
+        control
+            .authority
+            .run(store.settle_scoped_owner_stop(
+                agent,
+                lease,
+                &stop(lease.op_fence + 1),
+                &parents,
+                at.clone()
+            ))
+            .await
+            .unwrap(),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().as_ref(),
+        Some(agent)
+    );
+    assert_eq!(
+        control
+            .authority
+            .run(store.settle_scoped_owner_stop(agent, lease, &stop(lease.op_fence), &parents, at))
+            .await
+            .unwrap()
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
