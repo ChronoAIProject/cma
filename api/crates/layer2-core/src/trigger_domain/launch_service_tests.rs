@@ -15,7 +15,6 @@ use crate::sandbox::{
     FirstMessageDelivery, FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits,
     SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
     TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
 };
 use crate::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
@@ -1322,11 +1321,13 @@ async fn start_rechecks_requirements_and_requires_the_exact_trust_digest() {
         .read(&fixture.caller, &draft.id)
         .await
         .unwrap();
-    assert!(refreshed
-        .requirements
-        .services
-        .iter()
-        .all(|requirement| requirement.state == ServiceRequirementState::Satisfied));
+    assert!(
+        refreshed
+            .requirements
+            .services
+            .iter()
+            .all(|requirement| requirement.state == ServiceRequirementState::Satisfied)
+    );
     assert_eq!(refreshed.state, LaunchState::Draft);
     let started = fixture
         .service
@@ -1931,7 +1932,7 @@ fn workspace(profiles: &ResolvedTriggerProfiles) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
