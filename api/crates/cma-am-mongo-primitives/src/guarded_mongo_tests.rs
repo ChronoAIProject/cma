@@ -452,6 +452,21 @@ async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
         .unwrap();
         assert_eq!(actual, expected, "{id}");
     }
+    let segment_mutation = doc! { "$set": { "record.segment": 3_i64 } };
+    let filter = side_write_generation_filter(
+        "agent",
+        AgentConversation,
+        4,
+        predicate.clone(),
+        &segment_mutation,
+    )
+    .unwrap();
+    let segment = coll
+        .update_one(filter, segment_mutation)
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(segment.matched_count, 1);
     for mutation in [
         doc! { "$set": { "record": Document::new() } },
         doc! { "$set": { "record.status": "deleted" } },
@@ -482,6 +497,12 @@ async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
                 .get_document_mut("record")
                 .unwrap()
                 .insert("metadata", "synthetic");
+        }
+        if id == "agent" {
+            original
+                .get_document_mut("record")
+                .unwrap()
+                .insert("segment", 3_i64);
         }
         assert_eq!(stored, original, "{id}");
     }

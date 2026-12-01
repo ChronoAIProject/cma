@@ -350,11 +350,26 @@ pub async fn side_write_with_generation_where(
     predicate: Document,
     mutation: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
+    let filter =
+        side_write_generation_filter(id, field, expected_generation, predicate, &mutation)?;
+    apply_side_write(coll, session, filter, mutation).await
+}
+
+/// Build the same metadata guard for an update owned by a transaction wrapper.
+/// Submit the unchanged mutation with this filter in that transaction. A
+/// zero-match update supersedes the result and its companion writes.
+pub fn side_write_generation_filter(
+    id: &str,
+    field: RuntimeGenerationField,
+    expected_generation: u64,
+    predicate: Document,
+    mutation: &Document,
+) -> Result<Document, GuardedWriteError> {
     let path = field.path();
     let generation =
         crate::signed(expected_generation, path).map_err(GuardedWriteError::Invalid)?;
     validate_mutation(
-        &mutation,
+        mutation,
         &[
             LEASE,
             STATUS,
@@ -370,7 +385,7 @@ pub async fn side_write_with_generation_where(
         conditions.push(predicate);
     }
     let generation_expr = format!("${path}");
-    let filter = doc! {
+    Ok(doc! {
         "_id": id,
         path: generation,
         "$and": conditions,
@@ -378,8 +393,7 @@ pub async fn side_write_with_generation_where(
             { "$eq": [{ "$type": "$status" }, "string"] },
             { "$in": [{ "$type": generation_expr }, ["int", "long"]] },
         ] },
-    };
-    apply_side_write(coll, session, filter, mutation).await
+    })
 }
 
 async fn apply_side_write(
