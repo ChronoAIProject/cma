@@ -16,8 +16,9 @@ fn prepared_pair_intent_and_completion_preserve_the_exact_effects() {
     assert_eq!(completion.agent.work.step, AgentWorkStep::OpenConversation);
     assert_eq!(
         completion.agent.conversation.last_seq,
-        current.conversation.last_seq + 2
+        current.conversation.last_seq
     );
+    assert!(completion.agent_logs.is_empty());
     assert_eq!(completion.agent.work.next_fence, current.work.next_fence);
     assert!(completion.agent.work.lease.is_none());
     assert!(completion.agent.conversation.conversation_id.is_none());
@@ -138,20 +139,23 @@ fn paired_completion_requires_both_original_receipts_in_order_at_publication() {
 }
 
 #[test]
-fn paired_logs_are_exact_and_cannot_publish_worktree_or_conversation_readiness() {
+fn paired_completion_cannot_publish_worktree_or_conversation_readiness() {
     let (current, worktree) = prepared();
     let current = pair_intent(&current).agent;
     for change in 0..8 {
         let mut mutation = pair_completion(&current);
         match change {
             0 => {
-                mutation.agent_logs.pop();
+                mutation.agent.work.receipts.pop();
             }
-            1 => mutation.agent_logs.swap(0, 1),
-            2 => mutation
+            1 => mutation.agent.work.receipts.swap(0, 1),
+            2 => mutation.agent_logs.push(AgentLogKind::ConversationOpened {
+                conversation_id: "forged-ready".into(),
+                runtime_generation: 1,
+            }),
+            3 => mutation
                 .agent_logs
-                .push(completed(AgentWorkStep::OpenConversation)),
-            3 => mutation.agent_logs[1] = failed(AgentWorkStep::MaterializeHome, "lost_reply"),
+                .push(failed(AgentPreparationStage::MaterializeHome, "lost_reply")),
             4 => mutation.worktree = Some(versioned(&worktree, worktree.clone())),
             5 => {
                 mutation.sandbox_event = Some(SandboxEventKind::AgentDeleted {
@@ -200,7 +204,7 @@ fn paired_publications_do_not_bypass_stop_delete_revision_or_worker_fences() {
 fn paired_debt_survives_retry_restart_and_normal_single_step_recovery() {
     let (initial, worktree) = prepared();
     let current = pair_intent(&initial).agent;
-    let retry = retry_publication(&current);
+    let retry = retry_publication(&current, Some(AgentPreparationStage::AddWorktree));
     assert_valid(&current, &worktree, &retry);
     assert!(!is_prepared_agent_replay_pair(&current, &retry));
     assert_eq!(retry.agent.work.cleanup_debt, current.work.cleanup_debt);
@@ -279,16 +283,7 @@ fn pair_completion(current: &Agent) -> AgentWorkMutation {
         })
         .collect();
     next.work.cleanup_debt.clear();
-    publication(
-        current,
-        next,
-        vec![
-            completed(AgentWorkStep::AddWorktree),
-            completed(AgentWorkStep::MaterializeHome),
-        ],
-        None,
-        None,
-    )
+    publication(current, next, vec![], None, None)
 }
 
 fn complete_one(mutation: &mut AgentWorkMutation, current: &Agent, step: AgentWorkStep) {
