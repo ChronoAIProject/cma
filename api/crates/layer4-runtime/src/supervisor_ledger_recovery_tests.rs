@@ -131,7 +131,7 @@ async fn recovery(case: Case, inject: bool, startup: bool) {
     };
     let events = vfs.state.events();
     let record = ledger.begin_mutation(&permit).await.unwrap().unwrap();
-    let remaining: u64 = ledger
+    let remaining: i64 = ledger
         .test_retirement_storage(|db| {
             Ok(db
                 .query_row(

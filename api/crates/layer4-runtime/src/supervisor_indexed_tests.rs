@@ -2,7 +2,7 @@
 use super::*;
 use crate::install::InstallIntent;
 use crate::mutation_journal::Operation;
-use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
+use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{
     AgentCloseRequest, AgentSlot, HomeFile, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
     WorktreeRef, WorktreeRequest,
