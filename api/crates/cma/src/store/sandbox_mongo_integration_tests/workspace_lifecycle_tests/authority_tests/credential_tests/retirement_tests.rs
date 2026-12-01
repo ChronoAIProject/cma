@@ -126,6 +126,10 @@ async fn retirement_retains_unresolved_issuance_before_and_after_late_result() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_receipt_releases_quota_and_survives_worker_replacement() {
+    use crate::outbox::credential::{CredentialFailure, CredentialRetirement};
+    use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, WriteDisposition};
+    use layer2_core::OutboxStatus;
+
     let mut f = Fixture::new("retirement_receipt").await;
     let issuing = f.issue(1);
     f.prepare().await.respond(503, "");
@@ -133,122 +137,149 @@ async fn retirement_receipt_releases_quota_and_survives_worker_replacement() {
         issuing.await.unwrap(),
         Ok(Err(CredentialError::Uncertain))
     ));
+    let mint_requests = f.peer.count();
     let intent = f.custody.issuance(&f.claim).await.unwrap().unwrap();
-    let crate::sandbox::IssuanceIdentity::Prepared { request_digest, .. } = &intent.identity else {
+    let IssuanceIdentity::Prepared {
+        request_digest,
+        provider_identity,
+    } = &intent.identity
+    else {
         panic!("retirement receipt requires an exact mint identity");
     };
-    let (worker, _) = retirement_fixture::begin(&f).await;
-    assert!(worker
-        .run_one(&f.claim.id, SystemTime::now())
-        .await
-        .unwrap());
-    assert!(worker
-        .run_one(&f.claim.id, SystemTime::now())
-        .await
-        .unwrap());
-    assert_eq!(f.peer.count(), 3, "the switch defaults off");
-
-    f.controller =
-        ManagedSandboxCredentials::new(f.issuer.clone(), Arc::new(Tokens), f.custody.clone())
-            .with_retirement_receipts(true);
-    // Use the same Mongo client for lifecycle publication and custody, as
-    // production does when both stores share a transaction.
-    let (worker, _) = retirement_fixture::begin_with_store(&f, Arc::new(f.store.clone())).await;
     let before = f.store.owner_capacity(&f.claim.owner).await.unwrap();
-    assert_eq!(before.counts, vec![(SandboxStatus::Retiring, 1)]);
-    for (owner, marker_change) in [
-        ("wrong-fixture-owner", None),
-        (f.claim.owner.as_str(), Some(None)),
-        (f.claim.owner.as_str(), Some(Some(0))),
-        (f.claim.owner.as_str(), None),
-    ] {
-        let mut blocked = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    assert_eq!(before.counts, [(SandboxStatus::Provisioning, 1)]);
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retire-receipt",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
+        .store
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap()
+    else {
+        panic!("retirement must seal the uncertain mint");
+    };
+    let independent = peer(&f.name).await;
+    let quota = independent.owner_capacity(&f.claim.owner).await.unwrap();
+    assert!(quota.counts.is_empty());
+    assert_eq!(quota.retiring_released, 1);
+    assert_eq!(f.peer.count(), mint_requests);
+
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    let outbox = independent.outbox_debts();
+    let due = outbox.due_in(&[shard], now_ms, 10).await.unwrap();
+    let [debt] = due.as_slice() else {
+        panic!("the sealed mint must have one debt");
+    };
+    let mint = CredentialTarget::Mint {
+        mint_op_id: intent.operation_id.clone(),
+        provider_identity: provider_identity.clone(),
+        request_digest: request_digest.clone(),
+    };
+    assert_eq!(debt.payload, DebtPayload::Credentials(vec![mint.clone()]));
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(debt, "fixture-replacement-worker", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the replacement worker must claim the exact mint debt");
+    };
+    let target = RetireTarget {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    for owner_matches in [false, true] {
+        let issuer = f.issuer.clone();
+        let mint = mint.clone();
+        let owner = f.claim.owner.clone();
+        let running = tokio::spawn(async move {
+            CredentialRetirement {
+                issuer: &issuer,
+                grants: &Tokens,
+                exact_keys: None,
+            }
+            .retire_credential(&owner, &mint, None, &|| true)
+            .await
+        });
+        let lookup = f.peer.next().await;
+        assert_eq!(lookup.method, axum::http::Method::GET);
         assert_eq!(
-            blocked.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
-        let revision = blocked.revision;
-        blocked.work.ready_at = at(-1);
-        blocked.work.attempts = 0;
-        blocked.revision += 1;
-        f.store.save_sandbox(revision, blocked).await.unwrap();
-        let worker = worker.clone();
-        let id = f.claim.id.clone();
-        let running = tokio::spawn(async move { worker.run_one(&id, SystemTime::now()).await });
-        let request = f.peer.next().await;
-        assert_eq!(request.method, axum::http::Method::GET);
-        assert_eq!(
-            request.uri.path(),
+            lookup.uri.path(),
             format!(
                 "/api/v1/api-key-issuances/{}/retirement",
                 intent.operation_id
             )
         );
         assert_eq!(
-            request.uri.query(),
+            lookup.uri.query(),
             Some(format!("request_sha256={request_digest}").as_str())
         );
-        if let Some(marker) = marker_change {
-            // The parent can lose its marker after the read preflight.
-            // Receipt publication still has to refuse the transaction.
-            set_issuance_marker(&f, marker).await;
-        }
-        request.json(json!({
-            "operation_id": intent.operation_id, "owner": owner, "request_sha256": request_digest,
-            "receipt_id": "provider-retirement-receipt", "revision": 1,
-            "state": "revoked", "key_id": "fixture-key-id"
+        let receipt_owner = if owner_matches {
+            f.claim.owner.as_str()
+        } else {
+            "fixture-foreign-owner"
+        };
+        lookup.json(json!({
+            "operation_id": intent.operation_id, "owner": receipt_owner,
+            "request_sha256": request_digest, "receipt_id": "provider-retirement-receipt",
+            "revision": 1, "state": "revoked", "key_id": "fixture-key-id"
         }));
-        assert!(running.await.unwrap().unwrap());
-        if marker_change.is_some() {
-            let current = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+        let observed = running.await.unwrap();
+        if owner_matches {
+            let evidence_id = observed.unwrap();
+            assert_eq!(evidence_id.len(), 64);
             assert_eq!(
-                current.work.step,
-                SandboxWorkStep::RevokeRetirementCredentials
+                outbox
+                    .finish_claim(&claim, AttemptResult::Settled { evidence_id }, now_ms)
+                    .await
+                    .unwrap(),
+                WriteDisposition::Applied(OutboxStatus::Settled)
             );
-            let parent = Kind::Sandbox
-                .rows(&f.store)
-                .find_one(doc! {"_id":f.claim.id.as_str()})
-                .await
-                .unwrap()
-                .unwrap();
+        } else {
             assert_eq!(
-                parent.get("credential_issuance_fence"),
-                marker_change.flatten().map(Bson::Int64).as_ref()
+                observed,
+                Err(CredentialFailure::Permanent(
+                    AttemptError::AuthorityMismatch
+                ))
             );
-            set_issuance_marker(&f, Some(1)).await;
-            assert!(!f
-                .custody
-                .has_retirement_receipt(&current, &intent)
-                .await
-                .unwrap());
+            assert_eq!(
+                independent
+                    .publish_retirement(&target, now_ms, Duration::ZERO)
+                    .await
+                    .unwrap(),
+                RetirementPublication::Pending
+            );
         }
     }
-    let advanced = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(advanced.work.step, SandboxWorkStep::TeardownRuntime);
+    let reopened = peer(&f.name).await;
+    let RetirementPublication::Retired { purge_after } = reopened
+        .publish_retirement(&target, now_ms, Duration::ZERO)
+        .await
+        .unwrap()
+    else {
+        panic!("the exact provider receipt must release terminal publication");
+    };
+    let saved = reopened.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    assert_eq!(saved.status, SandboxStatus::Retired);
+    assert_eq!(saved.purge_after.as_deref(), Some(purge_after.as_str()));
     assert_eq!(
-        f.custody.issuance(&advanced).await.unwrap().as_ref(),
-        Some(&intent)
+        reopened
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap(),
+        RetirementOutcome::Retired {
+            receipt,
+            purge_after
+        }
     );
-    assert!(f.custody.list(&advanced.id).await.unwrap().is_empty());
-    for invalid in [None, Some(0)] {
-        set_issuance_marker(&f, invalid).await;
-        assert!(matches!(
-            f.controller.settle_revocations(&advanced).await,
-            Err(CredentialError::Security(_))
-        ));
-    }
-    set_issuance_marker(&f, Some(2)).await;
-    // A new controller with the switch off can finish already accepted work.
-    f.controller =
-        ManagedSandboxCredentials::new(f.issuer.clone(), Arc::new(Tokens), f.custody.clone());
-    retirement_fixture::retire(&f).await;
-    let quota = f.store.owner_capacity(&f.claim.owner).await.unwrap();
-    assert!(quota.counts.is_empty());
-    assert_eq!(
-        f.peer.count(),
-        7,
-        "recovery never replays the mint or needs a second receipt"
-    );
+    assert_eq!(f.peer.count(), mint_requests + 2);
     f.cleanup().await;
 }
 
