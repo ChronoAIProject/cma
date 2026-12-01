@@ -2256,7 +2256,8 @@
       "required_protocol_failures": [
         "agent_command_authority_revoked",
         "agent_log_capacity_exceeded",
-        "agent_turn_failed"
+        "agent_turn_failed",
+        "invalid_replay_cursor"
       ]
     },
     "GET /api/v2/conversations/{conversation_id}": {

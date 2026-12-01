@@ -3,11 +3,11 @@ import json
 import unittest
 
 from children import evaluate as child_result
-from gate import EXPECTED, evaluate
+from gate import EXPECTED, PRODUCT_IMAGES, evaluate
 from version_label import deployables, selected_upgrade
 
 
-def needs(track, selected=True, *, split=False):
+def needs(track, selected=True):
     tracks = dict(repo=True, am=selected, eg=selected, web=selected)
     outputs = {key: json.dumps(value) for key, value in tracks.items()}
     outputs['approval_contract'] = json.dumps(selected)
@@ -15,8 +15,6 @@ def needs(track, selected=True, *, split=False):
     outputs.update(test_tracks=json.dumps(tracks), deployables='[]', pr_image_candidate='none',
                    am_packages='["cma"]' if selected else '[]', eg_packages='["cmaeg"]' if selected else '[]')
     result = {job: {'result': 'success' if selected or track == 'repo' else 'skipped'} for job in EXPECTED[track]}
-    if split and track == 'am':
-        result['eg-fixture-image'] = {'result': 'success' if selected else 'skipped'}
     result['changes'] = {'result': 'success', 'outputs': outputs}
     return result
 
@@ -54,12 +52,12 @@ class GateTests(unittest.TestCase):
                 evaluate('am', data)
 
     def test_split_am_requires_runtime_images_for_eg_only_changes(self):
-        data = needs('am', False, split=True)
+        data = needs('am', False)
         outputs = data['changes']['outputs']
         tracks = json.loads(outputs['test_tracks'])
         tracks['eg'] = True
         outputs.update(eg='true', eg_packages='["cmaeg"]', test_tracks=json.dumps(tracks))
-        for job in ('runtime-images', 'omarchy'):
+        for job in ('runtime-images', 'omarchy', 'rust-test-build'):
             data[job]['result'] = 'success'
         self.assertEqual(evaluate('am', data, split=True), 'passed')
         for job in ('runtime-images', 'omarchy', 'changes'):
@@ -78,42 +76,98 @@ class GateTests(unittest.TestCase):
         data['rust-test-build']['result'] = 'success'
         data['approval-contract']['result'] = 'success'
         for split in (False, True):
-            gate_data = copy.deepcopy(data)
-            if split:
-                gate_data['eg-fixture-image'] = {'result': 'skipped'}
-            self.assertEqual(evaluate('am', gate_data, split=split), 'passed')
+            self.assertEqual(evaluate('am', data, split=split), 'passed')
             for job in ('rust-test-build', 'approval-contract'):
                 for status in ('failure', 'cancelled', 'skipped'):
-                    mutated = copy.deepcopy(gate_data)
+                    mutated = copy.deepcopy(data)
                     mutated[job]['result'] = status
                     with self.subTest(split=split, job=job, status=status), self.assertRaises(ValueError):
                         evaluate('am', mutated, split=split)
         data['changes']['outputs'].pop('approval_contract')
-        data['eg-fixture-image'] = {'result': 'skipped'}
         with self.assertRaises(ValueError):
             evaluate('am', data, split=True)
 
     def test_two_manager_fixture_is_required_only_when_selected(self):
-        data = needs('am', split=True)
+        data = needs('am')
         data['changes']['outputs']['two_am_features'] = 'false'
         with self.assertRaisesRegex(ValueError, 'fixture did not reach'):
             evaluate('am', data, split=True)
         data['two-am-features']['result'] = 'skipped'
-        with self.assertRaisesRegex(ValueError, 'fixture Gateway image'):
-            evaluate('am', data, split=True)
-        data['eg-fixture-image']['result'] = 'skipped'
         self.assertEqual(evaluate('am', data, split=True), 'passed')
         del data['changes']['outputs']['two_am_features']
         with self.assertRaisesRegex(ValueError, 'fixture selection'):
             evaluate('am', data, split=True)
 
-    def test_split_fixture_requires_gateway_image_from_its_own_run(self):
-        data = needs('am', split=True)
+    def test_split_fixture_failure_blocks_am_without_a_direct_gateway_image_dependency(self):
+        data = needs('am')
+        outputs = data['changes']['outputs']
+        tracks = json.loads(outputs['test_tracks'])
+        tracks['eg'] = False
+        outputs.update(eg='false', eg_packages='[]', test_tracks=json.dumps(tracks))
         self.assertEqual(evaluate('am', data, split=True), 'passed')
         for outcome in ('skipped', 'cancelled', 'failure'):
-            data['eg-fixture-image']['result'] = outcome
-            with self.assertRaisesRegex(ValueError, 'fixture Gateway image'):
+            data['two-am-features']['result'] = outcome
+            with self.assertRaisesRegex(ValueError, 'fixture did not reach'):
                 evaluate('am', data, split=True)
+
+    def test_split_gates_validate_shared_jobs_for_every_selected_consumer(self):
+        for am, eg, approval, fixture in (
+            (False, False, False, False),
+            (False, False, True, False),
+            (True, False, True, False),
+            (False, True, False, False),
+            (True, True, True, False),
+            (True, False, True, True),
+            (True, True, True, True),
+        ):
+            tracks = dict(repo=True, am=am, eg=eg, web=True)
+            for track, active in (('am', am), ('eg', eg)):
+                data = needs(track, False)
+                outputs = data['changes']['outputs']
+                outputs.update({key: json.dumps(value) for key, value in tracks.items()})
+                outputs.update(test_tracks=json.dumps(tracks),
+                               approval_contract=json.dumps(approval), two_am_features=json.dumps(fixture),
+                               am_packages='["cma"]' if am else '[]', eg_packages='["cmaeg"]' if eg else '[]')
+                data[track]['result'] = 'success' if active else 'skipped'
+                if track == 'am':
+                    for job, selected in (('approval-contract', approval), ('am-images', am),
+                                          ('runtime-images', am or eg), ('omarchy', am or eg),
+                                          ('two-am-features', fixture)):
+                        data[job]['result'] = 'success' if selected else 'skipped'
+                else:
+                    del data['runtime-images'], data['omarchy']
+                shared = {'rust-test-build': am or eg or approval}
+                if track == 'eg':
+                    shared['eg-images'] = eg or fixture
+                for job, selected in shared.items():
+                    data[job]['result'] = 'success' if selected else 'skipped'
+                for candidate in ('none', 'mongo-validation-only'):
+                    for enabled in (False, True):
+                        scenario = copy.deepcopy(data)
+                        scenario['changes']['outputs']['pr_image_candidate'] = candidate
+                        with self.subTest(track=track, am=am, eg=eg, approval=approval,
+                                          fixture=fixture, candidate=candidate, enabled=enabled):
+                            if fixture and candidate == 'mongo-validation-only':
+                                with self.assertRaisesRegex(ValueError, 'conflicts with required coverage'):
+                                    evaluate(track, scenario, split=True, image_skip_enabled=enabled)
+                                continue
+                            if enabled and candidate == 'mongo-validation-only':
+                                for job in PRODUCT_IMAGES & scenario.keys():
+                                    scenario[job]['result'] = 'skipped'
+                            passed = ((am or approval or (eg and not (enabled and candidate == 'mongo-validation-only')))
+                                      if track == 'am' else eg)
+                            self.assertEqual(evaluate(track, scenario, split=True, image_skip_enabled=enabled),
+                                             'passed' if passed else 'skipped-by-path')
+                            for job in scenario.keys() - {'changes'}:
+                                for wrong in {'success', 'skipped', 'cancelled', 'failure', None} - {scenario[job]['result']}:
+                                    mutated = copy.deepcopy(scenario)
+                                    mutated[job]['result'] = wrong
+                                    with self.assertRaises(ValueError):
+                                        evaluate(track, mutated, split=True, image_skip_enabled=enabled)
+                                mutated = copy.deepcopy(scenario)
+                                del mutated[job]
+                                with self.assertRaises(ValueError):
+                                    evaluate(track, mutated, split=True, image_skip_enabled=enabled)
 
     def test_post_merge_gateway_image_can_be_selected_for_the_two_manager_fixture(self):
         data = needs('eg', False)
