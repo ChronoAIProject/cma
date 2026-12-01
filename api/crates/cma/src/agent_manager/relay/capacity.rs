@@ -96,6 +96,10 @@ impl Relay {
         self.available_slots(Class::Observer)
     }
 
+    pub(crate) fn available_test_ordinary_slots(&self) -> usize {
+        self.available_slots(Class::Ordinary)
+    }
+
     pub(super) fn available_slots(&self, class: Class) -> usize {
         self.pools.for_class(class).available_permits()
     }
