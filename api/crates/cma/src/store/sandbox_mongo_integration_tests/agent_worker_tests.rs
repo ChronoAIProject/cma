@@ -255,142 +255,223 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn agent_work_due_query_is_bounded_sorted_and_supports_lease_takeover() {
-    const BEFORE: &str = "2026-09-04T23:59:00Z";
+    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+    use std::time::{Duration, SystemTime};
 
-    let (client, name) = database("agent_work_due").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    store
-        .create_sandbox(sandbox("sbx_agent_worker"))
+    let (client, name, store, admission, _) = c3b_startup_fixture("bounded_discovery").await;
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let buckets = [shard];
+    let scope = WorkScope {
+        member_instance_id: "fixture-manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 4,
+    };
+    let now = SystemTime::now();
+    let expiry = mongodb::bson::DateTime::now().timestamp_millis() + 60_000;
+    let result = store.agents.update_one(
+        doc! {"_id": agent.id.as_str()},
+        doc! {"$set": {"op_lease.owner_member": "fixture-previous", "op_lease.lease_until_ms": 0_i64}},
+    ).await.unwrap();
+    assert_eq!(result.modified_count, 1);
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
         .await
+        .unwrap()
         .unwrap();
-    let first = agent_for_worker("agt_a_due", NOW);
-    let mut held = agent_for_worker("agt_b_held", BEFORE);
-    held.work
-        .claim("worker-a".into(), BEFORE, MINUTE.into())
-        .unwrap();
-    let future = agent_for_worker("agt_c_future", MINUTE);
-    let mut expired = agent_for_worker("agt_m_expired", BEFORE);
-    expired
-        .work
-        .claim("worker-a".into(), BEFORE, NOW.into())
-        .unwrap();
-    let last = agent_for_worker("agt_z_due", BEFORE);
-    for agent in [&last, &expired, &future, &held, &first] {
-        store.create_agent(agent.clone()).await.unwrap();
+    let previous: ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    let due = row.get_str("work_ready_at").unwrap();
+    let future = layer2_core::rfc3339_at(now + Duration::from_secs(60));
+    // Discovery only reads these scalar fields and their real parent rows.
+    for (id, ready_at, lease_until) in [
+        ("fixture-a-older", NOW, 0),
+        ("zz-fixture-due", due, 0),
+        ("fixture-held", NOW, expiry),
+        ("fixture-future", future.as_str(), 0),
+    ] {
+        store.agents.insert_one(doc! {
+            "_id": id, "sandbox_id": agent.sandbox_id.as_str(), "workspace_id": agent.workspace_id.as_str(),
+            "owner": agent.owner.as_str(), "shard_id": i32::from(shard), "status": "starting",
+            "creation_key": id, "worktree_id": format!("worktree-{id}"),
+            "work_ready_at": ready_at, "op_lease": {"op_kind": "start_agent", "lease_until_ms": lease_until},
+        }).await.unwrap();
     }
-
-    assert_eq!(
-        store.due_agent_work(NOW, 0).await,
-        Err(SandboxStoreError::InvalidPage)
-    );
-    assert_eq!(
-        store.due_agent_work(NOW, MAX_PAGE_SIZE + 1).await,
-        Err(SandboxStoreError::InvalidPage)
-    );
-    assert_eq!(
-        store.due_agent_work(NOW, 2).await.unwrap(),
-        vec![first.id.clone(), expired.id.clone()]
-    );
-    assert!(store
-        .claim_agent_work(
-            &AgentId("agt_missing".into()),
-            "worker-b",
-            NOW.into(),
-            MINUTE.into(),
-        )
+    let holds = Default::default();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    for invalid in [0, MAX_PAGE_SIZE + 1] {
+        assert!(matches!(
+            store.due_in(&scope, now, None, invalid, filter).await,
+            Err(SandboxStoreError::InvalidPage)
+        ));
+    }
+    let first = store.due_in(&scope, now, None, 2, filter).await.unwrap();
+    let [older, expired] = first.candidates.as_slice() else {
+        panic!("expected the older and expired startup rows on the first page");
+    };
+    assert_eq!(older.id.as_str(), "fixture-a-older");
+    assert_eq!(expired.id, agent.id);
+    let cursor = first.next.as_ref().unwrap();
+    assert_eq!(cursor.after, (due.to_owned(), agent.id.clone()));
+    let second = store
+        .due_in(&scope, now, Some(cursor), 2, filter)
         .await
-        .unwrap()
-        .is_none());
-    assert!(store
-        .claim_agent_work(&future.id, "worker-b", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .is_none());
-
+        .unwrap();
+    assert_eq!(second.candidates.len(), 1);
+    assert_eq!(second.candidates[0].id.as_str(), "zz-fixture-due");
+    assert!(second.next.is_none());
+    for id in ["fixture-missing", "fixture-future", "fixture-held"] {
+        let candidate = ScopedCandidate {
+            id: AgentId(id.into()),
+            ..expired.clone()
+        };
+        assert!(store
+            .claim_in(&scope, &candidate, now, None)
+            .await
+            .map_err(|error| error.store_error)
+            .unwrap()
+            .is_none());
+    }
     let takeover = store
-        .claim_agent_work(&expired.id, "worker-b", NOW.into(), MINUTE.into())
+        .claim_in(&scope, expired, now, None)
         .await
+        .map_err(|error| error.store_error)
         .unwrap()
         .unwrap();
-    assert!(takeover.work.owns("worker-b", 2));
-    assert_eq!(takeover.work.next_fence, 3);
-    assert_eq!(takeover.revision, expired.revision + 1);
+    assert_eq!(takeover.lease.op_id, previous.op_id);
+    assert_eq!(takeover.lease.op_fence, previous.op_fence + 1);
+    assert_eq!(takeover.lease.owner_member, scope.member_instance_id);
+    assert_eq!(takeover.lease.deadline_at_ms, previous.deadline_at_ms);
+    let after = store.due_in(&scope, now, None, 5, filter).await.unwrap();
     assert_eq!(
-        store.due_agent_work(NOW, 5).await.unwrap(),
-        vec![first.id, last.id]
+        after
+            .candidates
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture-a-older", "zz-fixture-due"]
     );
     store
         .agents
         .update_one(
-            doc! { "_id": held.id.as_str() },
-            doc! { "$set": { "work_next_fence": 99_i64 } },
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease.op_fence": -1_i64}},
         )
         .await
         .unwrap();
     assert!(matches!(
-        store.get_agent(&held.id).await,
+        store.startup_custody(&takeover, None).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
-
     client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn agent_work_stale_holder_is_rejected_after_lease_takeover() {
-    let (client, name) = database("agent_work_stale_holder").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    store
-        .create_sandbox(sandbox("sbx_agent_worker"))
-        .await
-        .unwrap();
-    let agent = agent_for_worker("agt_stale_holder", NOW);
-    let (mut worktree, _) = worktree_and_agent(&agent.sandbox_id);
-    worktree.id = agent.worktree_id.clone();
-    worktree.agent_id = Some(agent.id.clone());
-    store.create_worktree(worktree).await.unwrap();
-    store.create_agent(agent.clone()).await.unwrap();
-    let stale = store
-        .claim_agent_work(&agent.id, "worker-a", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let current = store
-        .claim_agent_work(&agent.id, "worker-b", MINUTE.into(), TWO_MINUTES.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let stale_fence = stale.work.lease.as_ref().unwrap().fence;
-    let mut next = stale.clone();
-    next.work
-        .advance(
-            "worker-a",
-            stale_fence,
-            AgentWorkStep::MaterializeHome,
-            MINUTE.into(),
-        )
-        .unwrap();
-    next.revision += 1;
+    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::{
+        AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, StartupWorkFilter,
+    };
+    use std::time::SystemTime;
 
+    let (client, name, store, admission, command) =
+        c3b_startup_fixture("stale_startup_holder").await;
+    let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let first = WorkScope {
+        member_instance_id: "fixture-first",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let second = WorkScope {
+        member_instance_id: "fixture-second",
+        ..first
+    };
+    let now = SystemTime::now();
+    let holds = Default::default();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let page = store.due_in(&first, now, None, 1, filter).await.unwrap();
+    let candidate = &page.candidates[0];
+    let stale = store
+        .claim_in(&first, candidate, now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    let result = store
+        .agents
+        .update_one(
+            doc! {"_id": agent.id.as_str()},
+            doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let current = peer
+        .claim_in(&second, candidate, now, None)
+        .await
+        .map_err(|error| error.store_error)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.lease.op_id, stale.lease.op_id);
+    assert_eq!(current.lease.op_fence, stale.lease.op_fence + 1);
+    assert_eq!(current.lease.deadline_at_ms, stale.lease.deadline_at_ms);
+    assert!(store.startup_custody(&stale, None).await.unwrap().is_none());
+    assert_eq!(
+        peer.startup_custody(&current, None).await.unwrap(),
+        Some(current.lease.clone())
+    );
+    let history = peer.agent_log(&agent.id, 0, 20).await.unwrap();
+    let effect = stale
+        .lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let proof = AgentStartupReady {
+        agent_id: agent.id.clone(),
+        effect_key: effect.to_string(),
+        open_request_sha256: "a".repeat(64),
+        authority_fence: stale.lease.op_fence,
+        runtime_generation: 1,
+        conversation_id: "fixture-stale-conversation".into(),
+        worktree_path: stale.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{effect}", stale.worktree.name),
+        worktree_base_commit: stale.workspace.resolved_commit.clone().unwrap(),
+    };
     assert_eq!(
         store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: stale.revision,
-                holder: "worker-a".into(),
-                fence: stale_fence,
-                agent: next,
-                worktree: None,
-                appended_at: MINUTE.into(),
-                sandbox_event: None,
-                agent_logs: vec![],
-            })
-            .await,
-        Err(SandboxStoreError::Conflict)
+            .publish_startup_ready(&stale, &proof, &layer2_core::rfc3339_at(now))
+            .await
+            .unwrap(),
+        AgentStartupPublication::StaleFence,
     );
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(current));
-
+    assert_eq!(
+        peer.get_agent(&agent.id).await.unwrap(),
+        Some(current.agent)
+    );
+    assert_eq!(
+        peer.get_worktree(&stale.worktree.id).await.unwrap(),
+        Some(stale.worktree)
+    );
+    assert_eq!(peer.agent_log(&agent.id, 0, 20).await.unwrap(), history);
+    let held = peer
+        .agent_commands
+        .find_one(doc! {"_id": command.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.get_str("status").unwrap(), "pending_startup");
     client.database(&name).drop().await.unwrap();
 }
 
