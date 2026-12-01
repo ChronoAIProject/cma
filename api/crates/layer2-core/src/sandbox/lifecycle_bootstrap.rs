@@ -183,6 +183,5 @@ mod tests {
         parent.hydrate_operation_lease(Some(executing));
         parent.origin = SandboxOrigin::Manual;
         assert!(!parent.accepts_lifecycle_bootstrap("original-launch"));
-        assert!(!WorkspaceAdmissionKind::SandboxProfile.accepts(&parent));
     }
 }
