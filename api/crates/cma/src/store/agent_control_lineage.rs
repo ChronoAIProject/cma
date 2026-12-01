@@ -40,6 +40,8 @@ pub(super) async fn read_settled_agent_delete(
     previous: &Agent,
     lease: &ActiveOpLease,
     finality: Document,
+    operation_time: mongodb::bson::Timestamp,
+    history: &super::agent_control_transaction::restart_publication::RecordedRestart,
 ) -> Result<bool, SandboxStoreError> {
     let revision = previous
         .revision
@@ -55,16 +57,31 @@ pub(super) async fn read_settled_agent_delete(
         "revision": signed(revision, "Agent Delete revision").map_err(SandboxStoreError::Corrupt)?,
         "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
     }, finality]};
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(operation_time)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let row = store
         .agents
         .find_one(filter)
-        .read_concern(ReadConcern::majority())
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let Some(row) = row else {
         return Ok(false);
     };
-    Ok(has_settled_agent_delete(&row, &read_agent(&row)?))
+    if !has_settled_agent_delete(&row, &read_agent(&row)?) {
+        return Ok(false);
+    }
+    history
+        .verify(store, &mut session)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    Ok(true)
 }
 
 /// Validate standalone Delete finality from the same snapshot as the Agent.
