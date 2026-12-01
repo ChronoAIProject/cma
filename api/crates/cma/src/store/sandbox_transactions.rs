@@ -16,7 +16,7 @@ use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
-use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
+use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
 use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
@@ -30,9 +30,11 @@ mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
+mod validation;
 mod workspace_ready;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
+use validation::validate_transaction;
 
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(
@@ -301,60 +303,6 @@ impl From<TransactionEventError> for ApplyError {
             TransactionEventError::Domain(error) => Self::Domain(error),
             TransactionEventError::Driver(error) => Self::Driver(error),
         }
-    }
-}
-
-fn validate_transaction(transaction: &SandboxTransaction) -> Result<(), SandboxStoreError> {
-    match transaction {
-        SandboxTransaction::CreateWorktreeAndAgent {
-            worktree, agent, ..
-        } if worktree.revision != 1
-            || agent.revision != 1
-            || agent.conversation.last_seq != 0
-            || agent.worktree_id != worktree.id
-            || agent.workspace_id != worktree.workspace_id
-            || agent.sandbox_id != worktree.sandbox_id
-            || agent.owner != worktree.owner
-            || worktree.agent_id.as_ref() != Some(&agent.id) =>
-        {
-            Err(SandboxStoreError::InvalidTransaction(
-                "worktree and agent lineage or initial revisions disagree",
-            ))
-        }
-        SandboxTransaction::SaveWorkspaceAndAppend {
-            workspace, event, ..
-        } if !workspace_event_matches(workspace, event) => Err(
-            SandboxStoreError::InvalidTransaction("workspace state and event disagree"),
-        ),
-        _ => Ok(()),
-    }
-}
-
-fn workspace_event_matches(
-    workspace: &layer2_core::sandbox::Workspace,
-    event: &SandboxEventKind,
-) -> bool {
-    match event {
-        SandboxEventKind::WorkspaceReady {
-            workspace_id,
-            resolved_commit,
-        } => {
-            workspace.status == WorkspaceStatus::Ready
-                && workspace_id == &workspace.id
-                && workspace.resolved_commit.as_ref() == Some(resolved_commit)
-        }
-        SandboxEventKind::WorkspaceFailed {
-            workspace_id,
-            failure,
-        } => {
-            workspace.status == WorkspaceStatus::Failed
-                && workspace_id == &workspace.id
-                && workspace.failed.as_ref() == Some(failure)
-        }
-        SandboxEventKind::WorkspaceRemoved { workspace_id } => {
-            workspace.status == WorkspaceStatus::Removed && workspace_id == &workspace.id
-        }
-        _ => false,
     }
 }
 

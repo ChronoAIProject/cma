@@ -1,8 +1,9 @@
 //! Atomic Mongo publication for one sandbox lifecycle phase.
 
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filter;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use std::collections::BTreeMap;
 
 mod checkpoint_receipt;
@@ -12,13 +13,12 @@ mod reopen_refusal;
 mod segmented;
 use integrity_write::{advance_agent, classify_aggregate_write, classify_log_write};
 
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleAgentMutation,
     SandboxLifecycleMutation, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind};
-use mongodb::bson::{doc, Bson, Document, Timestamp};
+use mongodb::bson::{doc, Bson, Timestamp};
 use mongodb::options::ReadConcern;
 
 use super::agent_log::{read_entry, scan_complete_log_with_session};
@@ -30,9 +30,8 @@ use super::sandbox_events::{
     append_in_transaction, reconcile_event_with_snapshot_session, TransactionEventError,
 };
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, record_bson, signed,
-    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
+    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
 
@@ -84,6 +83,15 @@ pub(super) async fn commit_lifecycle(
     mutation: SandboxLifecycleMutation,
     refusal: Option<ReopenRefusalFence>,
 ) -> Result<(), SandboxStoreError> {
+    commit_lifecycle_with_recovery(store, mutation, refusal, None).await
+}
+
+pub(super) async fn commit_lifecycle_with_recovery(
+    store: &MongoSandboxStore,
+    mutation: SandboxLifecycleMutation,
+    refusal: Option<ReopenRefusalFence>,
+    recovery: Option<&OperationContext>,
+) -> Result<(), SandboxStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
@@ -107,7 +115,8 @@ pub(super) async fn commit_lifecycle(
             }
             Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
         };
-        let applied = apply_lifecycle(store, &mutation, scope, refusal.as_ref()).await;
+        let applied =
+            apply_fenced_lifecycle(store, &mutation, scope, refusal.as_ref(), recovery).await;
         let receipt = match applied {
             Ok(receipt) => receipt,
             Err(ApplyError::Domain(error)) => {
@@ -169,11 +178,22 @@ pub(super) async fn commit_lifecycle(
     Err(SandboxStoreError::Conflict)
 }
 
+#[cfg(test)]
 pub(super) async fn apply_lifecycle(
+    store: &MongoSandboxStore,
+    mutation: &SandboxLifecycleMutation,
+    scope: TransactionScope<'_>,
+    refusal: Option<&ReopenRefusalFence>,
+) -> Result<LifecycleReceipt, ApplyError> {
+    apply_fenced_lifecycle(store, mutation, scope, refusal, None).await
+}
+
+async fn apply_fenced_lifecycle(
     store: &MongoSandboxStore,
     mutation: &SandboxLifecycleMutation,
     mut scope: TransactionScope<'_>,
     refusal: Option<&ReopenRefusalFence>,
+    recovery: Option<&OperationContext>,
 ) -> Result<LifecycleReceipt, ApplyError> {
     scope
         .fence_ordinary_work(store)
@@ -324,7 +344,7 @@ pub(super) async fn apply_lifecycle(
             crate::store::agent_ownership::FenceError::Driver(error) => ApplyError::Driver(error),
         })?;
 
-    advance_sandbox(store, &current, mutation, session).await?;
+    advance_sandbox(store, &current, mutation, recovery, session).await?;
     for change in &mutation.agents {
         let stored = by_id
             .get(&change.agent.id)
@@ -425,6 +445,7 @@ async fn advance_sandbox(
     store: &MongoSandboxStore,
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
+    recovery: Option<&OperationContext>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
     let next = &mutation.sandbox;
@@ -435,12 +456,16 @@ async fn advance_sandbox(
         "revision": signed(current.revision, "sandbox lifecycle revision")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
     };
-    if mutation
+    let has_recovery_receipt = mutation
         .events
         .iter()
-        .any(|event| matches!(event, SandboxEventKind::RuntimeRecoveryQuiesced { .. }))
-    {
-        filter = recovery_quiescence_filter(current, filter)?;
+        .any(|event| matches!(event, SandboxEventKind::RuntimeRecoveryQuiesced { .. }));
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    if has_recovery_receipt != recovery.is_some() {
+        return Err(conflict());
+    }
+    if let Some(ctx) = recovery {
+        filter = recovery_quiescence_filter(ctx, current, filter).map_err(ApplyError::Domain)?;
     } else if current.admitted_retained_runtime_transition().is_some() {
         // A retained transition must hold its original, unexpired claim even
         // when renewable work is disabled on this worker.
@@ -469,32 +494,4 @@ async fn advance_sandbox(
     } else {
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     }
-}
-
-fn recovery_quiescence_filter(
-    current: &Sandbox,
-    revision: Document,
-) -> Result<Document, ApplyError> {
-    let lease = current
-        .in_flight_operation()
-        .filter(|lease| {
-            lease.op_kind == MajorOpKind::UpdateSandboxImage
-                && lease.phase == OpExecPhase::Executing
-        })
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let exact_lease = record_bson(lease)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
-    lifecycle_admission_filter(
-        current.id.as_str(),
-        Some(lease.op_fence),
-        current.status.as_str(),
-        doc! { "$and": [revision, {
-            "op_lease": exact_lease,
-            "$expr": { "$and": [
-                { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.lease_until_ms"] },
-                { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
-            ] },
-        }] },
-    )
-    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }

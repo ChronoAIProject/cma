@@ -1,4 +1,5 @@
 use super::mongo_fixture::allocation_finality;
+use super::recovery::recovery_quiescence_filter;
 use super::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateTargetFinality};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
@@ -9,24 +10,79 @@ use layer2_core::sandbox::SandboxStatus;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::{doc, Document};
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_revision() {
+    let (client, name, store) = database().await;
+    let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let (_, old) = store.seed_active_image_update_fixture(&image).await;
+    let (sandbox, _) = store.read_image_update_target(&old).await.unwrap().unwrap();
+    let revision = super::signed(sandbox.revision, "fixture revision").unwrap();
+    let identity = doc! {"_id": sandbox.id.as_str()};
+    let events = doc! {"sandbox_id": sandbox.id.as_str()};
+    let count = store
+        .sandbox_events
+        .count_documents(events.clone())
+        .await
+        .unwrap();
+    let for_attempt =
+        |ctx| recovery_quiescence_filter(ctx, &sandbox, doc! {"revision": revision}).unwrap();
+    let now = store
+        .sandbox_phases("rotating")
+        .server_time_ms()
+        .await
+        .unwrap();
+    store
+        .sandboxes
+        .update_one(
+            identity.clone(),
+            doc! {"$set": {"op_attempt": i64::from(old.attempt) + 1, "op_retry_at_ms": now}},
+        )
+        .await
+        .unwrap();
+    let mut current = old.clone();
+    current.attempt += 1;
+    let marker = doc! {"$set": {"fixture_recovery_receipt": true}};
+    let result = store
+        .sandboxes
+        .update_one(for_attempt(&old), marker.clone())
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 0);
+    let row = store.sandboxes.find_one(identity).await.unwrap().unwrap();
+    assert!(!row.contains_key("fixture_recovery_receipt"));
+    assert_eq!(row.get_i64("revision").unwrap(), revision);
+    assert_eq!(
+        store.sandbox_events.count_documents(events).await.unwrap(),
+        count
+    );
+    let result = store
+        .sandboxes
+        .update_one(for_attempt(&current), marker)
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
+    client.database(&name).drop().await.unwrap();
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn exercise_image_update_late_target_callback() {
         let (client, name, store) = database().await;
         let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
         let (sandbox, ctx) = store.seed_active_image_update_fixture(&image).await;
         let original = sandbox.runtime.as_ref().unwrap().clone();
-        let (_, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+        let (rotating, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
         assert!(store
             .read_settled_image_update(&sandbox)
             .await
             .unwrap()
             .is_none());
         assert!(store
-            .matches_open_image_update(&sandbox, &image)
+            .matches_open_image_update(&rotating, &image)
             .await
             .unwrap());
         assert!(!store
-            .matches_open_image_update(&sandbox, &original.runtime_version)
+            .matches_open_image_update(&rotating, &original.runtime_version)
             .await
             .unwrap());
         let home_identity = sandbox

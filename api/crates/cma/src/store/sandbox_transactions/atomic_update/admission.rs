@@ -229,8 +229,7 @@ impl MongoSandboxStore {
         let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
         if current != *expected
             || current.status != SandboxStatus::Active
-            || current.work.step.is_pending()
-            || current.work.lease.is_some()
+            || current.in_flight_operation().is_some()
             || current.credential.pending.is_some()
             || request.request_id.is_empty()
             || request.operation_id.is_empty()
@@ -245,6 +244,29 @@ impl MongoSandboxStore {
                 },
             ) != AdmissionDecision::Admit
         {
+            return Err(conflict());
+        }
+        // Credential delivery can acquire a grant without changing the
+        // aggregate revision. Read its custody in the parent write transaction.
+        let idle = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": current.id.as_str(),
+                "channel_reuse_cleanup_execution": { "$exists": false },
+                "$expr": { "$or": [
+                    { "$in": [{ "$type": "$credential_maintenance" }, ["missing", "null"]] },
+                    { "$and": [
+                        { "$in": [{ "$type": "$credential_maintenance.lease_until_ms" }, ["int", "long"]] },
+                        { "$lte": ["$credential_maintenance.lease_until_ms", { "$toLong": "$$NOW" }] },
+                    ] },
+                ] },
+            })
+            .projection(doc! { "_id": 1 })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .is_some();
+        if !idle {
             return Err(conflict());
         }
         let epoch = signed(request.owner_epoch, "image update owner epoch").map_err(corrupt)?;

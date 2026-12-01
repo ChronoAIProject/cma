@@ -8,15 +8,60 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+    check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
+    TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 
-use mongodb::bson::{self, doc};
+use layer2_core::sandbox::Sandbox;
+use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
+pub(in crate::store) fn recovery_quiescence_filter(
+    ctx: &OperationContext,
+    current: &Sandbox,
+    revision: Document,
+) -> Result<Document, SandboxStoreError> {
+    if current.id != ctx.sandbox_id
+        || ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
+        || ctx.lease.phase != OpExecPhase::Executing
+        || current
+            .in_flight_operation()
+            .is_none_or(|lease| lease.originating_fence() != ctx.lease.originating_fence())
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let authority = sandbox_phase_filter("rotating", ctx, OpExecPhase::Executing, true)?;
+    lifecycle_admission_filter(
+        current.id.as_str(),
+        Some(ctx.lease.op_fence),
+        "rotating",
+        doc! { "$and": [
+            revision,
+            authority,
+            { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
+        ] },
+    )
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
 impl MongoSandboxStore {
+    /// The receipt is bound to the context captured before provider I/O.
+    pub(crate) async fn commit_runtime_recovery_quiescence(
+        &self,
+        ctx: &OperationContext,
+        mutation: SandboxLifecycleMutation,
+    ) -> Result<(), SandboxStoreError> {
+        crate::store::lifecycle_transaction::commit_lifecycle_with_recovery(
+            self,
+            mutation,
+            None,
+            Some(ctx),
+        )
+        .await
+    }
+
     /// Reserve the original-image boot once under R1.
     async fn stage_anchored_image_rollback(
         &self,

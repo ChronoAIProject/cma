@@ -22,6 +22,7 @@ pub(crate) use permits::{ImageUpdateEffect, ImageUpdatePermit};
 mod publication;
 pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
 mod recovery;
+pub(in crate::store) use recovery::recovery_quiescence_filter;
 mod terminal;
 pub(crate) use terminal::SettledImageUpdate;
 
