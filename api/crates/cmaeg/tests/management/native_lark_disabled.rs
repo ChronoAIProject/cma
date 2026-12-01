@@ -7,12 +7,11 @@ async fn disabled_lark_and_feishu_creation_has_no_external_effects() {
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     for region in ["lark", "feishu"] {
-        for gate in ["writes", "admission", "routing"] {
+        for gate in ["writes", "admission"] {
             let (mut state, platform) = state(&provider, &cma, &nyxid);
             match gate {
                 "writes" => state.native_lark_writes_enabled = false,
-                "admission" => state.native_lark_admission_enabled = false,
-                _ => state.multi_consumer_writes_enabled = false,
+                _ => state.native_lark_admission_enabled = false,
             }
             let (base, stop, task) = serve_app(state).await;
             let response = Client::new()

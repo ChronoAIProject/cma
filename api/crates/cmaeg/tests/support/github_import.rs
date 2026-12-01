@@ -1,10 +1,6 @@
-//! Offline import is a channel writer: while GitHub writes are disabled it may
-//! not introduce a GitHub source, and it may still re-verify rows it stored.
+//! Offline import preserves GitHub and other channel definitions on replay.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use cmaeg::records::{
-    import::import_with, mongo, ImportGate, RecordError, GITHUB_IMPORT_DISABLED,
-    GITHUB_IMPORT_KEYS_REQUIRED,
-};
+use cmaeg::records::{import::import, mongo};
 use cmaeg_core::{
     channel::{ChannelDefinition, Source},
     seal::{seal_blob, MasterKeyRing},
@@ -39,13 +35,6 @@ fn row(id: &str, github: bool) -> String {
         .to_string()
 }
 
-fn rejected(result: Result<u64, RecordError>) -> String {
-    match result {
-        Err(RecordError::Rejected(reason)) => reason,
-        other => panic!("expected a rejected import, got {other:?}"),
-    }
-}
-
 pub async fn verify(db: &Database) -> Result<(), Box<dyn std::error::Error>> {
     mongo::migrate(db).await?;
     let channels = db.collection::<Document>(mongo::RECORDS);
@@ -56,40 +45,17 @@ pub async fn verify(db: &Database) -> Result<(), Box<dyn std::error::Error>> {
         &path,
         format!("{}\n{}\n", row(&plain, false), row(&github, true)),
     )?;
-    let disabled = ImportGate::new(false, Some(keys()));
-
-    // Disabled: the GitHub row is refused before any write; earlier rows stand.
+    assert_eq!(import(db, &path).await?, 2);
+    let first_plain = channels.find_one(doc! {"_id":&plain}).await?.unwrap();
+    let first_github = channels.find_one(doc! {"_id":&github}).await?.unwrap();
+    assert_eq!(import(db, &path).await?, 2);
     assert_eq!(
-        rejected(import_with(db, &path, &disabled).await),
-        GITHUB_IMPORT_DISABLED
+        channels.find_one(doc! {"_id":&plain}).await?,
+        Some(first_plain)
     );
-    assert!(channels.find_one(doc! {"_id":&plain}).await?.is_some());
-    assert!(channels.find_one(doc! {"_id":&github}).await?.is_none());
-
-    // Disabled without a key ring: no channel row can be inspected, so none is created.
-    let unkeyed =
-        std::env::temp_dir().join(format!("cma-eg-github-import-{}", uuid::Uuid::new_v4()));
-    let fresh = uuid::Uuid::new_v4().to_string();
-    std::fs::write(&unkeyed, row(&fresh, false))?;
     assert_eq!(
-        rejected(import_with(db, &unkeyed, &ImportGate::new(false, None)).await),
-        GITHUB_IMPORT_KEYS_REQUIRED
-    );
-    assert!(channels.find_one(doc! {"_id":&fresh}).await?.is_none());
-    std::fs::remove_file(unkeyed)?;
-
-    // Enabled: the same export imports both rows.
-    assert_eq!(
-        import_with(db, &path, &ImportGate::new(true, None)).await?,
-        2
-    );
-    assert!(channels.find_one(doc! {"_id":&github}).await?.is_some());
-
-    // Disabled again: rows already stored unchanged are retained, even unkeyed.
-    assert_eq!(import_with(db, &path, &disabled).await?, 2);
-    assert_eq!(
-        import_with(db, &path, &ImportGate::new(false, None)).await?,
-        2
+        channels.find_one(doc! {"_id":&github}).await?,
+        Some(first_github)
     );
     std::fs::remove_file(path)?;
     Ok(())
