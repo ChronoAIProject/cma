@@ -188,6 +188,7 @@ pub enum AgentStartupPublication {
     Superseded,
 }
 
+/// Durable Agent work discovery and fenced publication.
 #[async_trait]
 pub trait AgentWorkerStore: Send + Sync {
     async fn due_in(
@@ -221,6 +222,7 @@ pub trait AgentWorkerStore: Send + Sync {
         Err(SandboxStoreError::InvalidTransaction("startup custody"))
     }
 
+    /// Publish a verified startup and release its original command atomically.
     async fn publish_startup_ready(
         &self,
         _claim: &AgentStartupClaim,
@@ -232,6 +234,7 @@ pub trait AgentWorkerStore: Send + Sync {
         ))
     }
 
+    /// Read the restart admission and any immutable dispatch from this claim.
     async fn agent_restart_work(
         &self,
         _claimed: &Agent,
