@@ -2,71 +2,21 @@
 use layer2_core::sandbox::work_retry::{
     WorkRetryClass, WorkRetryDecision, WorkRetryFailure, WORK_RETRY_PROBE_INTERVAL,
 };
-use layer2_core::sandbox::{
-    Agent, AgentWorkStep, Sandbox, SandboxLifecycleOperation, SandboxWorkStep,
-};
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::SystemTime;
 
-pub(crate) const fn agent_class(step: AgentWorkStep) -> WorkRetryClass {
-    match step {
-        AgentWorkStep::FenceInteraction
-        | AgentWorkStep::CloseProcess
-        | AgentWorkStep::PublishStopped
-        | AgentWorkStep::EnsureProcessClosed
-        | AgentWorkStep::RemoveHome
-        | AgentWorkStep::RemoveWorktree
-        | AgentWorkStep::PublishDeleted => WorkRetryClass::Maintenance,
+pub(crate) const fn agent_class(status: AgentStatus) -> WorkRetryClass {
+    match status {
+        AgentStatus::Stopping | AgentStatus::Deleting => WorkRetryClass::Maintenance,
         _ => WorkRetryClass::Interactive,
     }
 }
 
 pub(crate) fn sandbox_class(sandbox: &Sandbox) -> WorkRetryClass {
-    sandbox_step_class(
-        sandbox.work.step,
-        matches!(
-            sandbox.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Revive { .. })
-        ),
-    )
-}
-
-pub(crate) fn sandbox_step_class(step: SandboxWorkStep, reviving: bool) -> WorkRetryClass {
-    match step {
-        SandboxWorkStep::ProvisionRuntime
-        | SandboxWorkStep::RunInstall
-        | SandboxWorkStep::MintInitialCredential
-        | SandboxWorkStep::DeliverInitialCredential
-        | SandboxWorkStep::CreateProfileWorkspace(_)
-        | SandboxWorkStep::Activate
-        | SandboxWorkStep::None => WorkRetryClass::Interactive,
-        SandboxWorkStep::RunLifecycleOperation if reviving => WorkRetryClass::Interactive,
+    match sandbox.status {
+        SandboxStatus::Provisioning | SandboxStatus::Reviving => WorkRetryClass::Interactive,
         _ => WorkRetryClass::Maintenance,
-    }
-}
-
-pub(crate) const fn sandbox_step(step: SandboxWorkStep) -> &'static str {
-    match step {
-        SandboxWorkStep::ProvisionRuntime => "provision_runtime",
-        SandboxWorkStep::RunInstall => "run_install",
-        SandboxWorkStep::MintInitialCredential => "mint_initial_credential",
-        SandboxWorkStep::DeliverInitialCredential => "deliver_initial_credential",
-        SandboxWorkStep::CreateProfileWorkspace(_) => "create_profile_workspace",
-        SandboxWorkStep::Activate => "activate",
-        SandboxWorkStep::WaitForCredentialRotation => "wait_for_credential_rotation",
-        SandboxWorkStep::MintRotatedCredential => "mint_rotated_credential",
-        SandboxWorkStep::DeliverRotatedCredential => "deliver_rotated_credential",
-        SandboxWorkStep::RevokeRotatedCredential => "revoke_rotated_credential",
-        SandboxWorkStep::FinishCredentialRotation => "finish_credential_rotation",
-        SandboxWorkStep::RunLifecycleOperation => "run_lifecycle_operation",
-        SandboxWorkStep::StopAgents => "stop_agents",
-        SandboxWorkStep::RevokeRetirementCredentials => "revoke_retirement_credentials",
-        SandboxWorkStep::TeardownRuntime => "teardown_runtime",
-        SandboxWorkStep::MarkRetired => "mark_retired",
-        SandboxWorkStep::RetryRetiredRevocations => "retry_retired_revocations",
-        SandboxWorkStep::WaitForPurge => "wait_for_purge",
-        SandboxWorkStep::Purge => "purge",
-        SandboxWorkStep::None => "none",
     }
 }
 
@@ -109,7 +59,7 @@ impl RetryTelemetry {
     ) -> Self {
         Self {
             worker: "agent",
-            step: agent.work.step.operation_name(),
+            step: agent.status.as_str(),
             object_id: agent.id.to_string(),
             attempts: agent.work.attempts.saturating_add(1),
             failure,
@@ -126,7 +76,7 @@ impl RetryTelemetry {
     ) -> Self {
         Self {
             worker: "sandbox",
-            step: sandbox_step(sandbox.work.step),
+            step: sandbox.status.as_str(),
             object_id: sandbox.id.to_string(),
             attempts: sandbox.work.attempts.saturating_add(1),
             failure,

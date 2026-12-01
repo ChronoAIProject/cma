@@ -23,6 +23,7 @@ pub(super) async fn assert_live_scope_revision_discovered(
     assert_eq!(revised.status, SandboxStatus::Active);
     assert_eq!(revised.runtime, current.runtime);
     assert_eq!(revised.lifecycle, current.lifecycle);
+    assert_eq!(revised.work, current.work);
     assert!(revised.needs_service_access_credential());
     assert!(revised.credential.next_generation().unwrap() > revision.credential_generation_floor);
     let updated = fixture.rows.update_one(
@@ -30,8 +31,6 @@ pub(super) async fn assert_live_scope_revision_discovered(
         doc! { "$set": {
             "record": bson::serialize_to_document(&revised).unwrap(),
             "revision": i64::try_from(revised.revision).unwrap(),
-            "work_pending": revised.work.step.is_pending(),
-            "work_ready_at": &revised.work.ready_at,
         } },
     ).await.unwrap();
     assert_eq!(updated.matched_count, 1);
