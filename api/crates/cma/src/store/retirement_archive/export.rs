@@ -45,6 +45,8 @@ pub(crate) async fn capture(
     {
         return Err(REFUSED);
     }
+    super::census_catalog::require_settled_debt(&store.database, &request.sandbox_id, &mut session)
+        .await?;
     let closure =
         super::census::identities(&store.database, &request.sandbox_id, &mut session).await?;
     super::census::validate_catalog()?;
