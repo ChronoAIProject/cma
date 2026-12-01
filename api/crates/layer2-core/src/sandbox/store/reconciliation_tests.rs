@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
 use crate::sandbox::*;
 use crate::{SandboxId, SubjectId};
@@ -8,12 +9,19 @@ fn retirement_requires_native_finality_for_pending_restart_custody() {
     let mut parent = sandbox();
     parent.status = SandboxStatus::Retiring;
     let mut request = loss_request(&parent);
-    for step in [
-        AgentWorkStep::RestartConversation,
-        AgentWorkStep::RestartTeardown,
-    ] {
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let mut pending = agent("agt_restart", "conversation", 1);
-        pending.work.step = step;
+        pending.status = AgentStatus::Restarting;
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "fixture-restart".into(),
+            MajorOpKind::RestartAgent,
+            "fixture-worker".into(),
+            i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+        )
+        .unwrap();
+        lease.phase = phase;
+        pending.hydrate_operation_lease(Some(lease));
         request.native_retirement_finality = false;
         assert_eq!(
             precheck_agent_recovery(&parent, &pending, &request).unwrap(),
@@ -56,22 +64,27 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
     parent.begin_retirement(NOW.into()).unwrap();
     let request = loss_request(&parent);
 
-    for step in [
-        AgentWorkStep::RestartConversation,
-        AgentWorkStep::RestartTeardown,
-    ] {
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let mut pending = agent("agt_restart", "conversation", 1);
-        pending.status = AgentStatus::Starting;
-        pending.work.step = step;
-        pending.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: "open-2".into(),
-            request_sha256: "b".repeat(64),
-        });
+        pending.status = AgentStatus::Restarting;
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "fixture-restart".into(),
+            MajorOpKind::RestartAgent,
+            "fixture-worker".into(),
+            i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+        )
+        .unwrap();
+        lease.phase = phase;
+        pending.hydrate_operation_lease(Some(lease));
+        pending
+            .work
+            .cleanup_debt
+            .push(AgentCleanupDebt::open("open-2".into(), "b".repeat(64)));
         assert_eq!(
             precheck_agent_recovery(&parent, &pending, &request).unwrap(),
             None,
-            "{step:?}"
+            "{phase:?}"
         );
         let evidence = [(pending.clone(), pending.conversation.last_seq)];
         assert!(
@@ -79,19 +92,19 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
                 apply_sandbox_runtime_loss(&parent, &evidence, &request).unwrap(),
                 SandboxRuntimeLossApplication::Persist(_)
             ),
-            "{step:?}"
+            "{phase:?}"
         );
 
         let mut external_debt = pending.clone();
-        external_debt.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::DispatchFirstMessage,
-            operation_id: "first-msg".into(),
-            request_sha256: "c".repeat(64),
-        });
+        // A persisted historical command debt is an external obligation, even
+        // when the native runtime itself is gone.
+        external_debt.work.cleanup_debt.push(serde_json::from_value(serde_json::json!({
+            "step": "dispatch_first_message", "operation_id": "first-msg", "request_sha256": "c".repeat(64),
+        })).unwrap());
         assert_eq!(
             precheck_agent_recovery(&parent, &external_debt, &request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "external debt refused for {step:?}"
+            "external debt refused for {phase:?}"
         );
 
         let mut native_parent = parent.clone();
@@ -101,7 +114,7 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         assert_eq!(
             precheck_agent_recovery(&native_parent, &pending, &native_request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "native runtime must keep finality mandatory for {step:?}"
+            "native runtime must keep finality mandatory for {phase:?}"
         );
 
         let mut vct_parent = parent.clone();
@@ -121,7 +134,7 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         assert_eq!(
             precheck_agent_recovery(&vct_parent, &pending, &vct_request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "native VCT home must keep finality mandatory for {step:?}"
+            "native VCT home must keep finality mandatory for {phase:?}"
         );
 
         let mut retain_request = request.clone();
@@ -129,7 +142,7 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
         assert_eq!(
             precheck_agent_recovery(&parent, &pending, &retain_request).unwrap(),
             Some(SandboxRuntimeLossOutcome::NotEligible),
-            "retain_runtime refused for {step:?}"
+            "retain_runtime refused for {phase:?}"
         );
     }
 }
