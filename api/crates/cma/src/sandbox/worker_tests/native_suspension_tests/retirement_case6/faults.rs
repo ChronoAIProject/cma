@@ -1,12 +1,18 @@
 use super::preclose::mongo::SealedFixture;
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
+use crate::outbox::home::{HomeRelease, HomeReleaseFailure, HomeRetirementAuthority};
+use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
-use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
+use crate::store::outbox_debts::{AttemptError, ClaimToken, DebtCandidate, HomeReleaseTarget};
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
-use mongodb::bson::DateTime;
+use layer2_core::{sandbox_shard_id, CompensationDebtKind};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use mongodb::bson::{DateTime, Document};
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
+use tokio::sync::{watch, Notify};
+use tokio::time::timeout;
 
 #[path = "../binding_authority_api.rs"]
 mod api;
@@ -80,41 +86,34 @@ async fn exercise_provider(refusal: Refusal) {
         panic!("one original native home");
     };
     assert_eq!(home.kind, CompensationDebtKind::HomeStorageRelease);
-    let ClaimOutcome::Claimed(claim) = outbox
-        .claim_in(home, "fixture-home-worker", now, now + 60_000)
-        .await
-        .unwrap()
-    else {
-        panic!("fixture home must be claimable");
-    };
     let effect = home.effect_key("release", &home.debt_key).unwrap();
-    let run = || {
-        crate::sandbox::home::settle_retiring_native_home(
-            native.adapter.as_ref(),
-            &parent.id,
-            &attachment,
-            &effect,
-        )
-    };
     let before_delete = |state: &api::ApiState| {
         state
             .calls
             .iter()
             .skip(before)
-            .filter_map(|(method, path)| (method == "DELETE").then_some(path.clone()))
+            .filter(|(method, _)| method == "DELETE")
+            .map(|(_, path)| path.clone())
             .collect::<Vec<_>>()
     };
     match refusal {
         Refusal::ReplacedMember => {
-            let mut state = native.api.state.lock().unwrap();
-            state.rows.get_mut(api::MEMBER).unwrap()["metadata"]["uid"] =
-                json!("fixture-replacement");
-        }
-        Refusal::LostDeleteReply => native.api.state.lock().unwrap().lose_member_delete = true,
-    }
-    assert!(run().await.is_err());
-    match refusal {
-        Refusal::ReplacedMember => {
+            native
+                .api
+                .state
+                .lock()
+                .unwrap()
+                .rows
+                .get_mut(api::MEMBER)
+                .unwrap()["metadata"]["uid"] = json!("fixture-replacement");
+            assert!(crate::sandbox::home::settle_retiring_native_home(
+                native.adapter.as_ref(),
+                &parent.id,
+                &attachment,
+                &effect
+            )
+            .await
+            .is_err());
             let mut state = native.api.state.lock().unwrap();
             assert!(before_delete(&state).is_empty());
             assert!(state.rows.contains_key(api::POD));
@@ -127,13 +126,7 @@ async fn exercise_provider(refusal: Refusal) {
                 .sandbox_uid;
             state.rows.get_mut(api::MEMBER).unwrap()["metadata"]["uid"] = json!(original);
         }
-        Refusal::LostDeleteReply => {
-            let state = native.api.state.lock().unwrap();
-            assert_eq!(
-                before_delete(&state),
-                [native.claim_path.clone(), api::MEMBER.into()]
-            );
-        }
+        Refusal::LostDeleteReply => native.api.state.lock().unwrap().lose_member_delete = true,
     }
     assert_eq!(
         fixture
@@ -144,7 +137,50 @@ async fn exercise_provider(refusal: Refusal) {
         RetirementPublication::Pending
     );
     assert_eq!(fixture.snapshot().await.parent, sealed.parent);
-    let evidence = run().await.unwrap();
+    let original = match &home.payload {
+        crate::store::outbox_debts::DebtPayload::Home(home) => {
+            HomeReleaseTarget::Confirmed(home.clone())
+        }
+        _ => panic!("native fixture must persist a confirmed home"),
+    };
+    let authority = Arc::new(FixtureHomeAuthority {
+        debt_key: home.debt_key.clone(),
+        original,
+        retained: Mutex::new(None),
+    });
+    let routing = DispatchRouting::fixture();
+    let retirement_wake = Arc::new(Notify::new());
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = OutboxWorker::spawn(
+        OutboxDependencies {
+            store: outbox.clone(),
+            routing,
+            wake: Arc::new(Notify::new()),
+            retirement_wake: retirement_wake.clone(),
+            activity: crate::worker_supervision::Workers::new().get("sandboxes"),
+            credentials: None,
+            channels: None,
+            home_release: HomeRelease::new(native.adapter.clone(), authority.clone()),
+        },
+        shutdown_rx,
+    );
+    let wake = timeout(Duration::from_secs(25), retirement_wake.notified()).await;
+    shutdown.send(true).unwrap();
+    timeout(Duration::from_secs(5), worker)
+        .await
+        .unwrap()
+        .unwrap();
+    wake.expect("physical finality must settle the original debt and wake the parent");
+    let settled = fixture.snapshot().await;
+    let [paid] = settled.debts.as_slice() else {
+        panic!("one original home debt must survive retry");
+    };
+    assert_eq!(paid.get_str("_id").unwrap(), home.debt_key);
+    assert_eq!(paid.get_str("status").unwrap(), "settled");
+    if matches!(refusal, Refusal::LostDeleteReply) {
+        assert!(paid.get_i64("attempts").unwrap() > 1);
+    }
+    assert!(authority.retained.lock().unwrap().is_some());
     {
         let state = native.api.state.lock().unwrap();
         assert_eq!(
@@ -160,19 +196,6 @@ async fn exercise_provider(refusal: Refusal) {
             assert!(!state.rows.contains_key(path));
         }
     }
-    assert_eq!(
-        outbox
-            .finish_claim(
-                &claim,
-                AttemptResult::Settled {
-                    evidence_id: evidence
-                },
-                DateTime::now().timestamp_millis()
-            )
-            .await
-            .unwrap(),
-        WriteDisposition::Applied(OutboxStatus::Settled)
-    );
     let published = fixture
         .store
         .publish_retirement(&target, DateTime::now().timestamp_millis(), retention)
@@ -198,4 +221,68 @@ async fn exercise_provider(refusal: Refusal) {
         before_runtime
     );
     fixture.database.drop().await.unwrap();
+}
+
+struct FixtureHomeAuthority {
+    debt_key: String,
+    original: HomeReleaseTarget,
+    retained: Mutex<Option<(String, NativePoolCleanup)>>,
+}
+
+#[async_trait::async_trait]
+impl HomeRetirementAuthority for FixtureHomeAuthority {
+    async fn fence_allocator(
+        &self,
+        debt: &DebtCandidate,
+        target: &HomeReleaseTarget,
+        effect: &str,
+        current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), HomeReleaseFailure> {
+        if !current() {
+            return Err(HomeReleaseFailure::CustodyLost);
+        }
+        if debt.debt_key != self.debt_key || target != &self.original || effect.is_empty() {
+            return Err(HomeReleaseFailure::Permanent(
+                AttemptError::AuthorityMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    async fn recover_migrated(
+        &self,
+        _: &DebtCandidate,
+        _: &Document,
+    ) -> Result<HomeReleaseTarget, HomeReleaseFailure> {
+        Err(HomeReleaseFailure::Permanent(
+            AttemptError::AuthorityMismatch,
+        ))
+    }
+
+    async fn checkpoint_cleanup(
+        &self,
+        claim: &ClaimToken,
+        effect: &str,
+        prior: &NativePoolCleanup,
+        observed: &NativePoolCleanup,
+    ) -> Result<NativePoolCleanup, HomeReleaseFailure> {
+        if claim.debt_key != self.debt_key || prior.request != observed.request {
+            return Err(HomeReleaseFailure::Permanent(
+                AttemptError::AuthorityMismatch,
+            ));
+        }
+        let mut state = self.retained.lock().unwrap();
+        if let Some((stored_effect, stored_plan)) = state.as_ref() {
+            if stored_effect != effect {
+                return Err(HomeReleaseFailure::Permanent(
+                    AttemptError::AuthorityMismatch,
+                ));
+            }
+            if prior != stored_plan {
+                return Ok(stored_plan.clone());
+            }
+        }
+        *state = Some((effect.into(), observed.clone()));
+        Ok(observed.clone())
+    }
 }
