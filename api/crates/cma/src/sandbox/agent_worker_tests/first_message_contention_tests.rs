@@ -706,3 +706,232 @@ async fn completed_open_cannot_publish_after_parent_or_lease_custody_changes() {
         fixture.database.drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() {
+    use layer2_core::ids::AgentCommandId;
+    use layer2_core::profiles::content_digest;
+    use layer2_core::resource_access::ResourceActor;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
+    use mongodb::bson::{doc, DateTime, Document};
+
+    const PROMPT: &str = "Inspect the prepared workspace";
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let mut fixture = scoped_startup::Fixture::new(client.clone()).await;
+    super::first_message_cases::enable_startup_budget(&fixture.database).await;
+    let h = &fixture.harness;
+    let workspace = &h.workspace;
+    let mut profile = agent_profile(Vec::new());
+    profile.digest = content_digest(&profile.content).unwrap();
+    let origin = AgentOrigin::Trigger {
+        trigger_id: "trg_late_prompt_fixture".into(),
+        launch_id: "lch_late_prompt_fixture".into(),
+    };
+    let original_admission = AgentAdmission {
+        binding: None,
+        created_by: None,
+        owner: workspace.owner.clone(),
+        workspace_id: workspace.id.clone(),
+        agent_id: AgentId::generate(),
+        worktree_id: WorktreeId::generate(),
+        profile,
+        capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
+        title: None,
+        first_message: None,
+        creation_key: format!("trigger-profile:{}", content_digest(&origin).unwrap()),
+        origin,
+        event_at: rfc3339_at(SystemTime::now()),
+    };
+    let agent = h
+        .store
+        .admit_agent(original_admission.clone())
+        .await
+        .unwrap()
+        .creation()
+        .agent
+        .clone();
+    assert_eq!(agent.status, AgentStatus::Starting);
+    assert!(fixture.command(&agent).await.is_none());
+    let launch = super::startup_cases::retained_launch_for_first_prompt(
+        client,
+        fixture.database.name(),
+        h,
+        &agent,
+        PROMPT,
+    )
+    .await;
+    let original_lease = fixture.admitted_lease(&agent.id).await;
+    let key = original_lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = h
+        .backend
+        .pause_open_agent_complete_reply(&h.runtime, key.as_str());
+
+    let (pending, settled_open) = tokio::time::timeout(Duration::from_secs(10), async {
+        let attempt = fixture.try_run_startup_if_due(&agent.id);
+        tokio::pin!(attempt);
+        tokio::select! {
+            settled = settled => settled.expect("Open must finish at the receiver"),
+            finished = &mut attempt => panic!("startup returned before Open reply: {finished:?}"),
+        }
+        let settled_open = h.backend.snapshot(&h.runtime).await.unwrap();
+        assert_eq!(settled_open.agents.len(), 1);
+        assert_eq!(settled_open.worktrees.len(), 1);
+        assert_eq!(settled_open.homes.len(), 1);
+        let mut admission = original_admission;
+        admission.origin = AgentOrigin::Trigger {
+            trigger_id: launch.trigger_id.to_string(),
+            launch_id: launch.id.to_string(),
+        };
+        admission.creation_key = format!("trigger:{}", content_digest(&admission.origin).unwrap());
+        admission.created_by = Some(ResourceActor::Trigger {
+            subject: agent.owner.clone(),
+            launch_id: launch.id,
+        });
+        admission.event_at = rfc3339_at(SystemTime::now());
+        admission.first_message = Some(
+            FirstMessageRecord::new(&admission.creation_key, PROMPT, &admission.event_at).unwrap(),
+        );
+        let reused = h
+            .store
+            .admit_agent_reusing_profile(admission)
+            .await
+            .unwrap();
+        assert!(matches!(&reused, AgentAdmissionResult::Existing(_)));
+        assert_eq!(reused.creation().agent.id, agent.id);
+        assert_eq!(reused.creation().agent.worktree_id, agent.worktree_id);
+        assert_eq!(reused.creation().worktree.id, agent.worktree_id);
+        let pending = fixture.command(&agent).await.unwrap();
+        assert_eq!(pending.get_str("status").unwrap(), "pending_startup");
+        assert!(fixture.wake.is_empty());
+        assert!(h.backend.prompt_acceptances().is_empty());
+
+        release.send(()).unwrap();
+        let outcome = attempt.await.unwrap();
+        assert!(!matches!(
+            outcome,
+            Some(super::super::agent_worker::ScheduleOutcome::Completed)
+        ));
+        (pending, settled_open)
+    })
+    .await
+    .expect("bounded late first-prompt admission");
+
+    let starting = h.stored(&agent.id).await;
+    assert_eq!(starting.status, AgentStatus::Starting);
+    assert!(starting.conversation.conversation_id.is_none());
+    assert_eq!(fixture.command(&agent).await.unwrap(), pending);
+    assert!(fixture.wake.is_empty());
+    // Expire the old claim inside the disposable fixture. The normal claim
+    // transaction must take over the original operation and receiver effect.
+    let previous_claim = fixture.admitted_lease(&agent.id).await;
+    let previous_fence = i64::try_from(previous_claim.op_fence).unwrap();
+    let changed = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {"_id": agent.id.as_str(), "op_lease.op_id": &previous_claim.op_id,
+            "op_lease.op_fence": previous_fence, "status": "starting"},
+            doc! {"$set": {
+                "op_lease.lease_until_ms": DateTime::now().timestamp_millis() - 1,
+                "work_ready_at": rfc3339_at(SystemTime::now()),
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.matched_count, 1);
+    assert!(matches!(
+        fixture.run_startup(&agent.id).await,
+        super::super::agent_worker::ScheduleOutcome::Completed
+    ));
+    assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+    assert!(fixture.wake.is_empty());
+
+    let ready = h.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(h.backend.snapshot(&h.runtime).await.unwrap(), settled_open);
+    let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+    let conversation = settled_open.agents[&slot].to_string();
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        Some(conversation.as_str())
+    );
+    let opens = h.backend.open_agent_complete_observations();
+    assert!(opens.len() >= 2);
+    assert!(opens.iter().all(|effect| {
+        effect.request.request.rt_op_id == key.as_str()
+            && effect.request.request.resources.agent_id == slot
+    }));
+
+    let released = fixture.command(&agent).await.unwrap();
+    assert_eq!(released.get("_id"), pending.get("_id"));
+    assert_eq!(released.get_str("status").unwrap(), "queued");
+    assert!(released.get_i64("startup_release_fence").unwrap() > previous_fence);
+    let authority = fixture.authority(&ready).await;
+    let command_id = AgentCommandId(released.get_str("_id").unwrap().into());
+    for holder in ["first-command-worker", "replacement-command-worker"] {
+        let worker = super::sdk_conformance_tests::command_worker_for_startup(h, holder).await;
+        authority
+            .run(worker.run_scheduled(&command_id))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let accepts = h.backend.prompt_acceptances();
+    let [prompt] = accepts.as_slice() else {
+        panic!(
+            "expected one native first-prompt acceptance, got {}",
+            accepts.len()
+        );
+    };
+    assert_eq!(prompt.slot, slot);
+    assert_eq!(
+        prompt.conversation_id,
+        layer3_adapter::ConversationId::new(&conversation)
+    );
+    assert!(matches!(
+        prompt.content.as_slice(),
+        [layer3_adapter::ContentBlock::Text(text)] if text.text == PROMPT
+    ));
+    let command = h.store.get_command(&command_id).await.unwrap().unwrap();
+    assert_eq!(command.receipt.envelope.command_id, command_id);
+    let turn = command.work.dispatch.unwrap();
+    assert_eq!(
+        prompt.prompt_id,
+        layer3_adapter::PromptIdentity::new(
+            &conversation,
+            turn.runtime_generation,
+            turn.turn_sequence
+        )
+    );
+    let logs = h.store.agent_log(&agent.id, 0, 100).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .command(&agent)
+            .await
+            .unwrap()
+            .get_i64("startup_release_fence")
+            .unwrap(),
+        released.get_i64("startup_release_fence").unwrap()
+    );
+    assert_eq!(
+        fixture
+            .database
+            .collection::<Document>("agent_commands")
+            .count_documents(doc! {"agent_id": agent.id.as_str()})
+            .await
+            .unwrap(),
+        1
+    );
+    fixture.database.drop().await.unwrap();
+}
