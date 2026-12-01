@@ -3,7 +3,8 @@ use async_trait::async_trait;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::{AgentId, WorkspaceId, WorktreeId};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus};
+use crate::sandbox::workspace::SANDBOX_HOME;
+use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
 
 use super::{Agent, Sandbox, SandboxStoreError, Workspace};
 
@@ -17,6 +18,13 @@ pub(super) struct WorkspaceEffectState {
     pub(super) target: Option<WorkspaceEffectTarget>,
     pub(super) agents: Vec<AgentId>,
     pub(super) worktrees: Vec<WorktreeId>,
+    pub(super) directory_removal: Option<WorkspaceDirectoryRemoval>,
+}
+
+#[derive(Clone)]
+pub(super) struct WorkspaceDirectoryRemoval {
+    pub(super) home_identity: String,
+    pub(super) paths: Vec<(String, String)>,
 }
 
 impl WorkspaceEffectState {
@@ -48,6 +56,7 @@ impl WorkspaceEffectState {
             target: None,
             agents: Vec::new(),
             worktrees: Vec::new(),
+            directory_removal: None,
         })
     }
 }
@@ -105,6 +114,51 @@ impl WorkspaceEffectTarget {
 }
 
 impl Workspace {
+    /// Identify the root checkout and any Agent directories outside it.
+    pub fn removal_directory_paths<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a Agent>,
+        worktrees: impl IntoIterator<Item = &'a Worktree>,
+    ) -> Result<Vec<(String, String)>, SandboxStoreError> {
+        let invalid = || {
+            SandboxStoreError::Corrupt(
+                "Workspace child directory differs from its admitted identity".into(),
+            )
+        };
+        let valid_segment = |value: &str| {
+            !matches!(value, "" | "." | "..")
+                && !value.contains('/')
+                && !value.chars().any(char::is_control)
+        };
+        if !valid_segment(self.id.as_str())
+            || !valid_segment(&self.name)
+            || self.path != format!("{SANDBOX_HOME}{}", self.name)
+        {
+            return Err(invalid());
+        }
+        for tree in worktrees {
+            if tree
+                .name
+                .strip_prefix("wt-")
+                .and_then(|number| number.parse::<u64>().ok())
+                .is_none_or(|number| number == 0)
+                || tree.path != format!("{}/.worktrees/{}", self.path, tree.name)
+            {
+                return Err(invalid());
+            }
+        }
+        // The root tombstone covers the validated checkout descendants.
+        let mut paths = vec![(self.id.to_string(), self.path.clone())];
+        for agent in agents {
+            let slot = agent.id.as_str();
+            if !valid_segment(slot) {
+                return Err(invalid());
+            }
+            paths.push((slot.to_owned(), format!("{SANDBOX_HOME}.cma/agents/{slot}")));
+        }
+        Ok(paths)
+    }
+
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {

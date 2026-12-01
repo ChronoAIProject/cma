@@ -200,6 +200,13 @@ async fn workspace_worker_settles_in_memory_removal_after_pause() {
         .unwrap();
     assert_eq!(removed.status, WorkspaceStatus::Removed);
     assert_eq!(harness.backend.requests().await.len(), request_count);
+    assert_eq!(
+        harness
+            .store
+            .pending_workspace_removal_paths(&paused)
+            .unwrap(),
+        vec![(target.id.to_string(), target.path.clone())]
+    );
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert!(runtime.workspaces.contains_key(&target.name));
     assert_eq!(
