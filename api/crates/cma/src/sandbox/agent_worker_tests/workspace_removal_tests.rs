@@ -5,6 +5,10 @@ use crate::sandbox::workspace_worker::{
 use layer2_core::sandbox::store::{
     AgentStopRequest, SandboxStoreError, WorkspaceAdmissionStore as _,
 };
+use layer3_adapter::wire::v4::{
+    CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
+    RuntimeIdentity, WorkspacePlan,
+};
 use layer3_adapter::wire::RequestFrame;
 
 mod settlement_fixture;
@@ -214,19 +218,51 @@ async fn workspace_removal_rejects_foreign_owner_and_does_not_stop_agents_elsewh
     empty.profile.content.location = WorkspaceLocation::Directory {
         name: "empty".into(),
     };
+    let status = harness
+        .adapter
+        .runtime_status(&harness.runtime)
+        .await
+        .unwrap();
+    let operation = layer2_core::DeterministicKeyTree::new(empty.id.as_str(), "fixture-create", 1)
+        .supervisor_operation_key("initialize-workspace");
     let receipt = harness
         .adapter
-        .prepare_workspace(
+        .initialize_workspace(
             &harness.runtime,
-            &WorkspaceRequest::new(
-                "workspace:empty:prepare:v1",
-                empty.id.to_string(),
-                "empty",
-                AdapterWorkspaceSource::Init,
+            &InitializeWorkspaceRequest::new_v4(
+                1,
+                InitializeWorkspacePayload {
+                    rt_op_id: operation.to_string(),
+                    workspace: WorkspacePlan {
+                        workspace_id: empty.id.to_string(),
+                        name: empty.name.clone(),
+                        source: AdapterWorkspaceSource::Init,
+                        clone_depth: 1,
+                        repository_connection_id: None,
+                    },
+                    setup: CommandPlan {
+                        commands: Vec::new(),
+                        timeout_seconds: 10,
+                        total_timeout_seconds: 10,
+                        output_limit_bytes: 1024,
+                    },
+                },
+                MutationProvenance {
+                    originating_fence: 1,
+                    runtime: RuntimeIdentity {
+                        sandbox_id: status.sandbox_id,
+                        generation: status.generation,
+                        home_identity: status.home_identity,
+                        boot_id: status.boot_id,
+                    },
+                    workspace_id: None,
+                },
             ),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .receipt
+        .workspace;
     empty.resolved_commit = Some(receipt.resolved_commit);
     harness.store.create_workspace(empty.clone()).await.unwrap();
     harness
