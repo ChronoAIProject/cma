@@ -19,6 +19,7 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 #[cfg(test)]
 pub(in crate::sandbox) use super::pause::cancelled_pause_snapshot;
+pub(in crate::sandbox) use super::pause::RetainedPauseReceipt;
 pub(in crate::sandbox) use super::unpublished_recovery::RetainedReviveRollback;
 
 pub(in crate::sandbox) struct RetainedReviveBatch {
