@@ -29,11 +29,11 @@ const live = (pose: CharacterPose, tone: CharacterTone = 'brand'): CharacterPres
 
 const PRESENCE = {
   provisioning: live('preparing'),
-  installing: live('preparing'),
+
   preparing: live('preparing'),
   creating: live('preparing'),
   starting: live('preparing'),
-  credential_rotating: live('preparing'),
+
   rotating: live('preparing'),
   active: quiet('idle'),
   ready: quiet('idle'),
@@ -43,7 +43,10 @@ const PRESENCE = {
   paused: quiet('paused'),
   reviving: live('resuming'),
   failed: quiet('failed', 'error'),
+  stopping: live('paused'),
   stopped: quiet('paused'),
+  restarting: live('resuming'),
+  deleting: live('paused'),
   retiring: quiet('paused'),
   retired: quiet('paused'),
   removing: quiet('paused'),

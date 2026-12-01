@@ -1,6 +1,11 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import type { SandboxDetail } from '../src/api-client';
+
+export async function choose(page: Page, picker: string, option: string) {
+  await page.getByRole('button', { name: picker, exact: true }).click();
+  await page.getByRole('menuitemradio', { name: option, exact: true }).click();
+}
 
 export class LocalSandboxFilters {
   readonly boundary = new LocalStartup();
@@ -12,14 +17,12 @@ export class LocalSandboxFilters {
   readonly sandboxes: SandboxDetail[] = (
     [
       'provisioning',
-      'installing',
+      'pausing',
       'retiring',
       'retired',
       'failed',
       'paused',
-      'pausing',
       'reviving',
-      'credential_rotating',
       'rotating',
     ] as const
   ).map((status, i) => ({
@@ -32,6 +35,44 @@ export class LocalSandboxFilters {
     worktree_count: 0,
     agent_count: 0,
   }));
+  async routeStoppedTasks(page: Page, baseURL: string) {
+    const { boundary } = this;
+    boundary.agent = { ...boundary.agent, status: 'stopped' };
+    const original = { ...boundary.workspace.agents[0]!, status: 'stopped' as const };
+    boundary.workspace = {
+      ...boundary.workspace,
+      agents: [
+        original,
+        ...Array.from({ length: 30 }, (_, index) => ({
+          ...original,
+          id: `agt_mode_${index}`,
+          worktree_id: `wkt_mode_${index}`,
+          title: `Synthetic task ${index}`,
+          task_activity_at: '2026-11-06T00:00:00Z',
+        })),
+      ],
+    };
+    await this.route(page, baseURL);
+    await page.route('**/auth/connections/check', (route) =>
+      route.fulfill({
+        json: { owner: this.viewer, ready: true, checked_at: localTime, services: [] },
+      }),
+    );
+    await page.route(/\/api\/v1\/agents\/agt_mode_\d+(\/(channel-usage|provenance))?$/, (route) =>
+      route.fulfill({ status: 404, json: { code: 'not_found' } }),
+    );
+    await page.route(/\/api\/v1\/sandboxes\/sbx_filter_0\/events(\?|$)/, (route) =>
+      route.fulfill({ json: [] }),
+    );
+  }
+
+  expectNoEffects() {
+    expect(this.writes).toEqual([]);
+    expect(this.boundary.writes).toEqual([]);
+    expect(this.boundary.unexpected).toEqual([]);
+    expect(this.boundary.errors).toEqual([]);
+  }
+
   async route(page: Page, baseURL: string) {
     await this.boundary.route(page, baseURL);
     await page.route('**/*', async (route) => {
