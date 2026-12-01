@@ -1655,6 +1655,30 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
             }],
         },
     };
+    let home_request = layer3_adapter::HomeVolumeRequest {
+        volume_id: "fixture-volume".into(),
+        sandbox_id: retire.sandbox_id.to_string(),
+        policy: layer3_adapter::HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 1,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-generation".into(),
+        },
+        scope: None,
+    };
+    let request = mongodb::bson::serialize_to_document(&home_request).unwrap();
+    let request_digest = home_request.computed_sha256();
+    let home_with_receipt = |volume: &str, digest: &str| {
+        doc! {
+            "legacy_home": {
+                "request": &request,
+                "receipt": {"volume_id": volume, "request_sha256": digest,
+                    "storage_reference": "fixture-home", "storage_generation": "fixture-generation"},
+            },
+            "home_pvc": "fixture-home",
+        }
+    };
     let cases = [
         (doc! {}, false),
         (
@@ -1663,6 +1687,12 @@ async fn d1_outbox_migrated_home_requires_original_allocation_evidence() {
             }}},
             false,
         ),
+        (
+            home_with_receipt("different-volume", &request_digest),
+            false,
+        ),
+        (home_with_receipt("fixture-volume", &"b".repeat(64)), false),
+        (home_with_receipt("fixture-volume", &request_digest), true),
         (
             doc! {"legacy_runtime": {
                 "runtime_id": "fixture-runtime", "runtime_version": "fixture-image",
