@@ -17,12 +17,13 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
+use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, PublishedWorkspace};
 use layer3_adapter::{
     PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource,
 };
 
 use super::super::{
-    LiveAgentStopper, ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorkerConfig,
+    ProfileWorkspaceProvisioner, SandboxDependencyError, SandboxWorkerConfig,
     SandboxWorkerDependencies,
 };
 use crate::sandbox::credential::{
@@ -138,10 +139,38 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
     assert_eq!(first.provenance, second.provenance);
     assert_eq!(second.request.default_workspace, workspace);
     assert_eq!(second.request.install.commands, ["fixture-setup"]);
-    let provenance = second.provenance.unwrap();
+    let provenance = second.provenance.as_ref().unwrap();
     assert_eq!(provenance.originating_fence, 1);
     assert_eq!(provenance.runtime.generation, 3);
     assert_eq!(provenance.runtime.boot_id, "a".repeat(32));
+
+    let receipt = BootstrapRuntimeResponse::new(
+        second.authority_fence,
+        BootstrapRuntimeReceipt {
+            rt_op_id: second.request.rt_op_id.clone(),
+            default_workspace: PublishedWorkspace {
+                workspace_id: workspace.workspace_id.clone(),
+                name: workspace.name.clone(),
+                path: "/home/cma/workspace".into(),
+                resolved_commit: "b".repeat(40),
+                source_commit: None,
+            },
+            install_commands: vec![layer3_adapter::CommandReceipt {
+                index: 0,
+                exit_code: 0,
+                stdout_sha256: "c".repeat(64),
+                stderr_sha256: "d".repeat(64),
+            }],
+        },
+    );
+    require_cold_bootstrap_receipt(&second, &receipt).unwrap();
+    assert!(require_cold_bootstrap_receipt(&first, &receipt).is_err());
+    let mut other_workspace = receipt.clone();
+    other_workspace.receipt.default_workspace.workspace_id = "ws_other".into();
+    assert!(require_cold_bootstrap_receipt(&second, &other_workspace).is_err());
+    let mut incomplete = receipt;
+    incomplete.receipt.install_commands[0].exit_code = 1;
+    assert!(require_cold_bootstrap_receipt(&second, &incomplete).is_err());
 
     let mut wrong_scope = ctx.clone();
     wrong_scope.sandbox_id = SandboxId("sbx_other".into());
@@ -174,19 +203,6 @@ impl ProfileWorkspaceProvisioner for NoopWorkspaces {
         _: &RuntimeHandle,
         _: &layer2_core::profiles::WorkspaceProfileRef,
         _: u16,
-        _: &str,
-    ) -> Result<(), SandboxDependencyError> {
-        unreachable!()
-    }
-}
-
-struct NoopAgents;
-#[async_trait::async_trait]
-impl LiveAgentStopper for NoopAgents {
-    async fn stop_live_agents(
-        &self,
-        _: &Sandbox,
-        _: Option<&RuntimeHandle>,
         _: &str,
     ) -> Result<(), SandboxDependencyError> {
         unreachable!()
@@ -226,7 +242,6 @@ fn test_worker(
         adapter,
         credentials: Arc::new(NoopCreds),
         workspaces: Arc::new(NoopWorkspaces),
-        agents: Arc::new(NoopAgents),
         registry: registry.clone(),
         updates: DurableAgentUpdateRecorder::new(store.clone()),
         operations: AgentOperationService::new(store, registry),

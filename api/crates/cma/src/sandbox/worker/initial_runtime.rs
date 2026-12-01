@@ -93,6 +93,30 @@ fn cold_bootstrap_request(
     ))
 }
 
+fn require_cold_bootstrap_receipt(
+    request: &BootstrapRuntimeRequest,
+    response: &BootstrapRuntimeResponse,
+) -> layer3_adapter::Result<()> {
+    let receipt = &response.receipt;
+    let workspace = &request.request.default_workspace;
+    if response.authority_fence != request.authority_fence
+        || receipt.rt_op_id != request.request.rt_op_id
+        || receipt.default_workspace.workspace_id != workspace.workspace_id
+        || receipt.default_workspace.name != workspace.name
+        || receipt.install_commands.len() != request.request.install.commands.len()
+        || receipt
+            .install_commands
+            .iter()
+            .enumerate()
+            .any(|(index, command)| command.index as usize != index || command.exit_code != 0)
+    {
+        return Err(AdapterError::Rejected(
+            "Bootstrap receipt does not prove the admitted Sandbox startup".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The immutable profile keeps the qualified image selected by this creation
 /// operation even after the released runtime advances.
 pub(super) fn managed_desktop_creation_release(
@@ -213,10 +237,13 @@ impl SandboxWorker {
             .runtime
             .as_ref()
             .ok_or_else(|| AdapterError::Rejected("bootstrap runtime binding is absent".into()))?;
-        self.dependencies
+        let response = self
+            .dependencies
             .adapter
             .bootstrap_runtime(&RuntimeHandle::new(&binding.runtime_id), &request)
-            .await
+            .await?;
+        require_cold_bootstrap_receipt(&request, &response)?;
+        Ok(response)
     }
 
     pub(super) async fn initial_runtime_release(
