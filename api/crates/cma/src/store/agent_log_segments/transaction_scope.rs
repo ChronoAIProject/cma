@@ -92,6 +92,26 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
+    pub(in crate::store) async fn prepare_sandbox_maintenance(
+        &mut self,
+        store: &crate::store::MongoSandboxStore,
+        request: &crate::store::sandbox_maintenance::transaction::MaintenanceRequest,
+        sources: Option<&crate::store::sandbox_maintenance::evidence::scoped::CapturedActivities>,
+        failure_policy: crate::store::agent_log_integrity::IntegrityFailurePolicy,
+    ) -> Result<
+        crate::store::sandbox_maintenance::transaction::MaintenancePlan,
+        crate::store::sandbox_maintenance::transaction::ApplyError,
+    > {
+        crate::store::sandbox_maintenance::transaction::prepare(
+            store,
+            request,
+            self.session,
+            sources,
+            failure_policy,
+        )
+        .await
+    }
+
     pub(in crate::store) async fn fence_ordinary_work(
         &mut self,
         store: &crate::store::MongoSandboxStore,
