@@ -438,13 +438,35 @@ mod lifecycle_mongo {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].id, admitted.id);
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&admitted.id));
-        worker
+        let first_attempt = worker
             .run_scheduled_outcome_in(&candidates[0], now, &attempt, &routing)
             .await
             .unwrap();
+        assert_eq!(first_attempt, ScheduleOutcome::Completed);
         assert_eq!(
             harness.stored(&admitted.id).await.status,
             AgentStatus::Starting
+        );
+        let scheduled = agents
+            .find_one(doc! {"_id": admitted.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let retry: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_document(
+                scheduled.get_document("op_lease").unwrap().clone(),
+            )
+            .unwrap();
+        let ready_at =
+            chrono::DateTime::parse_from_rfc3339(scheduled.get_str("work_ready_at").unwrap())
+                .unwrap()
+                .timestamp_millis();
+        assert!(retry.lease_until_ms <= ready_at);
+        assert!(ready_at <= lease.deadline_at_ms);
+        assert_eq!(retry.deadline_at_ms, lease.deadline_at_ms);
+        assert_eq!(
+            retry.effect_keys(admitted.id.as_str()),
+            lease.effect_keys(admitted.id.as_str())
         );
         let first = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(first.agents.len(), 1);

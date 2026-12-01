@@ -624,11 +624,14 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                 "Invalid Agent retry date",
             ))?
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        // The effect attempt has ended. Let the next claim advance the fence
+        // at the persisted retry time without extending the incumbent lease.
         self.update(
             context,
             &mut session,
             doc! {
                 "$set": {"work_ready_at": &ready_at, "record.work.ready_at": &ready_at},
+                "$min": {"op_lease.lease_until_ms": ready_at_ms},
                 "$inc": {"record.work.attempts": 1_i64},
             },
         )
