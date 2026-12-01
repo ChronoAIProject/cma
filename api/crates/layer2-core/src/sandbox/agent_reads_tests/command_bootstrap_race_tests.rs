@@ -31,6 +31,7 @@ enum Progress {
     SlowFirstPreparation,
     ChangedScope,
     ChangedCreation,
+    ChangedWorkspaceProfile,
 }
 
 struct ProgressingAuthority {
@@ -149,6 +150,19 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                     }
                     self.store
                         .save_agent(agent.revision, change.agent)
+                        .await
+                        .unwrap();
+                }
+                Progress::ChangedWorkspaceProfile => {
+                    let id = crate::WorkspaceId("workspace".into());
+                    let mut workspace = self.store.get_workspace(&id).await.unwrap().unwrap();
+                    let revision = workspace.revision;
+                    workspace.revision += 1;
+                    workspace.profile.content.setup_commands = vec!["printf fixture".into()];
+                    workspace.profile.digest =
+                        crate::profiles::content_digest(&workspace.profile.content).unwrap();
+                    self.store
+                        .save_workspace(revision, workspace)
                         .await
                         .unwrap();
                 }
@@ -406,6 +420,7 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
         (Progress::Stop, false),
         (Progress::Policy, false),
         (Progress::ChangedCreation, false),
+        (Progress::ChangedWorkspaceProfile, false),
     ] {
         let (store, authority, agent) = bootstrap_fixture().await;
         let (service, authority) = service(&store, authority, progress);
@@ -438,7 +453,10 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
         }
         assert_eq!(
             authority.calls.load(Ordering::SeqCst),
-            if matches!(progress, Progress::Stop | Progress::ChangedCreation) {
+            if matches!(
+                progress,
+                Progress::Stop | Progress::ChangedCreation | Progress::ChangedWorkspaceProfile
+            ) {
                 2
             } else {
                 1
