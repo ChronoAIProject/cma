@@ -325,6 +325,7 @@ pub(super) async fn apply(
     event_at: &str,
     event: &SandboxEventKind,
 ) -> Result<Receipt, ApplyError> {
+    use super::commit::launch_grant_repair;
     let next = expected_revision
         .checked_add(1)
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
@@ -430,7 +431,7 @@ pub(super) async fn apply(
         sandbox.id.as_str(),
     )
     .map_err(ApplyError::Domain)?;
-    let repair = super::commit::launch_grant_repair::guard(
+    let repair = launch_grant_repair::guard(
         store,
         &aggregate,
         &current,
@@ -466,8 +467,11 @@ pub(super) async fn apply(
             update,
         )
         .session(&mut *session)
-        .await
-        .map_err(classify_write)?;
+        .await;
+    if repair_receipt.is_some() {
+        launch_grant_repair::observe_parent_write(store, session, &current, &advanced).await;
+    }
+    let advanced = advanced.map_err(classify_write)?;
     if advanced.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }

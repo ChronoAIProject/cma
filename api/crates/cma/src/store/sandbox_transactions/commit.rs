@@ -16,6 +16,42 @@ pub(super) mod launch_grant_repair {
         SandboxStoreError::Conflict
     }
 
+    pub(in crate::store::sandbox_transactions) async fn observe_parent_write(
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+        previous: &Sandbox,
+        result: &mongodb::error::Result<mongodb::results::UpdateResult>,
+    ) {
+        use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
+        use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+        use mongodb::error::{ErrorKind, WriteFailure};
+
+        let outcome = match result {
+            Ok(write) if write.matched_count == 1 => CasOutcome::Applied,
+            Ok(_) => {
+                // A lease-less predecessor has no stored positive fence.
+                let expected = previous.operation_lease().map_or(0, |lease| lease.op_fence);
+                match check_fence(&store.sandboxes, session, previous.id.as_str(), expected).await {
+                    Ok(FenceCheck::StaleFence) => CasOutcome::StaleFence,
+                    Ok(FenceCheck::Current | FenceCheck::Superseded) => CasOutcome::Superseded,
+                    Err(_) => CasOutcome::Unknown,
+                }
+            }
+            Err(error) => match error.kind.as_ref() {
+                ErrorKind::ServerSelection { .. } => return,
+                ErrorKind::Command(failure) if failure.code == 112 => CasOutcome::WriteConflict,
+                ErrorKind::Write(WriteFailure::WriteError(failure)) if failure.code == 112 => {
+                    CasOutcome::WriteConflict
+                }
+                ErrorKind::Command(_) | ErrorKind::Write(WriteFailure::WriteError(_)) => {
+                    CasOutcome::Other
+                }
+                _ => CasOutcome::Unknown,
+            },
+        };
+        record_cas(CasWorker::Sandbox, outcome);
+    }
+
     fn routed_member(
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
