@@ -41,6 +41,7 @@ pub(super) mod lifecycle_tests;
 #[derive(Debug, Clone)]
 struct MemoryAgent {
     conversation_id: ConversationId,
+    output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
     updates: mpsc::Sender<ConversationUpdate>,
@@ -56,7 +57,6 @@ struct MemoryRuntime {
     workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
     ledger: MutationLedger,
     worktrees: BTreeMap<(String, String), lifecycle::PreparedAgentResources>,
-    worktree_incarnations: BTreeMap<AgentSlot, String>,
     homes: BTreeMap<AgentSlot, AgentHomePlan>,
     agents: BTreeMap<AgentSlot, MemoryAgent>,
     restored_conversations: BTreeMap<AgentSlot, ConversationId>,
@@ -123,7 +123,6 @@ impl HostedBackend for InMemoryHostedBackend {
             workspaces: BTreeMap::new(),
             ledger: MutationLedger::default(),
             worktrees: BTreeMap::new(),
-            worktree_incarnations: BTreeMap::new(),
             homes: BTreeMap::new(),
             agents: BTreeMap::new(),
             restored_conversations: BTreeMap::new(),
@@ -376,7 +375,7 @@ impl HostedBackend for InMemoryHostedBackend {
             |runtime, request| {
                 Ok(lifecycle::RestartAgentReceipt {
                     rt_op_id: request.rt_op_id.clone(),
-                    reopened: process::reopen(runtime, &request.agent)?,
+                    reopened: process::reopen(runtime, &request.rt_op_id, &request.agent)?,
                 })
             },
         )
