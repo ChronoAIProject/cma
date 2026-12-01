@@ -151,7 +151,12 @@ impl ControlPlaneComposition {
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),
-            access::sandbox_operators(&stores, &activity, config.features),
+            access::sandbox_operators(
+                &stores,
+                &activity,
+                config.features,
+                agent_manager::local_outbox_wake(&shard_membership, routing.clone()),
+            ),
             Arc::clone(&activity),
             Arc::clone(&adapter),
         )
