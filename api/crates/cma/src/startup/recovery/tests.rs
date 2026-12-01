@@ -244,13 +244,14 @@ pub(super) mod mongo {
     async fn concurrently_inserted_routing_marker_requires_exact_identity() {
         use crate::store::runtime_routing::MongoRuntimeRouting;
         use mongodb::bson::Bson;
-        for schema in [Bson::Int32(1), Bson::Int64(1)] {
+        let open_routing = MongoRuntimeRouting::open_with_default_pool_holds;
+        for schema in [Bson::Int64(1), Bson::Int32(1)] {
             let fixture = Fixture::start(0, false).await;
             let expected = matches!(schema, Bson::Int32(_))
                 .then_some("invalid provider routing migration receipt");
             let open = fixture
                 .pause_update("runtime_backend_routes", |actor| async move {
-                    MongoRuntimeRouting::open(&actor, "fixture", true).await
+                    open_routing(&actor, "fixture", true, Default::default()).await
                 })
                 .await;
             fixture.insert_marker(schema).await;
