@@ -40,11 +40,6 @@
   flex-wrap: wrap;
   column-gap: 8px;
 }
-.usage-inventory-id code {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
 .usage-inventory-meta {
   min-width: 0;
   font: var(--dsw-font-xs-13);

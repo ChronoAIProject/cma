@@ -44,7 +44,7 @@
 }
 .channel-config-nav button[aria-current] {
   background: var(--dsw-alias-interactive-bg-hover-accent);
-  color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-primary);
 }
 .channel-config-nav button:focus-visible {
   outline: none;
