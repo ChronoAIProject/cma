@@ -103,9 +103,9 @@ impl Lineage {
                     ]
                 ) | (
                     AgentWorkStep::PublishConnection,
-                    [AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishConnection
-                    }]
+                    [AgentLogKind::Historical { payload, .. }]
+                        if payload["type"].as_str() == Some("work_step_completed")
+                            && payload["step"].as_str() == Some("publish_connection")
                 )
             )
         {
