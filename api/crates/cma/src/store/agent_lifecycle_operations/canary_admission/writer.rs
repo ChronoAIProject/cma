@@ -1,5 +1,6 @@
 //! Redeem a current owner grant with one majority-committed lifecycle operation.
 use super::{policy::*, *};
+use crate::agent_lifecycle::payload_digest;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
 use mongodb::{bson::Timestamp, ClientSession};
@@ -48,7 +49,8 @@ impl MongoAgentLifecycleStore {
             return Err(CanaryWriteError::Refused);
         }
         let request_key = format!("{:x}", Sha256::digest(request.key.as_bytes()));
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let scope = canary_scope(&request);
+        let id = scope[..32].to_owned();
         for attempt in 0..TRANSACTION_ATTEMPTS {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(1 << attempt.min(5))).await;
@@ -151,6 +153,7 @@ impl MongoAgentLifecycleStore {
             operation_id.to_owned(),
             &request.owner,
             &internal_key,
+            canary_scope(request),
             input,
         )?;
         record.canary_manifest_digest = Some(digest.clone());
@@ -244,6 +247,14 @@ impl MongoAgentLifecycleStore {
     }
 }
 
+fn canary_scope(request: &PreparedCanaryRedemption) -> String {
+    layer2_core::operation_keys::DeterministicKeyTree::ingress_scope_key(
+        request.owner.as_str(),
+        "redeem_runtime_canary",
+        &request.key,
+    )
+}
+
 fn exact_replay(
     record: &LifecycleRecord,
     request: &PreparedCanaryRedemption,
@@ -265,9 +276,25 @@ fn exact_replay(
         || admission.grant_id != request.grant_id
         || admission.release.release_key != request.release_key
         || admission.policy_revision != request.policy_revision
-        || !same_request(&record.input.request, &requested)?
+        || payload_digest(&record.input.request)? != payload_digest(&requested)?
     {
         return Err(CanaryWriteError::Refused);
     }
     Ok(())
+}
+
+impl MongoAgentLifecycleStore {
+    /// The retained canary redemption route may explicitly resume a connection wait.
+    pub(crate) async fn resume_connection(
+        &self,
+        owner: &SubjectId,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        self.operations.update_one(doc! { "_id": id, "owner": owner.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "status": "waiting_for_connection" },
+            doc! { "$set": { "status": "queued", "connection": Bson::Null,
+                "retry_at": Bson::Null, "updated_at": DateTime::now() } })
+            .await.map_err(driver)?;
+        Ok(())
+    }
 }
