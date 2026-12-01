@@ -1,6 +1,6 @@
 //! The one permitted paired startup publication. Native preparation ownership
 //! must still be proved and write-fenced by the store in the publication transaction.
-use crate::sandbox::{Agent, AgentLogKind, AgentOrigin, AgentStatus, AgentWorkStep};
+use crate::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkStep};
 
 use super::agent_work_evidence_validation::validate_histories;
 use super::AgentWorkMutation;
@@ -17,17 +17,7 @@ pub fn is_prepared_agent_replay_pair(current: &Agent, mutation: &AgentWorkMutati
 }
 
 pub(super) fn paired_logs(mutation: &AgentWorkMutation) -> bool {
-    matches!(
-        mutation.agent_logs.as_slice(),
-        [
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::AddWorktree
-            },
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::MaterializeHome
-            },
-        ]
-    )
+    mutation.agent_logs.is_empty()
 }
 
 pub(super) fn paired_intent(current: &Agent, next: &Agent) -> bool {
