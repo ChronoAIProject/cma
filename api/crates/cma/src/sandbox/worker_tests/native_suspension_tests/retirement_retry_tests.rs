@@ -133,7 +133,7 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                 op_id: &receipt.op_id,
                 write_fence: receipt.op_fence,
             };
-            admin.run_command(fail_commit).await.unwrap();
+            admin.run_command(fail_commit.clone()).await.unwrap();
             let published = store
                 .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
                 .await;
@@ -168,8 +168,145 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
             assert!(wakes.is_empty());
             assert_eq!(parents.find_one(parent).await.unwrap().unwrap(), before);
         }
+        assert_reviewed_retirement_wakes(store, &admin, fail_commit, committed).await;
         database.drop().await.unwrap();
     }
+}
+
+async fn assert_reviewed_retirement_wakes(
+    store: crate::store::MongoSandboxStore,
+    admin: &mongodb::Database,
+    fail_commit: mongodb::bson::Document,
+    committed: bool,
+) {
+    use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
+    use crate::store::outbox_debts::{
+        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality,
+    };
+    use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementOutcome;
+    use layer2_core::sandbox_shard_id;
+    use mongodb::bson::{doc, DateTime};
+    use std::sync::{Arc, Mutex};
+
+    const NOW: &str = "2026-09-19T00:00:00Z";
+    let store = Arc::new(store);
+    let member = store.seed_reviewed_retirement_wake_fixture().await;
+    assert!(member.validate(NOW));
+    let wakes = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&wakes);
+    let reviewed = store.reviewed_retirement_with_wake(move |id, outcome| {
+        recorded.lock().unwrap().push((id.clone(), outcome.clone()));
+    });
+    admin.run_command(fail_commit).await.unwrap();
+    let uncertain = reviewed.admit_reviewed_retirement(&member, NOW).await;
+    admin
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        .await
+        .unwrap();
+    let accepted = if committed {
+        uncertain.unwrap()
+    } else {
+        assert!(uncertain.is_err());
+        assert!(wakes.lock().unwrap().is_empty());
+        assert_eq!(
+            reviewed
+                .reviewed_retirement_receipt(
+                    &member.sandbox_id,
+                    &member.batch_sha256,
+                    &member.member_sha256,
+                )
+                .await
+                .unwrap(),
+            None
+        );
+        reviewed
+            .admit_reviewed_retirement(&member, NOW)
+            .await
+            .unwrap()
+    };
+    assert!(matches!(accepted, ReviewedRetirementOutcome::Accepted(_)));
+    let first_wake = wakes.lock().unwrap().as_slice().to_vec();
+    let [(woken_id, seal)] = first_wake.as_slice() else {
+        panic!("expected exactly one reviewed retirement wake");
+    };
+    assert_eq!(woken_id, &member.sandbox_id);
+    assert_eq!(matches!(seal, RetirementOutcome::Replayed(_)), committed);
+    let receipt = seal.receipt();
+    assert_eq!(
+        reviewed
+            .admit_reviewed_retirement(&member, NOW)
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(
+        *wakes.lock().unwrap(),
+        [
+            first_wake[0].clone(),
+            (
+                member.sandbox_id.clone(),
+                RetirementOutcome::Replayed(receipt.clone()),
+            )
+        ]
+    );
+
+    let writer = store.outbox_debts();
+    let now_ms = DateTime::now().timestamp_millis();
+    let candidates = writer
+        .due_in(&[sandbox_shard_id(member.sandbox_id.as_str())], now_ms, 10)
+        .await
+        .unwrap();
+    let [home] = candidates.as_slice() else {
+        panic!("expected the reviewed Sandbox's original home debt");
+    };
+    let DebtPayload::HomeGroup(targets) = &home.payload else {
+        panic!("expected a home release group");
+    };
+    let [target] = targets.as_slice() else {
+        panic!("expected one original home target");
+    };
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(home, "fixture-review-worker", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the home debt claim");
+    };
+    writer
+        .finish_claim(
+            &claim,
+            AttemptResult::HomeGroupSettled {
+                finality: vec![HomeReleaseFinality {
+                    target: target.clone(),
+                    evidence_id: "fixture-reviewed-home-absence".into(),
+                    observed: None,
+                }],
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    let target = RetireTarget {
+        sandbox_id: &member.sandbox_id,
+        owner: &member.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert!(matches!(
+        store
+            .publish_retirement(&target, now_ms, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Retired { .. }
+    ));
+    assert_eq!(
+        reviewed
+            .admit_reviewed_retirement(&member, NOW)
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(wakes.lock().unwrap().len(), 2);
 }
 
 async fn assert_unqualified_retirement_readback(
