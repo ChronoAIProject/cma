@@ -92,6 +92,7 @@ mod mongo {
         };
         use layer2_core::sandbox::SandboxHome;
         use layer3_adapter::{HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeScope};
+        use mongodb::bson::{doc, Document};
 
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
         let client = mongodb::Client::with_uri_str(uri).await.unwrap();
@@ -244,6 +245,19 @@ mod mongo {
         assert_eq!(funding.admissions.load(Ordering::SeqCst), 1);
         let stored = store.get_sandbox(&id).await.unwrap().unwrap();
         let events = store.sandbox_events(&id, 0, 20).await.unwrap();
+        let database = client.database(&name);
+        let debts =
+            database.collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
+        let origin = doc! {
+            "sandbox_id": id.as_str(),
+            "op_id": &claim.lease.op_id,
+            "op_fence": i64::try_from(claim.lease.originating_fence()).unwrap(),
+        };
+        let count = |kind: &str, status: &str| {
+            let mut filter = origin.clone();
+            filter.extend(doc! {"kind": kind, "status": status});
+            debts.count_documents(filter)
+        };
         if denied {
             assert_eq!(outcome, Outcome::RolledBack);
             assert_eq!(stored.status, SandboxStatus::Failed);
@@ -253,6 +267,9 @@ mod mongo {
                 events.iter().any(|event| matches!(&event.kind,
                 SandboxEventKind::Failed { failure } if failure.class == "sandbox_create_refused"))
             );
+            assert_eq!(count("credential_revoke", "pending").await.unwrap(), 1);
+            assert_eq!(count("home_storage_release", "pending").await.unwrap(), 1);
+            assert_eq!(debts.count_documents(origin).await.unwrap(), 2);
         } else {
             assert_eq!(outcome, Outcome::Published);
             assert_eq!(stored.status, SandboxStatus::Active);
@@ -262,8 +279,10 @@ mod mongo {
             assert!(!events
                 .iter()
                 .any(|event| matches!(event.kind, SandboxEventKind::Failed { .. })));
+            assert_eq!(count("credential_revoke", "settled").await.unwrap(), 1);
+            assert_eq!(debts.count_documents(origin).await.unwrap(), 1);
         }
-        client.database(&name).drop().await.unwrap();
+        database.drop().await.unwrap();
     }
 
     struct FundingHome(layer3_adapter::HomeVolumeAttachment);
