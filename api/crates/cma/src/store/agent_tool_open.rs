@@ -285,16 +285,18 @@ fn settled(
     if number(lease, "op_fence") != Some(expected.write_fence) {
         return Ok(None);
     }
-    if let Some(settlement) = row
-        .get_document("agent_settled_operation")
-        .ok()
-        .filter(|settlement| number(settlement, "op_fence") == Some(expected.write_fence))
-    {
+    let settlement = row.get_document("agent_settled_operation").ok();
+    if lease.get_str("op_kind").ok() == Some("restart_agent") {
+        let Some(settlement) = settlement else {
+            return Ok(None);
+        };
         let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)? else {
             return Ok(None);
         };
-        let qualified = settlement.get_str("operation_id").ok()
-            == Some(dispatch.operation_id.as_str())
+        let operation_id = dispatch.operation_id.as_str();
+        let qualified = lease.get_str("op_id").ok() == Some(operation_id)
+            && settlement.get_str("operation_id").ok() == Some(operation_id)
+            && number(settlement, "op_fence") == Some(expected.write_fence)
             && number(settlement, "observation_generation")
                 .is_some_and(|generation| generation <= agent.revision)
             && restart_matches(lineage, expected, &dispatch)?
@@ -302,7 +304,7 @@ fn settled(
         return Ok(qualified.then_some(OpenPublication::Published));
     }
     // Startup clears the active lease fields after writing its own Ready receipt.
-    if lease.contains_key("op_id") {
+    if lease.contains_key("op_id") || lease.contains_key("op_kind") {
         return Ok(None);
     }
     let Ok(witness) = row.get_document("startup_ready_receipt") else {
@@ -319,7 +321,14 @@ fn settled(
         expected.provenance.originating_fence,
     )
     .supervisor_operation_key("open_agent_complete");
+    let settlement_matches = settlement.is_none_or(|settlement| {
+        settlement.get_str("operation_id").ok() == Some(operation_id)
+            && number(settlement, "op_fence") == Some(expected.write_fence)
+            && number(settlement, "observation_generation")
+                .is_some_and(|generation| generation <= agent.revision)
+    });
     let qualified = !operation_id.is_empty()
+        && settlement_matches
         && number(witness, "originating_fence") == Some(expected.provenance.originating_fence)
         && witness.get_str("open_request_sha256").ok() == Some(expected.request_sha256)
         && witness.get_str("agent_created_at").ok() == Some(agent.created_at.as_str())
