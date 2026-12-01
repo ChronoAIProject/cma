@@ -71,6 +71,7 @@ export default function RichDocumentEditor({
         role: 'textbox',
         'aria-label': 'Document content',
         'aria-multiline': 'true',
+        'aria-readonly': String(!editable),
       },
       handleClick: (view, _pos, event) => preventEditableLinkNavigation(view, event),
       handleDOMEvents: {

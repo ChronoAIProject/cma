@@ -103,3 +103,55 @@ it.each(['ctrlKey', 'metaKey'])('retains the %s Save shortcut after link clicks'
   expect(onSave).toHaveBeenCalledTimes(1);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['paragraph', 'Saved paragraph.', 'Saved paragraph.'],
+  ['table', '| Item | Value |\n| --- | --- |\n| Row | 1 |', 'Row'],
+])('exposes a read-only %s and restores editing on the same element', (kind, markdown, body) => {
+  const onChange = vi.fn();
+  const props = { source: markdown, onChange, onSave: vi.fn() };
+  const view = render(<RichDocumentEditor {...props} editable />);
+  const content = screen.getByRole('textbox', { name: 'Document content' });
+  for (const editable of [true, false, true]) {
+    view.rerender(<RichDocumentEditor {...props} editable={editable} />);
+    expect(screen.getByRole('textbox', { name: 'Document content' })).toBe(content);
+    expect(content).toHaveAttribute('aria-readonly', String(!editable));
+    expect(content).toHaveAttribute('contenteditable', String(editable));
+    expect(content).toHaveTextContent(body);
+    if (kind === 'table') expect(screen.getByRole('table')).toBeVisible();
+  }
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['text/plain', 'Pasted text', 'Pasted text'],
+  ['text/html', '<h2>Pasted heading</h2>', '## Pasted heading'],
+])(
+  'blocks %s paste in Reading view and round-trips it after returning to Edit',
+  (type, value, expected) => {
+    const onChange = vi.fn<(markdown: string) => void>();
+    const props = { source: '\n', onChange, onSave: vi.fn() };
+    const view = render(<RichDocumentEditor {...props} editable={false} />);
+    const content = screen.getByRole('textbox', { name: 'Document content' });
+    const paste = () =>
+      fireEvent.paste(content, {
+        clipboardData: { files: [], getData: (format: string) => (format === type ? value : '') },
+      });
+    expect(content).toHaveAttribute('aria-readonly', 'true');
+    expect(content).not.toHaveTextContent(/\S/);
+    paste();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(content).not.toHaveTextContent(/\S/);
+
+    view.rerender(<RichDocumentEditor {...props} editable />);
+    paste();
+    const saved = onChange.mock.lastCall?.[0];
+    expect(saved?.trim()).toBe(expected);
+    view.unmount();
+    render(<RichDocumentEditor {...props} source={saved!} editable={false} />);
+    const reopened = screen.getByRole('textbox', { name: 'Document content' });
+    expect(reopened).toHaveAttribute('aria-readonly', 'true');
+    expect(reopened).toHaveTextContent(expected.replace(/^## /, ''));
+    if (type === 'text/html') expect(screen.getByRole('heading', { level: 2 })).toBeVisible();
+  },
+);

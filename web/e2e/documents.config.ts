@@ -14,6 +14,7 @@ export default defineConfig({
     'documents-creation.check.ts',
     'documents-image-insertion.check.ts',
     'documents-outline.check.ts',
+    'documents-reading.check.ts',
     'documents-quota.check.ts',
     'documents-saved-export.check.ts',
     'documents-read-failure.check.ts',
