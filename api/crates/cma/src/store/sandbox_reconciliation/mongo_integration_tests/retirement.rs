@@ -234,7 +234,7 @@ async fn retirement_finality_is_atomic_truthful_and_rejects_delayed_close_public
         assert_eq!(settled.lifecycle.home, sandbox.lifecycle.home);
         assert_eq!(settled.lifecycle.checkpoints, sandbox.lifecycle.checkpoints);
         assert_eq!(settled.credential, sandbox.credential);
-        assert!(settled.lifecycle.operation.is_none());
+        assert_eq!(Some(retire), sandbox.operation_lease());
         for child in &children {
             let after = store.get_agent(&child.id).await.unwrap().unwrap();
             if child.status == AgentStatus::Stopped {
@@ -381,7 +381,17 @@ async fn retirement_finality_refuses_new_child_stale_parent_and_external_debt() 
                             request_sha256: "b".repeat(64),
                         });
                     }
-                    store.save_agent(children[1].revision, child).await.unwrap();
+                    if change == "external_debt" {
+                        let row = crate::store::agents::agent_document(&child).unwrap();
+                        let changed = store.agents.replace_one(
+                            doc! {"_id": child.id.as_str(), "revision": i64::try_from(children[1].revision).unwrap()},
+                            row,
+                        ).await.unwrap();
+                        assert_eq!(changed.modified_count, 1);
+                        assert_eq!(store.get_agent(&child.id).await.unwrap(), Some(child));
+                    } else {
+                        store.save_agent(children[1].revision, child).await.unwrap();
+                    }
                 }
                 _ => unreachable!(),
             }
