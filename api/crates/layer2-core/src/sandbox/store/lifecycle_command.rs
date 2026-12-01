@@ -321,10 +321,7 @@ fn apply_revive(
     }
     if matches!(
         current.status,
-        SandboxStatus::Provisioning
-            | SandboxStatus::Installing
-            | SandboxStatus::CredentialRotating
-            | SandboxStatus::Rotating
+        SandboxStatus::Provisioning | SandboxStatus::Rotating
     ) {
         return Ok(accepted(
             current,
