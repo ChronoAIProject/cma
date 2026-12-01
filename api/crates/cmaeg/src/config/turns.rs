@@ -1,8 +1,6 @@
 use super::{positive_duration, ConfigError};
-use std::{
-    env,
-    time::{Duration, Instant},
-};
+use crate::effective_config::{self as capture, registry};
+use std::time::{Duration, Instant};
 pub const CMAEG_ACCEPT_BUDGET_MS: &str = "CMAEG_ACCEPT_BUDGET_MS";
 pub const CMAEG_TURN_TIMEOUT_MS: &str = "CMAEG_TURN_TIMEOUT_MS";
 pub const CMAEG_DRAIN_SECONDS: &str = "CMAEG_DRAIN_SECONDS";
@@ -30,7 +28,9 @@ impl Default for TurnConfig {
 }
 impl TurnConfig {
     pub(super) fn from_env() -> Result<Self, ConfigError> {
-        let seconds = env::var(CMAEG_DRAIN_SECONDS)
+        let input = capture::unicode(&registry::CMAEG_DRAIN_SECONDS);
+        let source = capture::origin(&input);
+        let seconds = input
             .unwrap_or_else(|_| "660".into())
             .parse::<u64>()
             .ok()
@@ -43,15 +43,29 @@ impl TurnConfig {
             .ok_or_else(|| ConfigError::InvalidManagement {
                 detail: format!("{CMAEG_DRAIN_SECONDS} must be positive and representable"),
             })?;
+        let drain = capture::resolved(
+            &registry::CMAEG_DRAIN_SECONDS,
+            Duration::from_secs(seconds),
+            source,
+        );
         Ok(Self {
             context_retry_enabled: super::routing::write_flag("CMAEG_CONTEXT_RETRY_ENABLED")?,
             provider_execution_attribution_enabled: super::routing::write_flag(
                 "CMAEG_PROVIDER_EXECUTION_ATTRIBUTION_ENABLED",
             )?,
-            accept_budget: positive_duration(CMAEG_ACCEPT_BUDGET_MS, 20000)?,
-            turn_timeout: positive_duration(CMAEG_TURN_TIMEOUT_MS, 600000)?,
-            drain: Duration::from_secs(seconds),
-            busy_retry_max: positive_duration(CMAEG_BUSY_RETRY_MAX_MS, 180000)?,
+            accept_budget: positive_duration(
+                &crate::effective_config::registry::CMAEG_ACCEPT_BUDGET_MS,
+                20000,
+            )?,
+            turn_timeout: positive_duration(
+                &crate::effective_config::registry::CMAEG_TURN_TIMEOUT_MS,
+                600000,
+            )?,
+            drain,
+            busy_retry_max: positive_duration(
+                &crate::effective_config::registry::CMAEG_BUSY_RETRY_MAX_MS,
+                180000,
+            )?,
         })
     }
 }

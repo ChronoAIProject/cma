@@ -152,6 +152,7 @@ mod probe {
         println!("inode_flood=none");
     }
 
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     fn environment() {
         println!("env={}", std::env::vars_os().count());
         for (name, resource) in [

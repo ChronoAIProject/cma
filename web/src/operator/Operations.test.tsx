@@ -340,7 +340,7 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_activity_log']} />);
     await screen.findByText('Refused');
     expect(headers('Activity')).toEqual([
-      'Event time (SGT)',
+      'Recorded time (SGT)',
       'Actor',
       'Entry channel',
       'Action',

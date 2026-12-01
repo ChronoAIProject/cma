@@ -66,6 +66,7 @@ impl App {
     pub async fn with_console() -> Self {
         Self::build(true).await
     }
+    #[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
     async fn build(console: bool) -> Self {
         let restore_delay = std::env::var("CMAEG_LATENCY_RESTORE_DELAY_MS")
             .map(|value| value.parse::<u64>().unwrap())

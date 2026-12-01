@@ -48,6 +48,13 @@ impl DocumentService {
         key: &str,
         body: UpdateDocument,
     ) -> Result<DocumentView, DocumentError> {
+        if body
+            .markdown
+            .as_ref()
+            .is_some_and(|source| source.len() > MAX_DOCUMENT_BYTES)
+        {
+            return Err(DocumentError::SourceTooLarge);
+        }
         if body.title.as_ref().is_some_and(|v| !types::valid_title(v))
             || body
                 .markdown

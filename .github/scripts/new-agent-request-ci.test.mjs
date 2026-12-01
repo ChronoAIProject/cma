@@ -31,7 +31,7 @@ function verify(workflow, suite) {
     /failure\(\) && steps\.new_agent_request\.outcome == 'failure'/,
   );
   for (const contract of [
-    /testMatch:\s*\[\s*'new-agent-request\.check\.ts',\s*'task-draft-ownership\.check\.ts',\s*'task-templates\.check\.ts',\s*'public-journeys\.check\.ts',\s*'home-simplification\.check\.ts',\s*'preparation-simplification\.check\.ts',\s*'preparation-route-transition\.check\.ts',?\s*\]/,
+    /testMatch:\s*\[\s*'new-agent-request\.check\.ts',\s*'task-draft-ownership\.check\.ts',\s*'task-templates\.check\.ts',\s*'public-journeys\.check\.ts',\s*'trigger-publisher-fields\.check\.ts',\s*'home-simplification\.check\.ts',\s*'preparation-simplification\.check\.ts',\s*'preparation-route-transition\.check\.ts',\s*'preparation-timeline\.check\.ts',\s*'workspace-agent-creation\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -67,9 +67,12 @@ for (const file of [
   "task-draft-ownership.check.ts",
   "task-templates.check.ts",
   "public-journeys.check.ts",
+  "trigger-publisher-fields.check.ts",
   "home-simplification.check.ts",
   "preparation-simplification.check.ts",
   "preparation-route-transition.check.ts",
+  "preparation-timeline.check.ts",
+  "workspace-agent-creation.check.ts",
 ]) {
   test(`omitting or replacing ${file} fails the complete-suite contract`, () => {
     assert.throws(() => verify(workflow, config.replace(`'${file}',`, "")));

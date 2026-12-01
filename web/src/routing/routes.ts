@@ -36,6 +36,7 @@ export type AppRoute =
   | { readonly kind: 'launch'; readonly launchId: string }
   | { readonly kind: 'operations' }
   | { readonly kind: 'usage' }
+  | { readonly kind: 'account_deletion' }
   | { readonly kind: 'not_found'; readonly pathname: string };
 
 const PROFILE_KINDS: readonly ProfileKind[] = ['agent', 'workspace', 'sandbox'];
@@ -103,6 +104,7 @@ export function parseRoute(pathname: string): AppRoute {
 
   if (path.length === 2) {
     const [resource = '', id = ''] = path;
+    if (resource === 'account' && id === 'deletion') return { kind: 'account_deletion' };
     if (resource === 'settings' && (id === 'general' || id === 'usage')) return { kind: 'usage' };
     if (resource === 'docs') {
       const view = docsView(`/docs/${id}`);
@@ -216,6 +218,8 @@ export function routePath(route: AppRoute): string {
       return '/operations';
     case 'usage':
       return '/usage';
+    case 'account_deletion':
+      return '/account/deletion';
     case 'not_found':
       return route.pathname;
   }

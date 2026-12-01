@@ -231,7 +231,10 @@ it('creates the Agent in the Workspace whose row opened New agent', async () => 
   );
   await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
   const dialog = await screen.findByRole('dialog', { name: 'New task' });
-  expect(within(dialog).getByText('Creating in Workspace wsp_1')).toBeInTheDocument();
+  expect(within(dialog).getByText('Creating in Workspace chrono-bot')).toBeInTheDocument();
+  expect(
+    within(dialog).getByRole('heading', { name: 'New task in Workspace chrono-bot' }),
+  ).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Add git repo' })).toBeDisabled();
   expect(within(dialog).getByRole('button', { name: 'Add git repo' })).toHaveAccessibleDescription(
     /Repository context is inherited/,

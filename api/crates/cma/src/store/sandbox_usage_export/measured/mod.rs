@@ -37,4 +37,4 @@ fn unavailable(_: impl std::fmt::Display) -> SandboxStoreError {
 }
 
 #[cfg(test)]
-mod mongo_tests;
+pub(super) mod mongo_tests;

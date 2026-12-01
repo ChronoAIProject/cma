@@ -35,11 +35,14 @@ struct Fixture {
 
 impl Fixture {
     async fn new(enabled: bool) -> Self {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        Self::with_uri(&uri, enabled).await
+    }
+
+    async fn with_uri(uri: &str, enabled: bool) -> Self {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let trace = commands.clone();
-        let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
-            .await
-            .unwrap();
+        let mut options = ClientOptions::parse(uri).await.unwrap();
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             if let CommandEvent::Started(event) = event {
                 trace.lock().unwrap().push(event.command);
@@ -83,20 +86,27 @@ impl Fixture {
     }
 
     async fn parent_with_generation(&self, owner: &str, generation: Option<u64>) -> Sandbox {
+        self.parent_at(owner, generation, NOW).await
+    }
+
+    async fn parent_at(&self, owner: &str, generation: Option<u64>, at: &str) -> Sandbox {
         let mut parent = sandbox(&layer2_core::SandboxId::generate().to_string());
         parent.owner = layer2_core::SubjectId::new(owner);
         parent.name = format!("fixture-{}", uuid::Uuid::new_v4().simple());
+        parent.created_at = at.into();
+        parent.updated_at = at.into();
+        parent.last_activity_at = at.into();
         parent.runtime = Some(RuntimeBinding {
             runtime_id: "runtime-fixture".into(),
             runtime_version: "image-fixture".into(),
-            bound_at: NOW.into(),
+            bound_at: at.into(),
             boot_id: None,
             provision_generation: generation,
         });
         parent.lifecycle.runtime_generation_high_water = generation.unwrap_or(0);
         self.store.create_sandbox(parent.clone()).await.unwrap();
         self.store
-            .append_sandbox_event(&parent.id, NOW.into(), SandboxEventKind::Created)
+            .append_sandbox_event(&parent.id, at.into(), SandboxEventKind::Created)
             .await
             .unwrap();
         parent
@@ -138,6 +148,9 @@ impl Fixture {
             .collect()
     }
 }
+
+#[path = "mongo_tests/shadow_cases.rs"]
+pub(super) mod shadow_cases;
 
 fn config() -> UsageCaptureConfig {
     UsageCaptureConfig {

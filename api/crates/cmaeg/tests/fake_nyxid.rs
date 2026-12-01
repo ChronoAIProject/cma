@@ -242,6 +242,13 @@ async fn introspect(
             "alice".to_owned()
         }
         Some("token-bob") => "bob".to_owned(),
+        Some(
+            "fixture-settings"
+            | "fixture-settings-foreign"
+            | "fixture-settings-expired"
+            | "fixture-settings-wildcard"
+            | "fixture-settings-admin",
+        ) => "alice".to_owned(),
         Some(token) if state.oauth.subject_of(token).is_some() => {
             state.oauth.subject_of(token).unwrap()
         }
@@ -252,13 +259,30 @@ async fn introspect(
         .unwrap()
         .as_secs()
         + 3600;
+    let token = form.get("token").map(String::as_str);
+    let service = if token == Some("fixture-settings-foreign") {
+        "cma"
+    } else {
+        "cma-event-gateway"
+    };
+    let expiry = if token == Some("fixture-settings-expired") {
+        expiry - 7200
+    } else {
+        expiry
+    };
     Json(
         serde_json::json!({"active":true,"sub":subject,"iss":state.issuer,"exp":expiry,
-        "token_type":"access","resource":[format!("{}/api/v1/proxy/s/cma-event-gateway",state.issuer)],
+        "token_type":"access","resource":[format!("{}/api/v1/proxy/s/{service}",state.issuer)],
         "permissions":if form.get("token").map(String::as_str) == Some("token-alice-manager") {
             vec!["cma-eg:channels:read", "cma-eg:channels:create", "cma-eg:channels:update"]
         } else if form.get("token").map(String::as_str) == Some("token-alice-create-only") {
             vec!["cma-eg:channels:create"]
+        } else if matches!(token, Some("fixture-settings" | "fixture-settings-foreign" | "fixture-settings-expired")) {
+            vec!["cma:admin:settings"]
+        } else if token == Some("fixture-settings-wildcard") {
+            vec!["cma:*"]
+        } else if token == Some("fixture-settings-admin") {
+            vec!["cma:admin"]
         } else { vec!["cma-eg:admin"] }}),
     )
 }

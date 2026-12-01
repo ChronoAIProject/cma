@@ -1,13 +1,38 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconCopyOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../ui/icons';
 import './DocumentSaveNotice.css';
+
+export function DocumentSaveButton({
+  unavailable,
+  pending,
+  onSave,
+}: {
+  readonly unavailable: boolean;
+  readonly pending: boolean;
+  readonly onSave: () => Promise<void>;
+}) {
+  return (
+    <Button
+      size="sm"
+      variant="primary"
+      disabled={unavailable && !pending}
+      aria-disabled={pending}
+      onClick={() => {
+        if (!unavailable && !pending) void onSave();
+      }}
+    >
+      Save
+    </Button>
+  );
+}
 
 interface DocumentSaveNoticeProps {
   readonly text: string;
   readonly busy: boolean;
   readonly canRetry: boolean;
   readonly error?: string;
+  readonly returnFocus?: RefObject<HTMLElement | null>;
   readonly onRetry: () => void;
 }
 
@@ -16,8 +41,10 @@ export function DocumentSaveNotice({
   busy,
   canRetry,
   error,
+  returnFocus,
   onRetry,
 }: DocumentSaveNoticeProps) {
+  const notice = useRef<HTMLElement>(null);
   const titleId = useId();
   const copyId = useId();
   const attempt = useRef(0);
@@ -31,6 +58,17 @@ export function DocumentSaveNotice({
     },
     [],
   );
+  useLayoutEffect(() => {
+    const panel = notice.current;
+    const target = returnFocus?.current;
+    return () => {
+      if (!panel?.contains(document.activeElement)) return;
+      // Acknowledgement removes this notice and re-enables the title in the same commit.
+      queueMicrotask(() => {
+        if (document.activeElement === document.body && target?.isConnected) target.focus();
+      });
+    };
+  }, [returnFocus]);
   const copyText = async () => {
     if (copy?.state === 'copying') return;
     const current = ++attempt.current;
@@ -45,7 +83,7 @@ export function DocumentSaveNotice({
   };
   const copied = copy?.text === text && copy.state === 'copied';
   return (
-    <section className="document-save-notice" aria-labelledby={titleId}>
+    <section className="document-save-notice" aria-labelledby={titleId} ref={notice}>
       <div className="document-save-notice__message" role={busy ? undefined : 'alert'}>
         <h2 id={titleId}>
           <IconWarningOutline16 />
@@ -67,8 +105,11 @@ export function DocumentSaveNotice({
         <Button
           variant="primary"
           icon={<IconRefreshOutline16 />}
-          disabled={busy || !canRetry}
-          onClick={onRetry}
+          disabled={!busy && !canRetry}
+          aria-disabled={busy}
+          onClick={() => {
+            if (!busy && canRetry) onRetry();
+          }}
         >
           Retry same save
         </Button>

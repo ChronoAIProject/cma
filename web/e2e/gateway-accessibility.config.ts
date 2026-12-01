@@ -9,7 +9,12 @@ const baseURL = 'http://127.0.0.1:4383';
 export default defineConfig({
   projects: browserProjects(),
   testDir: '.',
-  testMatch: ['gateway-accessibility.check.ts', 'gateway-landmark.check.ts'],
+  testMatch: [
+    'gateway-accessibility.check.ts',
+    'gateway-landmark.check.ts',
+    'gateway-axe.check.ts',
+    'denied-agent-navigation.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,

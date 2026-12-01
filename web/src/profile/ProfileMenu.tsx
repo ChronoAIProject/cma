@@ -1,5 +1,5 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import { ConsentDocuments } from '../auth/ConsentDocuments';
+import { useEffect, useRef, useState } from 'react';
+import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
 import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
@@ -38,6 +38,7 @@ const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   docs: { kind: 'docs' },
   operations: { kind: 'operations' },
   usage: { kind: 'usage' },
+  'account-deletion': { kind: 'account_deletion' },
 };
 
 export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>): string {
@@ -51,14 +52,19 @@ export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>
 }
 
 export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: ProfileMenuProps) {
-  const consentDocuments = useContext(ConsentDocuments);
-  const legalTerms = consentDocuments === undefined ? user.legalTerms : consentDocuments;
+  const legalTerms = useConsentDocuments(user.legalTerms);
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();
   const appearance = useAppearance();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [avatarBroken, setAvatarBroken] = useState(false);
+  const accountName = user.displayName ?? user.handle;
+  const accountLabel =
+    !collapsed && user.email
+      ? `Account menu for ${accountName} ${user.email}`
+      : `Account menu for ${accountName}`;
+  const showInitials = user.avatarUrl === undefined || avatarBroken;
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [builds, setBuilds] = useState<Awaited<ReturnType<typeof readServiceBuilds>>>();
   const buildInfo = describeBuilds(builds);
@@ -123,6 +129,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : []),
     ...(user.privacyExport === true
       ? [{ id: 'privacy-export', icon: <IconBrowseOutline16 />, label: 'Export account data' }]
+      : []),
+    ...(!user.visitor && onNavigate
+      ? [{ id: 'account-deletion', icon: <IconBrowseOutline16 />, label: 'Account deletion' }]
       : []),
     ...(canOperate
       ? [{ id: 'operations', icon: <IconSettingsOutline16 />, label: 'Operations' }]
@@ -258,17 +267,19 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
             ref={triggerRef}
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label={`Account menu for ${user.displayName ?? user.handle}`}
+            aria-label={accountLabel}
             onClick={() => {
               clearCopy();
               setBuilds(undefined);
               setOpen((wasOpen) => !wasOpen);
             }}
           >
-            <span className="profile__face" aria-hidden="true">
-              {user.avatarUrl === undefined || avatarBroken ? (
-                initialsFor(user)
-              ) : (
+            <span
+              className="profile__face"
+              aria-hidden="true"
+              data-initials={showInitials ? initialsFor(user) : undefined}
+            >
+              {showInitials ? null : (
                 <img
                   className="profile__avatar"
                   src={user.avatarUrl}
@@ -280,9 +291,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
               )}
             </span>
             <span className="profile__who">
-              <span className="profile__name">{user.displayName ?? user.handle}</span>
+              <span className="profile__name">{accountName}</span>
               {user.email === undefined ? null : (
-                <span className="profile__email">{user.email}</span>
+                <span className="profile__email"> {user.email}</span>
               )}
             </span>
           </button>

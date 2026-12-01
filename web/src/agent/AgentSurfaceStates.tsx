@@ -5,6 +5,7 @@ import { SkeletonRows } from '../ui/Skeleton';
 import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { Alert } from '../ui/Alert';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Presence } from '../ui/Presence';
 import { IconCloseOutline16 } from '../ui/icons';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
@@ -68,6 +69,7 @@ export function AgentSurfaceIssue({
   unconfirmed = false,
   onRetry,
   retryScheduled = false,
+  restoreFocus = false,
   onDismiss,
 }: {
   readonly issue?: string;
@@ -75,6 +77,7 @@ export function AgentSurfaceIssue({
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
   readonly retryScheduled?: boolean;
+  readonly restoreFocus?: boolean;
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
@@ -87,6 +90,8 @@ export function AgentSurfaceIssue({
       ) : (
         <Alert
           tone="error"
+          tabIndex={restoreFocus ? -1 : undefined}
+          ref={restoreFocus ? focusWhenUnclaimed : undefined}
           actions={
             <>
               {onRetry ? (

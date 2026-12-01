@@ -6,6 +6,7 @@ use crate::{AgentId, SubjectId};
 
 mod ledger;
 pub use ledger::{OwnerBudget, TurnReservation};
+pub mod parent_certification;
 mod request;
 pub use request::{
     ModelRequest, RequestBudget, RequestHold, RequestModelPolicy, RequestScope, RequestUsage,

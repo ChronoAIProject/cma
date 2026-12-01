@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { AgentLifecycleOperationView } from '../api/client';
 import type { Intent } from './lifecycleIntentStorage';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { DocsLink } from '../services/DocsLink';
 import { DiscardWaitingCreation } from './DiscardWaitingCreation';
 import { PreparationView, type PreparationMotionContext } from '../preparation/PreparationView';
@@ -22,6 +23,25 @@ export function TaskQuotaNotice({
   );
 }
 
+export function TaskCreationFailure({
+  message,
+  restoreFocus,
+}: {
+  readonly message: string;
+  readonly restoreFocus: boolean;
+}) {
+  return (
+    <p
+      className="task-home__alert"
+      role="alert"
+      tabIndex={restoreFocus ? -1 : undefined}
+      ref={restoreFocus ? focusWhenUnclaimed : undefined}
+    >
+      {message}
+    </p>
+  );
+}
+
 export function TaskCreationStatus({
   intent,
   operation: observation,
@@ -33,6 +53,7 @@ export function TaskCreationStatus({
   recovery,
   draft,
   titleId,
+  focusHeading,
   hasFollowUp,
   onDiscardWaiting,
 }: {
@@ -48,6 +69,7 @@ export function TaskCreationStatus({
   readonly recovery?: ReactNode;
   readonly draft?: ReactNode;
   readonly titleId?: string;
+  readonly focusHeading?: boolean;
 }) {
   if (!intent) return null;
   const operation =
@@ -58,6 +80,7 @@ export function TaskCreationStatus({
   return (
     <PreparationView
       titleId={titleId}
+      focusHeading={focusHeading}
       motion={motion && { ...motion, requestKey: intent.key, agentId: intent.agentId }}
       model={derivePreparationView({
         receipt: intent.receipt,

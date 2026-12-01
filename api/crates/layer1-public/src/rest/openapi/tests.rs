@@ -83,6 +83,27 @@ fn usage_and_agent_pagination_document_runtime_limits_and_problem_responses() {
 }
 
 #[test]
+fn receipt_routes_document_retryable_problem_responses() {
+    let document = serde_json::to_value(document()).unwrap();
+    for path in [
+        "/api/v1/usage/metrics/receipts/sandboxes/{sandbox}",
+        "/api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}",
+    ] {
+        let responses = &operation(&document, "get", path)["responses"];
+        for status in ["429", "503"] {
+            assert_eq!(
+                responses[status]["headers"]["Retry-After"]["schema"]["type"],
+                "integer"
+            );
+            assert_eq!(
+                responses[status]["content"]["application/problem+json"]["schema"]["$ref"],
+                "#/components/schemas/ProblemDocument"
+            );
+        }
+    }
+}
+
+#[test]
 fn event_worker_list_documents_optional_query_parameters() {
     let document = serde_json::to_value(document()).expect("OpenAPI serializes");
     let parameters = operation(&document, "get", "/api/v1/event-worker-profiles")["parameters"]

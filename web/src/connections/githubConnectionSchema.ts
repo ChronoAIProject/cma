@@ -45,14 +45,19 @@ function choice(value: unknown, manageUrl: string) {
   return { ...row, manage_url: href, account: optionalAccount(record(value).account) };
 }
 
-export type GitHubConnection = ReturnType<typeof choice>;
+export type GitHubConnection = Omit<ReturnType<typeof choice>, 'manage_url' | 'account'> & {
+  readonly manage_url?: string;
+  readonly account?: { readonly login: string; readonly accountKey?: string };
+  readonly observedScopes?: readonly string[] | null;
+  readonly state?: 'active' | 'inactive' | 'revoked' | 'unknown';
+};
 const reportSchema = object({ owner: text, github: record });
 type Inventory = Output<typeof reportSchema>['github'];
 
 export type GitHubInventory =
   | {
       readonly kind: 'available';
-      readonly manageUrl: string;
+      readonly manageUrl?: string;
       readonly rows: readonly GitHubConnection[];
     }
   | { readonly kind: 'unavailable'; readonly manageUrl?: string };
@@ -60,7 +65,10 @@ export type GitHubInventory =
 function parseInventory(github: Inventory, manageUrl: string): GitHubInventory {
   const entries = github.connections;
   if (!Array.isArray(entries) || entries.length > 12) return { kind: 'unavailable', manageUrl };
-  const rows = entries.map((entry: unknown) => choice(entry, manageUrl));
+  const rows = entries.map((entry: unknown): GitHubConnection => {
+    const row = choice(entry, manageUrl);
+    return { ...row, observedScopes: row.account?.observed_scopes };
+  });
   if (new Set(rows.map((row) => row.id)).size !== rows.length)
     return { kind: 'unavailable', manageUrl };
   return { kind: 'available', manageUrl, rows };

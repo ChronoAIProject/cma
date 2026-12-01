@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError } from '../../api-client/errors';
@@ -134,4 +135,54 @@ it('honors Retry-After without automatically reading or changing scope', async (
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('announces zero matches and restores matches while retaining selected and required services', async () => {
+  const user = userEvent.setup();
+  const catalog = {
+    listServices: vi.fn().mockResolvedValue([service, { id: 'storage', name: 'Storage' }]),
+  };
+  const onChange = vi.fn();
+  render(
+    <ServicePicker
+      catalog={catalog}
+      value={['storage']}
+      fixed={[{ id: 'ornn-api', reason: 'Required' }]}
+      disabled={false}
+      onChange={onChange}
+    />,
+  );
+  await screen.findByRole('checkbox', { name: 'GitHub' });
+  const search = screen.getByRole('textbox', { name: 'Search services' });
+  const status = screen.getByRole('status');
+  await user.type(search, 'missing');
+  expect(status).toHaveTextContent('No services match your search.');
+  expect(screen.queryByRole('checkbox', { name: 'GitHub' })).not.toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'Storage' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'ornn-api Required' })).toBeChecked();
+  expect(search).toHaveFocus();
+  await user.clear(search);
+  expect(screen.getByRole('status')).toBe(status);
+  expect(status).toHaveTextContent('3 services');
+  expect(screen.getByRole('checkbox', { name: 'GitHub' })).toBeVisible();
+  expect(search).toHaveFocus();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('returns focus to search when an unmatched service is unchecked and disappears', async () => {
+  const catalog = { listServices: vi.fn().mockResolvedValue([service]) };
+  function Selection() {
+    const [value, setValue] = useState<readonly string[]>([service.id]);
+    return <ServicePicker catalog={catalog} value={value} onChange={setValue} disabled={false} />;
+  }
+  const user = userEvent.setup();
+  render(<Selection />);
+  const selected = await screen.findByRole('checkbox', { name: 'GitHub' });
+  const search = screen.getByRole('textbox', { name: 'Search services' });
+  await user.type(search, 'missing');
+  await user.tab();
+  expect(selected).toHaveFocus();
+  await user.keyboard(' ');
+  expect(selected).not.toBeInTheDocument();
+  expect(search).toHaveFocus();
 });

@@ -215,7 +215,7 @@ function Entry({
           forgetIntent(selected.id);
           setExisting(repeat);
         } else {
-          setError(refusalSentence(cause));
+          setError(refusalSentence(cause, isUnsettledCommand(cause)));
           const refused = needsSandboxCredentialSetup(cause);
           setNeedsSignIn(refused || cause instanceof CredentialAccountError);
           if (refused) {

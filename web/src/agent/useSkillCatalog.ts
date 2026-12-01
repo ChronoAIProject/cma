@@ -53,6 +53,12 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
   useEffect(() => {
     if (!active || !source) return;
     const request = new AbortController();
+    const isCurrent = (previous: CatalogState) =>
+      !request.signal.aborted &&
+      previous.source === source &&
+      previous.active &&
+      previous.query === query &&
+      previous.revision === revision;
     const timer = setTimeout(
       () => {
         void Promise.resolve()
@@ -63,7 +69,7 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
           .then((page) => {
             if (request.signal.aborted) return;
             setState((previous) => {
-              if (request.signal.aborted) return previous;
+              if (!isCurrent(previous)) return previous;
               if (
                 page.next !== undefined &&
                 (page.next === cursor || previous.seen.includes(page.next))
@@ -97,12 +103,16 @@ export function useSkillCatalog(source: SkillCatalogClient | undefined, active: 
               failure,
               failure instanceof ApiError && failure.status === 429 ? 1000 : 0,
             );
-            setState((previous) => ({
-              ...previous,
-              phase: 'failed',
-              failure,
-              retryAt: delay ? Date.now() + delay : 0,
-            }));
+            setState((previous) =>
+              isCurrent(previous)
+                ? {
+                    ...previous,
+                    phase: 'failed',
+                    failure,
+                    retryAt: delay ? Date.now() + delay : 0,
+                  }
+                : previous,
+            );
           });
       },
       Math.max(200, notBefore - Date.now()),

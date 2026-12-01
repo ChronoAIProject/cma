@@ -66,8 +66,13 @@ export function RepositoryConnectionRepair({
             ) : null}
           </>
         ) : null}
-        {reason !== 'runtime_unsupported' && !exact ? (
-          <GitHubConnectionCard owner={owner} target={target} repositoryRecovery />
+        {reason !== 'runtime_unsupported' ? (
+          <GitHubConnectionCard
+            owner={owner}
+            target={target}
+            operation={repair?.operation}
+            repositoryRecovery
+          />
         ) : null}
         <Button
           size="sm"

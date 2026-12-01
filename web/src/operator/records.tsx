@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, type Ref } from 'react';
 import { Presence } from '../ui/Presence';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -14,16 +14,22 @@ export interface RecordPage<T> {
   readonly next?: string | null;
 }
 
-export function useRecords<T>(
-  load: (cursor: string | undefined, signal: AbortSignal) => Promise<RecordPage<T>>,
-  { retainOnError = true }: { readonly retainOnError?: boolean } = {},
+export function useRecords<Page extends RecordPage<unknown>>(
+  load: (cursor: string | undefined, signal: AbortSignal) => Promise<Page>,
+  {
+    retainOnError = true,
+    describeFailure = operatorFailure,
+  }: {
+    readonly retainOnError?: boolean;
+    readonly describeFailure?: (error: unknown) => OperatorFailure;
+  } = {},
 ) {
   const [pages, setPages] = useState<readonly { cursor: string | undefined; offset: number }[]>([
     { cursor: undefined, offset: 0 },
   ]);
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<{
-    page?: RecordPage<T>;
+    page?: Page;
     error?: OperatorFailure;
     loading: boolean;
   }>({ loading: true });
@@ -40,13 +46,13 @@ export function useRecords<T>(
         if (!controller.signal.aborted)
           setState((previous) => ({
             ...(retainOnError ? previous : {}),
-            error: operatorFailure(error),
+            error: describeFailure(error),
             loading: false,
           }));
       },
     );
     return () => controller.abort();
-  }, [load, cursor, reload, retainOnError]);
+  }, [load, cursor, reload, retainOnError, describeFailure]);
   const refresh = () => {
     setState((previous) => ({ ...previous, error: undefined, loading: true }));
     setReload((value) => value + 1);
@@ -107,23 +113,26 @@ export function RecordControls({
   previous,
   next,
   position,
+  refreshRef,
 }: {
   readonly loading: boolean;
   readonly refresh: () => void;
   readonly previous?: () => void;
   readonly next?: () => void;
   readonly position?: ReactNode;
+  readonly refreshRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="operator-actions">
       <Button
+        ref={refreshRef}
         size="sm"
-        disabled={loading}
-        aria-label="Refresh records"
-        title="Refresh records"
+        aria-disabled={loading || undefined}
         icon={<IconRefreshOutline16 />}
-        onClick={refresh}
-      />
+        onClick={loading ? undefined : refresh}
+      >
+        Refresh records
+      </Button>
       <PageButton
         label="Previous page"
         icon={<IconChevronLeftOutline14 />}
