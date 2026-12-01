@@ -252,6 +252,82 @@ async fn a_trait_object_drives_two_agents_in_distinct_worktrees_end_to_end() {
 }
 
 #[tokio::test]
+async fn removing_an_absent_workspace_blocks_its_delayed_first_initialize() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = bootstrap_request(&receiver, "delayed-workspace-bootstrap");
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    let origin = |originating_fence| MutationProvenance {
+        originating_fence,
+        runtime: receiver.clone(),
+        workspace_id: None,
+    };
+    let mut remove = FencedRequest::new_v4(
+        2,
+        RemoveWorkspacePayload {
+            rt_op_id: "a".repeat(64),
+            workspace_id: "workspace-old".into(),
+            name: "shared".into(),
+            agent_slots: Vec::new(),
+        },
+        origin(2),
+    );
+    let removed = adapter.remove_workspace(&handle, &remove).await.unwrap();
+    let mut delayed = FencedRequest::new_v4(
+        1,
+        InitializeWorkspacePayload {
+            rt_op_id: "b".repeat(64),
+            workspace: WorkspacePlan {
+                workspace_id: "workspace-old".into(),
+                name: "shared".into(),
+                source: crate::WorkspaceSource::Init,
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+            setup: CommandPlan {
+                commands: Vec::new(),
+                ..bootstrap.request.install
+            },
+        },
+        origin(1),
+    );
+    assert_eq!(
+        adapter.initialize_workspace(&handle, &delayed).await,
+        Err(AdapterError::StaleFence { current_fence: 2 })
+    );
+    delayed.authority_fence = 3;
+    assert!(matches!(
+        adapter.initialize_workspace(&handle, &delayed).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert!(!backend
+        .snapshot(&handle)
+        .await
+        .unwrap()
+        .workspaces
+        .contains_key("shared"));
+
+    let mut successor = delayed;
+    successor.authority_fence = 1;
+    successor.request.rt_op_id = "c".repeat(64);
+    successor.request.workspace.workspace_id = "workspace-next".into();
+    let added = adapter
+        .initialize_workspace(&handle, &successor)
+        .await
+        .unwrap();
+    remove.authority_fence = 4;
+    let replay = adapter.remove_workspace(&handle, &remove).await.unwrap();
+    assert_eq!(replay.receipt, removed.receipt);
+    assert_eq!(replay.authority_fence, 4);
+    assert_eq!(
+        backend.snapshot(&handle).await.unwrap().workspaces["shared"],
+        added.receipt.workspace
+    );
+}
+
+#[tokio::test]
 async fn every_agent_uses_the_sandbox_wide_model_access_mode() {
     let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
     let handle = adapter.provision(&sandbox_spec(true)).await.unwrap();
