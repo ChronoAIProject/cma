@@ -94,7 +94,22 @@ impl Agent {
             || self.conversation.first_message.is_some()
             || self.conversation.operation.is_some();
         let operation_lease = self.operation_lease();
-        let scheduled_operation = operation_lease.map(|lease| lease.op_kind);
+        let scheduled_operation = operation_lease.map(|lease| lease.op_kind).filter(|kind| {
+            matches!(
+                (self.status, *kind),
+                (AgentStatus::Starting, MajorOpKind::StartAgent)
+                    | (AgentStatus::Stopping, MajorOpKind::StopAgent)
+                    | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
+                    | (
+                        AgentStatus::Deleting | AgentStatus::Failed,
+                        MajorOpKind::DeleteAgent
+                    )
+                    | (
+                        AgentStatus::Working | AgentStatus::WaitingApproval,
+                        MajorOpKind::Turn
+                    )
+            )
+        });
         let cleanup_scheduled = scheduled_operation == Some(MajorOpKind::DeleteAgent);
         let route = if self.status != AgentStatus::Failed {
             "changed_agent_state_requires_reclassification"
