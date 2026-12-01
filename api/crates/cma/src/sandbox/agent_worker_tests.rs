@@ -544,6 +544,16 @@ mod lifecycle_mongo {
             panic!("reply loss must neither initiate rollback nor purge the opened slot")
         }
 
+        async fn schedule_startup_hold(
+            &self,
+            _: &AgentStartupClaim,
+            _: &OperationContext,
+            _: i64,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            panic!("the Open replay fixture must complete without a runtime hold")
+        }
+
         async fn publish_failed_startup(
             &self,
             _: &AgentStartupClaim,
