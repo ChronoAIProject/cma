@@ -350,9 +350,7 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
 
 mod durable_control_tests;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn c5_stop_first_prompt_restart_without_conflict() {
+pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
     use crate::sandbox::agent_process_proof::RestartObservation;
     use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
     use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};

@@ -75,9 +75,7 @@ impl HostedBackend for RestartReplyBackend {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn c5_restart_45s_late_open_cannot_publish() {
+pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     use super::cleanup_scheduling_tests::ScopedDeleteFixture;
     use crate::sandbox::{agent_process_proof::RestartObservation, agent_worker::ScheduleOutcome};
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -158,7 +156,9 @@ async fn c5_restart_45s_late_open_cannot_publish() {
         harness.stored(&agent.id).await.status,
         AgentStatus::Restarting
     );
-    first.await;
+    tokio::time::timeout(Duration::from_secs(12), first)
+        .await
+        .expect("the attempt must release its expired worker lease");
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let remaining = u64::try_from(lease.deadline_at_ms.saturating_sub(now_ms)).unwrap_or_default();
     tokio::time::sleep(Duration::from_millis(remaining)).await;
@@ -190,7 +190,10 @@ async fn c5_restart_45s_late_open_cannot_publish() {
         .agents
         .is_empty());
     release.send(()).unwrap();
-    assert!(!late_delivery.await.unwrap());
+    assert!(!tokio::time::timeout(Duration::from_secs(5), late_delivery)
+        .await
+        .unwrap()
+        .unwrap());
     assert_eq!(harness.stored(&agent.id).await, stopped);
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
     maintenance.abort();
