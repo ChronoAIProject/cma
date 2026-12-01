@@ -119,7 +119,21 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
             .unwrap()
             .contains("invalid_run_request"));
     }
+    assert!(replicas
+        .iter()
+        .all(|replica| replica.relay.available_test_ordinary_slots() == 0));
     drop(ordinary_bodies);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while replicas
+            .iter()
+            .any(|replica| replica.relay.available_test_ordinary_slots() != 1)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    available(&replicas, &expected).await;
     drop(local);
     available(&replicas, &[1, 1]).await;
     let remote = request(peer).send().await.unwrap();
