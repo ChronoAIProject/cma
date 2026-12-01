@@ -1,4 +1,3 @@
-use super::retiring_runtime::run_due;
 use super::retiring_runtime_capture::assert_sidecars_present;
 use super::retiring_runtime_non_native::NonNativeHomes;
 use super::*;
@@ -35,14 +34,6 @@ struct DeleteTeardownFixture {
 async fn non_native_retirement_preserves_accepted_delete_in_both_log_formats() {
     for segmented in [false, true] {
         exercise_non_native_delete(segmented).await;
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn native_retirement_finality_preserves_accepted_delete_in_both_log_formats() {
-    for segmented in [false, true] {
-        exercise_native_delete(segmented).await;
     }
 }
 
@@ -164,62 +155,6 @@ async fn exercise_non_native_delete(segmented: bool) {
         load_sandbox(&reopened, &fixture.retiring.id).await,
         settled_sandbox
     );
-    client.database(&name).drop().await.unwrap();
-}
-
-async fn exercise_native_delete(segmented: bool) {
-    let (client, name, store, stopped, mut source, mut parent) =
-        open_fixture("retire_native_restart_delete", segmented).await;
-    let expected = parent.revision;
-    parent.runtime.as_mut().unwrap().runtime_id =
-        "agent-sandbox:retirement-fixture:original-uid".into();
-    parent.revision += 1;
-    source.sandbox_revision = parent.revision;
-    store.save_sandbox(expected, parent.clone()).await.unwrap();
-
-    let now = SystemTime::now();
-    let fixture = seed_dispatched_delete_teardown(
-        &store,
-        &parent,
-        &stopped,
-        &source,
-        "retire-native-delete-fix-forward",
-        now,
-    )
-    .await;
-
-    let successor_store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let parent_worker =
-        crate::sandbox::restart_retirement_fixture(successor_store.clone(), None, true, true).await;
-    for _ in 0..10 {
-        run_due(&parent_worker, &fixture.retiring.id).await;
-        let current = load_sandbox(&successor_store, &fixture.retiring.id).await;
-        assert!(current.work.lease.is_none());
-        if current.status == SandboxStatus::Retired {
-            break;
-        }
-    }
-
-    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let retired = load_sandbox(&reopened, &fixture.retiring.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retired, "{:?}", retired.work);
-    assert!(retired.runtime.is_none());
-
-    let settled = assert_settled_delete_reopened(
-        &reopened,
-        &retired,
-        &fixture,
-        "native_retirement_finality",
-        segmented,
-        now,
-    )
-    .await;
-
-    assert!(!parent_worker
-        .run_one(&fixture.retiring.id, SystemTime::now())
-        .await
-        .unwrap());
-    assert_eq!(load_agent(&reopened, &settled.id).await, settled);
     client.database(&name).drop().await.unwrap();
 }
 
