@@ -311,10 +311,12 @@ impl MongoSandboxStore {
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::{AgentControlTarget, AgentRestartAcceptance},
-            AgentStatus, AgentStopReason,
+            AgentStatus, AgentStopReason, SandboxEventKind,
         };
 
-        if lease.op_kind != MajorOpKind::RestartAgent || lease.phase != OpExecPhase::FencingRollback
+        if lease.op_kind != MajorOpKind::RestartAgent
+            || lease.phase != OpExecPhase::FencingRollback
+            || layer2_core::seconds_from_rfc3339(at).is_none()
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -425,11 +427,10 @@ impl MongoSandboxStore {
         fields.insert("agent_restart_rollback_finality", &witness);
         let result = transition_with_fence_where(&self.agents, &mut tx, agent.id.as_str(),
             lease.op_fence, "restarting", doc! {
-                "op_lease.op_id": &lease.op_id,
-                "op_lease.owner_member": &lease.owner_member,
-                "op_lease.phase": "fencing_rollback",
+                "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
                 "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
                 RESTART_ROLLBACK_RESERVATION: reservation.clone(),
+                "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
             },
             doc! {"$set": fields, "$unset": {
                 (super::restart::ACTIVE_RESTART_FIELD): "",
@@ -442,6 +443,23 @@ impl MongoSandboxStore {
             tx.abort_guarded().await.map_err(rollback_db_error)?;
             return Ok(result);
         }
+        use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
+        append_in_transaction(
+            self,
+            &mut tx,
+            &agent.sandbox_id,
+            at.into(),
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: agent.id.clone(),
+                from: AgentStatus::Restarting,
+                to: AgentStatus::Stopped,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            TransactionEventError::Domain(error) => error,
+            TransactionEventError::Driver(error) => rollback_db_error(error),
+        })?;
         match commit_transaction(&mut tx).await {
             CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
             CommitOutcome::Unknown(_) => {
