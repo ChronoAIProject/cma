@@ -15,7 +15,7 @@ fn release(key: &str, lane: &str, name: &str, digit: &str, desktop: &str) -> Val
             "uri": format!("{name}@sha256:{}", digit.repeat(64)),
             "labels": {
                 "org.opencontainers.image.revision": source,
-                "dev.chrono.cma.runtime-contract": "3",
+                "dev.chrono.cma.runtime-contract": "4",
                 "dev.chrono.cma.runtime-bootstrap": "1",
                 "dev.chrono.cma.home-layout": "2",
                 "dev.chrono.cma.runtime-desktop": desktop
