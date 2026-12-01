@@ -94,14 +94,9 @@ async fn apply_at(
         return Err(AgentAccessError::Conflict.into());
     }
     let runtime = current.runtime.clone().ok_or(AgentAccessError::Conflict)?;
-    let agent = snapshot
-        .resource
-        .lineage
-        .agent
-        .as_ref()
-        .ok_or(AgentAccessError::NotFound)?;
-    if runtime.provision_generation.is_none()
-        || agent.conversation.runtime_generation != runtime.provision_generation
+    if super::lineage::read_current_conversation_generation(store, &snapshot, session)
+        .await?
+        .is_none()
     {
         return Err(AgentAccessError::Conflict.into());
     }
