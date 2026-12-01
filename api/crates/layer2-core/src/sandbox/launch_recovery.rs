@@ -224,10 +224,12 @@ impl Sandbox {
     ) -> bool {
         authority.generation == generation
             && valid_safe_text(&authority.provider_key_id, MAX_RUNTIME_VALUE_BYTES)
+            && self.credential.source.accepts(authority)
             && seconds_from_rfc3339(&authority.issued_at).is_some_and(|issued| {
                 seconds_from_rfc3339(&self.updated_at).is_some_and(|updated| issued <= updated)
-                    && seconds_from_rfc3339(&authority.expires_at)
-                        .is_some_and(|expires| issued < expires)
+                    && (!self.credential.source.is_managed()
+                        || seconds_from_rfc3339(&authority.expires_at)
+                            .is_some_and(|expires| issued < expires))
             })
     }
 
