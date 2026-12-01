@@ -4,7 +4,7 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::{
     confirm_startup_readback, purge_refusal, startup_origin_predicate,
 };
 use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
 };
 use cma_am_mongo_primitives::transactions::CommitResolution;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
@@ -19,11 +19,11 @@ use mongodb::bson::{doc, Bson};
 #[test]
 fn startup_write_readback_requires_a_committed_witness_under_current_scope() {
     assert_eq!(
-        confirm_startup_readback(CommitResolution::Committed, true),
+        confirm_startup_readback(CommitResolution::Committed, true, ()),
         Ok(Confirmed::Replayed(()))
     );
     assert_eq!(
-        confirm_startup_readback(CommitResolution::Committed, false),
+        confirm_startup_readback(CommitResolution::Committed, false, ()),
         Ok(Confirmed::Superseded)
     );
     let error = || mongodb::error::Error::custom("fixture readback error");
@@ -33,7 +33,7 @@ fn startup_write_readback_requires_a_committed_witness_under_current_scope() {
         CommitResolution::Failed(error()),
     ] {
         assert!(matches!(
-            confirm_startup_readback(resolution, true),
+            confirm_startup_readback(resolution, true, RollbackCause::Deadline),
             Err(SandboxStoreError::Unavailable(_))
         ));
     }

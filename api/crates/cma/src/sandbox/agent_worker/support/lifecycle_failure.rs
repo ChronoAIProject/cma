@@ -337,7 +337,7 @@ impl ScopedTimeout<'_> {
         }
         .await;
         if matches!(&result, Ok(Confirmed::Replayed(()))) {
-            return self.confirm_observation(&mut session).await;
+            return self.confirm_observation(&mut session, ()).await;
         }
         session
             .abort_transaction()
@@ -403,7 +403,7 @@ impl ScopedTimeout<'_> {
         };
         if let Some(existing) = row.get("startup_open_payload") {
             return if existing == &encoded {
-                self.confirm_observation(&mut session).await
+                self.confirm_observation(&mut session, ()).await
             } else {
                 Err(SandboxStoreError::Conflict)
             };
@@ -419,14 +419,15 @@ impl ScopedTimeout<'_> {
         .await
     }
 
-    async fn confirm_observation(
+    async fn confirm_observation<T>(
         &self,
         session: &mut ClientSession,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        value: T,
+    ) -> Result<Confirmed<T>, SandboxStoreError> {
         // An observed value confers authority only after the snapshot is
         // committed with majority acknowledgement.
         let commit = commit_with(&mut StartupCommit(session)).await;
-        confirm_startup_readback(commit, (self.scope_is_current)())
+        confirm_startup_readback(commit, (self.scope_is_current)(), value)
     }
 
     pub(super) async fn publish_failed(
@@ -464,12 +465,13 @@ fn unconfirmed_startup_write() -> SandboxStoreError {
     SandboxStoreError::Unavailable("Agent startup write outcome is unconfirmed".into())
 }
 
-pub(in crate::sandbox) fn confirm_startup_readback(
+pub(in crate::sandbox) fn confirm_startup_readback<T>(
     commit: CommitResolution<mongodb::error::Error>,
     scope_is_current: bool,
-) -> Result<Confirmed<()>, SandboxStoreError> {
+    value: T,
+) -> Result<Confirmed<T>, SandboxStoreError> {
     match commit {
-        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(())),
+        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(value)),
         CommitResolution::Committed => Ok(Confirmed::Superseded),
         // A failed readback cannot prove that the original write aborted,
         // even when the readback itself is safe to retry.
@@ -505,9 +507,9 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             let previous = row.get("op_rollback_cause").cloned().ok_or_else(|| {
                 SandboxStoreError::Corrupt("Agent rollback cause is absent".into())
             })?;
-            return mongodb::bson::deserialize_from_bson(previous)
-                .map(Confirmed::Replayed)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()));
+            let previous = mongodb::bson::deserialize_from_bson(previous)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            return self.confirm_observation(&mut session, previous).await;
         }
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
