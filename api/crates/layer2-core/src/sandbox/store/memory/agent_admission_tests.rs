@@ -15,8 +15,8 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::{
     AgentOrigin, AgentStatus, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep, Workspace,
-    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    SandboxSignInState, SandboxStatus, SandboxWorkState, Workspace, WorkspaceOrigin,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 
 use super::InMemorySandboxStore;

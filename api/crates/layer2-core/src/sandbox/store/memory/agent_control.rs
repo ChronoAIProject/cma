@@ -147,8 +147,8 @@ impl InMemorySandboxStore {
         mutation: AgentWorkMutation,
         receipt: &StopAgentResponse,
     ) -> Result<(), SandboxStoreError> {
-        self.commit_agent_control(mutation, |mutation, agent, tree, last_seq| {
-            mutation.validate_stopped(agent, tree, last_seq, receipt)
+        self.commit_agent_control(mutation, |mutation, agent, tree, tail| {
+            mutation.validate_stopped(agent, tree, tail.map_or(0, |entry| entry.seq), receipt)
         })
     }
 
@@ -158,8 +158,38 @@ impl InMemorySandboxStore {
         mutation: AgentWorkMutation,
         receipt: &PurgeAgentSlotResponse,
     ) -> Result<(), SandboxStoreError> {
-        self.commit_agent_control(mutation, |mutation, agent, tree, last_seq| {
-            mutation.validate_deleted(agent, tree, last_seq, receipt)
+        self.commit_agent_control(mutation, |mutation, agent, tree, tail| {
+            mutation.validate_deleted(agent, tree, tail.map_or(0, |entry| entry.seq), receipt)
+        })
+    }
+
+    /// Apply retry timing only when the retained operation and the observed log tail still match.
+    pub fn commit_agent_scoped_retry(
+        &self,
+        mutation: AgentWorkMutation,
+        lease: &ActiveOpLease,
+        observed_tail: Option<&AgentLogEntry>,
+    ) -> Result<(), SandboxStoreError> {
+        self.commit_agent_control(mutation, |mutation, current, _, persisted_tail| {
+            let expected = AgentWorkMutation::plan_scoped_retry(
+                current,
+                lease,
+                observed_tail,
+                persisted_tail,
+                &mutation.appended_at,
+                &mutation.agent.work.ready_at,
+            )?;
+            if mutation.expected_agent_revision != expected.expected_agent_revision
+                || mutation.holder != expected.holder
+                || mutation.fence != expected.fence
+                || mutation.agent != expected.agent
+                || mutation.worktree.is_some()
+                || mutation.sandbox_event.is_some()
+                || !mutation.agent_logs.is_empty()
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            Ok(())
         })
     }
 
@@ -170,7 +200,7 @@ impl InMemorySandboxStore {
             &AgentWorkMutation,
             &Agent,
             &Worktree,
-            u64,
+            Option<&AgentLogEntry>,
         ) -> Result<(), SandboxStoreError>,
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
@@ -183,12 +213,9 @@ impl InMemorySandboxStore {
             .worktrees
             .get(&current.worktree_id)
             .ok_or(SandboxStoreError::NotFound)?;
-        let last_seq = state
-            .agent_logs
-            .get(&id)
-            .and_then(|log| log.last())
-            .map_or(0, |entry| entry.seq);
-        validate(&mutation, current, tree, last_seq)?;
+        let tail = state.agent_logs.get(&id).and_then(|log| log.last());
+        validate(&mutation, current, tree, tail)?;
+        let last_seq = tail.map_or(0, |entry| entry.seq);
         let checkpoint = state
             .agent_message_checkpoints
             .get(&id)

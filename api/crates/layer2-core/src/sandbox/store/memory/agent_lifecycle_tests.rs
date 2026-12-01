@@ -1,10 +1,8 @@
 use crate::sandbox::store::{
-    AgentAdmissionStore, AgentLogStore, AgentStore, AgentWorkMutation, AgentWorkerStore,
-    SandboxEventStore, WorktreeStore,
+    AgentAdmissionStore, AgentLogStore, AgentStore, AgentWorkerStore, SandboxEventStore,
+    WorktreeStore,
 };
-use crate::sandbox::{
-    AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, SandboxEventKind, WorktreeStatus,
-};
+use crate::sandbox::{AgentLogKind, AgentStatus, SandboxEventKind, WorktreeStatus};
 
 use super::agent_admission_tests::{admission, created, ready_store, NOW};
 
@@ -16,10 +14,11 @@ mod repeated_failures;
 mod startup_hold_tests;
 
 #[tokio::test]
-async fn immutable_skill_material_is_atomic_fenced_and_protected_from_ordinary_saves() {
+async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() {
     use crate::profiles::{SkillRef, SkillSource};
-    use crate::sandbox::store::SandboxStoreError;
-    use crate::sandbox::{AgentCleanupDebt, ResolvedAgentSkill};
+    use crate::sandbox::store::{AgentStartupPublication, SandboxStoreError};
+    use crate::sandbox::ResolvedAgentSkill;
+
     let store = ready_store(1).await;
     let mut input = admission("durable-skills");
     input.profile.content.skills = vec![SkillRef {
@@ -35,84 +34,69 @@ async fn immutable_skill_material_is_atomic_fenced_and_protected_from_ordinary_s
         version: "2.10".into(),
         archive_sha256: "a".repeat(64),
     }];
-    let mut home = creation.agent.clone();
-    home.work.step = AgentWorkStep::MaterializeHome;
-    home.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: format!("worktree:project:{}:add:v1", creation.worktree.name),
-        request_sha256: "b".repeat(64),
-        completed_at: NOW.into(),
-    });
-    home.revision += 1;
+    let now = std::time::SystemTime::now();
+    let claim = claim_startup(&store, &creation.agent, "worker", now)
+        .await
+        .unwrap();
+    let proof = ready_proof(&claim);
+    let mut forged = claim;
+    forged.agent.work.resolved_skills = Some(material.clone());
+    assert_eq!(
+        store
+            .publish_startup_ready(&forged, &proof, NOW)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Superseded,
+    );
+    assert_eq!(
+        store.get_agent(&creation.agent.id).await.unwrap(),
+        Some(creation.agent.clone())
+    );
+    assert_eq!(
+        store
+            .agent_log(&creation.agent.id, 0, 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Seed the immutable material captured by the admitted worker, then verify
+    // that ordinary aggregate saves cannot substitute any part of the snapshot.
+    let mut stored = creation.agent.clone();
+    stored.work.resolved_skills = Some(material);
+    stored
+        .work
+        .validate_resolved_skills(&stored.profile.content.skills)
+        .unwrap();
     store
-        .save_agent(creation.agent.revision, home.clone())
-        .await
-        .unwrap();
-    let stale = store
-        .claim_agent_work(&home.id, "worker-a", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let current = store
-        .claim_agent_work(&home.id, "worker-b", MINUTE.into(), TWO_MINUTES.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let mutation = |claimed: &crate::sandbox::Agent, holder: &str| {
-        let mut next = claimed.clone();
-        next.work.resolved_skills = Some(material.clone());
-        next.work.cleanup_debt.push(AgentCleanupDebt {
-            step: AgentWorkStep::MaterializeHome,
-            operation_id: format!("agent:{}:home:create:v1", home.id),
-            request_sha256: "c".repeat(64),
-        });
-        next.updated_at = MINUTE.into();
-        next.revision += 1;
-        AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: holder.into(),
-            fence: claimed.work.lease.as_ref().unwrap().fence,
-            agent: next,
-            worktree: None,
-            appended_at: MINUTE.into(),
-            sandbox_event: None,
-            agent_logs: vec![],
-        }
-    };
-    assert_eq!(
-        store.commit_agent_work(mutation(&stale, "worker-a")).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let accepted = mutation(&current, "worker-b");
-    let mut half = accepted.clone();
-    half.agent.work.resolved_skills = None;
-    assert_eq!(
-        store.commit_agent_work(half).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let mut half = accepted.clone();
-    half.agent.work.cleanup_debt.clear();
-    assert_eq!(
-        store.commit_agent_work(half).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(store.get_agent(&home.id).await.unwrap(), Some(current));
-    store.commit_agent_work(accepted.clone()).await.unwrap();
-    let stored = store.get_agent(&home.id).await.unwrap().unwrap();
-    assert_eq!(stored, accepted.agent);
-    assert_eq!(stored.profile, creation.agent.profile);
-    for mutation in 0..4 {
+        .lock()
+        .agents
+        .insert(stored.id.clone(), stored.clone());
+    for variant in ["missing", "version", "digest", "name", "owner", "selection"] {
         let mut changed = stored.clone();
         changed.revision += 1;
-        match mutation {
-            0 => changed.work.resolved_skills = None,
-            1 => changed.work.resolved_skills.as_mut().unwrap()[0].version = "9.0".into(),
-            2 => changed.owner = crate::SubjectId::new("different-owner"),
-            _ => changed.profile.content.skills[0].version = Some("9.0".into()),
+        match variant {
+            "missing" => changed.work.resolved_skills = None,
+            "version" => changed.work.resolved_skills.as_mut().unwrap()[0].version = "9.0".into(),
+            "digest" => {
+                changed.work.resolved_skills.as_mut().unwrap()[0].archive_sha256 = "b".repeat(64)
+            }
+            "name" => {
+                changed.work.resolved_skills.as_mut().unwrap()[0].name = Some("replacement".into())
+            }
+            "owner" => changed.owner = crate::SubjectId::new("different-owner"),
+            "selection" => changed.profile.content.skills[0].version = Some("9.0".into()),
+            _ => unreachable!(),
         }
         assert_eq!(
             store.save_agent(stored.revision, changed).await,
-            Err(SandboxStoreError::Conflict)
+            Err(SandboxStoreError::Conflict),
+            "{variant}"
+        );
+        assert_eq!(
+            store.get_agent(&stored.id).await.unwrap(),
+            Some(stored.clone())
         );
     }
     let mut unchanged = stored.clone();
@@ -121,16 +105,7 @@ async fn immutable_skill_material_is_atomic_fenced_and_protected_from_ordinary_s
         .save_agent(stored.revision, unchanged.clone())
         .await
         .unwrap();
-    assert_eq!(store.get_agent(&home.id).await.unwrap(), Some(unchanged));
-}
-
-fn startup_scope<'a>(member: &'a str, buckets: &'a [u16]) -> crate::agent_ownership::WorkScope<'a> {
-    crate::agent_ownership::WorkScope {
-        member_instance_id: member,
-        protocol: crate::agent_ownership::PROTOCOL_VERSION,
-        buckets,
-        placement_revision: 1,
-    }
+    assert_eq!(store.get_agent(&stored.id).await.unwrap(), Some(unchanged));
 }
 
 fn startup_candidate(

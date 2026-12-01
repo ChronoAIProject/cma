@@ -1,21 +1,18 @@
+use super::{
+    validate_agent_work_mutation, AgentWorkMutation, SandboxStoreError, VersionedWorktree,
+};
 use crate::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Agent, AgentCleanupDebt, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
-    AgentWorkReceipt, AgentWorkState, AgentWorkStep, ConversationState, FirstMessageRecord,
-    SandboxEventKind, TypedFailure, Worktree, WorktreeStatus,
-};
-
-use super::{
-    validate_agent_work_mutation, AgentWorkMutation, SandboxStoreError, VersionedWorktree,
-    MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS,
+    AgentWorkState, ConversationState, FirstMessageRecord, SandboxEventKind, TypedFailure,
+    Worktree, WorktreeStatus,
 };
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const AT: &str = "2026-09-05T00:00:10Z";
 const RETRY_AT: &str = "2026-09-05T00:00:20Z";
-const LEASE_END: &str = "2026-09-05T00:01:00Z";
 
 mod capacity_tests;
 mod prepared_open_ready_tests;
@@ -25,190 +22,6 @@ mod retired_runtime_tests;
 mod sign_in_tests;
 mod startup_failure_tests;
 mod startup_hold_tests;
-
-#[test]
-fn restart_positions_require_prior_readiness_and_the_matching_stop_intent() {
-    use super::agent_work_transition_validation::validate_position;
-
-    for (step, stop_reason) in [
-        (AgentWorkStep::RestartConversation, None),
-        (AgentWorkStep::RestartTeardown, Some(AgentStopReason::Owner)),
-    ] {
-        let (mut agent, mut worktree) = claimed(step, AgentStatus::Starting, WorktreeStatus::Ready);
-        agent.requested_stop_reason = stop_reason.clone();
-        assert_eq!(
-            validate_position(&agent, &worktree, false),
-            Err(SandboxStoreError::Conflict),
-            "{step:?} before first readiness"
-        );
-        agent.ready_at = Some(NOW.into());
-        assert_eq!(
-            validate_position(&agent, &worktree, false),
-            Ok(()),
-            "{step:?}"
-        );
-
-        agent.requested_stop_reason = stop_reason.is_none().then_some(AgentStopReason::Owner);
-        assert_eq!(
-            validate_position(&agent, &worktree, false),
-            Err(SandboxStoreError::Conflict),
-            "{step:?} with the other step's stop intent"
-        );
-        agent.requested_stop_reason = stop_reason;
-
-        worktree.status = WorktreeStatus::Creating;
-        assert_eq!(
-            validate_position(&agent, &worktree, false),
-            Err(SandboxStoreError::Conflict),
-            "{step:?} with an unfinished Worktree"
-        );
-        worktree.status = WorktreeStatus::Ready;
-        agent.status = AgentStatus::Ready;
-        assert_eq!(
-            validate_position(&agent, &worktree, false),
-            Err(SandboxStoreError::Conflict),
-            "{step:?} outside Starting"
-        );
-    }
-}
-
-#[test]
-fn unfinished_worktree_cleanup_requires_proof_that_the_retired_process_is_absent() {
-    use super::agent_work_transition_validation::validate_position;
-
-    let (stopped, mut worktree) = claimed(
-        AgentWorkStep::EnsureProcessClosed,
-        AgentStatus::Stopped,
-        WorktreeStatus::Creating,
-    );
-    assert_eq!(
-        validate_position(&stopped, &worktree, false),
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(validate_position(&stopped, &worktree, true), Ok(()));
-
-    let (failed, _) = claimed(
-        AgentWorkStep::EnsureProcessClosed,
-        AgentStatus::Failed,
-        WorktreeStatus::Creating,
-    );
-    assert_eq!(
-        validate_position(&failed, &worktree, true),
-        Err(SandboxStoreError::Conflict)
-    );
-    worktree.status = WorktreeStatus::Ready;
-    assert_eq!(validate_position(&failed, &worktree, false), Ok(()));
-
-    worktree.status = WorktreeStatus::Removed;
-    assert_eq!(
-        validate_position(&stopped, &worktree, true),
-        Err(SandboxStoreError::Conflict)
-    );
-}
-
-#[test]
-fn warm_home_intent_preserves_the_prepared_skill_selection_and_session() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::MaterializeHome,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::AddWorktree));
-    current.work.warm_conversation_id = Some("prepared-session".into());
-    current.work.resolved_skills = Some(vec![]);
-    let mut next = current.clone();
-    next.work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::MaterializeHome));
-    let intent = publication(&current, next, vec![], None, None);
-    assert_valid(&current, &worktree, &intent);
-    let mut erased = intent.clone();
-    erased.agent.work.resolved_skills = None;
-    assert_conflict(&current, &worktree, &erased);
-    for conversation in [None, Some("different-session".into())] {
-        let mut changed = intent.clone();
-        changed.agent.work.warm_conversation_id = conversation;
-        assert_conflict(&current, &worktree, &changed);
-    }
-    let mut unwarmed = current.clone();
-    unwarmed.work.warm_conversation_id = None;
-    let mut forged = intent;
-    forged.agent.work.warm_conversation_id = None;
-    assert_conflict(&unwarmed, &worktree, &forged);
-}
-
-#[test]
-fn skill_material_is_committed_once_with_the_first_home_intent() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::MaterializeHome,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::AddWorktree));
-    current.profile.content.skills = vec![crate::profiles::SkillRef {
-        source: crate::profiles::SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
-        version: None,
-    }];
-    let material = vec![crate::sandbox::ResolvedAgentSkill {
-        source: crate::profiles::SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
-        name: Some("research".into()),
-        version: "2.10".into(),
-        archive_sha256: "a".repeat(64),
-    }];
-    let mut next = current.clone();
-    next.work.resolved_skills = Some(material);
-    next.work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::MaterializeHome));
-    let intent = publication(&current, next, vec![], None, None);
-    assert_valid(&current, &worktree, &intent);
-    let mut missing_material = intent.clone();
-    missing_material.agent.work.resolved_skills = None;
-    assert_conflict(&current, &worktree, &missing_material);
-    let mut missing_debt = intent.clone();
-    missing_debt.agent.work.cleanup_debt.clear();
-    assert_conflict(&current, &worktree, &missing_debt);
-    for mutate in [0, 1, 2, 3] {
-        let mut invalid = intent.clone();
-        let material = invalid.agent.work.resolved_skills.as_mut().unwrap();
-        match mutate {
-            0 => material[0].id = crate::SkillId::new("different"),
-            1 => material[0].version.clear(),
-            2 => material[0].archive_sha256 = "A".repeat(64),
-            _ => material.push(material[0].clone()),
-        }
-        assert_conflict(&current, &worktree, &invalid);
-    }
-    let selected = intent.agent;
-    let retry = retry_publication(&selected);
-    assert_valid(&selected, &worktree, &retry);
-    for material in [None, Some(vec![])] {
-        let mut replacement = retry.clone();
-        replacement.agent.work.resolved_skills = material;
-        assert_conflict(&selected, &worktree, &replacement);
-    }
-    let mut advance = completed_advance(&selected, AgentWorkStep::OpenConversation);
-    advance.agent.work.cleanup_debt.clear();
-    let mut completed = receipt(&selected, AgentWorkStep::MaterializeHome);
-    completed.completed_at = AT.into();
-    advance.agent.work.receipts.push(completed);
-    assert_valid(&selected, &worktree, &advance);
-    let mut replacement = advance.clone();
-    replacement.agent.work.resolved_skills.as_mut().unwrap()[0].archive_sha256 = "b".repeat(64);
-    assert_conflict(&selected, &worktree, &replacement);
-    let mut replacement = advance;
-    replacement.agent.work.resolved_skills.as_mut().unwrap()[0].name = Some("renamed".into());
-    assert_conflict(&selected, &worktree, &replacement);
-    assert_eq!(selected.profile, current.profile);
-}
 
 #[test]
 fn legacy_skill_material_without_name_round_trips_and_new_names_are_validated() {
@@ -231,675 +44,224 @@ fn legacy_skill_material_without_name_round_trips_and_new_names_are_validated() 
 
 #[test]
 fn resolved_empty_is_distinct_from_unresolved_and_survives_roundtrip() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::MaterializeHome,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::AddWorktree));
-    let mut next = current.clone();
-    next.work.resolved_skills = Some(vec![]);
-    next.work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::MaterializeHome));
-    let intent = publication(&current, next, vec![], None, None);
-    assert_valid(&current, &worktree, &intent);
-    let unresolved = serde_json::to_value(&current).unwrap();
+    let (mut agent, _) = fixture_agent(AgentStatus::Starting, WorktreeStatus::Creating);
+    let unresolved = serde_json::to_value(&agent).unwrap();
     assert!(unresolved["work"].get("resolved_skills").is_none());
-    let resolved = serde_json::to_value(&intent.agent).unwrap();
+    agent.work.resolved_skills = Some(vec![]);
+    let resolved = serde_json::to_value(&agent).unwrap();
     assert_eq!(resolved["work"]["resolved_skills"], serde_json::json!([]));
-    assert_eq!(
-        serde_json::from_value::<Agent>(resolved).unwrap(),
-        intent.agent
-    );
-    let mut legacy = intent.agent.clone();
-    legacy.work.resolved_skills = None;
-    assert_conflict(
-        &legacy,
-        &worktree,
-        &completed_advance(&legacy, AgentWorkStep::OpenConversation),
-    );
+    assert_eq!(serde_json::from_value::<Agent>(resolved).unwrap(), agent);
 }
 
 #[test]
-fn intent_retry_and_startup_advance_have_exact_work_deltas() {
-    let (current, worktree) = claimed(
-        AgentWorkStep::AddWorktree,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-
-    let mut intent_agent = current.clone();
-    intent_agent
+fn immutable_skill_material_requires_the_exact_selected_skill() {
+    use crate::profiles::{SkillRef, SkillSource};
+    use crate::sandbox::ResolvedAgentSkill;
+    let (mut current, _) = fixture_agent(AgentStatus::Starting, WorktreeStatus::Creating);
+    current.profile.content.skills = vec![SkillRef {
+        source: SkillSource::Ornn,
+        id: crate::SkillId::new("research"),
+        version: None,
+    }];
+    current.work.resolved_skills = Some(vec![ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: crate::SkillId::new("research"),
+        name: Some("research".into()),
+        version: "2.10".into(),
+        archive_sha256: "a".repeat(64),
+    }]);
+    assert!(current
         .work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::AddWorktree));
-    let intent = publication(&current, intent_agent, vec![], None, None);
-    assert_valid(&current, &worktree, &intent);
-
-    let mut invalid_intent = intent.clone();
-    invalid_intent.agent.work.lease = None;
-    assert_conflict(&current, &worktree, &invalid_intent);
-    let mut invalid_intent = intent.clone();
-    invalid_intent
-        .agent_logs
-        .push(completed(AgentWorkStep::AddWorktree));
-    invalid_intent.agent.conversation.last_seq += 1;
-    assert_conflict(&current, &worktree, &invalid_intent);
-
-    let intent_current = intent.agent.clone();
-    let mut advanced = intent_current.clone();
-    let mut evidence = receipt(&advanced, AgentWorkStep::AddWorktree);
-    evidence.completed_at = AT.into();
-    advanced.work.cleanup_debt.clear();
-    advanced.work.receipts.push(evidence);
-    advanced
-        .work
-        .advance(
-            "worker",
-            fence(&intent_current),
-            AgentWorkStep::MaterializeHome,
-            AT.into(),
-        )
-        .unwrap();
-    let advanced = publication(
-        &intent_current,
-        advanced,
-        vec![completed(AgentWorkStep::AddWorktree)],
-        None,
-        None,
-    );
-    assert_valid(&intent_current, &worktree, &advanced);
-
-    let mut changed_grants = advanced.clone();
-    changed_grants.agent.capabilities = crate::RuntimeCapabilities::new([
-        crate::RuntimeCapability::Conversation,
-        crate::RuntimeCapability::Resources,
-    ]);
-    assert_conflict(&intent_current, &worktree, &changed_grants);
-
-    let mut mismatched = advanced.clone();
-    mismatched
-        .agent
-        .work
-        .receipts
-        .last_mut()
-        .unwrap()
-        .request_sha256 = "b".repeat(64);
-    assert_conflict(&intent_current, &worktree, &mismatched);
-    let mut skipped = advanced.clone();
-    skipped.agent.work.step = AgentWorkStep::OpenConversation;
-    assert_conflict(&intent_current, &worktree, &skipped);
-
-    let mut retry_agent = current.clone();
-    retry_agent
-        .work
-        .retry("worker", fence(&current), RETRY_AT.into())
-        .unwrap();
-    let retry = publication(
-        &current,
-        retry_agent,
-        vec![failed(AgentWorkStep::AddWorktree, "runtime_unavailable")],
-        None,
-        None,
-    );
-    assert_valid(&current, &worktree, &retry);
-
-    let mut invalid_retry = retry.clone();
-    invalid_retry.agent.work.attempts += 1;
-    assert_conflict(&current, &worktree, &invalid_retry);
-    let mut invalid_retry = retry.clone();
-    invalid_retry.agent.work.ready_at = AT.into();
-    assert_conflict(&current, &worktree, &invalid_retry);
-    let mut invalid_retry = retry.clone();
-    invalid_retry.agent_logs = vec![completed(AgentWorkStep::AddWorktree)];
-    assert_conflict(&current, &worktree, &invalid_retry);
+        .validate_resolved_skills(&current.profile.content.skills)
+        .is_ok());
+    for variant in ["identity", "version", "digest", "duplicate"] {
+        let mut changed = current.clone();
+        let material = changed.work.resolved_skills.as_mut().unwrap();
+        match variant {
+            "identity" => material[0].id = crate::SkillId::new("other"),
+            "version" => material[0].version.clear(),
+            "digest" => material[0].archive_sha256 = "A".repeat(64),
+            "duplicate" => material.push(material[0].clone()),
+            _ => unreachable!(),
+        }
+        assert!(
+            changed
+                .work
+                .validate_resolved_skills(&changed.profile.content.skills)
+                .is_err(),
+            "{variant}"
+        );
+    }
 }
 
 #[test]
-fn only_effect_free_parent_wait_can_remain_due_at_publication() {
-    let (mut current, mut worktree) = claimed(
-        AgentWorkStep::WaitForWorkspace,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
+fn restart_ready_requires_the_original_conversation_and_current_receiver_fence() {
+    use layer3_adapter::wire::v4::{Reopened, RestartAgentReceipt, RestartAgentResponse};
+    let (mut current, _) = claimed_operation(
+        MajorOpKind::RestartAgent,
+        AgentStatus::Ready,
+        WorktreeStatus::Ready,
     );
-    current.origin = AgentOrigin::Lifecycle {
-        operation_id: "parent-wait".into(),
-    };
-    worktree.base_commit.clear();
-    let mut waiting = current.clone();
-    waiting
-        .work
-        .retry("worker", fence(&current), AT.into())
-        .unwrap();
-    let due = publication(&current, waiting.clone(), vec![], None, None);
-    assert_valid(&current, &worktree, &due);
-
-    let mut earlier = due.clone();
-    earlier.agent.work.ready_at = NOW.into();
-    assert_conflict(&current, &worktree, &earlier);
-
-    let mut failure = publication(
-        &current,
-        waiting,
-        vec![failed(AgentWorkStep::WaitForWorkspace, "store_unavailable")],
-        None,
-        None,
-    );
-    assert_conflict(&current, &worktree, &failure);
-    failure.agent.work.ready_at = RETRY_AT.into();
-    assert_valid(&current, &worktree, &failure);
-
-    let mut effected = current.clone();
-    effected
-        .work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::AddWorktree));
-    let mut forged = due;
-    forged.agent.work.cleanup_debt = effected.work.cleanup_debt.clone();
-    assert_conflict(&effected, &worktree, &forged);
-}
-
-#[test]
-fn ready_publication_couples_identity_status_worktree_logs_and_event() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::PublishReady,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    add_startup_receipts(&mut current);
-    current.conversation.conversation_id = Some("conversation-1".into());
-    current.conversation.runtime_generation = Some(1);
-
-    let mut next = current.clone();
-    next.work
-        .advance(
-            "worker",
-            fence(&current),
-            AgentWorkStep::PublishConnection,
-            AT.into(),
-        )
-        .unwrap();
-    next.transition(AgentStatus::Ready, AT.into(), None)
-        .unwrap();
-    let mut ready_worktree = worktree.clone();
-    ready_worktree.transition(WorktreeStatus::Ready).unwrap();
-    let logs = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id: "conversation-1".into(),
-            runtime_generation: 1,
+    current.status = AgentStatus::Restarting;
+    let lease = current.operation_lease().unwrap().clone();
+    let response = RestartAgentResponse::new(
+        lease.op_fence,
+        RestartAgentReceipt {
+            rt_op_id: lease
+                .effect_keys(current.id.as_str())
+                .supervisor_operation_key("restart_agent")
+                .to_string(),
+            reopened: Reopened {
+                agent_id: layer3_adapter::AgentSlot::new(current.id.as_str()),
+                conversation_id: layer3_adapter::ConversationId::new(
+                    current.conversation.conversation_id.clone().unwrap(),
+                ),
+            },
         },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    let event = SandboxEventKind::AgentStatusChanged {
-        agent_id: current.id.clone(),
-        from: AgentStatus::Starting,
-        to: AgentStatus::Ready,
-    };
-    let ready = publication(
-        &current,
-        next,
-        logs,
-        Some(event),
-        Some(versioned(&worktree, ready_worktree)),
     );
-    assert_valid(&current, &worktree, &ready);
-
-    let mut invalid = ready.clone();
-    invalid.sandbox_event = None;
-    assert_conflict(&current, &worktree, &invalid);
-    let mut invalid = ready.clone();
-    invalid.agent.ready_at = Some(RETRY_AT.into());
-    assert_conflict(&current, &worktree, &invalid);
-    let mut invalid = ready.clone();
-    invalid.agent_logs.swap(0, 1);
-    assert_conflict(&current, &worktree, &invalid);
-    let mut invalid = ready.clone();
-    invalid.worktree.as_mut().unwrap().worktree.status = WorktreeStatus::Failed;
-    assert_conflict(&current, &worktree, &invalid);
-}
-
-#[test]
-fn startup_failure_preserves_debt_and_requires_matching_failure_evidence() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::MaterializeHome,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::AddWorktree));
-    current
-        .work
-        .cleanup_debt
-        .push(debt(&current, AgentWorkStep::MaterializeHome));
-    let failure = typed("home_rejected");
-    let mut next = current.clone();
-    next.work
-        .advance("worker", fence(&current), AgentWorkStep::None, AT.into())
-        .unwrap();
-    next.fail(failure.clone(), AT.into()).unwrap();
-    let mut failed_worktree = worktree.clone();
-    failed_worktree.transition(WorktreeStatus::Failed).unwrap();
-    let failed = publication(
-        &current,
-        next,
-        vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::MaterializeHome,
-            failure: failure.clone(),
-        }],
-        Some(SandboxEventKind::AgentStatusChanged {
-            agent_id: current.id.clone(),
-            from: AgentStatus::Starting,
-            to: AgentStatus::Failed,
-        }),
-        Some(versioned(&worktree, failed_worktree)),
-    );
-    assert_valid(&current, &worktree, &failed);
-
-    let mut invalid = failed.clone();
-    invalid.agent.work.cleanup_debt.clear();
-    assert_conflict(&current, &worktree, &invalid);
-    let mut invalid = failed.clone();
-    invalid.agent.failure = Some(typed("another_failure"));
-    assert_conflict(&current, &worktree, &invalid);
-    let mut invalid = failed.clone();
-    invalid
-        .agent
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::MaterializeHome));
-    assert_conflict(&current, &worktree, &invalid);
+    let ready = super::owner_restart_ready(&current, &lease, &response, AT.into()).unwrap();
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(ready.conversation, current.conversation);
+    assert_eq!(ready.operation_fence(), lease.op_fence);
+    assert!(ready.operation_lease().is_none());
+    for invalid in [
+        "startup",
+        "wrong reason",
+        "active turn",
+        "different conversation",
+        "rollback",
+        "stale proof",
+    ] {
+        let mut agent = current.clone();
+        let mut claim = lease.clone();
+        let mut reply = response.clone();
+        match invalid {
+            "startup" => agent.status = AgentStatus::Starting,
+            "wrong reason" => agent.requested_stop_reason = Some(AgentStopReason::Owner),
+            "active turn" => agent.conversation.active_turn = Some(2),
+            "different conversation" => agent.conversation.conversation_id = Some("foreign".into()),
+            "rollback" => {
+                claim.phase = OpExecPhase::FencingRollback;
+                agent.hydrate_operation_lease(Some(claim.clone()));
+            }
+            "stale proof" => reply.authority_fence -= 1,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            super::owner_restart_ready(&agent, &claim, &reply, AT.into()),
+            Err(SandboxStoreError::Conflict),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]
 fn owner_stop_settlement_interrupts_only_the_captured_turn() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::PublishStopped,
+    let (mut current, tree) = claimed_operation(
+        MajorOpKind::StopAgent,
         AgentStatus::Working,
         WorktreeStatus::Ready,
     );
+    current.status = AgentStatus::Stopping;
     current.requested_stop_reason = Some(AgentStopReason::Owner);
-    add_startup_receipts(&mut current);
     current.conversation.active_turn = Some(2);
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::CloseProcess));
-
-    let mut stopped = current.clone();
-    let interrupted = stopped.settle_owner_stop_turn().unwrap();
+    let (current, tree, proposal, response) = process_cleanup_tests::stop_projection(current, tree);
+    let validate = |agent: &Agent, mutation: &AgentWorkMutation| {
+        mutation.validate_stopped(agent, &tree, agent.conversation.last_seq, &response)
+    };
     assert_eq!(
-        interrupted,
+        proposal.agent_logs[0],
         AgentLogKind::TurnInterrupted { turn_sequence: 2 }
     );
-    assert_eq!(stopped.settle_owner_stop_turn(), None);
-    stopped
-        .work
-        .advance("worker", fence(&current), AgentWorkStep::None, AT.into())
-        .unwrap();
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            AT.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    let proposal = publication(
-        &current,
-        stopped,
-        vec![
-            interrupted,
-            AgentLogKind::Stopped {
-                reason: "owner".into(),
-            },
-        ],
-        Some(SandboxEventKind::AgentStatusChanged {
-            agent_id: current.id.clone(),
-            from: AgentStatus::Working,
-            to: AgentStatus::Stopped,
-        }),
-        None,
-    );
-    assert_valid(&current, &worktree, &proposal);
-    let mut wrong_turn = proposal.clone();
-    wrong_turn.agent_logs[0] = AgentLogKind::TurnInterrupted { turn_sequence: 3 };
-    assert_conflict(&current, &worktree, &wrong_turn);
-    let mut stale = current.clone();
-    stale.conversation.active_turn = None;
-    assert_conflict(&stale, &worktree, &proposal);
-}
-
-#[test]
-fn stop_and_delete_publications_consume_only_their_exact_terminal_state() {
-    let (mut stopping, ready_worktree) = claimed(
-        AgentWorkStep::PublishStopped,
-        AgentStatus::Ready,
-        WorktreeStatus::Ready,
-    );
-    add_startup_receipts(&mut stopping);
-    stopping.requested_stop_reason = Some(AgentStopReason::Owner);
-    stopping
-        .work
-        .receipts
-        .push(receipt(&stopping, AgentWorkStep::CloseProcess));
-    let mut stopped = stopping.clone();
-    stopped
-        .work
-        .advance("worker", fence(&stopping), AgentWorkStep::None, AT.into())
-        .unwrap();
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            AT.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    let stop = publication(
-        &stopping,
-        stopped,
-        vec![AgentLogKind::Stopped {
-            reason: "owner".into(),
-        }],
-        Some(SandboxEventKind::AgentStatusChanged {
-            agent_id: stopping.id.clone(),
-            from: AgentStatus::Ready,
-            to: AgentStatus::Stopped,
-        }),
-        None,
-    );
-    assert_valid(&stopping, &ready_worktree, &stop);
-
-    let mut invalid = stop.clone();
-    invalid.agent.stop_reason = Some(AgentStopReason::Operator);
-    assert_conflict(&stopping, &ready_worktree, &invalid);
-    let mut invalid = stop.clone();
-    invalid.agent.work.step = AgentWorkStep::PublishDeleted;
-    assert_conflict(&stopping, &ready_worktree, &invalid);
-
-    let (mut deleting, removed_worktree) = claimed(
-        AgentWorkStep::PublishDeleted,
-        AgentStatus::Stopped,
-        WorktreeStatus::Removed,
-    );
-    add_cleanup_receipts(&mut deleting);
-    let mut deleted = deleting.clone();
-    deleted
-        .work
-        .advance("worker", fence(&deleting), AgentWorkStep::None, AT.into())
-        .unwrap();
-    deleted
-        .transition(AgentStatus::Deleted, AT.into(), None)
-        .unwrap();
-    let delete = publication(
-        &deleting,
-        deleted,
-        vec![AgentLogKind::Deleted],
-        Some(SandboxEventKind::AgentDeleted {
-            agent_id: deleting.id.clone(),
-        }),
-        None,
-    );
-    assert_valid(&deleting, &removed_worktree, &delete);
-    // Deleted is durable proof that the exact owned worktree finished removal.
-    // Runtime-update admission may rely on this when retained turns are history.
-    for variant in 0..6 {
-        let mut invalid_worktree = removed_worktree.clone();
-        match variant {
-            0 => invalid_worktree.status = WorktreeStatus::Removing,
-            1 => invalid_worktree.id = crate::ids::WorktreeId("foreign".into()),
-            2 => invalid_worktree.workspace_id = crate::ids::WorkspaceId("foreign".into()),
-            3 => invalid_worktree.sandbox_id = crate::ids::SandboxId("foreign".into()),
-            4 => invalid_worktree.owner = crate::ids::SubjectId("foreign".into()),
-            _ => invalid_worktree.agent_id = Some(crate::ids::AgentId("foreign".into())),
-        }
-        assert_conflict(&deleting, &invalid_worktree, &delete);
-    }
-
-    let mut invalid = delete.clone();
-    invalid
-        .agent
-        .work
-        .cleanup_debt
-        .push(debt(&deleting, AgentWorkStep::AddWorktree));
-    assert_conflict(&deleting, &removed_worktree, &invalid);
-    let mut invalid = delete.clone();
-    invalid.sandbox_event = Some(SandboxEventKind::AgentStatusChanged {
-        agent_id: deleting.id.clone(),
-        from: AgentStatus::Stopped,
-        to: AgentStatus::Deleted,
-    });
-    assert_conflict(&deleting, &removed_worktree, &invalid);
-}
-
-#[test]
-fn cleanup_advance_settles_only_the_required_compensation() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::RemoveWorktree,
-        AgentStatus::Failed,
-        WorktreeStatus::Removing,
-    );
-    current
-        .work
-        .receipts
-        .push(receipt(&current, AgentWorkStep::AddWorktree));
-    current.work.cleanup_debt.clear();
-    let mut next = current.clone();
-    let mut removal = receipt(&current, AgentWorkStep::RemoveWorktree);
-    removal.completed_at = AT.into();
-    next.work.receipts.push(removal);
-    next.work
-        .advance(
-            "worker",
-            fence(&current),
-            AgentWorkStep::PublishDeleted,
-            AT.into(),
-        )
-        .unwrap();
-    let mut removed = worktree.clone();
-    removed.transition(WorktreeStatus::Removed).unwrap();
-    let mutation = publication(
-        &current,
-        next,
-        vec![completed(AgentWorkStep::RemoveWorktree)],
-        Some(SandboxEventKind::WorktreeRemoved {
-            workspace_id: worktree.workspace_id.clone(),
-            worktree_id: worktree.id.clone(),
-        }),
-        Some(versioned(&worktree, removed)),
-    );
-    assert_valid(&current, &worktree, &mutation);
-
-    let mut invalid = mutation.clone();
-    invalid.agent.work.receipts.pop();
-    assert_conflict(&current, &worktree, &invalid);
-    let mut invalid = mutation.clone();
-    invalid.sandbox_event = None;
-    assert_conflict(&current, &worktree, &invalid);
-}
-
-#[test]
-fn elapsed_cleanup_delay_allows_fenced_agent_shutdown_to_continue() {
-    for deadline in [NOW, AT] {
-        let (mut current, worktree) = claimed(
-            AgentWorkStep::FenceInteraction,
-            AgentStatus::Ready,
-            WorktreeStatus::Ready,
-        );
-        current.work.cleanup_not_before = Some(deadline.into());
-        let mut next = current.clone();
-        next.work
-            .advance(
-                "worker",
-                fence(&current),
-                AgentWorkStep::CloseProcess,
-                AT.into(),
-            )
-            .unwrap();
-        assert_eq!(next.work.ready_at, AT);
-        assert!(next.work.cleanup_not_before.is_none());
-        let mutation = publication(
-            &current,
-            next,
-            vec![completed(AgentWorkStep::FenceInteraction)],
-            None,
-            None,
-        );
-        assert_valid(&current, &worktree, &mutation);
-        let mut premature = mutation.clone();
-        premature.agent.work.ready_at = NOW.into();
-        assert_conflict(&current, &worktree, &premature);
-    }
-}
-
-#[test]
-fn immutable_fields_histories_and_delayed_readiness_are_enforced() {
-    let (current, worktree) = claimed(
-        AgentWorkStep::FenceInteraction,
-        AgentStatus::Ready,
-        WorktreeStatus::Ready,
-    );
-    let mut delayed = current.clone();
-    delayed.work.cleanup_not_before = Some(LEASE_END.into());
-    let mut next = delayed.clone();
-    next.work
-        .advance(
-            "worker",
-            fence(&delayed),
-            AgentWorkStep::CloseProcess,
-            AT.into(),
-        )
-        .unwrap();
-    let mutation = publication(
-        &delayed,
-        next,
-        vec![completed(AgentWorkStep::FenceInteraction)],
-        None,
-        None,
-    );
-    assert_valid(&delayed, &worktree, &mutation);
-    let mut invalid = mutation.clone();
-    invalid.agent.work.ready_at = AT.into();
-    assert_conflict(&delayed, &worktree, &invalid);
-    let mut invalid = mutation.clone();
-    invalid.agent.title = Some("rewritten".into());
-    assert_conflict(&delayed, &worktree, &invalid);
-    let mut invalid = mutation.clone();
-    invalid.agent.conversation.runtime_generation = Some(2);
-    assert_conflict(&delayed, &worktree, &invalid);
-    let mut invalid = mutation.clone();
-    invalid.agent.work.next_fence += 1;
-    assert_conflict(&delayed, &worktree, &invalid);
-
-    let (mut overflowing, overflow_worktree) = claimed(
-        AgentWorkStep::PublishConnection,
-        AgentStatus::Ready,
-        WorktreeStatus::Ready,
-    );
-    overflowing.work.receipts = (0..=MAX_AGENT_WORK_RECEIPTS)
-        .map(|_| receipt(&overflowing, AgentWorkStep::AddWorktree))
-        .collect();
-    let retry = retry_publication(&overflowing);
-    assert_conflict(&overflowing, &overflow_worktree, &retry);
-
-    let (mut overflowing, overflow_worktree) = claimed(
-        AgentWorkStep::AddWorktree,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    overflowing.work.cleanup_debt = (0..=MAX_AGENT_CLEANUP_DEBT)
-        .map(|_| debt(&overflowing, AgentWorkStep::AddWorktree))
-        .collect();
-    let retry = retry_publication(&overflowing);
-    assert_conflict(&overflowing, &overflow_worktree, &retry);
-
-    let (mut overlapping, overlap_worktree) = claimed(
-        AgentWorkStep::MaterializeHome,
-        AgentStatus::Starting,
-        WorktreeStatus::Creating,
-    );
-    overlapping
-        .work
-        .receipts
-        .push(receipt(&overlapping, AgentWorkStep::AddWorktree));
-    overlapping
-        .work
-        .cleanup_debt
-        .push(debt(&overlapping, AgentWorkStep::AddWorktree));
-    let retry = retry_publication(&overlapping);
-    assert_conflict(&overlapping, &overlap_worktree, &retry);
-}
-
-#[test]
-fn durable_log_high_water_is_part_of_the_shared_contract() {
-    let (current, worktree) = claimed(
-        AgentWorkStep::PublishConnection,
-        AgentStatus::Ready,
-        WorktreeStatus::Ready,
-    );
-    let mutation = completed_advance(&current, AgentWorkStep::None);
+    assert!(proposal.agent.conversation.active_turn.is_none());
+    let mut already_settled = proposal.agent.clone();
+    assert_eq!(already_settled.settle_owner_stop_turn(), None);
+    assert_eq!(validate(&current, &proposal), Ok(()));
+    let mut forged = proposal.clone();
+    forged.agent_logs[0] = AgentLogKind::TurnInterrupted { turn_sequence: 3 };
     assert_eq!(
-        validate_agent_work_mutation(
+        validate(&current, &forged),
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut stale = current;
+    stale.conversation.active_turn = None;
+    assert_eq!(
+        validate(&stale, &proposal),
+        Err(SandboxStoreError::Conflict)
+    );
+}
+
+#[test]
+fn terminal_projection_preserves_identity_and_history_and_fences_log_high_water() {
+    let (current, tree, proposal, response) = process_cleanup_tests::stopped_projection(None);
+    assert_eq!(
+        proposal.validate_stopped(&current, &tree, current.conversation.last_seq, &response),
+        Ok(())
+    );
+    assert_eq!(
+        proposal.validate_stopped(
             &current,
-            &worktree,
+            &tree,
             current.conversation.last_seq + 1,
-            &mutation,
+            &response
         ),
         Err(SandboxStoreError::SequenceConflict)
     );
+    for field in [
+        "title",
+        "generation",
+        "fence",
+        "missing event",
+        "extra log",
+        "worktree",
+    ] {
+        let mut forged = proposal.clone();
+        match field {
+            "title" => forged.agent.title = Some("replacement".into()),
+            "generation" => forged.agent.conversation.runtime_generation = Some(99),
+            "fence" => forged
+                .agent
+                .hydrate_operation_fence(current.operation_fence() + 1),
+            "missing event" => forged.sandbox_event = None,
+            "extra log" => forged.agent_logs.push(AgentLogKind::Deleted),
+            "worktree" => forged.worktree = Some(versioned(&tree, tree.clone())),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            forged.validate_stopped(&current, &tree, current.conversation.last_seq, &response),
+            Err(SandboxStoreError::Conflict),
+            "{field}",
+        );
+    }
 }
 
 #[test]
-fn first_message_work_can_retire_after_runtime_progresses_the_conversation() {
-    let (mut current, worktree) = claimed(
-        AgentWorkStep::DispatchFirstMessage,
+fn first_message_interruption_is_bound_to_the_dispatched_turn() {
+    let (mut current, _) = claimed_operation(
+        MajorOpKind::Turn,
         AgentStatus::Working,
         WorktreeStatus::Ready,
     );
     let mut first = FirstMessageRecord::new("creation-key", "Start here", NOW).unwrap();
     first
-        .fence_dispatch_for(2, 1, fence(&current), NOW.into())
+        .fence_dispatch_for(2, 1, operation_fence(&current), NOW.into())
         .unwrap();
     first.mark_write_confirmed(NOW.into()).unwrap();
-    current.conversation.first_message = Some(first);
+    current.conversation.first_message = Some(first.clone());
     current.conversation.active_turn = Some(2);
-
-    let mutation = completed_advance(&current, AgentWorkStep::None);
-    assert_valid(&current, &worktree, &mutation);
-
-    let mut invalid = current.clone();
-    invalid.status = AgentStatus::Starting;
-    let mutation = completed_advance(&invalid, AgentWorkStep::None);
-    assert_conflict(&invalid, &worktree, &mutation);
-}
-
-fn claimed(
-    step: AgentWorkStep,
-    status: AgentStatus,
-    worktree_status: WorktreeStatus,
-) -> (Agent, Worktree) {
-    let (mut agent, worktree) = fixture_agent(status, worktree_status);
-    agent.work = AgentWorkState::new(step, NOW.into());
-    if matches!(
-        step,
-        AgentWorkStep::FenceInteraction
-            | AgentWorkStep::CloseProcess
-            | AgentWorkStep::PublishStopped
-    ) {
-        agent.requested_stop_reason = Some(AgentStopReason::Owner);
-    }
-    agent
-        .work
-        .claim("worker".into(), NOW, LEASE_END.into())
-        .unwrap();
-    (agent, worktree)
+    assert_eq!(
+        current.settle_interrupted_first_message(3, AT).unwrap(),
+        None
+    );
+    assert_eq!(current.conversation.first_message, Some(first.clone()));
+    assert!(current
+        .settle_interrupted_first_message(2, AT)
+        .unwrap()
+        .is_some());
+    let settled = current.conversation.first_message.as_ref().unwrap();
+    assert_eq!(settled.text, first.text);
+    assert_eq!(settled.turn_sequence, Some(2));
+    assert_eq!(settled.failure.as_ref().unwrap().code, "owner_stopped");
 }
 
 fn claimed_operation(
@@ -908,8 +270,7 @@ fn claimed_operation(
     worktree_status: WorktreeStatus,
 ) -> (Agent, Worktree) {
     let (mut agent, worktree) = fixture_agent(status, worktree_status);
-    let admitted_at =
-        i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000 - 1_000;
+    let admitted_at = fixture_millis(AT) - 1_000;
     let lease = ActiveOpLease::successor(
         None,
         "fixture-operation".into(),
@@ -1014,50 +375,23 @@ fn publication(
     current: &Agent,
     mut next: Agent,
     logs: Vec<AgentLogKind>,
-    event: Option<SandboxEventKind>,
+    sandbox_event: Option<SandboxEventKind>,
     worktree: Option<VersionedWorktree>,
 ) -> AgentWorkMutation {
-    next.revision = current.revision + 1;
+    let lease = current.operation_lease().unwrap();
     next.updated_at = AT.into();
+    next.revision = current.revision + 1;
     next.conversation.last_seq = current.conversation.last_seq + logs.len() as u64;
     AgentWorkMutation {
         expected_agent_revision: current.revision,
-        holder: "worker".into(),
-        fence: fence(current),
+        holder: lease.owner_member.clone(),
+        fence: lease.op_fence,
         agent: next,
         worktree,
         appended_at: AT.into(),
-        sandbox_event: event,
+        sandbox_event,
         agent_logs: logs,
     }
-}
-
-fn completed_advance(current: &Agent, next_step: AgentWorkStep) -> AgentWorkMutation {
-    let mut next = current.clone();
-    next.work
-        .advance("worker", fence(current), next_step, AT.into())
-        .unwrap();
-    publication(
-        current,
-        next,
-        vec![completed(current.work.step)],
-        None,
-        None,
-    )
-}
-
-fn retry_publication(current: &Agent) -> AgentWorkMutation {
-    let mut next = current.clone();
-    next.work
-        .retry("worker", fence(current), RETRY_AT.into())
-        .unwrap();
-    publication(
-        current,
-        next,
-        vec![failed(current.work.step, "retryable")],
-        None,
-        None,
-    )
 }
 
 fn versioned(current: &Worktree, next: Worktree) -> VersionedWorktree {
@@ -1067,90 +401,40 @@ fn versioned(current: &Worktree, next: Worktree) -> VersionedWorktree {
     }
 }
 
-fn add_startup_receipts(agent: &mut Agent) {
-    for step in [
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-    ] {
-        agent.work.receipts.push(receipt(agent, step));
-    }
-}
-
-fn add_cleanup_receipts(agent: &mut Agent) {
-    add_startup_receipts(agent);
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
-        agent.work.receipts.push(receipt(agent, step));
-    }
-}
-
-fn debt(agent: &Agent, step: AgentWorkStep) -> AgentCleanupDebt {
-    AgentCleanupDebt {
-        step,
-        operation_id: operation_id(agent, step),
-        request_sha256: "a".repeat(64),
-    }
-}
-
-fn receipt(agent: &Agent, step: AgentWorkStep) -> AgentWorkReceipt {
-    AgentWorkReceipt {
-        step,
-        operation_id: operation_id(agent, step),
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    }
-}
-
-fn operation_id(agent: &Agent, step: AgentWorkStep) -> String {
-    match step {
-        AgentWorkStep::AddWorktree => "worktree:project:wt-1:add:v1".into(),
-        AgentWorkStep::MaterializeHome => format!("agent:{}:home:create:v1", agent.id),
-        AgentWorkStep::OpenConversation => format!("agent:{}:open:v1", agent.id),
-        AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed => {
-            format!("agent:{}:close:v1", agent.id)
-        }
-        AgentWorkStep::RemoveHome => format!("agent:{}:home:remove:v1", agent.id),
-        AgentWorkStep::RemoveWorktree => "worktree:project:wt-1:remove:v1".into(),
-        _ => "invalid".into(),
-    }
-}
-
-fn completed(step: AgentWorkStep) -> AgentLogKind {
-    AgentLogKind::WorkStepCompleted { step }
-}
-
-fn failed(step: AgentWorkStep, class: &str) -> AgentLogKind {
-    AgentLogKind::WorkStepFailed {
-        step,
-        failure: typed(class),
-    }
-}
-
 fn typed(class: &str) -> TypedFailure {
     TypedFailure {
         class: class.into(),
-        detail: "durable lifecycle failure".into(),
+        detail: "temporary refusal".into(),
     }
-}
-
-fn fence(agent: &Agent) -> u64 {
-    agent.work.lease.as_ref().unwrap().fence
 }
 
 fn assert_valid(current: &Agent, worktree: &Worktree, mutation: &AgentWorkMutation) {
     assert_eq!(
-        validate_agent_work_mutation(current, worktree, current.conversation.last_seq, mutation,),
+        validate_agent_work_mutation(current, worktree, current.conversation.last_seq, mutation),
         Ok(())
     );
 }
 
 fn assert_conflict(current: &Agent, worktree: &Worktree, mutation: &AgentWorkMutation) {
     assert_eq!(
-        validate_agent_work_mutation(current, worktree, current.conversation.last_seq, mutation,),
+        validate_agent_work_mutation(current, worktree, current.conversation.last_seq, mutation),
         Err(SandboxStoreError::Conflict)
     );
+}
+
+fn fixture_millis(at: &str) -> i64 {
+    i64::try_from(crate::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000
+}
+
+fn operation_fence(agent: &Agent) -> u64 {
+    agent.operation_lease().unwrap().op_fence
+}
+
+fn retain_original_open(agent: &mut Agent) {
+    use crate::sandbox::agent_work::OriginalOpenReceipt;
+    agent.work.original_open = Some(OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", agent.id),
+        "a".repeat(64),
+        NOW.into(),
+    ));
 }

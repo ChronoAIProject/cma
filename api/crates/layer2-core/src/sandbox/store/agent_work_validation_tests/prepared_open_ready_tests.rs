@@ -1,8 +1,8 @@
 use super::*;
-use crate::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
+use crate::sandbox::agent_work::OriginalOpenReceipt;
 use crate::sandbox::store::{validate_prepared_agent_open_ready, AgentStartupReady};
 
-fn ready() -> (Agent, Worktree, AgentWorkMutation, AgentStartupReady) {
+pub(super) fn ready() -> (Agent, Worktree, AgentWorkMutation, AgentStartupReady) {
     let (mut current, tree) = claimed_operation(
         MajorOpKind::StartAgent,
         AgentStatus::Starting,
@@ -77,7 +77,7 @@ fn ready() -> (Agent, Worktree, AgentWorkMutation, AgentStartupReady) {
     (current, tree, mutation, proof)
 }
 
-fn validate(
+pub(super) fn validate(
     current: &Agent,
     tree: &Worktree,
     mutation: &AgentWorkMutation,

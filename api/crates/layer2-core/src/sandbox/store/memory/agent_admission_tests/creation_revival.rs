@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
+use crate::sandbox::agent_work::OriginalOpenReceipt;
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::checkpoint;
 use crate::sandbox::store::{

@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::store::AgentWorkerStore;
 use crate::sandbox::store::{AgentStartupPublication, AgentStartupReady};
 use layer3_adapter::wire::v4::{StopAgentReceipt, StopAgentResponse};
 use std::time::SystemTime;
