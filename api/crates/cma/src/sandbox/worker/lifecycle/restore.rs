@@ -5,13 +5,12 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, RuntimeBinding, Sandbox, SandboxLifecycleOperation, SandboxReviveCause,
 };
-use layer3_adapter::{RestoreBootstrapRequest, RuntimeProvisionRequest};
+use layer3_adapter::RuntimeProvisionRequest;
 
 use super::super::support::{
     adapter_failure, credential_failure, material_matches, runtime, WorkerFailure,
 };
 use super::super::SandboxWorker;
-use super::checkpoint::pinned_checkpoint;
 use super::support::{lifecycle_lease, model_error, operation_id, replacement_runtime_version};
 use crate::sandbox::runtime_mapping::sandbox_spec;
 
@@ -56,7 +55,7 @@ impl SandboxWorker {
             }))
     }
 
-    pub(super) async fn verify_lifecycle_checkpoint(
+    pub(super) async fn require_retained_recovery_home(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
@@ -64,24 +63,12 @@ impl SandboxWorker {
         if let Err(failure) = self.runtime_loss_image(&sandbox).await? {
             return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
-        if sandbox.retained_home_recovery().is_some() {
-            return self.verify_lifecycle_home(sandbox, now).await;
+        if sandbox.retained_home_recovery().is_none() {
+            return self
+                .handle_lifecycle_failure(sandbox, retained_home_required(), now)
+                .await;
         }
-        let checkpoint = match pinned_checkpoint(&sandbox) {
-            Ok(checkpoint) => checkpoint.clone(),
-            Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
-        };
-        let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let mut next = sandbox.clone();
-        next.complete_lifecycle_checkpoint_verification(
-            &checkpoint,
-            &lease.holder,
-            lease.fence,
-            stamp.clone(),
-        )
-        .map_err(model_error)?;
-        self.complete_sandbox_only_phase(sandbox, next, stamp).await
+        self.verify_lifecycle_home(sandbox, now).await
     }
 
     pub(super) async fn provision_lifecycle_runtime(
@@ -93,14 +80,11 @@ impl SandboxWorker {
             Ok(image) => image,
             Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
         };
-        let checkpoint = match pinned_checkpoint(&sandbox) {
-            Ok(checkpoint) if sandbox.retained_home_recovery().is_none() => {
-                Some(checkpoint.clone())
-            }
-            _ if sandbox.retained_home_recovery().is_some() => None,
-            Ok(_) => unreachable!("archive recovery was matched"),
-            Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
-        };
+        if sandbox.retained_home_recovery().is_none() {
+            return self
+                .handle_lifecycle_failure(sandbox, retained_home_required(), now)
+                .await;
+        }
         let generation = match sandbox.lifecycle.runtime_provision.as_ref() {
             Some(reservation) => reservation.generation,
             None => {
@@ -130,10 +114,8 @@ impl SandboxWorker {
         {
             return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
-        if sandbox.retained_home_recovery().is_some() {
-            if let Err(failure) = self.verify_retained_home_and_absence(&sandbox).await {
-                return self.handle_lifecycle_failure(sandbox, failure, now).await;
-            }
+        if let Err(failure) = self.verify_retained_home_and_absence(&sandbox).await {
+            return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
         let mut spec = sandbox_spec(&sandbox, &self.config.deployment_id)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -228,58 +210,14 @@ impl SandboxWorker {
                     .await
             }
         };
-        let native_status = if let Some(checkpoint) = checkpoint {
-            let restore = checkpoint.restore_request().map_err(model_error)?;
-            let bootstrap = RestoreBootstrapRequest::new(
-                operation_id(&sandbox, "bootstrap_restore")?,
-                sandbox.id.to_string(),
-                restore.clone(),
-            );
-            let receipt = match self
-                .dependencies
-                .adapter
-                .bootstrap_restore(&handle, &bootstrap)
-                .await
-            {
-                Ok(receipt) => receipt,
-                Err(error) => {
-                    return self
-                        .handle_lifecycle_failure(sandbox, adapter_failure(error), now)
-                        .await
-                }
-            };
-            if receipt.operation_id != bootstrap.operation_id
-                || receipt.request_sha256 != bootstrap.request_sha256
-                || receipt.restore_request_sha256 != restore.computed_sha256()
-                || !receipt.installation_inherited
-            {
-                if let Err(error) = self.dependencies.adapter.teardown(&handle).await {
-                    tracing::warn!(sandbox_id = %sandbox.id, runtime_id = %handle.0, error = %error, "invalid restore bootstrap left replacement cleanup unconfirmed");
-                }
-                return self
-                    .handle_lifecycle_failure(
-                        sandbox,
-                        WorkerFailure::terminal_security(
-                            "runtime returned invalid restore bootstrap evidence",
-                        ),
-                        now,
-                    )
-                    .await;
-            }
-            None
-        } else {
-            match self
-                .verify_native_runtime(&sandbox, &handle, generation, false)
-                .await
-            {
-                Ok(status) => Some(status),
-                Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
-            }
-        };
-
-        let policy = if let (Some(transition), Some(status)) =
-            (retained_transition, native_status.as_ref())
+        let status = match self
+            .verify_native_runtime(&sandbox, &handle, generation, false)
+            .await
         {
+            Ok(status) => status,
+            Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
+        };
+        let policy = if let Some(transition) = retained_transition {
             match self
                 .verify_retained_policy_readback(&handle, transition, &status.boot_id)
                 .await
@@ -296,29 +234,9 @@ impl SandboxWorker {
         // Bind the same process whose generation, home, installation and empty
         // owner state were just validated. A second observation could name a
         // replacement boot whose recovery state was never checked.
-        let boot_id = if let Some(status) = native_status {
-            Some(status.boot_id)
-        } else {
-            match crate::sandbox::runtime_attachment::provisioned_runtime_status(
-                self.dependencies.adapter.as_ref(),
-                &sandbox_spec(&sandbox, &self.config.deployment_id)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                &handle,
-                generation,
-            )
-            .await
-            {
-                Ok(status) => status.map(|status| status.boot_id),
-                Err(error) => {
-                    return self
-                        .handle_lifecycle_failure(sandbox, adapter_failure(error), now)
-                        .await;
-                }
-            }
-        };
         let mut next = sandbox.clone();
         let binding = RuntimeBinding {
-            boot_id,
+            boot_id: Some(status.boot_id),
             provision_generation: Some(generation),
             runtime_id: handle.0,
             runtime_version: recovery_image.unwrap_or_else(|| {
@@ -434,7 +352,7 @@ impl SandboxWorker {
         self.complete_sandbox_only_phase(sandbox, next, stamp).await
     }
 
-    pub(super) async fn restore_lifecycle_home(
+    pub(super) async fn accept_retained_lifecycle_home(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
@@ -448,26 +366,19 @@ impl SandboxWorker {
                 )
                 .await;
         };
-        if sandbox.retained_home_recovery().is_some() {
-            return self.accept_lifecycle_home(sandbox, &handle, now).await;
-        }
-        let checkpoint = match pinned_checkpoint(&sandbox) {
-            Ok(checkpoint) => checkpoint,
-            Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
-        };
-        let request = checkpoint.restore_request().map_err(model_error)?;
-        if let Err(error) = self.dependencies.adapter.restore(&handle, &request).await {
+        if sandbox.retained_home_recovery().is_none() {
             return self
-                .handle_lifecycle_failure(sandbox, adapter_failure(error), now)
+                .handle_lifecycle_failure(sandbox, retained_home_required(), now)
                 .await;
         }
-        let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
-        let mut next = sandbox.clone();
-        next.complete_lifecycle_home_restore(&lease.holder, lease.fence, stamp.clone())
-            .map_err(model_error)?;
-        self.complete_sandbox_only_phase(sandbox, next, stamp).await
+        self.accept_lifecycle_home(sandbox, &handle, now).await
     }
+}
+
+pub(super) fn retained_home_required() -> WorkerFailure {
+    WorkerFailure::terminal_validation(
+        "no verified retained home is available; archived homes require external migration",
+    )
 }
 
 pub(super) fn replacement_runtime_generation(
