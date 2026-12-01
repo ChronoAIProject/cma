@@ -44,6 +44,7 @@ pub(crate) struct ControlPlaneComposition {
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
     pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
     pub(super) shard_membership: Option<agent_manager::ShardMembership>,
+    pub(super) creation_dispatcher: Option<Arc<crate::agent_lifecycle::InlineAgentLifecycle>>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,
@@ -71,6 +72,12 @@ impl ControlPlaneComposition {
     ) {
         if let Some(membership) = self.shard_membership.take() {
             membership.register(shutdown);
+        }
+        if let Some(dispatcher) = self.creation_dispatcher.take() {
+            if self.agent_manager.is_none() {
+                shutdown.register_lifecycle(dispatcher.drain_handle());
+            }
+            dispatcher.resume_pending();
         }
     }
 
