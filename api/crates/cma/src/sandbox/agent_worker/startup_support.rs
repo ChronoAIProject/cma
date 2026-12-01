@@ -289,6 +289,87 @@ impl super::AgentWorker {
 }
 
 #[cfg(test)]
+impl super::AgentWorker {
+    pub(in crate::sandbox) async fn attach_memory_startup(
+        &self,
+        claim: &AgentStartupClaim,
+        proof: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+        use layer3_adapter::{ConversationId, RuntimeHandle};
+
+        let ready = self
+            .dependencies
+            .store
+            .get_agent(&claim.agent.id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        if ready.id != proof.agent_id
+            || ready.status != layer2_core::sandbox::AgentStatus::Ready
+            || ready.conversation.conversation_id.as_ref() != Some(&proof.conversation_id)
+            || ready.conversation.runtime_generation != Some(proof.runtime_generation)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let binding = claim
+            .sandbox
+            .runtime
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let runtime = RuntimeHandle(binding.runtime_id.clone());
+        let options = runtime_options(&ready, &claim.sandbox, &claim.worktree);
+        let identity = HostedAttachmentIdentity {
+            runtime: runtime.clone(),
+            slot: options.slot.clone(),
+            authority_fence: proof.authority_fence,
+            boot_id: binding.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
+            rt_op_id: proof.effect_key.clone(),
+            conversation_id: ConversationId::new(proof.conversation_id.as_str()),
+            stream_id: None,
+        };
+        let request = AgentOpenRequest::new(
+            &proof.effect_key,
+            options,
+            Some(proof.conversation_id.clone()),
+        );
+        let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
+        let channel = with_hosted_attachment_identity(
+            identity,
+            self.dependencies.adapter.reconnect_agent(
+                &runtime,
+                proof.authority_fence,
+                &request,
+                &proof.conversation_id,
+                updates,
+            ),
+        )
+        .await
+        .map_err(attachment_refusal)?;
+        if channel.conversation_id.as_ref() != Some(&proof.conversation_id) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let registry = &self.dependencies.registry;
+        let attachment = registry
+            .attach(
+                ready.id,
+                proof.conversation_id.clone(),
+                proof.runtime_generation,
+                proof.authority_fence,
+                ready.capabilities,
+                channel.input,
+                receive,
+                self.dependencies.updates.clone(),
+            )
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if registry.publish_and_activate(&attachment).is_err() {
+            registry.rollback(&attachment);
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 

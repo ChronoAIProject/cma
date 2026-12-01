@@ -364,11 +364,8 @@ async fn publish_sdk_startup(
     harness: &Harness,
     claim: layer2_core::sandbox::store::AgentStartupClaim,
 ) {
-    use layer2_core::sandbox::store::AgentStartupPublication;
-    use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
-    use layer3_adapter::{AgentOpenRequest, ConversationId};
-
     use super::startup_scheduling_tests::memory_startup_receipt;
+    use layer2_core::sandbox::store::AgentStartupPublication;
 
     let proof = memory_startup_receipt(harness, &claim).await;
     assert_eq!(
@@ -379,51 +376,9 @@ async fn publish_sdk_startup(
             .unwrap(),
         AgentStartupPublication::Committed
     );
-    let options = crate::sandbox::runtime_options(&claim.agent, &claim.sandbox, &claim.worktree);
-    let binding = claim.sandbox.runtime.as_ref().unwrap();
-    let identity = HostedAttachmentIdentity {
-        runtime: harness.runtime.clone(),
-        slot: options.slot.clone(),
-        authority_fence: proof.authority_fence,
-        boot_id: binding.boot_id.clone().unwrap(),
-        rt_op_id: proof.effect_key.clone(),
-        conversation_id: ConversationId::new(proof.conversation_id.as_str()),
-        stream_id: None,
-    };
-    let request = AgentOpenRequest::new(
-        &proof.effect_key,
-        options,
-        Some(proof.conversation_id.clone()),
-    );
-    let (updates, receive) = mpsc::channel(256);
-    let channel = with_hosted_attachment_identity(
-        identity,
-        harness.adapter.reconnect_agent(
-            &harness.runtime,
-            proof.authority_fence,
-            &request,
-            &proof.conversation_id,
-            updates,
-        ),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        channel.conversation_id.as_deref(),
-        Some(proof.conversation_id.as_str())
-    );
-    let attachment = harness
-        .registry
-        .attach(
-            claim.agent.id,
-            proof.conversation_id,
-            proof.runtime_generation,
-            proof.authority_fence,
-            claim.agent.capabilities,
-            channel.input,
-            receive,
-            harness.updates.clone(),
-        )
+    harness
+        .worker
+        .attach_memory_startup(&claim, &proof)
+        .await
         .unwrap();
-    harness.registry.publish_and_activate(&attachment).unwrap();
 }

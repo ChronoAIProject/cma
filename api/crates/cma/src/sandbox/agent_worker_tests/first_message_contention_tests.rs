@@ -75,7 +75,7 @@ pub(in crate::sandbox) mod scoped_startup {
 
     const MEMBER: &str = "fixture-member";
 
-    struct StartupOnly;
+    pub(in crate::sandbox::agent_worker_tests) struct StartupOnly;
 
     #[async_trait::async_trait]
     impl ScopedAgentControls for StartupOnly {

@@ -114,6 +114,39 @@ impl Harness {
         .await
     }
 
+    async fn with_scoped_startup(
+        skills: Arc<dyn AgentSkillResolver>,
+    ) -> (
+        Self,
+        Arc<layer2_core::agent_ownership::test_support::MemoryOwnershipStore>,
+    ) {
+        let mut harness = Self::with_upgrade_support(skills.clone()).await;
+        let (ownership, coordinator) = lifecycle_failure_tests::owner().await;
+        harness.registry.install_ownership(coordinator.clone());
+        harness.now = SystemTime::now();
+        let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
+            .with_ownership(Some(coordinator));
+        config.lease_duration = Duration::from_secs(30);
+        config.retry_delay = Duration::from_secs(1);
+        config.open_timeout = Duration::from_secs(2);
+        harness.worker = AgentWorker::new(
+            AgentWorkerDependencies {
+                store: harness.store.clone(),
+                adapter: harness.adapter.clone(),
+                skills,
+                registry: harness.registry.clone(),
+                updates: harness.updates.clone(),
+                operations: AgentOperationService::new(
+                    harness.store.clone(),
+                    harness.registry.clone(),
+                ),
+            },
+            config,
+        );
+        startup_scheduling_tests::install_memory_startup(&harness.worker, harness.store.clone());
+        (harness, ownership)
+    }
+
     async fn with_generation(skills: Arc<dyn AgentSkillResolver>, generation: u64) -> Self {
         Self::with_store(
             Arc::new(InMemorySandboxStore::default()),
@@ -433,3 +466,19 @@ mod registry_cases;
 mod skill_resolution_cases;
 mod startup_cases;
 use fixture_models::{agent_profile, sandbox, sandbox_spec, workspace, DEPLOYMENT_ID};
+
+#[tokio::test]
+async fn scoped_memory_startup_attaches_the_published_conversation() {
+    let (harness, ownership) =
+        Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
+    let admitted = harness.admit("scoped-memory-startup", Vec::new()).await;
+    ownership.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
+    let ready = harness.drive_ready(&admitted.id).await;
+    let target = Harness::target(&ready);
+    let recording = harness.registry.published_attachment(&target).unwrap();
+    assert_eq!(
+        recording.identity().runtime_generation,
+        target.runtime_generation
+    );
+    assert!(recording.identity().authority_fence > 0);
+}

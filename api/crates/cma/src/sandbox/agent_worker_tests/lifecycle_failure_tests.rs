@@ -32,7 +32,7 @@ fn runner(
     )
 }
 
-async fn owner() -> (Arc<MemoryOwnershipStore>, Arc<OwnershipCoordinator>) {
+pub(super) async fn owner() -> (Arc<MemoryOwnershipStore>, Arc<OwnershipCoordinator>) {
     owner_with_pacing(false).await
 }
 
