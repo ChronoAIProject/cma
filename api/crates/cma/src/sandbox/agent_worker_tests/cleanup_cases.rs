@@ -1,7 +1,9 @@
 use super::*;
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::v4::{RestartAgentRequest, RestartAgentResponse};
+use layer3_adapter::wire::v4::{
+    OpenAgentCompleteRequest, OpenAgentCompleteResponse, RestartAgentRequest, RestartAgentResponse,
+};
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use tokio::sync::oneshot;
 
@@ -11,13 +13,14 @@ struct HeldRestartReply {
     delivered: oneshot::Sender<bool>,
 }
 
-struct RestartReplyBackend {
+struct ControlFixtureBackend {
     inner: InMemoryHostedBackend,
     hold: Mutex<Option<HeldRestartReply>>,
+    refuse_open: bool,
 }
 
 #[async_trait::async_trait]
-impl HostedBackend for RestartReplyBackend {
+impl HostedBackend for ControlFixtureBackend {
     async fn provision(
         &self,
         request: ProviderSandboxRequest,
@@ -70,6 +73,17 @@ impl HostedBackend for RestartReplyBackend {
             .map_err(|_| AdapterError::Unavailable("fixture reply abandoned".into()))
     }
 
+    async fn open_agent_complete(
+        &self,
+        handle: &RuntimeHandle,
+        request: &OpenAgentCompleteRequest,
+    ) -> layer3_adapter::Result<OpenAgentCompleteResponse> {
+        if self.refuse_open {
+            return Err(AdapterError::Rejected("fixture refused startup".into()));
+        }
+        self.inner.open_agent_complete(handle, request).await
+    }
+
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.inner.teardown(handle).await
     }
@@ -87,13 +101,14 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     let (release, resume) = oneshot::channel();
     let (delivered, late_delivery) = oneshot::channel();
     let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new(move |inner| {
-        Arc::new(RestartReplyBackend {
+        Arc::new(ControlFixtureBackend {
             inner,
             hold: Mutex::new(Some(HeldRestartReply {
                 observed,
                 release: resume,
                 delivered,
             })),
+            refuse_open: false,
         })
     })))
     .await;
@@ -200,17 +215,25 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     fixture.database.drop().await.unwrap();
 }
 
-#[tokio::test]
-async fn terminal_runtime_rejection_fails_agent_and_worktree_atomically() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = harness.admit("rejected", Vec::new()).await;
-    harness.backend.fail_next(
-        WireOperation::AddWorktree,
-        "quota_rejected",
-        "runtime rejected the worktree",
-    );
+async fn refused_open_fixture() -> super::cleanup_scheduling_tests::ScopedDeleteFixture {
+    super::cleanup_scheduling_tests::ScopedDeleteFixture::with_runtime(Some(Box::new(|inner| {
+        Arc::new(ControlFixtureBackend {
+            inner,
+            hold: Mutex::new(None),
+            refuse_open: true,
+        })
+    })))
+    .await
+}
 
-    harness.run(&agent.id, harness.now).await;
+pub(super) async fn exercise_terminal_runtime_rejection_fails_agent_and_worktree_atomically() {
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
+    let fixture = refused_open_fixture().await;
+    let harness = &fixture.harness;
+    let agent = harness.admit("rejected", Vec::new()).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let failed = harness.stored(&agent.id).await;
     let worktree = harness
         .store
@@ -220,22 +243,27 @@ async fn terminal_runtime_rejection_fails_agent_and_worktree_atomically() {
         .unwrap();
     assert_eq!(failed.status, AgentStatus::Failed);
     assert_eq!(failed.work.step, AgentWorkStep::None);
-    assert_eq!(worktree.status, WorktreeStatus::Failed);
+    assert_eq!(worktree.status, WorktreeStatus::Removed);
+    assert!(fixture
+        .row(&agent.id)
+        .await
+        .contains_key("startup_failure_receipt"));
     assert_eq!(
         failed
             .failure
             .as_ref()
             .map(|failure| failure.class.as_str()),
-        Some("agent_runtime_rejected")
+        Some("agent_startup_refused")
     );
     let logs = harness.store.agent_log(&agent.id, 0, 20).await.unwrap();
     assert!(matches!(
         logs.last().map(|entry| &entry.kind),
-        Some(AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::AddWorktree,
-            ..
+        Some(AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Failed,
         })
     ));
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -336,34 +364,28 @@ async fn stop_retains_resources_then_delete_removes_them_in_runtime_order() {
     fixture.database.drop().await.unwrap();
 }
 
-#[tokio::test]
-async fn deletion_after_rejected_creation_compensates_durable_intent() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+pub(super) async fn exercise_deletion_after_rejected_creation_compensates_durable_intent() {
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
+    let fixture = refused_open_fixture().await;
+    let harness = &fixture.harness;
     let agent = harness.admit("failed-cleanup", Vec::new()).await;
-    harness.backend.fail_next(
-        WireOperation::AddWorktree,
-        "request_rejected",
-        "worktree was never created",
-    );
-    harness.run(&agent.id, harness.now).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let failed = harness.stored(&agent.id).await;
-    let before = harness.backend.requests().await.len();
+    assert_eq!(failed.status, AgentStatus::Failed);
+    let before = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert!(before.agents.is_empty() && before.worktrees.is_empty() && before.homes.is_empty());
     harness
         .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&failed),
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(5)),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
 
-    for _ in 0..4 {
-        assert!(harness
-            .worker
-            .run_one(&agent.id, harness.now + Duration::from_secs(5))
-            .await
-            .unwrap());
-    }
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let deleted = harness.stored(&agent.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
     assert!(deleted.work.cleanup_debt.is_empty());
@@ -378,12 +400,15 @@ async fn deletion_after_rejected_creation_compensates_durable_intent() {
         WorktreeStatus::Removed
     );
     assert_eq!(
-        harness.backend.requests().await[before..]
-            .iter()
-            .map(|(_, request)| request.operation())
-            .collect::<Vec<_>>(),
-        [WireOperation::RemoveWorktree]
+        harness.backend.snapshot(&harness.runtime).await.unwrap(),
+        before
     );
+    assert!(fixture
+        .row(&agent.id)
+        .await
+        .contains_key("agent_delete_finality"));
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    fixture.database.drop().await.unwrap();
 }
 
 pub(super) async fn exercise_stop_and_delete_before_startup_skip_every_runtime_agent_resource() {
