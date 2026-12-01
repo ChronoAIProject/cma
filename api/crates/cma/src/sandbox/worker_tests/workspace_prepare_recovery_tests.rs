@@ -7,14 +7,12 @@ use layer2_core::sandbox::{
     CreateInlineWorkspace, InlineWorkspaceSource, ProvisioningExecution, TypedFailure, Workspace,
     WorkspaceService, WorkspaceStatus, WorkspaceWorkStep,
 };
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::HostedBackend;
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame, WireFailure, WireOperation,
-};
+use layer3_adapter::wire::{ResponseFrame, WireFailure, WireOperation};
 use layer3_adapter::{
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation,
-    WorkspacePrepareRecoveryReceipt, WorkspacePrepareRecoveryRequest,
+    AdapterError, RuntimeObservation, WorkspacePrepareRecoveryReceipt,
+    WorkspacePrepareRecoveryRequest,
 };
 
 struct RecoveryProbe {
@@ -87,18 +85,6 @@ impl HostedBackend for RecoveryProbe {
                 original_journal_sha256: "a".repeat(64),
             },
         ))
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.backend.teardown(handle).await
