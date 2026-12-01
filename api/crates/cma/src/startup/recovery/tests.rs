@@ -68,6 +68,7 @@ pub(super) mod mongo {
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         let first_response = profile::clock(&fixture.db).await;
         let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
+        profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
         let reconciliation_started = observed.wait_for(|count| *count > 1);
         timeout(Duration::from_secs(5), reconciliation_started)
             .await
@@ -77,7 +78,6 @@ pub(super) mod mongo {
             let response = http.get(format!("{origin}{path}")).send().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
         }
-        profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
         let admitted = http
             .get(format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"))
             .send()
