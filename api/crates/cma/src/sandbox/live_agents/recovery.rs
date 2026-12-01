@@ -246,11 +246,7 @@ impl LiveAgentRegistry {
                             && watermark.authority_fence == attachment.authority_fence
                     });
             if owns_current_authority {
-                state
-                    .watermarks
-                    .get_mut(&attachment.agent_id)
-                    .expect("current attachment has an authority watermark")
-                    .fenced = true;
+                super::authority::fence_lost_recording(&mut state, &attachment);
             }
             state.entries.remove(&attachment.agent_id);
             owns_current_authority
