@@ -152,6 +152,7 @@ impl Drop for ManagedChild {
 
 pub(crate) struct WriterFence {
     stopped: Vec<i32>,
+    #[cfg(test)]
     writer_count: u32,
     resumed: bool,
 }
@@ -173,21 +174,24 @@ impl WriterFence {
             }
             Ok(Self {
                 stopped: Vec::new(),
+                #[cfg(test)]
                 writer_count: 0,
                 resumed: false,
             })
         }
         #[cfg(target_os = "linux")]
         {
-            let (stopped, writer_count) = crate::writer_process::quiesce(&roots, supervisor.root)?;
+            let quiesced = crate::writer_process::quiesce(&roots, supervisor.root)?;
             Ok(Self {
-                stopped,
-                writer_count,
+                stopped: quiesced.0,
+                #[cfg(test)]
+                writer_count: quiesced.1,
                 resumed: false,
             })
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn writer_count(&self) -> u32 {
         self.writer_count
     }
