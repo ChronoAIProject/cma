@@ -217,6 +217,7 @@ impl ControlPlaneComposition {
                 credentials: sandbox_credentials,
                 managed_credentials,
                 credential_store: stores.sandbox_credentials.clone(),
+                sandbox_receiver: None,
                 registry: Arc::clone(&live_agents),
                 workspaces: Arc::clone(&workspace_service),
                 agents: projections.agents(),
