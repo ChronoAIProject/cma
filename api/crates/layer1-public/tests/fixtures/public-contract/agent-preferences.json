@@ -578,19 +578,19 @@
       "captures": {}
     },
     {
-      "id": "preferences-rest-checkpoint-input-not-admitted",
+      "id": "preferences-rest-pausing-input-not-admitted",
       "operation": "PATCH /api/v1/agents/{id}/preferences",
-      "scenario": "agents_checkpoint",
+      "scenario": "agents_pausing",
       "request": {
         "method": "PATCH",
         "path": "/api/v1/agents/agt_contract/preferences",
         "headers": {
           "content-type": "application/json",
-          "idempotency-key": "checkpoint-input-one"
+          "idempotency-key": "pausing-input-one"
         },
         "body": {
           "expected_revision": 0,
-          "title": "Research"
+          "system_prompt": "New instructions for this Agent."
         }
       },
       "response": {
@@ -600,11 +600,11 @@
           "content-type": "application/problem+json"
         },
         "body": {
-          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/sandbox-checkpoint-in-progress",
-          "title": "sandbox checkpoint in progress",
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/agent-not-ready",
+          "title": "agent not ready",
           "status": 409,
-          "detail": "The Sandbox is saving a checkpoint. Input was not accepted; retry after the checkpoint completes.",
-          "code": "sandbox_checkpoint_in_progress"
+          "detail": "The agent is not ready for this operation.",
+          "code": "agent_not_ready"
         },
         "bodyKind": "json"
       },

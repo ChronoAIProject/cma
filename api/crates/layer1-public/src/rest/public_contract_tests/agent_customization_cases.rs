@@ -134,7 +134,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         None,
     );
     let agent = agents::insert_agent(&fixture.store, agent, vec![]).await;
-    if mode == "checkpoint" {
+    if mode == "pausing" {
         super::experience_cases::admit_sandbox_pause(&fixture.store, &agent.sandbox_id).await;
     }
     if mode == "unavailable" {

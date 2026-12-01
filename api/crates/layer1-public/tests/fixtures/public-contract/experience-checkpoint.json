@@ -2,38 +2,34 @@
   "version": 1,
   "cases": [
     {
-      "id": "rest-checkpoint-input-not-admitted",
+      "id": "rest-pausing-input-queued",
       "operation": "POST /api/v1/agents/{id}/input",
-      "scenario": "agents_checkpoint",
+      "scenario": "agents_pausing_input",
       "request": {
         "method": "POST",
         "path": "/api/v1/agents/agt_contract/input",
         "headers": {
           "content-type": "application/json",
-          "idempotency-key": "checkpoint-input-one"
+          "idempotency-key": "pausing-input-one"
         },
         "body": {
           "text": "Continue"
         }
       },
       "response": {
-        "status": 409,
+        "status": 202,
         "headers": {
-          "content-type": "application/problem+json"
+          "content-type": "application/json"
         },
         "body": {
-          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/sandbox-checkpoint-in-progress",
-          "title": "sandbox checkpoint in progress",
-          "status": 409,
-          "detail": "The Sandbox is saving a checkpoint. Input was not accepted; retry after the checkpoint completes.",
-          "code": "sandbox_checkpoint_in_progress"
+          "queued": true
         },
         "bodyKind": "json"
       },
       "captures": {}
     },
     {
-      "id": "agui-checkpoint-input-not-admitted",
+      "id": "agui-pausing-input-observation-timeout",
       "operation": "POST /api/v1/agui/run",
       "scenario": "experience_checkpoint",
       "request": {
@@ -56,8 +52,8 @@
         "status": 504,
         "headers": {
           "content-type": "application/problem+json",
-          "x-cma-command-id": "cmd_contract_agui_checkpoint_input_not_admitted",
-          "x-cma-response-id": "resp_contract_agui_checkpoint_input_not_admitted"
+          "x-cma-command-id": "cmd_contract_agui_pausing_input_observation_timeout",
+          "x-cma-response-id": "resp_contract_agui_pausing_input_observation_timeout"
         },
         "body": {
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/agent-command-observation-timeout",
@@ -70,12 +66,12 @@
       },
       "captures": {},
       "headerCaptures": {
-        "agui_checkpoint_input_not_admitted_command": "x-cma-command-id",
-        "agui_checkpoint_input_not_admitted_response": "x-cma-response-id"
+        "agui_pausing_input_observation_timeout_command": "x-cma-command-id",
+        "agui_pausing_input_observation_timeout_response": "x-cma-response-id"
       }
     },
     {
-      "id": "agui-checkpoint-approval-not-admitted",
+      "id": "agui-pausing-approval-not-admitted",
       "operation": "POST /api/v1/agui/run",
       "scenario": "experience_checkpoint",
       "request": {
@@ -114,7 +110,7 @@
       "captures": {}
     },
     {
-      "id": "responses-checkpoint-input-not-admitted",
+      "id": "responses-pausing-input-observation-timeout",
       "operation": "POST /api/v1/responses",
       "scenario": "experience_checkpoint",
       "request": {
@@ -133,8 +129,8 @@
         "status": 504,
         "headers": {
           "content-type": "application/problem+json",
-          "x-cma-command-id": "cmd_contract_responses_checkpoint_input_not_admitted",
-          "x-cma-response-id": "resp_contract_responses_checkpoint_input_not_admitted"
+          "x-cma-command-id": "cmd_contract_responses_pausing_input_observation_timeout",
+          "x-cma-response-id": "resp_contract_responses_pausing_input_observation_timeout"
         },
         "body": {
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/agent-command-observation-timeout",
@@ -147,8 +143,8 @@
       },
       "captures": {},
       "headerCaptures": {
-        "responses_checkpoint_input_not_admitted_command": "x-cma-command-id",
-        "responses_checkpoint_input_not_admitted_response": "x-cma-response-id"
+        "responses_pausing_input_observation_timeout_command": "x-cma-command-id",
+        "responses_pausing_input_observation_timeout_response": "x-cma-response-id"
       }
     }
   ]

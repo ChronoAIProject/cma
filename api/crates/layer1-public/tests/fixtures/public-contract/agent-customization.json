@@ -86,9 +86,9 @@
       "captures": {}
     },
     {
-      "id": "agent-models-checkpoint",
+      "id": "agent-models-pausing",
       "operation": "GET /api/v1/agents/{id}/models",
-      "scenario": "agent_customization_checkpoint",
+      "scenario": "agent_customization_pausing",
       "request": {
         "method": "GET",
         "path": "/api/v1/agents/agt_contract/models",
@@ -310,9 +310,9 @@
       "captures": {}
     },
     {
-      "id": "agent-skills-read-checkpoint",
+      "id": "agent-skills-read-pausing",
       "operation": "GET /api/v1/agents/{id}/skills",
-      "scenario": "agent_customization_checkpoint",
+      "scenario": "agent_customization_pausing",
       "request": {
         "method": "GET",
         "path": "/api/v1/agents/agt_contract/skills",
@@ -738,15 +738,15 @@
       "captures": {}
     },
     {
-      "id": "agent-skills-install-checkpoint",
+      "id": "agent-skills-install-pausing",
       "operation": "POST /api/v1/agents/{id}/skills",
-      "scenario": "agent_customization_checkpoint",
+      "scenario": "agent_customization_pausing",
       "request": {
         "method": "POST",
         "path": "/api/v1/agents/agt_contract/skills",
         "headers": {
           "content-type": "application/json",
-          "idempotency-key": "agent-skills-install-checkpoint"
+          "idempotency-key": "agent-skills-install-pausing"
         },
         "body": {
           "id": "research",
@@ -759,11 +759,11 @@
           "content-type": "application/problem+json"
         },
         "body": {
-          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/sandbox-checkpoint-in-progress",
-          "title": "sandbox checkpoint in progress",
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/agent-not-ready",
+          "title": "agent not ready",
           "status": 409,
-          "detail": "The Sandbox is saving a checkpoint. Input was not accepted; retry after the checkpoint completes.",
-          "code": "sandbox_checkpoint_in_progress"
+          "detail": "The Agent or its Sandbox is not ready and idle. No skill operation was admitted. After it becomes ready and idle, make a new attempt with a new Idempotency-Key.",
+          "code": "agent_not_ready"
         },
         "bodyKind": "json"
       },

@@ -198,7 +198,9 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         });
     }
     let (status, ambiguous) = match name {
-        "agents_operating" | "agents_checkpoint" => (AgentStatus::Ready, false),
+        "agents_operating" | "agents_pausing" | "agents_pausing_input" => {
+            (AgentStatus::Ready, false)
+        }
         "agents_approval" => (AgentStatus::WaitingApproval, false),
         "agents_paused" => (AgentStatus::Paused, false),
         "agents_ambiguous" => (AgentStatus::Ready, true),
@@ -238,11 +240,33 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         (status == AgentStatus::WaitingApproval).then_some(3),
     );
     let agent = agents::insert_agent(&fixture.store, agent, logs).await;
-    if name == "agents_checkpoint" {
+    if matches!(name, "agents_pausing" | "agents_pausing_input") {
         super::experience_cases::admit_sandbox_pause(&fixture.store, &agent.sandbox_id).await;
     }
+    let router = if name == "agents_pausing_input" {
+        use crate::conversation::command_test_support::{authenticate, Authority};
+        use layer2_core::resource_access::ResourceAccessService;
+        use layer2_core::sandbox::agent_io::AgentCommandService;
+
+        let authority = Arc::new(Authority);
+        let access = Arc::new(ResourceAccessService::new(
+            fixture.store.clone(),
+            authority.clone(),
+        ));
+        let commands = AgentCommandService::new(fixture.store, access, authority);
+        super::super::agents::agent_router(fixture.state.with_commands(commands)).layer(
+            axum::middleware::from_fn(
+                |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
+                    authenticate(&mut request);
+                    next.run(request).await
+                },
+            ),
+        )
+    } else {
+        fixture.router
+    };
     Some(Scenario {
-        router: fixture.router,
+        router,
         subject: Some("owner-a"),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
         symbols: Default::default(),
