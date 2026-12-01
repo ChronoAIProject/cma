@@ -3,8 +3,115 @@ use crate::sandbox::worker::{CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE};
 use crate::store::MongoSandboxStore;
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
+
+pub(in crate::store) fn sandbox_work_discovery(now: &str) -> Document {
+    use super::super::{
+        sandbox_mongo::DOCUMENT_SCHEMA_VERSION, sandbox_quarantine::exclude,
+        work_claim_authority::without_ledger_maintenance,
+    };
+
+    super::query(exclude(without_ledger_maintenance(doc! {
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "$nor": [{"record.lifecycle.retirement_archive.verified": {"$type": "null"}}],
+        "work_ready_at": { "$lte": now },
+        "$and": [
+            {"$or": [
+                {"status": {"$ne": "retired"}, "work_pending": true},
+                {"status": "retired", "op_lease.op_kind": "retire_sandbox",
+                 "retirement_seal.receipt": {"$type": "object"},
+                 "purge_after": {"$type": "string", "$lte": now}},
+            ]},
+            {"$or": [
+                {"work_lease_expires_at": Bson::Null},
+                {"work_lease_expires_at": {"$lte": now}},
+            ]},
+        ],
+    })))
+}
+
+pub(in crate::store) fn retired_purge_due(sandbox: &Sandbox, now: &str) -> bool {
+    use mongodb::bson::DateTime;
+
+    retained_retirement(sandbox).is_some()
+        && sandbox
+            .purge_after
+            .as_deref()
+            .and_then(|at| DateTime::parse_rfc3339_str(at).ok())
+            .zip(DateTime::parse_rfc3339_str(now).ok())
+            .is_some_and(|(deadline, now)| deadline <= now)
+}
+
+pub(in crate::store) fn sandbox_work_acquisition(
+    sandbox: &Sandbox,
+    expires_at: &str,
+) -> Result<Document, SandboxStoreError> {
+    use super::super::{sandbox_mongo::record_bson, work_claim_authority};
+
+    let retirement = retained_retirement(sandbox);
+    let lease = retirement
+        .or_else(|| sandbox.in_flight_operation())
+        .ok_or(SandboxStoreError::Conflict)?;
+    let mut eligibility = work_claim_authority::eligible(expires_at)?;
+    // Numbered operations and settled retirements are independently discoverable.
+    // The ordinary-work projection reflects claims already acquired.
+    eligibility.remove("work_pending");
+    let mut identity = doc! {
+        "status": sandbox.status.as_str(),
+        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+    };
+    if retirement.is_some() {
+        let deadline = sandbox
+            .purge_after
+            .as_deref()
+            .and_then(|at| mongodb::bson::DateTime::parse_rfc3339_str(at).ok())
+            .ok_or(SandboxStoreError::Conflict)?;
+        identity.extend(doc! {
+            "purge_after": sandbox.purge_after.as_deref(),
+            "retirement_seal.receipt": { "$type": "object" },
+            "$expr": { "$lte": [deadline, "$$NOW"] },
+        });
+    }
+    Ok(doc! { "$and": [eligibility, identity] })
+}
+
+fn retained_retirement(sandbox: &Sandbox) -> Option<&ActiveOpLease> {
+    sandbox.operation_lease().filter(|lease| {
+        sandbox.status == SandboxStatus::Retired && lease.op_kind == MajorOpKind::RetireSandbox
+    })
+}
+
+/// Prove the retained operation and its finality in the deletion transaction.
+pub(in crate::store) async fn retired_sandbox_is_purgeable(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    sandbox: &Sandbox,
+    now: &str,
+) -> Result<bool, crate::store::sandbox_transactions::ApplyError> {
+    use crate::sandbox::native_retire::RetireTarget;
+    use crate::store::sandbox_transactions::atomic_retire::retirement_allows_removal;
+    use layer2_core::sandbox_usage::Allocation;
+
+    if sandbox.retirement_archive_pending()
+        || sandbox.runtime.is_some()
+        || !sandbox.credential.revoke_debt.is_empty()
+        || Allocation::from_sandbox(sandbox) != Allocation::default()
+    {
+        return Ok(false);
+    }
+    let Some(lease) = retained_retirement(sandbox) else {
+        return Ok(false);
+    };
+    let target = RetireTarget {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: &lease.op_id,
+        write_fence: lease.op_fence,
+    };
+    retirement_allows_removal(store, session, &target, Some(now)).await
+}
 
 pub(crate) type DueKey = (i64, SandboxId);
 
@@ -24,6 +131,42 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<SandboxId>>,
         limit: u16,
     ) -> Result<Vec<SealedRetirement>, SandboxStoreError> {
+        self.scoped_retirements(scope, after, limit, doc! { "status": "retiring" })
+            .await
+    }
+
+    pub(crate) async fn due_retired_purges(
+        &self,
+        scope: &WorkScope<'_>,
+        after: Option<&ScopedCursor<SandboxId>>,
+        limit: u16,
+        now: &str,
+    ) -> Result<Vec<SealedRetirement>, SandboxStoreError> {
+        self.scoped_retirements(
+            scope,
+            after,
+            limit,
+            doc! {
+                "status": "retired",
+                "purge_after": {"$type": "string", "$lte": now},
+                "work_ready_at": {"$lte": now},
+                "$or": [
+                    {"work_lease_expires_at": Bson::Null},
+                    {"work_lease_expires_at": {"$lte": now}},
+                ],
+                "ledger_maintenance": {"$exists": false},
+            },
+        )
+        .await
+    }
+
+    async fn scoped_retirements(
+        &self,
+        scope: &WorkScope<'_>,
+        after: Option<&ScopedCursor<SandboxId>>,
+        limit: u16,
+        mut filter: Document,
+    ) -> Result<Vec<SealedRetirement>, SandboxStoreError> {
         if limit == 0
             || limit > MAX_PAGE_SIZE
             || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
@@ -33,12 +176,11 @@ impl MongoSandboxStore {
         if scope.buckets.is_empty() {
             return Ok(Vec::new());
         }
-        let mut filter = doc! {
+        filter.extend(doc! {
             "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
-            "status": "retiring",
             "op_lease.op_kind": "retire_sandbox",
             "retirement_seal.receipt": { "$type": "object" },
-        };
+        });
         if let Some(cursor) = after {
             filter.insert("_id", doc! { "$gt": cursor.after.as_str() });
         }
@@ -223,4 +365,55 @@ impl MongoSandboxStore {
 
 fn discovery_unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::sandbox_mongo_integration_tests::sandbox;
+
+    #[test]
+    fn retired_purge_acquisition_requires_the_retirement_lease_and_server_deadline() {
+        let before = "2026-09-05T00:00:00Z";
+        let due = "2026-09-05T00:01:00Z";
+        let expires = "2026-09-05T00:02:00Z";
+        let mut parent = sandbox("sbx_purge_acquisition");
+        parent.status = SandboxStatus::Retired;
+        parent.purge_after = Some(due.into());
+        assert!(!retired_purge_due(&parent, due));
+        assert!(matches!(
+            sandbox_work_acquisition(&parent, expires),
+            Err(SandboxStoreError::Conflict)
+        ));
+
+        let lease = ActiveOpLease::successor(
+            None,
+            "retirement".into(),
+            MajorOpKind::RetireSandbox,
+            "owner-member".into(),
+            1,
+        )
+        .unwrap();
+        parent.hydrate_operation_lease(Some(lease.clone()));
+        assert!(!retired_purge_due(&parent, before));
+        assert!(retired_purge_due(&parent, due));
+        let filter = sandbox_work_acquisition(&parent, expires).unwrap();
+        let predicates = filter.get_array("$and").unwrap();
+        assert!(!predicates[0]
+            .as_document()
+            .unwrap()
+            .contains_key("work_pending"));
+        let identity = predicates[1].as_document().unwrap();
+        assert_eq!(identity.get_str("purge_after").unwrap(), due);
+        assert_eq!(
+            identity.get("op_lease"),
+            Some(&mongodb::bson::serialize_to_bson(&lease).unwrap())
+        );
+        assert_eq!(
+            identity.get_document("$expr").unwrap(),
+            &doc! {
+                "$lte": [mongodb::bson::DateTime::parse_rfc3339_str(due).unwrap(), "$$NOW"],
+            }
+        );
+    }
 }

@@ -318,7 +318,7 @@ fn raw_sandbox_document(
         "updated_at": &sandbox.updated_at,
         "retired_at": nullable(sandbox.retired_at.as_ref()),
         "purge_after": nullable(sandbox.purge_after.as_ref()),
-        "work_pending": sandbox.work.step.is_pending(),
+        "work_pending": sandbox.work.lease.is_some(),
         "work_ready_at": &sandbox.work.ready_at,
         "work_lease_expires_at": nullable(lease_expires_at),
         "revision": signed(sandbox.revision, "sandbox revision")
@@ -366,7 +366,7 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
         || !i64_field_matches(document, "revision", revision)
         || document.get("retired_at") != Some(&nullable(sandbox.retired_at.as_ref()))
         || document.get("purge_after") != Some(&nullable(sandbox.purge_after.as_ref()))
-        || document.get_bool("work_pending").ok() != Some(sandbox.work.step.is_pending())
+        || document.get_bool("work_pending").ok() != Some(sandbox.work.lease.is_some())
         || !string_field_matches(document, "work_ready_at", &sandbox.work.ready_at)
         || document.get("work_lease_expires_at")
             != Some(&nullable(

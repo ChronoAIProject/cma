@@ -26,6 +26,7 @@ use super::live_agents::LiveAgentRegistry;
 #[cfg(test)]
 use layer2_core::sandbox::SandboxPolicy;
 
+mod authority;
 pub(crate) mod credential_rotation;
 mod execute;
 #[path = "execution.rs"]

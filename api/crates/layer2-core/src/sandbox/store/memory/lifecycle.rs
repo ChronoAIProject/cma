@@ -135,11 +135,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         ) {
             return Err(SandboxStoreError::Conflict);
         }
-        let operation = sandbox
-            .lifecycle
-            .operation
-            .as_ref()
-            .map(|operation| &operation.authority().operation_id);
+        let operation = sandbox.operation_lease().map(|lease| &lease.op_id);
         Ok(state
             .runtime_loss_images
             .get(&sandbox.id)
@@ -159,7 +155,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .lock()
             .sandboxes
             .values()
-            .filter(|sandbox| sandbox.work.is_due(now))
+            .filter(|sandbox| work_due(sandbox, now))
             .map(|sandbox| sandbox.id.clone())
             .collect();
         ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -178,14 +174,14 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         let Some(current) = state.sandboxes.get(id) else {
             return Ok(None);
         };
-        if !current.work.is_due(&now)
-            || current.lifecycle.checkpoint_capture.is_some()
-            || current.retirement_archive_pending()
-        {
+        if !work_due(current, &now) {
             return Ok(None);
         }
         let mut claimed = current.clone();
-        let expires_at = claimed.work.claim_expiry(false, &now, lease_expires_at)?;
+        let renewable = claimed.status == SandboxStatus::Retired;
+        let expires_at = claimed
+            .work
+            .claim_expiry(renewable, &now, lease_expires_at)?;
         claimed
             .work
             .claim(holder.to_string(), &now, expires_at)
@@ -272,18 +268,14 @@ impl SandboxWorkerStore for InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
-        if sandbox.retirement_archive_pending()
+        if !retired_purge_due(sandbox, now)
+            || sandbox.retirement_archive_pending()
             || state
                 .agents
                 .values()
                 .any(|agent| &agent.sandbox_id == id && agent.blocks_retired_sandbox_purge())
             || sandbox.revision != expected_revision
-            || sandbox.status != SandboxStatus::Retired
             || !sandbox.credential.revoke_debt.is_empty()
-            || sandbox
-                .purge_after
-                .as_deref()
-                .is_none_or(|deadline| deadline > now)
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -311,10 +303,33 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .agent_reuse_bindings
             .retain(|_, (agent_id, _)| !agent_ids.contains(agent_id));
         for agent_id in agent_ids {
+            state.agent_startup.remove(&agent_id);
             state.agent_logs.remove(&agent_id);
         }
         Ok(())
     }
+}
+
+fn work_due(sandbox: &Sandbox, now: &str) -> bool {
+    (sandbox.in_flight_operation().is_some() || retired_purge_due(sandbox, now))
+        && sandbox.work.is_due(now)
+        && sandbox.lifecycle.checkpoint_capture.is_none()
+        && !sandbox.retirement_archive_pending()
+}
+
+fn retired_purge_due(sandbox: &Sandbox, now: &str) -> bool {
+    use crate::sandbox::lifecycle::MajorOpKind;
+
+    sandbox.status == SandboxStatus::Retired
+        && sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
+        && sandbox
+            .purge_after
+            .as_deref()
+            .and_then(crate::seconds_from_rfc3339)
+            .zip(crate::seconds_from_rfc3339(now))
+            .is_some_and(|(deadline, now)| deadline <= now)
 }
 
 fn name_in_use(state: &State, owner: &SubjectId, name: &str) -> bool {

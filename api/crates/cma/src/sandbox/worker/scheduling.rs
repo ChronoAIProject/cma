@@ -20,8 +20,9 @@ const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
 
 pub(super) struct SealedRetirements {
-    store: Arc<MongoSandboxStore>,
+    pub(super) store: Arc<MongoSandboxStore>,
     cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
+    pub(super) purge_cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
 }
 
 #[async_trait::async_trait]
@@ -185,7 +186,10 @@ impl<E: SandboxOperationEffects> ScopedSandboxOperations for RegisteredSandboxOp
     }
 }
 
-fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<SandboxId>) -> bool {
+pub(super) fn placement_accepts(
+    routing: &DispatchRouting,
+    candidate: &ScopedCandidate<SandboxId>,
+) -> bool {
     routing
         .snapshot(tokio::time::Instant::now())
         .and_then(|view| view.work_scope().map(|scope| scope.accepts(candidate)))
@@ -246,6 +250,7 @@ impl SandboxWorker {
             .set(SealedRetirements {
                 store,
                 cursor: AsyncMutex::default(),
+                purge_cursor: AsyncMutex::default(),
             })
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction(
@@ -308,6 +313,12 @@ impl SandboxWorker {
                 Ok(completed) => (completed, None),
                 Err(error) => (0, Some(error)),
             };
+        match self.run_retired_purges(routing, &scope, now).await {
+            Ok(purged) => completed += purged,
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
         if let Some(receiver) = self.credential_receiver.get() {
             match receiver
                 .run_credential_deliveries(self, routing, &scope)
