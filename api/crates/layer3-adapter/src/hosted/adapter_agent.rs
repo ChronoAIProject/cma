@@ -25,9 +25,7 @@ pub(super) async fn open_complete(
         ),
     )
     .await?;
-    let transport = access
-        .as_ref()
-        .map_or(request, |(_, _, transport)| transport);
+    let transport = access.as_ref().map_or(request, |access| &access.transport);
     let response = with_mutation_home(
         handle,
         &state.home_directory,
@@ -51,9 +49,9 @@ pub(super) async fn open_complete(
             "open returned an invalid conversation ID".into(),
         ));
     }
-    if let Some((access, binding, _)) = &access {
+    if let Some(access) = &access {
         access
-            .confirm(binding, response.receipt.conversation_id.0.as_ref())
+            .confirm(response.receipt.conversation_id.0.as_ref())
             .await?;
     }
     Ok(response)
@@ -98,9 +96,7 @@ pub(super) async fn restart(
         ),
     )
     .await?;
-    let transport = access
-        .as_ref()
-        .map_or(request, |(_, _, transport)| transport);
+    let transport = access.as_ref().map_or(request, |access| &access.transport);
     let response = adapter.backend.restart_agent(handle, transport).await?;
     require_mutation_receipt(
         request.authority_fence,
@@ -117,10 +113,8 @@ pub(super) async fn restart(
             "restart returned another agent conversation".into(),
         ));
     }
-    if let Some((access, binding, _)) = &access {
-        access
-            .confirm(binding, reopened.conversation_id.0.as_ref())
-            .await?;
+    if let Some(access) = &access {
+        access.confirm(reopened.conversation_id.0.as_ref()).await?;
     }
     Ok(response)
 }

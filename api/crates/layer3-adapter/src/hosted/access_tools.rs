@@ -318,15 +318,17 @@ fn invalid() -> AdapterError {
     AdapterError::Rejected("access tool connection binding is invalid".into())
 }
 
-pub(super) struct StartupAccess<'a> {
+pub(super) struct StartupAccess<'a, T> {
     source: &'a dyn HostedAccessToolSource,
     attachment: AgentOpenRequest,
     payload_sha256: String,
     provenance: &'a crate::wire::v4::MutationProvenance,
     authority_fence: u64,
+    binding: HostedAccessToolBinding,
+    pub(super) transport: crate::wire::FencedRequest<T>,
 }
 
-impl StartupAccess<'_> {
+impl<T> StartupAccess<'_, T> {
     fn identity(&self) -> NumberedAccessToolOpen<'_> {
         NumberedAccessToolOpen {
             attachment: &self.attachment,
@@ -336,15 +338,11 @@ impl StartupAccess<'_> {
         }
     }
 
-    pub(super) async fn confirm(
-        &self,
-        binding: &HostedAccessToolBinding,
-        conversation: &str,
-    ) -> crate::Result<()> {
+    pub(super) async fn confirm(&self, conversation: &str) -> crate::Result<()> {
         let identity = self.identity();
         super::tool_confirmation::confirm(|| {
             self.source
-                .confirm_numbered_open(binding, &identity, conversation)
+                .confirm_numbered_open(&self.binding, &identity, conversation)
         })
         .await
     }
@@ -355,13 +353,7 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     handle: &RuntimeHandle,
     request: &'a crate::wire::FencedRequest<T>,
     (effect, slot, conversation): (&str, &crate::AgentSlot, Option<&str>),
-) -> crate::Result<
-    Option<(
-        StartupAccess<'a>,
-        HostedAccessToolBinding,
-        crate::wire::FencedRequest<T>,
-    )>,
-> {
+) -> crate::Result<Option<StartupAccess<'a, T>>> {
     let invalid = || AdapterError::Rejected("invalid numbered access tool authority".into());
     if request.startup_access_tool.is_some() {
         return Err(invalid());
@@ -386,14 +378,14 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     if attachment.options.own_credential {
         return Ok(None);
     }
-    let access = StartupAccess {
-        source,
-        attachment,
-        payload_sha256: numbered_payload_digest(&request.request)?,
-        provenance: request.provenance.as_ref().ok_or_else(invalid)?,
+    let payload_sha256 = numbered_payload_digest(&request.request)?;
+    let provenance = request.provenance.as_ref().ok_or_else(invalid)?;
+    let identity = NumberedAccessToolOpen {
+        attachment: &attachment,
+        payload_sha256: &payload_sha256,
+        provenance,
         authority_fence: request.authority_fence,
     };
-    let identity = access.identity();
     let Some(binding) = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         source.resolve_numbered(handle, &identity),
@@ -403,13 +395,21 @@ pub(super) async fn startup_access<'a, T: Clone + serde::Serialize>(
     else {
         return Ok(None);
     };
-    binding.require_request(handle, &access.attachment, request.authority_fence)?;
+    binding.require_request(handle, &attachment, request.authority_fence)?;
     if conversation.is_some_and(|conversation| !binding.retained_for(conversation)) {
         return Err(invalid());
     }
     let mut transport = request.clone();
     transport.startup_access_tool = Some(binding.startup_tool());
-    Ok(Some((access, binding, transport)))
+    Ok(Some(StartupAccess {
+        source,
+        attachment,
+        payload_sha256,
+        provenance,
+        authority_fence: request.authority_fence,
+        binding,
+        transport,
+    }))
 }
 
 #[cfg(test)]

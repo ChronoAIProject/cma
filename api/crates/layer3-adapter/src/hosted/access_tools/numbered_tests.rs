@@ -59,7 +59,8 @@ impl HostedAccessToolSource for Source {
 
 #[tokio::test]
 async fn numbered_open_confirms_only_the_exact_runtime_receipt() {
-    let (adapter, _, handle, receiver) = fixture().await;
+    let (adapter, backend, handle, receiver) = fixture().await;
+    backend.record_receiver_observations();
     let source = Arc::new(Source::default());
     let adapter = adapter.with_access_tools(source.clone());
     adapter
@@ -81,12 +82,26 @@ async fn numbered_open_confirms_only_the_exact_runtime_receipt() {
             .await;
     assert!(matches!(refused, Err(AdapterError::Rejected(_))));
     assert!(source.0.lock().unwrap().is_empty());
+    assert!(backend.open_agent_complete_observations().is_empty());
 
     let original = AgentOpenRequest::new(effect.clone(), options, None);
     let response =
         with_numbered_access_tool_request(original, adapter.open_agent_complete(&handle, &request))
             .await
             .unwrap();
+    let observations = backend.open_agent_complete_observations();
+    assert_eq!(observations.len(), 1);
+    let dispatched = &observations[0].request;
+    assert_eq!(dispatched.request, request.request);
+    assert_eq!(dispatched.provenance, request.provenance);
+    assert_eq!(dispatched.authority_fence, request.authority_fence);
+    let server = dispatched
+        .startup_access_tool
+        .as_ref()
+        .unwrap()
+        .mcp_server()
+        .unwrap();
+    assert_eq!(server["name"], "cma_access");
     assert_eq!(response.receipt.rt_op_id, effect);
     assert_eq!(
         *source.0.lock().unwrap(),
