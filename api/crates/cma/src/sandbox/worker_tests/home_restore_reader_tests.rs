@@ -263,6 +263,18 @@ async fn unfinished_or_own_completed_home_restore_defers_revive_before_effects()
             assert_eq!(fixture.actions.snapshot(), actions);
             assert_eq!(fixture.adapter.reopen_calls(), 0);
             assert_eq!(
+                fixture.adapter.runtime_status_reads.load(Ordering::SeqCst),
+                0
+            );
+            assert_eq!(
+                *fixture
+                    .adapter
+                    .received_credential_generation
+                    .lock()
+                    .unwrap(),
+                None
+            );
+            assert_eq!(
                 fixture
                     .store
                     .sandbox_events(&ctx.sandbox_id, 0, 100)
