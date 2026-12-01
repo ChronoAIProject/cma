@@ -240,12 +240,43 @@ fn prepared_transfer_binds_the_original_boot_slot_and_conversation() {
         Some(response.receipt.output_stream_id)
     );
     assert_eq!(verified.conversation_generation, 1);
-    assert_eq!(verified.command_id, Some(command_id));
+    assert_eq!(verified.command_id.as_ref(), Some(&command_id));
     assert_eq!(verified.command_hold.as_deref(), Some(hold.as_str()));
+    assert_eq!(verified.startup_operation_id, startup.lease.op_id);
+    assert_eq!(verified.startup_fence, startup.lease.op_fence);
     assert_eq!(
         verify_prepared_transfer(&startup, &transfer_lease, &request, &response).unwrap(),
         verified
     );
+    let mut replay_request = request.clone();
+    replay_request.request.credential.value = RuntimeCredential::new("redelivered-fixture-key");
+    assert_eq!(
+        verify_prepared_transfer(&startup, &transfer_lease, &replay_request, &response).unwrap(),
+        verified
+    );
+    let successor_lease = transfer_lease
+        .take_over("replacement-member".into(), 2_000)
+        .unwrap();
+    let mut recovered = startup.clone();
+    recovered.sandbox_fence = Some(successor_lease.op_fence);
+    replay_request.authority_fence = successor_lease.op_fence;
+    let mut replay_response = response.clone();
+    replay_response.authority_fence = successor_lease.op_fence;
+    let replay = verify_prepared_transfer(
+        &recovered,
+        &successor_lease,
+        &replay_request,
+        &replay_response,
+    )
+    .unwrap();
+    assert_eq!(replay.request_sha256, verified.request_sha256);
+    assert_eq!(replay.attachment.rt_op_id, verified.attachment.rt_op_id);
+    assert_eq!(replay.attachment.authority_fence, successor_lease.op_fence);
+    assert_eq!(replay.attachment.stream_id, verified.attachment.stream_id);
+    assert_eq!(replay.command_id.as_ref(), Some(&command_id));
+    assert_eq!(replay.command_hold, verified.command_hold);
+    assert_eq!(replay.startup_operation_id, verified.startup_operation_id);
+    assert_eq!(replay.startup_fence, verified.startup_fence);
     let mut stale = response.clone();
     stale.receipt.conversation_id = ConversationId::new("other-conversation");
     assert_eq!(

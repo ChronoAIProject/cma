@@ -180,6 +180,9 @@ pub(in crate::sandbox) struct VerifiedPreparedTransfer {
     pub(in crate::sandbox) attachment: layer3_adapter::hosted::HostedAttachmentIdentity,
     pub(in crate::sandbox) conversation_generation: u64,
     pub(in crate::sandbox) worktree: layer3_adapter::wire::v4::PreparedAgentResources,
+    pub(in crate::sandbox) request_sha256: String,
+    pub(in crate::sandbox) startup_operation_id: String,
+    pub(in crate::sandbox) startup_fence: u64,
     pub(in crate::sandbox) command_id: Option<layer2_core::ids::AgentCommandId>,
     pub(in crate::sandbox) command_hold: Option<String>,
 }
@@ -222,9 +225,15 @@ pub(in crate::sandbox) fn verify_prepared_transfer(
     let command = startup.first_command.as_ref();
     if transfer_lease.op_kind != MajorOpKind::ClaimPreparedSandbox
         || transfer_lease.phase != OpExecPhase::Executing
+        || transfer_lease.op_id.is_empty()
+        || transfer_lease.originating_fence() == 0
+        || transfer_lease.originating_fence() > transfer_lease.op_fence
         || startup.sandbox_fence != Some(transfer_lease.op_fence)
         || startup.lease.op_kind != MajorOpKind::StartAgent
         || startup.lease.phase != OpExecPhase::Executing
+        || startup.lease.op_id.is_empty()
+        || startup.lease.originating_fence() == 0
+        || startup.lease.originating_fence() > startup.lease.op_fence
         || agent.status != AgentStatus::Starting
         || agent.requested_stop_reason.is_some()
         || agent.sandbox_id != sandbox.id
@@ -282,6 +291,20 @@ pub(in crate::sandbox) fn verify_prepared_transfer(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or(SandboxStoreError::Conflict)?;
+    let payload = &request.request;
+    // The receiver's stable request identity binds credential custody routing
+    // without retaining or fingerprinting the credential bytes themselves.
+    let request_sha256 = layer2_core::profiles::content_digest(&(
+        &payload.rt_op_id,
+        (
+            payload.credential.custody_generation,
+            &payload.credential.github_route,
+        ),
+        &payload.resources,
+        &payload.conversation_id,
+        &payload.launch,
+    ))
+    .map_err(|_| SandboxStoreError::Conflict)?;
     Ok(VerifiedPreparedTransfer {
         attachment: layer3_adapter::hosted::HostedAttachmentIdentity {
             runtime: layer3_adapter::RuntimeHandle(binding.runtime_id.clone()),
@@ -294,6 +317,9 @@ pub(in crate::sandbox) fn verify_prepared_transfer(
         },
         conversation_generation: generation,
         worktree: received.clone(),
+        request_sha256,
+        startup_operation_id: startup.lease.op_id.clone(),
+        startup_fence: startup.lease.op_fence,
         command_id: command.map(|receipt| receipt.envelope.command_id.clone()),
         command_hold: startup.first_command_hold.clone(),
     })
