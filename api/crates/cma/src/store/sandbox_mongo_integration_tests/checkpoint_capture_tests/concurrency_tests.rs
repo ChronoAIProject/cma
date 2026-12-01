@@ -1,5 +1,6 @@
 use super::super::background_checkpoint_tests::{
-    mutation as export_mutation, parent as export_parent, propose_export,
+    mutation as export_mutation, parent as export_parent, parent_with_id as export_parent_with_id,
+    propose_export,
 };
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
@@ -64,43 +65,67 @@ async fn agent_writer_claims_preserve_concurrent_log_and_title_updates() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_capture_begin_and_sandbox_writer_claim_have_one_winner() {
-    let (client, name) = database("capture_claim_race").await;
+async fn offline_export_and_runtime_writer_race_preserves_the_winning_parent_revision() {
+    let (client, name) = database("offline_export_writer_race").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
     for index in 0..16 {
-        let (mut parent, _, _) = capture_fixture(&store, &format!("claim_race_{index}")).await;
-        let revision = parent.revision;
+        let mut parent = export_parent_with_id(&format!("sbx_export_writer_race_{index}"));
         parent.work =
             SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, MINUTE.into());
-        parent.revision += 1;
-        store.save_sandbox(revision, parent.clone()).await.unwrap();
-        let request = begin(&parent);
-        let (capture, writer) = tokio::join!(
-            store.commit_sandbox_lifecycle(request),
-            store.claim_sandbox_work(&parent.id, "writer", MINUTE.into(), work_lease_deadline()),
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let agent = ready_agent(&parent, &format!("agt_export_writer_race_{index}"));
+        let proposed = propose_export(&parent, &agent);
+        let (export, writer) = tokio::join!(
+            store.commit_sandbox_lifecycle(export_mutation(&parent, proposed.clone())),
+            peer.claim_sandbox_work(&parent.id, "writer", MINUTE.into(), work_lease_deadline()),
         );
-        match (capture, writer) {
-            (Ok(()), Ok(None)) | (Err(SandboxStoreError::Conflict), Ok(Some(_))) => {}
-            result => panic!("capture and runtime writer were not exclusive: {result:?}"),
+        let writer = writer.unwrap().unwrap();
+        let stored = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert_eq!(stored, writer);
+        assert_eq!(stored.work.lease.as_ref().unwrap().holder, "writer");
+        match export {
+            Ok(()) => {
+                assert_eq!(stored.revision, parent.revision + 2);
+                assert_eq!(
+                    stored.lifecycle.background_checkpoint,
+                    proposed.lifecycle.background_checkpoint
+                );
+            }
+            Err(SandboxStoreError::Conflict) => {
+                assert_eq!(stored.revision, parent.revision + 1);
+                assert!(stored.lifecycle.background_checkpoint.is_none());
+                assert_eq!(
+                    peer.commit_sandbox_lifecycle(export_mutation(&parent, proposed))
+                        .await,
+                    Err(SandboxStoreError::Conflict)
+                );
+            }
+            result => panic!("unexpected export result {result:?}"),
         }
-        let stored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-        assert_ne!(
-            stored.lifecycle.checkpoint_capture.is_some(),
-            stored.work.lease.is_some()
-        );
+        assert!(peer
+            .sandbox_events(&parent.id, 0, 20)
+            .await
+            .unwrap()
+            .is_empty());
     }
     client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapshot() {
+async fn child_writer_claims_invalidate_an_old_export_transaction_snapshot() {
     let (client, name) = database("capture_parent_fence").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     for kind in ["agent", "workspace"] {
-        let (parent, mut workspace, mut agent) =
-            capture_fixture(&store, &format!("fence_{kind}")).await;
-        let request = begin(&parent);
+        let mut parent = export_parent_with_id(&format!("sbx_export_fence_{kind}"));
+        parent.name = format!("export-fence-{kind}");
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let mut agent = ready_agent(&parent, &format!("agt_export_fence_{kind}"));
+        let mut workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
+        store.create_workspace(workspace.clone()).await.unwrap();
+        insert_agent(&store, &agent, NOW).await;
+        let next = propose_export(&parent, &agent);
         let mut session = client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
         let old = store
@@ -141,7 +166,7 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
             store.get_sandbox(&parent.id).await.unwrap(),
             Some(parent.clone())
         );
-        let fields = crate::store::sandboxes::sandbox_replacement_fields(&request.sandbox).unwrap();
+        let fields = crate::store::sandboxes::sandbox_replacement_fields(&next).unwrap();
         let error = store
             .sandboxes
             .update_one(
@@ -159,8 +184,25 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
             .unwrap()
             .unwrap()
             .lifecycle
-            .checkpoint_capture
+            .background_checkpoint
             .is_none());
+        let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+        peer.commit_sandbox_lifecycle(export_mutation(&parent, next.clone()))
+            .await
+            .unwrap();
+        assert_eq!(peer.get_sandbox(&parent.id).await.unwrap(), Some(next));
+        let parent_row = peer
+            .sandboxes
+            .find_one(doc! {"_id": parent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent_row.get_i64("runtime_writer_claim_fence").unwrap(), 1);
+        assert!(peer
+            .sandbox_events(&parent.id, 0, 20)
+            .await
+            .unwrap()
+            .is_empty());
     }
     client.database(&name).drop().await.unwrap();
 }

@@ -14,7 +14,11 @@ use layer3_adapter::*;
 use std::time::Duration;
 
 pub(super) fn parent() -> Sandbox {
-    let mut sandbox = active_sandbox("sbx_background_checkpoint");
+    parent_with_id("sbx_background_checkpoint")
+}
+
+pub(super) fn parent_with_id(id: &str) -> Sandbox {
+    let mut sandbox = active_sandbox(id);
     sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     sandbox.lifecycle.home = Some(Box::new(retained_home(&sandbox.id, "home-uid")));
     sandbox
