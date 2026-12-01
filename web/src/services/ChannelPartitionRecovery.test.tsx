@@ -218,6 +218,48 @@ it.each([
   expect(sessionStorage.length).toBe(0);
 });
 
+it.each([false, true])(
+  'explains a profile revision change without overriding reset advice (%s)',
+  async (eligible) => {
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        ...inspection,
+        assigned_profile_digest: 'assigned',
+        desired_profile_drift: {
+          profile_digest: 'current',
+          prompt: true,
+          skills: false,
+          model: false,
+          service_scope: false,
+        },
+        reset_advice: { eligible, reason: eligible ? null : 'partition_reset_eligibility_unknown' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    recovery();
+    inspect();
+    expect(await screen.findByText(/assigned to a different profile revision/)).toBeVisible();
+    if (eligible) {
+      const reset = screen.getByRole('button', { name: 'Reset deleted partition' });
+      fireEvent.click(reset);
+      const explanation = /using the current channel profile/;
+      expect(screen.getByText(explanation)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Keep it' })).toHaveAccessibleDescription(
+        explanation,
+      );
+      expect(screen.getByRole('button', { name: 'Confirm reset' })).toHaveAccessibleDescription(
+        explanation,
+      );
+    } else {
+      expect(screen.getByText(/could not verify reset eligibility/)).toBeVisible();
+      expect(
+        screen.queryByRole('button', { name: 'Reset deleted partition' }),
+      ).not.toBeInTheDocument();
+    }
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  },
+);
+
 it('does not allow a reset when inspection cannot access the mapping', async () => {
   const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
   vi.stubGlobal('fetch', fetcher);
@@ -294,6 +336,41 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Retry original reset' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Reset deleted partition' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('announces progress until the first reset actually needs recovery', async () => {
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(inspection))
+    .mockReturnValueOnce(pending);
+  vi.stubGlobal('fetch', fetcher);
+  recovery();
+  inspect();
+  fireEvent.click(await screen.findByRole('button', { name: 'Reset deleted partition' }));
+  const confirm = screen.getByRole('button', { name: 'Confirm reset' });
+  confirm.focus();
+  fireEvent.click(confirm);
+
+  const retry = { name: 'Retry original reset' };
+  const previousReset = /A previous reset is awaiting confirmation/;
+  expect(screen.queryByText(previousReset)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', retry)).not.toBeInTheDocument();
+  const progress = screen.getByText('Resetting partition…');
+  expect(progress).toHaveAttribute('role', 'status');
+  expect(progress).toBeVisible();
+  const inspectButton = screen.getByRole('button', { name: 'Inspect partition' });
+  expect(inspectButton).toHaveFocus();
+
+  respond(Response.json({ code: 'unavailable' }, { status: 503 }));
+  expect(await screen.findByText(/outcome is unknown/)).toBeVisible();
+  expect(screen.queryByText('Resetting partition…')).not.toBeInTheDocument();
+  expect(screen.getByText(previousReset).closest('[role="alert"]')).toBeVisible();
+  expect(screen.getByRole('button', retry)).toBeEnabled();
+  expect(inspectButton).toHaveFocus();
 });
 
 it('requires a fresh inspection when a partition key changes during confirmation', async () => {

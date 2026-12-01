@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { UsageMetricPage, UsageMetricRow, UsageMetricSort } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Picker } from '../../ui/Picker';
@@ -50,6 +58,31 @@ export function MetricTable({
   readonly onFailure: (failure: MetricsFailure) => void;
   readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
 }) {
+  const inventoryRef = useRef<HTMLElement>(null);
+  const sortPickerId = useId();
+  const restoredSortPicker = useRef<HTMLElement | null>(null);
+  const [headerClipped, setHeaderClipped] = useState(false);
+  useLayoutEffect(() => {
+    const header = inventoryRef.current?.querySelector('.usage-inventory-table thead');
+    if (!header) return;
+    const update = () => {
+      const clipped =
+        getComputedStyle(header).getPropertyValue('--usage-header-clipped').trim() === '1';
+      const document = header.ownerDocument;
+      // Move focus before removing the action to keep the user at the sort controls.
+      if (clipped && header.contains(document.activeElement)) {
+        const picker = document.getElementById(sortPickerId);
+        restoredSortPicker.current = picker;
+        picker?.focus({ preventScroll: true });
+      }
+      setHeaderClipped(clipped);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [sortPickerId]);
   const pageKey = `${sort}:${order}`;
   const [paging, setPaging] = useState<{ key: string; cursors: readonly (string | undefined)[] }>({
     key: pageKey,
@@ -76,6 +109,18 @@ export function MetricTable({
   const useInitialPage = cursor === undefined && initialPage !== undefined && !reopened;
   const records = useUsageRead(load, active && !useInitialPage, api);
   const page = useInitialPage ? initialPage : records.data;
+  const loading = records.loading && !page;
+  useLayoutEffect(() => {
+    const picker = restoredSortPicker.current;
+    if (!picker) return;
+    if (!headerClipped || picker.ownerDocument.activeElement !== picker) {
+      restoredSortPicker.current = null;
+      return;
+    }
+    // A pending sort can add the chart back above the picker as its rows arrive.
+    picker.scrollIntoView?.({ block: 'nearest' });
+    if (!loading) restoredSortPicker.current = null;
+  }, [headerClipped, loading]);
   const disambiguators = page ? sandboxRowDisambiguators(page.items) : undefined;
   const rowStale = reportStale || records.revalidating;
   useEffect(() => {
@@ -91,7 +136,7 @@ export function MetricTable({
                 ? ('ascending' as const)
                 : ('descending' as const)
               : undefined,
-          onSort: () => onSort(key),
+          onSort: headerClipped ? undefined : () => onSort(key),
         }
       : {}),
   });
@@ -118,7 +163,7 @@ export function MetricTable({
       : []),
   ];
   return (
-    <section className="usage-inventory" aria-label="Usage inventory">
+    <section ref={inventoryRef} className="usage-inventory" aria-label="Usage inventory">
       <AllocationChart
         page={page}
         admin={admin}
@@ -137,6 +182,7 @@ export function MetricTable({
         </div>
         <div className="usage-metric-actions">
           <Picker
+            id={sortPickerId}
             label="Sort usage inventory"
             value={sort}
             options={sortOptions}
@@ -157,7 +203,7 @@ export function MetricTable({
         label={measured ? 'Sandboxes and measured usage' : 'Sandboxes and allocated usage'}
         columns={columns}
         placement="usage-inventory-table"
-        loading={records.loading && !page}
+        loading={loading}
         loadingLabel="Loading usage page"
         empty={page ? 'No Sandboxes match this selection.' : undefined}
       >

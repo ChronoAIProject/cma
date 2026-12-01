@@ -1108,6 +1108,32 @@
       "captures": {}
     },
     {
+      "id": "responses-v2-retrieve-missing",
+      "operation": "GET /api/v2/responses/{response_id}",
+      "scenario": "responses_v2_owner",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/responses/resp_missing",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "response_not_found",
+            "message": "The requested response or conversation is unavailable.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
       "id": "responses-v2-retrieve-foreign",
       "operation": "GET /api/v2/responses/{response_id}",
       "scenario": "responses_v2_foreign",
@@ -1581,6 +1607,41 @@
           }
         },
         "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "responses-v2-replay-paged-future",
+      "operation": "GET /api/v2/responses/{response_id}/events",
+      "scenario": "responses_v2_paged",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/responses/resp_contract/events?starting_after=99",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache, no-store",
+          "content-type": "text/event-stream",
+          "link": "</api/v2>; rel=\"service-desc\"",
+          "x-accel-buffering": "no",
+          "x-cma-command-id": "cmd_contract",
+          "x-cma-response-id": "resp_contract"
+        },
+        "body": [
+          {
+            "event": "error",
+            "data": {
+              "type": "error",
+              "sequence_number": 100,
+              "code": "invalid_replay_cursor",
+              "message": "Response observation ended. Retrieve or reconnect with current authorization.",
+              "param": null
+            }
+          }
+        ],
+        "bodyKind": "sse"
       },
       "captures": {}
     },
