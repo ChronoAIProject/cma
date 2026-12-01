@@ -477,9 +477,41 @@ async fn invalid_resolved_material_and_runtime_locators_never_create_home_intent
     }
 }
 
+pub(super) fn worker_with_skills(
+    fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
+    skills: Arc<dyn AgentSkillResolver>,
+) -> Arc<AgentWorker> {
+    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+
+    let harness = &fixture.harness;
+    let store = &harness.store;
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: harness.adapter.clone(),
+            skills,
+            registry: harness.registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
+        },
+        AgentWorkerConfig::new(fixture.coordinator.instance_id.as_str(), DEPLOYMENT_ID)
+            .with_ownership(Some(fixture.coordinator.clone())),
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+    worker
+}
+
 async fn exercise_live_skill_install_replays_pinned_material_after_lost_response() {
     use super::first_message_contention_tests::scoped_startup::Fixture;
-    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
     use layer2_core::sandbox::AgentSkillInstallStatus;
     use layer2_core::{Authorization, Caller, Capability};
 
@@ -488,32 +520,6 @@ async fn exercise_live_skill_install_replays_pinned_material_after_lost_response
     let harness = &fixture.harness;
     let original_skill = runtime_skill("7.0", 'a', "archive");
     let skills = ScriptedSkills::new([Ok(vec![original_skill.clone()])]);
-    let skill_worker = |skills| {
-        let store = &harness.store;
-        let worker = AgentWorker::new(
-            AgentWorkerDependencies {
-                store: store.clone(),
-                adapter: harness.adapter.clone(),
-                skills,
-                registry: harness.registry.clone(),
-                updates: harness.updates.clone(),
-                operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
-            },
-            AgentWorkerConfig::new(fixture.coordinator.instance_id.as_str(), DEPLOYMENT_ID)
-                .with_ownership(Some(fixture.coordinator.clone())),
-        );
-        worker
-            .install_scoped_operations(
-                ScopedAgentOperations {
-                    controls: worker.mongo_controls(store.clone()),
-                    connections: worker.scoped_connections(store.clone()),
-                },
-                store.scoped_agent_startup_writes().unwrap(),
-                layer3_adapter::codex::CodexConfig::default(),
-            )
-            .unwrap();
-        worker
-    };
     let admitted = harness.admit("live-skill", Vec::new()).await;
     fixture.run_startup(&admitted.id).await;
     let ready = harness.stored(&admitted.id).await;
@@ -540,7 +546,7 @@ async fn exercise_live_skill_install_replays_pinned_material_after_lost_response
     harness
         .backend
         .lose_next_lifecycle_response(&harness.runtime, key.as_str());
-    assert!(skill_worker(skills.clone())
+    assert!(worker_with_skills(&fixture, skills.clone())
         .run_one(&ready.id, SystemTime::now())
         .await
         .unwrap());
@@ -570,7 +576,7 @@ async fn exercise_live_skill_install_replays_pinned_material_after_lost_response
     ))]);
     *unavailable.locators.lock().unwrap() =
         VecDeque::from([vec![original_skill.source_url.clone()]]);
-    let worker = skill_worker(unavailable.clone());
+    let worker = worker_with_skills(&fixture, unavailable.clone());
     let target = Harness::target(&ready);
     let authority = fixture.authority(&ready).await;
     harness.registry.detach_owner(&authority.token);
