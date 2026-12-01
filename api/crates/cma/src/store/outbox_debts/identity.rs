@@ -179,7 +179,7 @@ pub(super) fn validate_migrated_home(
         validate_recorded_scope(allocation, sandbox_id, owner_id)?;
     }
     let storage_reference = home
-        .map(|home| migrated_home_reference(home, sandbox_id, owner_id))
+        .map(|home| migrated_home_reference(home, sandbox_id, owner_id, runtime))
         .transpose()?
         .flatten();
     if payload.contains_key("home_pvc") && Some(string(payload, "home_pvc")?) != storage_reference {
@@ -226,6 +226,7 @@ fn migrated_home_reference<'a>(
     home: &'a Document,
     sandbox_id: &str,
     owner_id: &str,
+    runtime: Option<&Document>,
 ) -> Result<Option<&'a str>, WriterError> {
     let request = home
         .get_document("request")
@@ -287,7 +288,7 @@ fn migrated_home_reference<'a>(
                 return Err(WriterError::Invalid("historical home receipt digest"));
             }
         }
-        validate_native_home_identity(&request, native_pool, receipt, storage)?;
+        validate_native_home_identity(&request, native_pool, receipt, storage, runtime)?;
     }
     Ok(storage)
 }
@@ -325,12 +326,14 @@ fn validate_native_home_identity(
     pool: Option<&Document>,
     receipt: Option<&Document>,
     storage: Option<&str>,
+    runtime: Option<&Document>,
 ) -> Result<(), WriterError> {
     let invalid = || WriterError::Invalid("historical native home authority");
     let pool = pool
         .map(super::decode::<layer2_core::sandbox::SandboxNativePool>)
         .transpose()?;
     if let Some(pool) = &pool {
+        pool.validate_for(request).map_err(|_| invalid())?;
         let cleanup = pool.cleanup.as_ref();
         let cleanup_claim = cleanup.and_then(|cleanup| cleanup.claim.as_ref());
         if &pool.request.home != request
@@ -366,6 +369,9 @@ fn validate_native_home_identity(
         return Ok(());
     };
     if historical_optional_document(receipt, "native_authority")?.is_none() {
+        if request.policy.is_native_vct() {
+            return Err(invalid());
+        }
         return Ok(());
     }
     let mut receipt = receipt.clone();
@@ -399,6 +405,15 @@ fn validate_native_home_identity(
             }) {
                 return Err(invalid());
             }
+        }
+    }
+    if let Some((native, runtime)) = receipt.native_authority.as_ref().zip(runtime) {
+        if native.claim.sandbox_name.as_deref() == runtime.get_str("runtime_id").ok()
+            && runtime.contains_key("provision_generation")
+            && integer(runtime, "provision_generation")?
+                != signed(native.claim.request.runtime_generation)?
+        {
+            return Err(invalid());
         }
     }
     Ok(())

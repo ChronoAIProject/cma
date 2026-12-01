@@ -28,6 +28,12 @@ impl PendingIntent {
                     encode(target.as_ref())?,
                 ));
             }
+            Self::HomeReservationRelease(reservation) => {
+                return Ok((
+                    CompensationDebtKind::HomeStorageRelease,
+                    doc! {"reservation": encode(reservation.as_ref())?},
+                ));
+            }
         };
         Ok((
             kind,
@@ -139,6 +145,7 @@ impl OutboxDebtStore {
         if !same_identity(&row, &envelope) {
             return Err(WriterError::DuplicateConflict);
         }
+        super::row_state::validate_state(&row, CREDENTIAL, Some(&guard.origin))?;
         Ok(row)
     }
 
@@ -379,9 +386,10 @@ impl DebtWriter for OutboxDebtStore {
         let mut outcomes = Vec::with_capacity(intents.len());
         for intent in intents {
             match (&origin.resource, intent) {
-                (DebtResource::Sandbox(_), PendingIntent::HomeStorageRelease(_))
-                    if row.get_str("status").ok() == Some("failed") =>
-                {
+                (
+                    DebtResource::Sandbox(_),
+                    PendingIntent::HomeStorageRelease(_) | PendingIntent::HomeReservationRelease(_),
+                ) if row.get_str("status").ok() == Some("failed") => {
                     require_lease(&row, &["failed"], CREATE_KINDS, "fencing_rollback")?;
                 }
                 (DebtResource::Sandbox(_), _) => {
