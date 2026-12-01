@@ -256,7 +256,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
     let transfer = root.join("transfer");
     config.home_identity = Some("a".repeat(43));
-    config.checkpoint_root = transfer.join("checkpoints");
+    config.checkpoint_root = transfer.join("cma-checkpoints");
     config
         .process_env
         .insert("TMPDIR".into(), transfer.to_string_lossy().into_owned());
@@ -343,7 +343,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     // effect. Retry through the real admitted route with the sibling alive.
     let interrupted: InitializeWorkspacePayload = serde_json::from_value(json!({
         "rt_op_id":"9".repeat(64), "workspace":{"workspace_id":"interrupted","name":"interrupted-project","source":{"type":"init"},"clone_depth":1},
-        "setup":{"commands":["printf 'once\\n' >> \"$HOME/setup-executions\"; sleep 60"],"timeout_s":120,"total_timeout_s":120,"output_limit":1024}
+        "setup":{"commands":["printf 'once\\n' >> \"$HOME/setup-executions\"; printf '%s' \"$$\" > \"$HOME/setup-process\"; sleep 60 & child=$!; printf '%s' \"$child\" > \"$HOME/setup-child\"; wait \"$child\""],"timeout_s":120,"total_timeout_s":120,"output_limit":1024}
     })).unwrap();
     let interrupted_config = config.clone();
     let interrupted_payload = interrupted.clone();
@@ -357,13 +357,17 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
         .await
     });
     let executions = config.home.join("setup-executions");
+    let setup_process = config.home.join("setup-process");
+    let setup_child = config.home.join("setup-child");
     tokio::time::timeout(Duration::from_secs(10), async {
-        while !executions.exists() {
+        while !executions.exists() || !setup_process.exists() || !setup_child.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
     .unwrap();
+    let setup_pid: i32 = fs::read_to_string(setup_process).unwrap().parse().unwrap();
+    let child_pid: i32 = fs::read_to_string(setup_child).unwrap().parse().unwrap();
     task.abort();
     assert!(task.await.err().is_some_and(|error| error.is_cancelled()));
     let retry = post(
@@ -380,6 +384,8 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
         "{failure}"
     );
     assert_eq!(fs::read(executions).unwrap(), b"once\n");
+    assert_ne!(unsafe { libc::kill(setup_pid, 0) }, 0);
+    assert_ne!(unsafe { libc::kill(child_pid, 0) }, 0);
     assert!(!config.home.join("interrupted-project").exists());
     assert!(!config
         .home
@@ -401,20 +407,38 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
         remove("e", 4, vec!["owned-live", "owned-stopped", "unknown"]),
     )
     .await;
-    assert!(!invalid.status().is_success());
+    assert_eq!(invalid.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        invalid.json::<serde_json::Value>().await.unwrap()["code"],
+        "workspace_removal_lineage_changed"
+    );
     assert!(!bridge.is_ended());
     assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
     assert!(config.home.join("project").is_dir());
-    let receipt: RemoveWorkspaceResponse = post(
+    let gate = super::super::workspace_effects::pause_at_stop(
+        &config.home,
+        layer3_adapter::AgentSlot::new("owned-live"),
+    );
+    let removal = post(
         REMOVE_WORKSPACE_PATH,
         remove("f", 5, vec!["owned-live", "owned-stopped"]),
-    )
-    .await
-    .error_for_status()
-    .unwrap()
-    .json()
-    .await
-    .unwrap();
+    );
+    tokio::pin!(removal);
+    tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(5), gate.entered.notified()) => result.unwrap(),
+        response = &mut removal => panic!("removal returned before strict Stop: {}", response.status()),
+    }
+    assert!(!bridge.is_ended());
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+    assert!(config.home.join("project").is_dir());
+    gate.release.notify_one();
+    let receipt: RemoveWorkspaceResponse = removal
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert_eq!(receipt.authority_fence, 5);
     assert_eq!(receipt.receipt.rt_op_id, "f".repeat(64));
     assert_eq!(receipt.receipt.workspace_id, "original");

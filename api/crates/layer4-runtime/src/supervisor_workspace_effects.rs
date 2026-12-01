@@ -93,6 +93,8 @@ impl Supervisor {
             removal.confirm_absent(slot)?;
         }
         for slot in requested.difference(&absent) {
+            #[cfg(all(test, target_os = "linux"))]
+            wait_at_stop_gate(&self.config.home, slot).await;
             let result = self
                 .stop_agent_effect(
                     permit,
@@ -312,6 +314,41 @@ fn unconfirmed() -> RuntimeError {
 
 fn inventory_io(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_child_inventory_unavailable", error.to_string())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(super) struct StopGate {
+    home: std::path::PathBuf,
+    slot: AgentSlot,
+    pub(super) entered: tokio::sync::Notify,
+    pub(super) release: tokio::sync::Notify,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+static STOP_GATE: std::sync::Mutex<Option<Arc<StopGate>>> = std::sync::Mutex::new(None);
+
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn pause_at_stop(home: &Path, slot: AgentSlot) -> Arc<StopGate> {
+    let gate = Arc::new(StopGate {
+        home: home.to_owned(),
+        slot,
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    assert!(STOP_GATE.lock().unwrap().replace(gate.clone()).is_none());
+    gate
+}
+
+#[cfg(all(test, target_os = "linux"))]
+async fn wait_at_stop_gate(home: &Path, slot: &AgentSlot) {
+    let gate = STOP_GATE
+        .lock()
+        .unwrap()
+        .take_if(|gate| gate.home == home && &gate.slot == slot);
+    if let Some(gate) = gate {
+        gate.entered.notify_one();
+        gate.release.notified().await;
+    }
 }
 
 #[cfg(test)]
