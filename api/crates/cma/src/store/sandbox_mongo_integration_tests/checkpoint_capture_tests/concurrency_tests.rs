@@ -372,3 +372,34 @@ pub(super) async fn assert_generic_save_rejected(
         events
     );
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn runtime_writer_claims_require_persisted_parent_authority() {
+    let (client, name) = database("writer_missing_parent").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = active_sandbox("sbx_missing_writer_parent");
+    let mut agent = ready_agent(&parent, "agt_missing_writer_parent");
+    agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
+    insert_agent(&store, &agent, NOW).await;
+    let workspace = workspace(&parent, agent.workspace_id.as_str(), "project");
+    store.create_workspace(workspace.clone()).await.unwrap();
+    assert_eq!(
+        store
+            .claim_agent_work(&agent.id, "writer", NOW.into(), MINUTE.into())
+            .await,
+        Err(SandboxStoreError::NotFound)
+    );
+    assert_eq!(
+        store
+            .claim_workspace_work(&workspace.id, "writer", NOW.into(), work_lease_deadline())
+            .await,
+        Err(SandboxStoreError::NotFound)
+    );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        store.get_workspace(&workspace.id).await.unwrap(),
+        Some(workspace)
+    );
+    client.database(&name).drop().await.unwrap();
+}

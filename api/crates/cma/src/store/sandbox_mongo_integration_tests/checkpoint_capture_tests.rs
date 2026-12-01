@@ -75,37 +75,6 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn runtime_writer_claims_require_persisted_parent_authority() {
-    let (client, name) = database("writer_missing_parent").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let parent = active_sandbox("sbx_missing_writer_parent");
-    let mut agent = ready_agent(&parent, "agt_missing_writer_parent");
-    agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
-    insert_agent(&store, &agent, NOW).await;
-    let workspace = workspace(&parent, agent.workspace_id.as_str(), "project");
-    store.create_workspace(workspace.clone()).await.unwrap();
-    assert_eq!(
-        store
-            .claim_agent_work(&agent.id, "writer", NOW.into(), MINUTE.into())
-            .await,
-        Err(SandboxStoreError::NotFound)
-    );
-    assert_eq!(
-        store
-            .claim_workspace_work(&workspace.id, "writer", NOW.into(), work_lease_deadline())
-            .await,
-        Err(SandboxStoreError::NotFound)
-    );
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
-    assert_eq!(
-        store.get_workspace(&workspace.id).await.unwrap(),
-        Some(workspace)
-    );
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retained_runtime_assessment_requires_every_agent_log_to_match_its_head() {
     let (client, name) = database("retained_home_log_integrity").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -221,140 +190,169 @@ async fn advance_capture(store: &MongoSandboxStore, current: &mut Sandbox, next:
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgement() {
-    let (client, name) = database("capture_writer_debt").await;
+async fn retained_pause_fences_predecessor_writers_through_exact_publication() {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
+    use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+    use crate::store::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+
+    let (client, name) = database("pause_writer_fence").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (parent, mut workspace, mut agent) = capture_fixture(&store, "writer_debt").await;
-    let stale_input = begin_stored_conversation_turn(&store, agent.clone()).await;
-    let request = begin(&parent);
-    store
-        .commit_sandbox_lifecycle(request.clone())
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = MongoSandboxStore::retained_pause_fixture_sandbox();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let agent = ready_agent(&parent, "agt_pause_writer");
+    let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
+    store.create_workspace(workspace.clone()).await.unwrap();
+    insert_agent(&store, &agent, QUIET_AT).await;
+    let stale_turn = begin_stored_conversation_turn(&store, agent.clone()).await;
+    let at = layer2_core::now_rfc3339();
+    let mut session = client.start_session().await.unwrap();
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let (session, pausing, lease) = match store
+        .stage_retained_pause_with_agents(
+            scope,
+            &parent,
+            RetainedPause {
+                operation_id: "fixture-pause-writer",
+                owner_member: "fixture-pause-worker",
+                owner_epoch: 1,
+                at: &at,
+                cause: RetainedPauseCause::Manual,
+                notice: None,
+            },
+        )
         .await
-        .unwrap();
-    let mut current = request.sandbox;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    assert_eq!(current.status, SandboxStatus::Active);
+    {
+        Ok(staged) => staged,
+        Err(ApplyError::Domain(error)) => panic!("retained Pause domain refusal: {error}"),
+        Err(ApplyError::Driver(error)) => panic!("retained Pause transaction failed: {error}"),
+    };
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap(),
-        Some(agent.clone())
+        peer.get_sandbox(&parent.id).await.unwrap(),
+        Some(pausing.clone())
+    );
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let context = peer
+        .read_admitted_sandbox_operation(&parent.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(context.lease, lease);
+    assert_eq!(context.lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(context.lease.phase, OpExecPhase::Executing);
+    let parked = peer.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(parked.status, AgentStatus::Paused);
+    assert!(parked.work.lease.is_none());
+    assert_eq!(
+        parked.conversation.conversation_id,
+        agent.conversation.conversation_id
+    );
+    let parked_history = peer.agent_log(&agent.id, 0, 20).await.unwrap();
+    assert_eq!(parked_history.len(), 2);
+    assert!(matches!(
+        parked_history.last().unwrap().kind,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Ready,
+            to: AgentStatus::Paused
+        }
+    ));
+    assert_eq!(
+        peer.commit_agent_conversation(stale_turn.clone()).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        peer.begin_workspace_removal(&workspace.id, &parent.owner, at.clone())
+            .await,
+        Err(SandboxStoreError::WorkspaceRemovalSandboxPaused)
+    );
+    assert_eq!(
+        peer.admit_workspace(workspace_admission(super::workspace(
+            &pausing,
+            "wks_pause_writer_new",
+            "new-project",
+        )))
+        .await,
+        Err(SandboxStoreError::SandboxNotReady)
+    );
+
+    let runtime = parent.runtime.as_ref().unwrap();
+    let home = pausing.retained_home_recovery().unwrap();
+    let proof = layer2_core::profiles::content_digest(&(runtime, &home.home_identity)).unwrap();
+    assert!(matches!(
+        peer.publish_retained_pause(&context, &proof, |current| {
+            assert_eq!(current, &pausing);
+            let mut paused = current.clone();
+            paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
+            paused.lifecycle.operation = None;
+            paused
+                .transition(SandboxStatus::Paused, at.clone(), None)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            paused
+                .validate()
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            Ok(paused)
+        })
+        .await
+        .unwrap(),
+        Confirmed::Applied(())
+    ));
+    assert!(matches!(
+        store
+            .publish_retained_pause(&context, &proof, |_| panic!("original Pause must replay"))
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    ));
+    assert!(matches!(
+        store
+            .publish_retained_pause(&context, &"f".repeat(64), |_| panic!(
+                "changed receipt cannot publish"
+            ))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    ));
+    assert_eq!(
+        store.commit_agent_conversation(stale_turn).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let paused = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert_eq!(paused.lifecycle.suspended_runtime.as_deref(), Some(runtime));
+    assert_eq!(paused.lifecycle.home, parent.lifecycle.home);
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(parked));
+    assert_eq!(
+        store.agent_log(&agent.id, 0, 20).await.unwrap(),
+        parked_history
     );
     assert_eq!(
         store.get_workspace(&workspace.id).await.unwrap(),
-        Some(workspace.clone())
-    );
-    assert_eq!(
-        store.commit_agent_conversation(stale_input).await,
-        Err(SandboxStoreError::CheckpointInProgress)
-    );
-    let input = begin_stored_conversation_turn(&store, agent.clone()).await;
-    assert_eq!(
-        store.commit_agent_conversation(input).await,
-        Err(SandboxStoreError::CheckpointInProgress)
+        Some(workspace)
     );
     assert_eq!(
         store
-            .admit_agent(agent_admission(&workspace, "capture-new", "capture_new"))
-            .await,
-        Err(SandboxStoreError::SandboxNotReady)
-    );
-    assert_eq!(
-        store
-            .admit_workspace(workspace_admission(super::workspace(
-                &current,
-                "wks_capture_new",
-                "new-project"
-            )))
-            .await,
-        Err(SandboxStoreError::SandboxNotReady)
-    );
-    assert_eq!(
-        store
-            .begin_workspace_removal(&workspace.id, &parent.owner, NOW.into())
-            .await,
-        Err(SandboxStoreError::SandboxNotReady)
-    );
-
-    let revision = agent.revision;
-    agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
-    agent.revision += 1;
-    store.save_agent(revision, agent.clone()).await.unwrap();
-    let revision = workspace.revision;
-    workspace
-        .transition(WorkspaceStatus::Removing, NOW.into(), None)
-        .unwrap();
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
-    store
-        .save_workspace(revision, workspace.clone())
-        .await
-        .unwrap();
-    let revision = current.revision;
-    current.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into());
-    current.revision += 1;
-    store.save_sandbox(revision, current.clone()).await.unwrap();
-    assert_no_writer_claims(&store, &current, &workspace, &agent).await;
-
-    let mut claimed = current.clone();
-    claimed
-        .claim_checkpoint_capture("capture".into(), NOW.into(), MINUTE.into())
-        .unwrap();
-    advance_capture(&store, &mut current, claimed).await;
-    assert_no_writer_claims(&store, &current, &workspace, &agent).await;
-    let capture = current.lifecycle.checkpoint_capture.as_ref().unwrap();
-    let token = capture.authority.writer_resume_token.clone();
-    let fence = capture.work.lease.as_ref().unwrap().fence;
-    let mut releasing = current.clone();
-    releasing
-        .require_checkpoint_writer_resume("capture", fence, NOW.into())
-        .unwrap();
-    advance_capture(&store, &mut current, releasing).await;
-    assert_eq!(
-        current
-            .lifecycle
-            .checkpoint_capture
-            .as_ref()
+            .sandbox_events(&parent.id, 0, 20)
+            .await
             .unwrap()
-            .authority
-            .writer_resume_token,
-        token
+            .iter()
+            .filter(|event| matches!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Pausing,
+                    to: SandboxStatus::Paused
+                }
+            ))
+            .count(),
+        1
     );
-    assert_no_writer_claims(&store, &current, &workspace, &agent).await;
-
-    let mut claimed = current.clone();
-    claimed
-        .claim_checkpoint_capture("resume".into(), NOW.into(), MINUTE.into())
-        .unwrap();
-    advance_capture(&store, &mut current, claimed).await;
-    let fence = current
-        .lifecycle
-        .checkpoint_capture
-        .as_ref()
-        .unwrap()
-        .work
-        .lease
-        .as_ref()
-        .unwrap()
-        .fence;
-    let mut complete = current.clone();
-    complete
-        .complete_checkpoint_writer_resume("resume", fence, NOW.into())
-        .unwrap();
-    advance_capture(&store, &mut current, complete).await;
-    assert!(current.lifecycle.checkpoint_capture.is_none());
-    assert!(store
-        .claim_sandbox_work(&current.id, "normal", NOW.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .is_some());
-    assert!(store
-        .claim_workspace_work(&workspace.id, "normal", NOW.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .is_some());
-    assert!(store
-        .claim_agent_work(&agent.id, "normal", NOW.into(), MINUTE.into())
-        .await
-        .unwrap()
-        .is_some());
     client.database(&name).drop().await.unwrap();
 }
 
