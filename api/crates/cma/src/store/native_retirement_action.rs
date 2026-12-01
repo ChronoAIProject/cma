@@ -6,7 +6,7 @@ use crate::store::sandbox_transactions::atomic_retire::{
     publish_in_transaction, seal_in_transaction,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError, WorkAuthority};
+use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};
 use layer2_core::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::receiver_failure::RetirementReceiver;
@@ -250,7 +250,10 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
 }
 
 pub(super) fn retryable_body_error(error: &mongodb::error::Error) -> bool {
-    !error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT) && is_transient(error)
+    is_transient(error)
+        || error
+            .get_custom::<capture::OutboxIdentityCollision>()
+            .is_some()
 }
 
 async fn prepare_terminal_log(

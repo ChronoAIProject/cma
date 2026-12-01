@@ -281,37 +281,6 @@ pub(super) async fn preempt_child(
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
-    pub(crate) async fn check_retirement_removal(
-        &self,
-        target: &crate::sandbox::native_retire::RetireTarget<'_>,
-        now: Option<&str>,
-    ) -> Result<bool, SandboxStoreError> {
-        self.retirement_transaction(
-            async |tx| {
-                crate::store::sandbox_transactions::atomic_retire::retirement_allows_removal(
-                    self, tx, target, now,
-                )
-                .await
-            },
-            async |_| Ok(false),
-        )
-        .await
-    }
-
-    pub(super) async fn retirement_readback(
-        &self,
-        filter: Document,
-    ) -> Result<bool, SandboxStoreError> {
-        self.sandboxes
-            .find_one(filter)
-            .projection(doc! { "_id": 1 })
-            .read_concern(ReadConcern::majority())
-            .await
-            .map(|row| row.is_some())
-            .map_err(unavailable)
-    }
-
     pub(in crate::store) async fn retirement_transaction<T>(
         &self,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
@@ -324,10 +293,21 @@ impl MongoSandboxStore {
             let result = match apply(&mut tx).await {
                 Ok(result) => result,
                 Err(error) => {
-                    tx.abort_guarded().await.map_err(unavailable)?;
+                    let aborted = tx.abort_guarded().await;
                     match error {
-                        ApplyError::Driver(error) if retryable_body_error(&error) => continue,
-                        ApplyError::Driver(error) => return Err(unavailable(error)),
+                        ApplyError::Driver(error)
+                            if retryable_body_error(&error)
+                                && attempt + 1 < TRANSACTION_ATTEMPTS =>
+                        {
+                            aborted.map_err(unavailable)?;
+                            continue;
+                        }
+                        ApplyError::Driver(error) => {
+                            let original = error
+                                .get_custom::<super::capture::OutboxIdentityCollision>()
+                                .map_or(&error, |collision| &collision.0);
+                            return Err(unavailable(original));
+                        }
                         ApplyError::Domain(error) => return Err(error),
                     }
                 }
@@ -431,9 +411,8 @@ impl HistoricalObligations {
             .filter(|home| !home.released)
         {
             home.validate(&sandbox.id).map_err(child_error)?;
-            let target = super::capture::original_home_target(home)?;
-            let historical = record_bson(home).map_err(child_error)?;
-            let exact_prior = self.covers("legacy_home", &historical)
+            let target = original_home_target(home)?;
+            let exact_prior = self.covers("legacy_home", home)
                 || target.as_ref().is_some_and(|target| {
                     self.homes.iter().any(|payload| {
                         mongodb::bson::deserialize_from_document::<HomeTarget>(payload.clone())
@@ -462,23 +441,49 @@ impl HistoricalObligations {
             .iter()
             .chain(sandbox.lifecycle.suspended_runtime.as_deref())
         {
-            let identity = record_bson(runtime).map_err(child_error)?;
-            if !native.contains(&runtime.runtime_id) && !self.covers("legacy_runtime", &identity) {
+            if !native.contains(&runtime.runtime_id) && !self.covers("legacy_runtime", runtime) {
                 return Err(invalid());
             }
         }
         if let Some(reservation) = &sandbox.lifecycle.runtime_provision {
-            let identity = record_bson(reservation).map_err(child_error)?;
-            if !self.covers("legacy_runtime_provision", &identity) {
+            if !self.covers("legacy_runtime_provision", reservation) {
                 return Err(invalid());
             }
         }
         Ok(unpaid)
     }
 
-    fn covers(&self, field: &str, expected: &mongodb::bson::Bson) -> bool {
+    fn covers<T: serde::de::DeserializeOwned + PartialEq>(
+        &self,
+        field: &str,
+        expected: &T,
+    ) -> bool {
         self.homes
             .iter()
-            .any(|payload| payload.get(field) == Some(expected))
+            .filter_map(|payload| payload.get(field))
+            .any(|value| {
+                mongodb::bson::deserialize_from_bson::<T>(value.clone())
+                    .is_ok_and(|observed| &observed == expected)
+            })
     }
+}
+
+pub(super) fn original_home_target(home: &SandboxHome) -> Result<Option<HomeTarget>, ApplyError> {
+    let Some(receipt) = &home.receipt else {
+        return Ok(None);
+    };
+    let Some(native) = &receipt.native_authority else {
+        return Ok(None);
+    };
+    let name = native
+        .claim
+        .sandbox_name
+        .as_ref()
+        .ok_or_else(|| child_error("native allocation has no admitted member name"))?;
+    Ok(Some(HomeTarget {
+        allocation_id: name.clone(),
+        allocation_uid: native.sandbox_uid.clone(),
+        home: home.request.clone(),
+        receipt: home.receipt.clone(),
+    }))
 }
