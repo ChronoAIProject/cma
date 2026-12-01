@@ -182,7 +182,8 @@ pub(super) async fn serve(
                     tracing::info!(generation = number, process_id = std::process::id(),
                         phase = "background_started", "Agent Manager starting supervised recovery");
                     let pointer = composition.runtime_pointer.clone();
-                    let pools = composition.native_warm_pools.clone();
+                    let pools = config.runtime.agent_sandbox_home_policy.as_ref()
+                        .map(|_| composition.native_warm_pools.clone());
                     start_workers(composition, &mut shutdown);
                     crate::store::runtime_routing::MongoRuntimeRouting::start_reconciliation(config, &mut shutdown);
                     let failed = generation_failed(probe, &dependency, manager.as_deref(), &workers);

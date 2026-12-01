@@ -96,7 +96,7 @@ async fn serve_inner(
 
 async fn start_pool_recovery(
     pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
-    pools: Arc<NativeWarmPools>,
+    pools: Option<Arc<NativeWarmPools>>,
     admission: &Admission,
     shutdown: &mut ShutdownCoordinator,
 ) -> Result<(), String> {
@@ -129,7 +129,7 @@ async fn start_pool_recovery(
                 controller.spawn(shutdown.subscribe()),
             );
         }
-    } else {
+    } else if let Some(pools) = pools {
         fixed_pool_startup(&pools, Some(admission)).await?;
     }
     Ok(())
