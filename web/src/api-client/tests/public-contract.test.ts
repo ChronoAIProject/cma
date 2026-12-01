@@ -135,6 +135,7 @@ function protocolFailureCodes(fixture: ContractCase): string[] {
   }[];
   return frames.flatMap(({ event, data }) => {
     if (data.type === 'RUN_ERROR' && data.code) return [data.code];
+    if (event === 'error' && data.type === 'error' && data.code) return [data.code];
     if (
       event === 'response.failed' &&
       data.type === 'response.failed' &&
@@ -168,7 +169,7 @@ describe('shared public contract', () => {
     const required = Object.entries(inventory.operations).flatMap(([operation, contract]) =>
       (contract.required_protocol_failures ?? []).map((code) => ({ operation, code })),
     );
-    expect(required).toHaveLength(24);
+    expect(required).toHaveLength(25);
     for (const { operation, code } of required) {
       const fixtures = corpus.filter(
         (fixture) =>
