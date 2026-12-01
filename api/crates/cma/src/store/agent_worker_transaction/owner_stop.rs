@@ -70,7 +70,8 @@ impl MongoSandboxStore {
         };
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use cma_am_mongo_primitives::guarded::{
-            check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome, TransitionOutcome,
+            check_fence, preempt_with_fence, transition_with_fence_where, FenceCheck,
+            PreemptionOutcome, TransitionOutcome,
         };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
@@ -87,10 +88,27 @@ impl MongoSandboxStore {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let DurableAgentControlReceipt::Stop { provenance, .. } = acknowledgement else {
+        let DurableAgentControlReceipt::Stop {
+            provenance,
+            response,
+        } = acknowledgement
+        else {
             return Err(SandboxStoreError::Conflict);
         };
-        if provenance.runtime.sandbox_id != agent.sandbox_id.as_str() {
+        let effect = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("stop_agent");
+        if provenance.runtime.sandbox_id != agent.sandbox_id.as_str()
+            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
+            || provenance.originating_fence != lease.originating_fence()
+            || provenance.originating_fence == 0
+            || provenance.originating_fence > lease.op_fence
+            || response.authority_fence != lease.op_fence
+            || response.receipt.rt_op_id != effect.as_str()
+            || response.receipt.slot.as_str() != agent.id.as_str()
+            || response.receipt.live_processes != 0
+            || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
+        {
             return Err(SandboxStoreError::Conflict);
         }
         let mut tx = self
@@ -164,8 +182,11 @@ impl MongoSandboxStore {
             "observation_generation": crate::store::sandbox_mongo::signed(stopped.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
         };
         fields.insert("agent_settled_operation", settled.clone());
-        let outcome = self
-            .publish_owner_stop_with_acknowledgement(
+        let finality = crate::store::sandbox_mongo::record_bson(acknowledgement)
+            .map_err(SandboxStoreError::Corrupt)?;
+        fields.insert("agent_stop_finality", &finality);
+        let outcome = if agent.conversation.conversation_id.is_some() {
+            self.publish_owner_stop_with_acknowledgement(
                 &mut tx,
                 agent,
                 lease,
@@ -174,7 +195,31 @@ impl MongoSandboxStore {
                 fields,
             )
             .await
-            .map_err(scoped_unavailable)?;
+        } else {
+            // Start can lose to Stop before it acquires a conversation to retain.
+            let revision =
+                crate::store::sandbox_mongo::signed(agent.revision, "Stopping Agent revision")
+                    .map_err(SandboxStoreError::Corrupt)?;
+            let custody = crate::store::sandbox_mongo::record_bson(lease)
+                .map_err(SandboxStoreError::Corrupt)?;
+            transition_with_fence_where(
+                &self.agents,
+                &mut tx,
+                agent.id.as_str(),
+                lease.op_fence,
+                "stopping",
+                doc! {
+                    "revision": revision, "owner": agent.owner.as_str(),
+                    "sandbox_id": agent.sandbox_id.as_str(),
+                    "workspace_id": agent.workspace_id.as_str(),
+                    "worktree_id": agent.worktree_id.as_str(), "op_lease": custody,
+                    "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                },
+                doc! {"$set": fields, "$unset": {"owner_stop_acknowledgement": ""}},
+            )
+            .await
+        }
+        .map_err(scoped_unavailable)?;
         if outcome != TransitionOutcome::Applied {
             tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(outcome);
@@ -229,6 +274,7 @@ impl MongoSandboxStore {
                         "workspace_id": agent.workspace_id.as_str(),
                         "worktree_id": agent.worktree_id.as_str(),
                         "agent_settled_operation": settled,
+                        "agent_stop_finality": finality,
                     })
                     .read_concern(mongodb::options::ReadConcern::majority())
                     .await
