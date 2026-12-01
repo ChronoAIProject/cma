@@ -142,10 +142,10 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
                     &manifest,
                 )
                 .await?;
-                store
-                    .retain_verification_evidence(&request, &bytes, &restore_bytes)
-                    .await?;
             }
+            store
+                .retain_verification_evidence(&request, &bytes, &restore_bytes)
+                .await?;
             let receipt = RetirementArchiveReceipt {
                 manifest_sha256: manifest_receipt.sha256,
                 custody_sha256: verification.custody_sha256,
