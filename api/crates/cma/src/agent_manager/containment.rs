@@ -1,9 +1,7 @@
+use super::retirement::{has_retirement_work, inactive_receiver};
 use super::*;
 use futures_util::{stream, StreamExt};
-use layer2_core::{
-    agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
-    sandbox::AgentWorkStep,
-};
+use layer2_core::agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent};
 
 #[cfg(test)]
 mod mongo_tests;
@@ -113,25 +111,22 @@ impl AgentManager {
                     };
                     let eligible = match intent {
                         RetirementIntent::Inactive => {
-                            let inactive = agent.is_none_or(|agent| {
-                                !agent.status.is_live() && agent.work.step == AgentWorkStep::None
-                            });
+                            let inactive = agent.as_ref().is_none_or(inactive_receiver);
                             self.containment_times
                                 .lock()
                                 .unwrap()
                                 .eligible(&authority, intent, inactive)
                         }
                         RetirementIntent::Cooperative => {
-                            let busy = agent.is_none_or(|agent| {
-                                agent.conversation.active_turn.is_some()
-                                    || agent.work.lease.is_some()
-                            });
-                            !busy
-                                || self
-                                    .containment_times
-                                    .lock()
-                                    .unwrap()
-                                    .eligible(&authority, intent, true)
+                            let missing_elapsed = self.containment_times.lock().unwrap().eligible(
+                                &authority,
+                                intent,
+                                agent.is_none(),
+                            );
+                            match agent.as_ref() {
+                                Some(agent) => !has_retirement_work(agent),
+                                None => missing_elapsed,
+                            }
                         }
                     };
                     if eligible {

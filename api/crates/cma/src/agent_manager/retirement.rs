@@ -1,5 +1,24 @@
 use super::*;
-use layer2_core::{agent_ownership::OwnershipError, sandbox::AgentWorkStep};
+use layer2_core::{
+    agent_ownership::OwnershipError,
+    sandbox::{Agent, AgentStatus},
+};
+
+pub(super) fn has_retirement_work(agent: &Agent) -> bool {
+    agent.status == AgentStatus::Starting
+        || agent.conversation.active_turn.is_some()
+        || agent.requested_stop_reason.is_some()
+        || agent.work.step.is_pending()
+        || agent.work.lease.is_some()
+        || !agent.work.cleanup_debt.is_empty()
+}
+
+pub(super) fn inactive_receiver(agent: &Agent) -> bool {
+    matches!(
+        agent.status,
+        AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted
+    ) && !has_retirement_work(agent)
+}
 
 impl AgentManager {
     // Control-only ownership of retired Agents must not consume capacity forever.
@@ -23,9 +42,7 @@ impl AgentManager {
             )
             .await;
             let retired = match observed {
-                Ok(Ok(agent)) => agent.is_none_or(|agent| {
-                    !agent.status.is_live() && agent.work.step == AgentWorkStep::None
-                }),
+                Ok(Ok(agent)) => agent.as_ref().is_none_or(inactive_receiver),
                 _ => continue,
             };
             let eligible = {

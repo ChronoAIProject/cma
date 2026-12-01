@@ -407,3 +407,35 @@ async fn retire_inactive_skips_retiring_authorities() {
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
     assert_eq!(manager.contained.pending(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn placement_change_does_not_revoke_a_live_turn_after_the_grace_period() {
+    let (_ownership, agent_store, manager) = legacy_manager(false, true).await;
+    let id = AgentId("working-agent".into());
+    let mut agent = resources::agent(
+        id.as_str(),
+        "wkt-1",
+        "wsp-1",
+        "sbx-1",
+        "owner-1",
+        AgentStatus::Working,
+    );
+    agent.conversation.active_turn = Some(1);
+    agent_store.create_agent(agent).await.unwrap();
+    let authority = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+    let receiver = ToggleReceiver::new("working-receiver", true);
+    ToggleReceiver::install(&authority, &receiver);
+    manager
+        .handoffs
+        .lock()
+        .unwrap()
+        .insert(id, Instant::now() - Duration::from_secs(61));
+
+    manager
+        .maintain_receivers(vec![authority.clone()])
+        .await
+        .unwrap();
+
+    assert!(authority.is_current());
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 0);
+}
