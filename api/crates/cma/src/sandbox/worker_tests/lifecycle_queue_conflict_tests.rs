@@ -2,8 +2,7 @@ use super::*;
 
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
 use layer2_core::sandbox::{
-    Agent, AgentMessageAssembly, AgentUpdateRecorder, QueuedAgentMessage,
-    SandboxLifecycleOperation, SandboxRevivePhase,
+    Agent, AgentMessageAssembly, AgentUpdateRecorder, SandboxLifecycleOperation, SandboxRevivePhase,
 };
 use layer3_adapter::{AvailableCommandsUpdate, ConversationUpdate, SessionUpdate};
 
@@ -135,32 +134,117 @@ async fn restored_metadata_conflict_releases_only_queue_completion_for_prompt_re
     );
 }
 
-#[tokio::test]
-async fn queue_completion_conflict_preserves_concurrently_admitted_message() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (claimed, stale_agent, now) = claimed_queue(&harness).await;
-    let mut queued = stale_agent.clone();
-    queued.conversation.queued_messages.push(
-        QueuedAgentMessage::new(1, "retain this admitted input".into(), rfc3339_at(now)).unwrap(),
+pub(super) async fn verify_revive_preserves_concurrently_admitted_command() {
+    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+    use mongodb::bson::{doc, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = format!("b3_concurrent_command_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+    let commands = client
+        .database(&database)
+        .collection::<Document>("agent_commands");
+    let at = layer2_core::now_rfc3339();
+    let (reviving, lease, agent, original, tombstones) = store.admit_reopen_fixture(&at).await;
+    let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+    let ctx = store
+        .read_admitted_sandbox_operation(&reviving.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = RuntimeHandle::new(
+        reviving
+            .retained_runtime_binding()
+            .unwrap()
+            .runtime_id
+            .clone(),
     );
-    queued.revision += 1;
-    harness
-        .store
-        .save_agent(stale_agent.revision, queued.clone())
-        .await
-        .unwrap();
-    harness
-        .worker
-        .complete_lifecycle_queue_for_test(claimed.clone(), vec![stale_agent], now)
-        .await
-        .unwrap();
+    let runtime = RuntimeIdentity {
+        sandbox_id: reviving.id.to_string(),
+        generation: ctx.runtime_generation,
+        home_identity: reviving
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone(),
+        boot_id: "b".repeat(32),
+    };
+    let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+        runtime.clone(),
+        false,
+    ));
+    let worker = retained_worker(store.clone(), adapter.clone()).await;
+    let status = adapter.status().unwrap();
+    let phases = store.sandbox_phases("reviving");
+    let now_ms = phases.server_time_ms().await.unwrap();
+    let batch =
+        SandboxWorker::retained_reopen_fixture_batch(&lease, runtime, &agent, tombstones, now_ms);
+    let (receipt, late) = tokio::time::timeout(Duration::from_secs(4), async {
+        tokio::join!(
+            worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &status, batch),
+            adapter.before_releasing_reply(async {
+                let late = store
+                    .reserve_retained_reopen_fixture_command(&reviving, &agent)
+                    .await;
+                assert_ne!(
+                    late.receipt.envelope.command_id,
+                    original.receipt.envelope.command_id
+                );
+                let row = commands
+                    .find_one(doc! {"_id": late.receipt.envelope.command_id.as_str()})
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.get_str("status").unwrap(), "admitted");
+                let binding = row.get_document("revive_operation").unwrap();
+                assert_eq!(binding.get_str("op_id").unwrap(), ctx.lease.op_id);
+                assert_eq!(
+                    store.get_agent(&agent.id).await.unwrap(),
+                    Some(agent.clone())
+                );
+                late
+            })
+        )
+    })
+    .await
+    .expect("the receiver must hold the batch reply until the second command commits");
+    let publish_ms = phases.server_time_ms().await.unwrap();
     assert_eq!(
-        harness.store.get_agent(&queued.id).await.unwrap(),
-        Some(queued)
+        receipt
+            .unwrap()
+            .publish(&store, &ctx, publish_ms, &at)
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
     );
-    let retry = harness.stored(&claimed.id).await;
-    assert_eq!(retry.lifecycle.operation, claimed.lifecycle.operation);
-    assert!(retry.work.lease.is_none());
+    assert_eq!(
+        store
+            .get_sandbox(&reviving.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Active
+    );
+    for admitted in [original, late] {
+        let command = store
+            .get_command(&admitted.receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(command.receipt, admitted.receipt);
+        assert_eq!(command.queue_deadline, admitted.queue_deadline);
+        assert_eq!(command.work, admitted.work);
+        assert_eq!(command.revision, admitted.revision + 1);
+        assert_eq!(command.status, AgentResponseStatus::Queued);
+    }
+    assert_eq!(adapter.executions(), 1);
+    client.database(&database).drop().await.unwrap();
 }
 
 #[tokio::test]

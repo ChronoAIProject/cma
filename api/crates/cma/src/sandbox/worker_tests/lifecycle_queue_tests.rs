@@ -65,6 +65,13 @@ pub(super) mod b3_mongo_contracts {
             .await;
     }
 
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn queue_completion_conflict_preserves_concurrently_admitted_message() {
+        super::super::lifecycle_queue_conflict_tests::verify_revive_preserves_concurrently_admitted_command()
+            .await;
+    }
+
     #[derive(Default)]
     struct RetainedRuntimeObservation {
         checking_absence: tokio::sync::Notify,
