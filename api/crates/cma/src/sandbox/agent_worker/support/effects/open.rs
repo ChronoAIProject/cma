@@ -7,7 +7,7 @@ use layer3_adapter::wire::v4::{
     PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeRequest,
     RuntimeIdentity,
 };
-use layer3_adapter::{AgentHomeRequest, RuntimeHandle};
+use layer3_adapter::{AgentHomeRequest, AgentOpenRequest, RuntimeHandle};
 
 use super::{
     ActiveOpLease, AdapterError, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady,
@@ -69,6 +69,11 @@ impl AgentOperationClaim {
             .unwrap_or_default()
             .checked_add(1)
             .ok_or(PhaseBError::Fatal)?;
+        let options = crate::sandbox::runtime_mapping::runtime_options(
+            &startup.agent,
+            &startup.sandbox,
+            &startup.worktree,
+        );
         let payload = match material.payload {
             Some(payload) => payload,
             None => {
@@ -93,14 +98,9 @@ impl AgentOperationClaim {
                     }
                 };
                 let skills = resolver.runtime_skills(material).map_err(resolve_error)?;
-                let options = crate::sandbox::runtime_mapping::runtime_options(
-                    &startup.agent,
-                    &startup.sandbox,
-                    &startup.worktree,
-                );
                 let home = AgentHomeRequest::new(
                     key.as_str(),
-                    options,
+                    options.clone(),
                     &startup.agent.profile.content.system_prompt,
                     skills,
                 );
@@ -153,7 +153,11 @@ impl AgentOperationClaim {
             return Err(AgentOpenError::Superseded);
         }
         let adapter = worker.dependencies.adapter.as_ref();
-        let opening = adapter.open_agent_complete(&runtime, &request);
+        let attachment = AgentOpenRequest::new(request.request.rt_op_id.clone(), options, None);
+        let opening = layer3_adapter::hosted::with_numbered_access_tool_request(
+            attachment,
+            adapter.open_agent_complete(&runtime, &request),
+        );
         let reply = if startup.sandbox.profile.content.model_access
             == layer2_core::profiles::ModelAccess::OwnCredentials
         {
