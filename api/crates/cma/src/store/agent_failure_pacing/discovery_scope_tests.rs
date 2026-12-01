@@ -397,6 +397,7 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
+            "op_lease.op_kind": {"$ne": "start_agent"},
             "$or": [
                 {"work_lease_expires_at": Bson::Null},
                 {"work_lease_expires_at": {"$lte": NOW}},
@@ -412,6 +413,7 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
+            "op_lease.op_kind": {"$ne": "start_agent"},
             "work_ready_at": {"$lte": NOW},
         }
     );
@@ -422,6 +424,7 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
+            "op_lease.op_kind": {"$ne": "start_agent"},
             "$or": [
                 {"work_lease_expires_at": Bson::Null},
                 {"work_lease_expires_at": {"$lte": NOW}},
@@ -437,17 +440,26 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
+            "op_lease.op_kind": {"$ne": "start_agent"},
             format!("{PACING_FIELD}.until"): {"$exists": true, "$gt": NOW, "$lte": &latest},
         }
     );
 
     assert_eq!(
         marker_probe_filter(PARK_FIELD),
-        doc! {"work_pending": true, PARK_FIELD: {"$exists": true}}
+        doc! {
+            "work_pending": true,
+            "op_lease.op_kind": {"$ne": "start_agent"},
+            PARK_FIELD: {"$exists": true},
+        }
     );
     assert_eq!(
         marker_probe_filter(ownership::FIELD),
-        doc! {"work_pending": true, ownership::FIELD: {"$exists": true}}
+        doc! {
+            "work_pending": true,
+            "op_lease.op_kind": {"$ne": "start_agent"},
+            ownership::FIELD: {"$exists": true},
+        }
     );
 }
 

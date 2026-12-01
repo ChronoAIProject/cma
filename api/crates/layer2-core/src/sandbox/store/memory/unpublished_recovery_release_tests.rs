@@ -29,11 +29,17 @@ impl ReleasedRuntimeSource for RefreshingRelease {
 
 #[tokio::test]
 async fn retry_refuses_a_new_release_discovered_by_the_admission_fence() {
-    let (store, id) = parked(None);
+    let (store, id) = stalled_reopen_fixture();
+    let store = Arc::new(store);
     let before = store
         .unpublished_runtime_recovery_snapshot(&id)
         .await
         .unwrap();
+    before.validate().unwrap();
+    assert_eq!(
+        before.sandbox.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::ReviveSandbox
+    );
     let cached = PinnedReleasedRuntime::new("image-v2", None).snapshot();
     let durable = ReleasedRuntime {
         revision: cached.revision + 1,
@@ -63,6 +69,10 @@ async fn retry_refuses_a_new_release_discovered_by_the_admission_fence() {
         Err(crate::sandbox::SandboxRuntimeUpdateError::TargetChanged)
     ));
     assert_eq!(verifier.0.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        service.latest_version_for(&before.sandbox).as_deref(),
+        Some("image-v3")
+    );
     assert_eq!(
         store
             .unpublished_runtime_recovery_snapshot(&id)
