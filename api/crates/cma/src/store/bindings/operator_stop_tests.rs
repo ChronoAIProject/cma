@@ -243,7 +243,7 @@ async fn admitted_binding_background_hierarchy_continues_after_operator_stop() {
     child.status = WorkspaceStatus::Ready;
     child.resolved_commit = Some("a".repeat(40));
     child.ready_at = Some(NOW.into());
-    child.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    child.work = WorkspaceWorkState::new(NOW.into());
     child.revision += 1;
     store.save_workspace(1, child).await.unwrap();
     advance(&store, &mut value, BindingState::Ready, BindingWork::Idle).await;
@@ -266,7 +266,7 @@ async fn admitted_binding_conversation_provisions_once_and_remains_observable_af
     child.status = WorkspaceStatus::Ready;
     child.resolved_commit = Some("a".repeat(40));
     child.ready_at = Some(NOW.into());
-    child.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    child.work = WorkspaceWorkState::new(NOW.into());
     store.create_workspace(child.clone()).await.unwrap();
     let mut conversation =
         BindingConversation::new(&value, "admitted-conversation".into(), NOW.into()).unwrap();

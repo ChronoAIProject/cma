@@ -8,9 +8,7 @@ use layer2_core::sandbox::binding::{
     ProvidedCredential,
 };
 use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
-use layer2_core::sandbox::{
-    RuntimeBinding, SandboxStatus, SandboxWorkStep, WorkspaceStatus, WorkspaceWorkStep,
-};
+use layer2_core::sandbox::{RuntimeBinding, SandboxStatus, SandboxWorkStep, WorkspaceStatus};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::sync::Arc;
 
@@ -71,7 +69,7 @@ async fn mongo_failed_binding_retry_preserves_generation_and_fences_original_cus
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(NOW.into());
-    workspace.work.schedule(WorkspaceWorkStep::None, NOW.into());
+    workspace.work.reset_schedule(NOW.into());
     store.create_workspace(workspace.clone()).await.unwrap();
     let mut old = binding.clone();
     old.generation = 2;

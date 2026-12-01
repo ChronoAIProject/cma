@@ -6,7 +6,6 @@ use base64::Engine;
 use layer2_core::sandbox::store::{SandboxStore, WorkAuthorityProtocol, WorkspaceStore};
 use layer2_core::sandbox::{
     RuntimeBinding, Sandbox, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus,
-    WorkspaceWorkStep,
 };
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
@@ -161,7 +160,7 @@ impl Fixture {
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
         workspace.ready_at = Some(NOW.into());
-        workspace.work.schedule(WorkspaceWorkStep::None, NOW.into());
+        workspace.work.reset_schedule(NOW.into());
         if schema >= 3 {
             sandbox.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
             workspace.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);

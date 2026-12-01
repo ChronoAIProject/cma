@@ -7,7 +7,7 @@ use layer2_core::{
         binding::*,
         store::{AgentLogStore, AgentStore, SandboxStore, WorkspaceStore},
         AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep, SandboxWorkState,
-        SandboxWorkStep, WorkspaceWorkState, WorkspaceWorkStep,
+        SandboxWorkStep, WorkspaceWorkState,
     },
 };
 
@@ -86,7 +86,7 @@ pub(super) async fn fixture() -> (
         .unwrap()
         .unwrap();
     let revision = workspace.revision;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, layer2_core::now_rfc3339());
+    workspace.work = WorkspaceWorkState::new(layer2_core::now_rfc3339());
     workspace.revision += 1;
     store.save_workspace(revision, workspace).await.unwrap();
     (client, database, store, binding, mapping)
