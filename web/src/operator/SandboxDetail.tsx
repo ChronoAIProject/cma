@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { AdminSandboxDetail, SandboxEvent } from '@cma/client';
-import { runtimeUpdate } from '../api/rest/hierarchy';
+import { runtimeUpdate, sandboxLifecycle } from '../api/rest/hierarchy';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -12,36 +12,9 @@ import { FailureNotice, Timestamp, stateWord } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
 
 function adminSandboxObservation(detail: AdminSandboxDetail): SandboxStatusObservation {
-  const { lifecycle } = detail;
   return {
     status: detail.sandbox.status,
-    lifecycle:
-      lifecycle === undefined
-        ? undefined
-        : {
-            operation:
-              lifecycle.operation === undefined
-                ? undefined
-                : {
-                    purpose: lifecycle.operation.purpose,
-                    startedAt: lifecycle.operation.started_at,
-                  },
-            result:
-              lifecycle.result === undefined
-                ? undefined
-                : {
-                    state: lifecycle.result.state,
-                    code: lifecycle.result.code,
-                    operationId: lifecycle.result.operation_id,
-                    startedAt: lifecycle.result.started_at,
-                    resultDueAt: lifecycle.result.result_due_at,
-                    continuing: lifecycle.result.continuing,
-                    actions: lifecycle.result.actions,
-                    retryAfterSeconds: lifecycle.result.retry_after_seconds,
-                    ownerSlotReleased: lifecycle.result.owner_slot_released,
-                    blockedRetirementStep: lifecycle.result.blocked_retirement_step,
-                  },
-          },
+    lifecycle: sandboxLifecycle(detail.lifecycle),
     runtimeUpdate: detail.runtime_update == null ? undefined : runtimeUpdate(detail.runtime_update),
   };
 }
@@ -333,7 +306,6 @@ function EventDetail({ event }: { readonly event: SandboxEvent }) {
         Agent <code>{kind.agent_id}</code>
       </p>
     );
-  if ('step' in kind) return <p>{stateWord(kind.step.kind)}</p>;
   if ('runtime_version' in kind) return <p>{kind.runtime_version}</p>;
   return null;
 }

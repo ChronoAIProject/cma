@@ -2,15 +2,11 @@ use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, IDLE_AT, NOW};
 use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
-    validate_lifecycle_mutation, AgentConversationMutation, AgentConversationStore, AgentStore,
-    InMemorySandboxStore, SandboxLifecycleAgentScope, SandboxLifecycleCommand,
-    SandboxLifecycleCommandStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
+    AgentConversationMutation, AgentConversationStore, AgentStore, InMemorySandboxStore,
+    SandboxLifecycleCommand, SandboxLifecycleCommandStore, SandboxMutationGuard, SandboxStore,
 };
 use crate::sandbox::*;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
-
-const HOLDER: &str = "home-recovery-worker";
-const END: &str = "2026-09-05T01:00:00Z";
 
 fn native() -> Sandbox {
     let mut value = sandbox();
@@ -40,46 +36,24 @@ fn native() -> Sandbox {
     value
 }
 
-fn lost_pause() -> Sandbox {
+fn pausing() -> Sandbox {
     let mut value = native();
-    value
-        .lifecycle
-        .start_pause(&value.id, IDLE_AT.into(), Some("Paused by you.".into()))
-        .unwrap();
-    value
-        .transition(SandboxStatus::Pausing, IDLE_AT.into(), None)
-        .unwrap();
-    value.hydrate_operation_lease(Some(lease(
-        None,
+    let pause = lease(
+        value.operation_lease(),
         "pause",
         MajorOpKind::PauseSandbox,
         IDLE_AT,
-    )));
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    );
+    value
+        .begin_pause(IDLE_AT.into(), Some("Paused by you.".into()), pause)
+        .unwrap();
     value
 }
 
-fn claim(value: &mut Sandbox) -> u64 {
-    value.work.claim(HOLDER.into(), NOW, END.into()).unwrap()
-}
-
-fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
-    let events = if current.status != next.status {
-        vec![SandboxEventKind::StatusChanged {
-            from: current.status,
-            to: next.status,
-        }]
-    } else {
-        Vec::new()
-    };
-    SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(current),
-        sandbox: next,
-        agents: vec![],
-        agent_scope: SandboxLifecycleAgentScope::Touched,
-        appended_at: NOW.into(),
-        events,
-    }
+fn lost_pause() -> Sandbox {
+    let mut value = pausing();
+    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    value
 }
 
 #[test]
@@ -96,16 +70,13 @@ fn loss_before_first_snapshot_pins_original_disk_without_inventing_an_archive() 
         value.retained_home_recovery().unwrap().source_generation,
         10
     );
-    assert!(matches!(
-        value.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::RuntimeLost,
-            checkpoint_epoch: None,
-            ..
-        })
-    ));
+    let admitted = value.in_flight_operation().unwrap().clone();
+    assert_eq!(admitted.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(admitted.phase, OpExecPhase::Executing);
     let saved = serde_json::to_vec(&value).unwrap();
-    assert_eq!(serde_json::from_slice::<Sandbox>(&saved).unwrap(), value);
+    let mut restored = serde_json::from_slice::<Sandbox>(&saved).unwrap();
+    restored.hydrate_operation_lease(Some(admitted));
+    assert_eq!(restored, value);
 }
 
 #[test]
@@ -152,7 +123,7 @@ fn runtime_loss_preserves_archive_history_without_admitting_online_restore() {
     assert_eq!(value.failure.as_ref().unwrap().class, "runtime_lost");
     assert_eq!(value.lifecycle.checkpoints.latest, Some(historical));
     assert!(value.runtime.is_none());
-    assert!(value.lifecycle.operation.is_none());
+    assert!(value.in_flight_operation().is_none());
     assert!(value.retained_home_recovery().is_none());
     assert!(!value.work.is_due(NOW));
 }
@@ -162,69 +133,101 @@ fn recovery_uses_disk_even_when_a_completed_older_archive_exists() {
     let mut value = native();
     value.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
     value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
-    let fence = claim(&mut value);
     let original = value.clone();
-    let archive = value.lifecycle.checkpoints.latest.clone().unwrap();
-    assert!(value
-        .complete_lifecycle_checkpoint_verification(&archive, HOLDER, fence, NOW.into())
-        .is_err());
-    assert_eq!(value, original);
+    let admitted = value.in_flight_operation().unwrap().clone();
     let source = value.retained_home_recovery().unwrap().clone();
+    assert_eq!(
+        value.lifecycle.checkpoints.latest,
+        Some(checkpoint(1, IDLE_AT))
+    );
+    assert_eq!(source.source_generation, 10);
+
     let mut forged = source.clone();
     forged.home_identity = "f".repeat(64);
-    assert!(value
-        .complete_lifecycle_home_verification(&forged, HOLDER, fence, NOW.into())
-        .is_err());
+    assert!(value.verify_revive_home(&forged, &admitted).is_err());
     assert_eq!(value, original);
-    value
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
-        .unwrap();
-    let valid = mutation(&original, value.clone());
-    validate_lifecycle_mutation(&original, &[], &valid).unwrap();
-    let mut forged = valid.clone();
-    forged
-        .sandbox
-        .lifecycle
-        .home_recovery
-        .as_mut()
-        .unwrap()
-        .source_generation -= 1;
-    assert!(validate_lifecycle_mutation(&original, &[], &forged).is_err());
-    let mut forged = valid;
-    forged.sandbox.lifecycle.next_authority += 1;
-    assert!(validate_lifecycle_mutation(&original, &[], &forged).is_err());
+
+    let mut forged = source.clone();
+    forged.source_generation -= 1;
+    assert!(value.verify_revive_home(&forged, &admitted).is_err());
+    assert_eq!(value, original);
+
+    let mut stale = admitted.clone();
+    stale.op_fence += 1;
+    assert!(value.verify_revive_home(&source, &stale).is_err());
+    assert_eq!(value, original);
+
+    value.verify_revive_home(&source, &admitted).unwrap();
+    assert_eq!(value, original);
 }
 
 #[test]
-fn interrupted_pause_returns_to_pausing_with_new_authority_and_no_live_publication() {
-    let mut value = lost_pause();
+fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
+    let mut value = pausing();
+    let pause = value.in_flight_operation().unwrap().clone();
+    let source_binding = value.runtime.as_ref().unwrap().clone();
+    let original_home = value.retained_home_recovery().unwrap().clone();
+
+    value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    let revive = value.in_flight_operation().unwrap().clone();
+    assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(revive.phase, OpExecPhase::Executing);
+    assert_eq!(revive.op_fence, pause.op_fence + 1);
+    assert_ne!(revive.op_id, pause.op_id);
+    assert_eq!(
+        value.lifecycle.suspended_runtime.as_deref(),
+        Some(&source_binding)
+    );
     let source = value.retained_home_recovery().unwrap();
+    assert_eq!(source.home_identity, original_home.home_identity);
+    assert_eq!(source.source_generation, 10);
     assert_eq!(
         source.resume_pause.as_ref().unwrap().notice.as_deref(),
         Some("Paused by you.")
     );
-    if let Some(SandboxLifecycleOperation::Revive { phase, .. }) =
-        value.lifecycle.operation.as_mut()
-    {
-        *phase = SandboxRevivePhase::PublishActive;
-    }
-    let mut binding = native().runtime.unwrap();
+    assert_eq!(
+        value
+            .reserve_lifecycle_runtime_generation(
+                11,
+                &revive.owner_member,
+                revive.op_fence,
+                NOW.into()
+            )
+            .unwrap(),
+        11
+    );
+    let mut binding = source_binding;
     binding.provision_generation = Some(11);
-    value.runtime = Some(binding);
-    value.lifecycle.runtime_generation_high_water = 11;
-    let fence = claim(&mut value);
+    binding.boot_id = Some("b".repeat(32));
+    binding.bound_at = NOW.into();
     let original = value.clone();
+    assert!(value
+        .publish_same_image_revival(&revive, binding.clone(), NOW.into())
+        .is_err());
+    assert_eq!(value, original);
+    assert_eq!(value.status, SandboxStatus::Reviving);
+    assert!(value.runtime.is_none());
+
+    assert!(value.cancel_recovery_pause(NOW).unwrap());
     value
-        .publish_lifecycle_active(END.into(), HOLDER, fence, NOW.into())
+        .publish_same_image_revival(&revive, binding.clone(), NOW.into())
+        .unwrap();
+    assert_eq!(value.status, SandboxStatus::Active);
+    assert_eq!(value.runtime, Some(binding));
+
+    let next_pause = lease(Some(&revive), "new-pause", MajorOpKind::PauseSandbox, NOW);
+    value
+        .begin_pause(
+            NOW.into(),
+            Some("Paused by you.".into()),
+            next_pause.clone(),
+        )
         .unwrap();
     assert_eq!(value.status, SandboxStatus::Pausing);
-    assert_eq!(
-        value.lifecycle.next_authority,
-        original.lifecycle.next_authority + 1
-    );
-    let retained = value
-        .retained_home_recovery()
-        .expect("the resumed pause keeps the retained home authority");
+    assert_eq!(value.in_flight_operation(), Some(&next_pause));
+    assert_eq!(next_pause.op_fence, revive.op_fence + 1);
+    let retained = value.retained_home_recovery().unwrap();
+    assert_eq!(retained.home_identity, original_home.home_identity);
     assert_eq!(retained.source_generation, 11);
     assert!(retained.resume_pause.is_none());
     assert_eq!(value.work.ready_at, NOW);
@@ -232,7 +235,6 @@ fn interrupted_pause_returns_to_pausing_with_new_authority_and_no_live_publicati
         value.lifecycle.paused_notice.as_deref(),
         Some("Paused by you.")
     );
-    validate_lifecycle_mutation(&original, &[], &mutation(&original, value)).unwrap();
 }
 
 #[test]
@@ -258,7 +260,6 @@ fn repeated_runtime_loss_preserves_pause_but_new_creation_cancels_it() {
         .unwrap()
         .resume_pause
         .is_none());
-    assert_eq!(value.lifecycle.operation, original.lifecycle.operation);
     assert_eq!(value.revision, original.revision + 1);
     let replay = value.clone();
     assert!(!value.cancel_recovery_pause(NOW).unwrap());

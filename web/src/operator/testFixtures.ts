@@ -149,7 +149,7 @@ export function operatorClient() {
         sandbox_id: sandboxRow.id,
         seq: 1,
         appended_at: now,
-        kind: { type: 'status_changed', from: 'installing', to: 'active' },
+        kind: { type: 'status_changed', from: 'provisioning', to: 'active' },
       },
     ]),
     retireSandbox: vi

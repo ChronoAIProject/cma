@@ -184,7 +184,7 @@ impl Workspace {
         if parent.id != self.sandbox_id
             || parent.owner != self.owner
             || parent.status != SandboxStatus::Active
-            || parent.lifecycle.operation.is_some()
+            || parent.in_flight_operation().is_some()
             || parent.lifecycle.checkpoint_capture.is_some()
             || parent.lifecycle.runtime_provision.is_some()
             || parent.lifecycle.home_recovery.is_some()

@@ -3,17 +3,17 @@ use super::*;
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentStore, SandboxWorkerStore};
 use layer2_core::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOrigin,
     AgentStatus, AgentUpdateRecorder, AgentWorkState, ConversationState, QueuedMessageState,
-    SandboxCheckpointRef, SandboxLifecycleOperation, SandboxRevivePhase,
-    QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
+    SandboxHome, QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
 use layer2_core::{AgentId, AgentProfileId, RuntimeCapability};
 use layer3_adapter::{
-    CheckpointReceipt, ConversationInput, ConversationInputSender, ConversationUpdate,
-    PromptResponse, TurnStopReason, WriterState,
+    ConversationInput, ConversationInputSender, ConversationUpdate, HomeVolumePolicy,
+    HomeVolumeReceipt, PromptResponse, TurnStopReason,
 };
 
 pub(super) mod b3_mongo_contracts {
@@ -1814,7 +1814,7 @@ async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_w
         ));
         harness.store.create_agent(agent.clone()).await.unwrap();
         let queue_at = now + Duration::from_secs(1);
-        begin_queue_phase(&harness, &created.id, queue_at).await;
+        admit_revive_fixture(&harness, &created.id, queue_at).await;
         let requests = harness.backend.requests().await;
 
         harness.run(&created.id, queue_at).await;
@@ -1852,7 +1852,7 @@ async fn revived_worker_delivers_each_queued_message_once_then_publishes_active(
     let agent = ready_agent(&created, now);
     harness.store.create_agent(agent.clone()).await.unwrap();
     let queue_at = now + Duration::from_secs(1);
-    begin_queue_phase(&harness, &created.id, queue_at).await;
+    admit_revive_fixture(&harness, &created.id, queue_at).await;
 
     let inputs = Arc::new(Mutex::new(Vec::new()));
     let captured = inputs.clone();
@@ -1917,17 +1917,12 @@ async fn revived_worker_delivers_each_queued_message_once_then_publishes_active(
         .await;
     let pruned = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert!(pruned.conversation.queued_messages.is_empty());
-    assert!(matches!(
-        harness.stored(&created.id).await.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::PublishActive,
-            ..
-        })
-    ));
-
-    harness
-        .run(&created.id, queue_at + Duration::from_secs(3))
-        .await;
+    let published = harness.stored(&created.id).await;
+    assert_eq!(published.status, SandboxStatus::Active);
+    assert!(published.in_flight_operation().is_none());
+    let settled = published.operation_lease().unwrap();
+    assert_eq!(settled.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(settled.phase, OpExecPhase::Executing);
     assert_eq!(
         harness.stored(&created.id).await.status,
         SandboxStatus::Active
@@ -1950,7 +1945,7 @@ async fn restarted_worker_retires_an_abandoned_queue_fence_without_resending() {
     let agent = ready_agent(&created, now);
     harness.store.create_agent(agent.clone()).await.unwrap();
     let queue_at = now + Duration::from_secs(1);
-    begin_queue_phase(&harness, &created.id, queue_at).await;
+    admit_revive_fixture(&harness, &created.id, queue_at).await;
 
     let inputs = Arc::new(Mutex::new(Vec::new()));
     let entered = Arc::new(tokio::sync::Notify::new());
@@ -2115,34 +2110,62 @@ fn queue_agent_profile() -> AgentProfileSnapshot {
     }
 }
 
-pub(super) async fn begin_queue_phase(harness: &Harness, id: &SandboxId, now: SystemTime) {
+pub(super) async fn admit_revive_fixture(harness: &Harness, id: &SandboxId, now: SystemTime) {
     let current = harness.stored(id).await;
-    let runtime = current.runtime.clone().unwrap();
+    let mut runtime = current.runtime.clone().unwrap();
     let stamp = rfc3339_at(now);
-    let checkpoint = SandboxCheckpointRef::seal(
-        &CheckpointReceipt {
-            epoch: 1,
-            object_reference: "checkpoint/lifecycle-queue".into(),
-            sha256: "e".repeat(64),
-            writers: WriterState::Resumed,
-        },
-        &[],
-        stamp.clone(),
-    )
-    .unwrap();
     let mut next = current.clone();
-    next.lifecycle.checkpoints.publish(checkpoint).unwrap();
+    if next.lifecycle.home.is_none() {
+        let mut home = SandboxHome::reserve(
+            id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 8,
+                template_name: "fixture-seed".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-home".into(),
+            storage_generation: "fixture-original".into(),
+        })
+        .unwrap();
+        next.lifecycle.home = Some(Box::new(home));
+    }
+    let generation = runtime.provision_generation.unwrap_or(1);
+    runtime.provision_generation = Some(generation);
+    next.lifecycle.runtime_generation_high_water = generation;
     next.status = SandboxStatus::Paused;
     next.runtime = None;
     settle_fixture_sandbox_work(stamp.clone(), &mut next);
-    next.begin_revive(SandboxReviveCause::AgentMessage, stamp.clone())
-        .unwrap();
-    let Some(SandboxLifecycleOperation::Revive { phase, .. }) = next.lifecycle.operation.as_mut()
-    else {
-        unreachable!()
-    };
-    *phase = SandboxRevivePhase::QueuedMessageDelivery;
-    next.runtime = Some(runtime);
+    next.lifecycle.suspended_runtime = Some(Box::new(runtime.clone()));
+    let at_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        current.operation_lease(),
+        format!("fixture-revive-{}", current.revision),
+        MajorOpKind::ReviveSandbox,
+        "worker-a".into(),
+        at_ms,
+    )
+    .unwrap();
+    next.begin_revive(
+        SandboxReviveCause::AgentMessage,
+        stamp.clone(),
+        lease.clone(),
+    )
+    .unwrap();
+    assert_eq!(next.in_flight_operation(), Some(&lease));
+    assert_eq!(next.retained_runtime_binding(), Some(&runtime));
     next.validate().unwrap();
     harness
         .store

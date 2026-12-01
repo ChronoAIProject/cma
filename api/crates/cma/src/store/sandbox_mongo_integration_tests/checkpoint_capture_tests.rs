@@ -316,7 +316,7 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
     advance_capture(&store, &mut current, claimed).await;
     assert_no_writer_claims(&store, &current, &workspace, &agent).await;
     let capture = current.lifecycle.checkpoint_capture.as_ref().unwrap();
-    let token = capture.authority.writer_resume_token.clone();
+    let capture_id = capture.capture_id.clone();
     let fence = capture.work.lease.as_ref().unwrap().fence;
     let mut releasing = current.clone();
     releasing
@@ -329,9 +329,8 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .authority
-            .writer_resume_token,
-        token
+            .capture_id,
+        capture_id
     );
     assert_no_writer_claims(&store, &current, &workspace, &agent).await;
 

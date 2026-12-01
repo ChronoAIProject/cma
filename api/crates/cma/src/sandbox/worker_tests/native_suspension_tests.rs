@@ -1,7 +1,8 @@
 use super::*;
 use crate::sandbox::reconciliation::SandboxReconciler;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
-use layer2_core::sandbox::{AgentStatus, SandboxLifecycleOperation, SandboxRevivePhase};
+use layer2_core::sandbox::AgentStatus;
 mod backend;
 mod binding_retirement_tests;
 mod custom_runtime_tests;
@@ -25,6 +26,18 @@ mod scheduling_tests;
 mod service_access;
 mod status_reuse_tests;
 use backend::NativeBackend;
+
+fn revive_admitted(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Reviving
+        && sandbox.in_flight_operation().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+        })
+        && sandbox.retained_runtime_binding().is_some_and(|runtime| {
+            sandbox
+                .retained_home_recovery()
+                .is_some_and(|home| runtime.provision_generation == Some(home.source_generation))
+        })
+}
 
 struct Fixture {
     harness: Harness,

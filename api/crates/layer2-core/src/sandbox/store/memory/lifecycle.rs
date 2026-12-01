@@ -135,7 +135,10 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         ) {
             return Err(SandboxStoreError::Conflict);
         }
-        let operation = sandbox.operation_lease().map(|lease| &lease.op_id);
+        let operation = sandbox
+            .in_flight_operation()
+            .filter(|lease| lease.op_kind == crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
+            .map(|lease| &lease.op_id);
         Ok(state
             .runtime_loss_images
             .get(&sandbox.id)

@@ -1,6 +1,6 @@
 use super::background_checkpoint_tests::{export_dependencies, fixture};
 use super::*;
-use crate::sandbox::checkpoint_maintenance::{
+use crate::sandbox::offline_snapshot_export::{
     ExportDependencies, OfflineSnapshotExport, SnapshotExportArchiveFactory,
 };
 use crate::store::{MongoCheckpointObjectStore, MongoSandboxStore};
