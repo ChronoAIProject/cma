@@ -57,7 +57,7 @@ fn child_workspace(sandbox: &Sandbox, id: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
