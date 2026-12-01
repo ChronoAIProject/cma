@@ -294,6 +294,7 @@ mod tests {
 
         let request = FencedRequest {
             authority_fence: 7,
+            startup_access_tool: None,
             request: InitializeWorkspacePayload {
                 rt_op_id: "a".repeat(64),
                 workspace: WorkspacePlan {

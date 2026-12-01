@@ -9,8 +9,19 @@ use crate::{
     mutation_ledger::{Fenced, Mutation, MutationLifetime},
     supervisor::MutationObservation,
 };
-use layer3_adapter::wire::{FencedReceipt, FencedRequest};
+use layer3_adapter::wire::{AgentStartupAccessTool, FencedReceipt, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
+
+tokio::task_local! {
+    static STARTUP_ACCESS_TOOL: Option<AgentStartupAccessTool>;
+}
+
+pub(crate) fn startup_access_tool() -> Option<serde_json::Value> {
+    STARTUP_ACCESS_TOOL
+        .try_with(|tool| tool.as_ref().and_then(|tool| tool.mcp_server().ok()))
+        .ok()
+        .flatten()
+}
 
 pub(super) fn observe<P: IdentifiedPayload>(
     supervisor: &Supervisor,
@@ -54,6 +65,11 @@ where
 {
     let mut observation = observe(&supervisor, &request, &target, &fingerprint, action);
     let validated = (|| {
+        if request.startup_access_tool.as_ref().is_some_and(|tool| {
+            !matches!(action, "open_agent_complete" | "restart_agent") || tool.mcp_server().is_err()
+        }) {
+            return Err(invalid_target());
+        }
         let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
         supervisor.verify_mutation_runtime(&provenance.runtime)?;
         let target = target.resolve(&supervisor, provenance)?;
@@ -94,32 +110,33 @@ where
     // The task retains the observation and permit if the HTTP waiter disconnects.
     // Dropping an unfinished observation records an interruption even without a waiter.
     let result = tokio::spawn(async move {
-        let result = async {
-            let session = owner.session(&supervisor).await?;
-            observation.confirmed_owner_epoch = observation.presented_owner_epoch;
-            let payload = request.request;
-            let session = Some(&session);
-            match checks {
-                Some(checks) => {
-                    supervisor
-                        .dispatch_mutation_checked(
-                            fence,
-                            mutation,
-                            payload,
-                            session,
-                            effect,
-                            Some(checks),
-                        )
-                        .await
+        let result = STARTUP_ACCESS_TOOL
+            .scope(request.startup_access_tool, async {
+                let session = owner.session(&supervisor).await?;
+                observation.confirmed_owner_epoch = observation.presented_owner_epoch;
+                let payload = request.request;
+                let session = Some(&session);
+                match checks {
+                    Some(checks) => {
+                        supervisor
+                            .dispatch_mutation_checked(
+                                fence,
+                                mutation,
+                                payload,
+                                session,
+                                effect,
+                                Some(checks),
+                            )
+                            .await
+                    }
+                    None => {
+                        supervisor
+                            .dispatch_mutation(fence, mutation, payload, session, effect)
+                            .await
+                    }
                 }
-                None => {
-                    supervisor
-                        .dispatch_mutation(fence, mutation, payload, session, effect)
-                        .await
-                }
-            }
-        }
-        .await;
+            })
+            .await;
         observation.record(&result);
         result
     })
