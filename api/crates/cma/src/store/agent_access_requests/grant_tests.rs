@@ -99,14 +99,39 @@ pub(in crate::store) async fn hot_notifying_fixture() -> (
     Arc<MongoSandboxStore>,
     AgentAccessRecord,
 ) {
+    hot_notifying_fixture_with_lease(None, 0).await
+}
+
+pub(in crate::store) async fn hot_notifying_fixture_with_lease(
+    retained: Option<Bson>,
+    expected_fence: u64,
+) -> (
+    mongodb::Client,
+    String,
+    Arc<MongoSandboxStore>,
+    AgentAccessRecord,
+) {
     let (client, name, store, approved) = super::super::tests::approved_fixture().await;
+    if let Some(retained) = retained {
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": approved.requester.sandbox_id.as_str()},
+                doc! {"$set": {"op_lease": retained}},
+            )
+            .await
+            .unwrap();
+    }
     let lease = approved.lease.as_ref().unwrap();
     let applied = store
         .grant_live_access_request_services(lease)
         .await
         .unwrap();
-    assert_eq!(applied.progress.sandbox_operation_fence, Some(0));
-    let mut sandbox = sandbox(&store, &applied).await;
+    assert_eq!(
+        applied.progress.sandbox_operation_fence,
+        Some(expected_fence)
+    );
+    let (_, mut sandbox) = store.verify_access_request_lineage(&applied).await.unwrap();
     sandbox.credential.key_generation += 1;
     let credential = sandbox.credential.current.as_mut().unwrap();
     credential.generation = sandbox.credential.key_generation;

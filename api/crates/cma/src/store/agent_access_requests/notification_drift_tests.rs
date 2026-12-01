@@ -1,5 +1,7 @@
 use super::*;
-use crate::store::agent_access_requests::grant::tests::hot_notifying_fixture;
+use crate::store::agent_access_requests::grant::tests::{
+    hot_notifying_fixture, hot_notifying_fixture_with_lease,
+};
 use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::agent_io::{
@@ -40,7 +42,7 @@ async fn insert_command(store: &MongoSandboxStore, command: &AdmittedAgentComman
 }
 
 async fn install_new_operation_fence(store: &MongoSandboxStore, record: &AgentAccessRecord) {
-    let operation = ActiveOpLease::successor(
+    let mut operation = ActiveOpLease::successor(
         None,
         "notification-new-operation".into(),
         MajorOpKind::ReviveSandbox,
@@ -48,7 +50,7 @@ async fn install_new_operation_fence(store: &MongoSandboxStore, record: &AgentAc
         now_millis(),
     )
     .unwrap();
-    assert_eq!(operation.op_fence, 1);
+    operation.op_fence = record.progress.sandbox_operation_fence.unwrap() + 1;
     let result = store
         .sandboxes
         .update_one(
@@ -85,8 +87,14 @@ async fn mongo_notification_refuses_new_operation_fence_before_intent() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
-    for already_admitted in [false, true] {
-        let (client, name, store, record) = hot_notifying_fixture().await;
+    for (already_admitted, retained_lease, captured_fence) in [
+        (false, None, 0),
+        (true, Some(mongodb::bson::Bson::Null), 0),
+        (true, Some(doc! {"op_fence": 7_i32}.into()), 7),
+        (true, Some(doc! {"op_fence": 7_i64}.into()), 7),
+    ] {
+        let (client, name, store, record) =
+            hot_notifying_fixture_with_lease(retained_lease, captured_fence).await;
         let lease = record.lease.as_ref().unwrap();
         let selected = store.prepare_access_notification(lease).await.unwrap();
         assert_eq!(selected.phase, AgentAccessPhase::Notifying);
