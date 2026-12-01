@@ -103,7 +103,15 @@ async fn foreign_parent_is_rejected_before_runtime_adoption() {
 
 #[tokio::test]
 async fn workspace_preparation_uses_the_exact_bound_replacement_runtime() {
-    let harness = Harness::with_generation(Arc::new(EmptyAgentSkillResolver), 4).await;
+    let harness = Harness::with_store_services_home(
+        Arc::new(InMemorySandboxStore::default()),
+        Arc::new(EmptyAgentSkillResolver),
+        4,
+        None,
+        true,
+    )
+    .await;
+    let now = SystemTime::now();
     let mut workspace = harness.workspace.clone();
     workspace.id = WorkspaceId::generate();
     workspace.name = "second".into();
@@ -112,9 +120,12 @@ async fn workspace_preparation_uses_the_exact_bound_replacement_runtime() {
     workspace.profile.content.location = WorkspaceLocation::Directory {
         name: "second".into(),
     };
+    workspace.profile.digest =
+        layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
     workspace.resolved_commit = None;
+    workspace.ready_at = None;
     workspace.status = WorkspaceStatus::Preparing;
-    workspace.work = WorkspaceWorkState::new(rfc3339_at(harness.now));
+    workspace.work = WorkspaceWorkState::new(rfc3339_at(now));
     harness
         .store
         .create_workspace(workspace.clone())
@@ -129,7 +140,7 @@ async fn workspace_preparation_uses_the_exact_bound_replacement_runtime() {
         WorkspaceWorkerConfig::new("another-replica", DEPLOYMENT_ID),
     );
     let ready = worker
-        .run_until_ready(&workspace.id, harness.now)
+        .run_until_ready(&workspace.id, now)
         .await
         .unwrap()
         .workspace;
