@@ -1,7 +1,8 @@
 //! Explicit Agent Manager migration commands; never composed into service startup.
 use std::time::Duration;
 
-use cma_service_migrations::{lifecycle_v2, Release};
+use cma_service_migrations::{lifecycle_v2, Release, Runner};
+use lifecycle_v2::MIGRATION_ID;
 use mongodb::{bson::doc, options::ClientOptions, Client};
 use serde_json::{json, Value};
 
@@ -38,6 +39,7 @@ mod tests;
 type Result<T> = std::result::Result<T, &'static str>;
 const DEADLINE: Duration = Duration::from_secs(45);
 const IO: Duration = Duration::from_secs(5);
+const OWNER_INDEX: &str = Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID;
 
 /// Qualify the reviewed access path and identify the collection incarnation.
 /// A hinted query alone can return an empty result for a nonexistent collection.
@@ -134,7 +136,7 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 }
 
 async fn execute(arguments: &[String]) -> Result<Value> {
-    if arguments.get(1).map(String::as_str) == Some(lifecycle_v2::MIGRATION_ID) {
+    if let Some(id @ (MIGRATION_ID | OWNER_INDEX)) = arguments.get(1).map(String::as_str) {
         use tracing::instrument::WithSubscriber;
         let diagnostics = tracing_subscriber::fmt()
             .with_ansi(false)
@@ -146,7 +148,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             .event_format(crate::diagnostic_format::text())
             .with_writer(std::io::stderr)
             .finish();
-        return execute_lifecycle(arguments)
+        return execute_lifecycle(id, arguments)
             .with_subscriber(diagnostics)
             .await;
     }
@@ -245,15 +247,16 @@ enum LifecycleCommand<'a> {
 impl<'a> LifecycleCommand<'a> {
     fn parse(arguments: &'a [String]) -> Result<Self> {
         let values = arguments.iter().map(String::as_str).collect::<Vec<_>>();
-        use lifecycle_v2::MIGRATION_ID;
         match values.as_slice() {
-            ["--migration-plan", MIGRATION_ID] => Ok(Self::Plan),
-            ["--migration-status", MIGRATION_ID] => Ok(Self::Status),
-            ["--migration-apply", MIGRATION_ID, checksum, image] => {
+            ["--migration-plan", MIGRATION_ID | OWNER_INDEX] => Ok(Self::Plan),
+            ["--migration-status", MIGRATION_ID | OWNER_INDEX] => Ok(Self::Status),
+            ["--migration-apply", MIGRATION_ID | OWNER_INDEX, checksum, image] => {
                 Ok(Self::Apply(checksum, image))
             }
-            ["--migration-activate", MIGRATION_ID, evidence] => Ok(Self::Activate(evidence)),
-            ["--migration-reconcile", MIGRATION_ID, attempt, fence, effect, evidence] => {
+            ["--migration-activate", MIGRATION_ID | OWNER_INDEX, evidence] => {
+                Ok(Self::Activate(evidence))
+            }
+            ["--migration-reconcile", MIGRATION_ID | OWNER_INDEX, attempt, fence, effect, evidence] => {
                 Ok(Self::Reconcile(
                     attempt,
                     fence.parse().map_err(|_| "invalid fence")?,
@@ -261,17 +264,18 @@ impl<'a> LifecycleCommand<'a> {
                     evidence,
                 ))
             }
-            ["--print-migration-role", MIGRATION_ID] => Ok(Self::PrintRole),
-            ["--print-migration-role", MIGRATION_ID, "--operator"] => Ok(Self::PrintOperatorRole),
+            ["--print-migration-role", MIGRATION_ID | OWNER_INDEX] => Ok(Self::PrintRole),
+            ["--print-migration-role", MIGRATION_ID | OWNER_INDEX, "--operator"] => {
+                Ok(Self::PrintOperatorRole)
+            }
             _ => Err("unsupported migration command or arguments"),
         }
     }
 }
 
-async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
+async fn execute_lifecycle(id: &str, arguments: &[String]) -> Result<Value> {
     use cma_service_auth::mongodb_authority::{verify_shared_schema, MongoAuthorityMode};
     use LifecycleCommand::*;
-
     let command = LifecycleCommand::parse(arguments)?;
     let name = migration_database_name()?;
     let operator = || cma_service_migrations::operator_role(&name, lifecycle_v2::LEDGER);
@@ -305,20 +309,22 @@ async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
         verify_lifecycle_role_scope(&status, &permitted)?;
     }
     let runner = lifecycle_v2::runner(&database).await?;
-    let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID)?;
+    let manifest = runner.manifest(id)?;
+    let owner_index = id == OWNER_INDEX;
     match command {
+        Plan if owner_index => runner.plan_outbox_owner_index().await,
         Plan => lifecycle_v2::plan(&runner).await,
         Status => runner.status(manifest).await,
         Apply(checksum, image) => {
-            lifecycle_v2::apply(
-                &runner,
-                checksum,
-                Release {
-                    source: option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),
-                    image,
-                },
-            )
-            .await
+            let release = Release {
+                source: option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),
+                image,
+            };
+            if owner_index {
+                runner.apply_outbox_owner_index(checksum, release).await
+            } else {
+                lifecycle_v2::apply(&runner, checksum, release).await
+            }
         }
         Activate(evidence) => {
             runner.activate(evidence).await?;
@@ -366,31 +372,28 @@ fn verify_lifecycle_role_scope(
 #[test]
 fn lifecycle_cli_accepts_explicit_plan_apply_and_status() {
     use LifecycleCommand::*;
-
     let parse = |arguments: &[&str]| {
-        let arguments = arguments
-            .iter()
-            .map(|arg| (*arg).into())
-            .collect::<Vec<_>>();
+        let arguments = Vec::from_iter(arguments.iter().copied().map(String::from));
         assert!(is_command(&arguments));
         LifecycleCommand::parse(&arguments).map(|command| format!("{command:?}"))
     };
-    let id = lifecycle_v2::MIGRATION_ID;
-    for (arguments, expected) in [
-        (vec!["--migration-plan", id], Plan),
-        (vec!["--migration-status", id], Status),
-        (
-            vec!["--migration-apply", id, "checksum", "image"],
-            Apply("checksum", "image"),
-        ),
-        (
-            vec!["--migration-activate", id, "drain receipt"],
-            Activate("drain receipt"),
-        ),
-    ] {
-        assert_eq!(parse(&arguments).unwrap(), format!("{expected:?}"));
+    for id in [MIGRATION_ID, OWNER_INDEX] {
+        for (arguments, expected) in [
+            (vec!["--migration-plan", id], Plan),
+            (vec!["--migration-status", id], Status),
+            (
+                vec!["--migration-apply", id, "checksum", "image"],
+                Apply("checksum", "image"),
+            ),
+            (
+                vec!["--migration-activate", id, "drain receipt"],
+                Activate("drain receipt"),
+            ),
+        ] {
+            assert_eq!(parse(&arguments).unwrap(), format!("{expected:?}"));
+        }
+        assert!(parse(&["--migration-apply", id, "checksum"]).is_err());
     }
-    assert!(parse(&["--migration-apply", id, "checksum"]).is_err());
     assert!(parse(&["--migration-plan", "other"]).is_err());
 }
 
