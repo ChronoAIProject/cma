@@ -342,6 +342,7 @@ pub(super) mod profile {
             .find(doc! {"appName": APP, "ts": interval, "$or":[
                 {"command.find": {"$in": HISTORY}},
                 {"command.aggregate": {"$in": HISTORY}},
+                {"command.count": {"$in": HISTORY}},
                 {"command.getMore": {"$exists": true}, "$or": [
                     {"command.collection": {"$in": HISTORY}},
                     {"originatingCommand.find": {"$in": HISTORY}},
@@ -388,7 +389,7 @@ pub(super) mod profile {
             let full_scan = entry
                 .get_str("planSummary")
                 .is_ok_and(|plan| plan.contains("COLLSCAN"));
-            let documents = number(entry.get("docsExamined"));
+            let examined = number(entry.get("docsExamined")).max(number(entry.get("keysExamined")));
             let cursor = entry
                 .get_document("command")
                 .ok()
@@ -399,10 +400,10 @@ pub(super) mod profile {
                 cursor
             };
             let examined = if cursor == 0 {
-                documents
+                examined
             } else {
                 let total = examined_by_cursor.entry(cursor).or_default();
-                *total += documents;
+                *total += examined;
                 *total
             };
             full_scan || examined >= 1_000
@@ -461,7 +462,11 @@ pub(super) mod profile {
         ];
         assert!(!has_historical_scan(&evidence));
         evidence
-            .push(doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":200});
+            .push(doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "keysExamined":200});
         assert!(has_historical_scan(&evidence));
+        assert!(has_historical_scan(&[doc! {
+            "command":{"aggregate":"sandboxes","pipeline":[{"$count":"quarantined"}]},
+            "keysExamined":50_000,
+        }]));
     }
 }
