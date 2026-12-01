@@ -43,7 +43,7 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
             outcome.disposition,
             SandboxLaunchCommandDisposition::Scheduled
         );
-        assert_eq!(outcome.sandbox.status, SandboxStatus::Installing);
+        assert_eq!(outcome.sandbox.status, SandboxStatus::Provisioning);
         assert_eq!(outcome.sandbox.failure, None);
         assert_eq!(outcome.sandbox.runtime, runtime);
         assert_eq!(
