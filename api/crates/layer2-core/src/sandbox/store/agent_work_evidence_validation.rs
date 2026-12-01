@@ -1,11 +1,12 @@
 use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
 
+use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::{
     Agent, AgentCleanupDebt, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep,
     SandboxEventKind, Worktree,
 };
 
-use super::agent_work_prepared_pair::{paired_completion, paired_logs};
+use super::agent_work_prepared_pair::paired_completion;
 use super::agent_work_transition_validation::PublicationKind;
 use super::agent_work_validation::stamp;
 use super::{AgentWorkMutation, SandboxStoreError};
@@ -293,21 +294,14 @@ pub(super) fn validate_evidence(
                 || (current.work.step == AgentWorkStep::WaitForWorkspace
                     && current.has_no_runtime_effects()
                     && mutation.agent_logs.is_empty())
-                || matches!(
-                    mutation.agent_logs.as_slice(),
-                    [AgentLogKind::WorkStepFailed { step, .. }] if *step == current.work.step
-                )
+                || (current.status == AgentStatus::Starting
+                    && matches!(
+                        mutation.agent_logs.as_slice(),
+                        [AgentLogKind::InitialPreparationFailed { stage, .. }]
+                            if Some(*stage) == preparation_stage(current.work.step)
+                    ))
         }
-        PublicationKind::Advance => {
-            if paired_completion(current, next) {
-                paired_logs(mutation)
-            } else {
-                matches!(
-                    mutation.agent_logs.as_slice(),
-                    [AgentLogKind::WorkStepCompleted { step }] if *step == current.work.step
-                )
-            }
-        }
+        PublicationKind::Advance => mutation.agent_logs.is_empty(),
         PublicationKind::Ready => matches!(
             mutation.agent_logs.as_slice(),
             [
@@ -318,8 +312,9 @@ pub(super) fn validate_evidence(
         ),
         PublicationKind::StartupFailure => matches!(
             mutation.agent_logs.as_slice(),
-            [AgentLogKind::WorkStepFailed { step, failure }]
-                if *step == current.work.step && Some(failure) == next.failure.as_ref()
+            [AgentLogKind::InitialPreparationFailed { stage, failure }]
+                if Some(*stage) == preparation_stage(current.work.step)
+                    && Some(failure) == next.failure.as_ref()
         ),
         PublicationKind::Stop => matches!(
             mutation.agent_logs.as_slice(),
@@ -362,6 +357,18 @@ pub(super) fn validate_evidence(
     } else {
         Err(SandboxStoreError::Conflict)
     }
+}
+
+pub(super) fn preparation_stage(step: AgentWorkStep) -> Option<AgentPreparationStage> {
+    Some(match step {
+        AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
+        AgentWorkStep::AddWorktree => AgentPreparationStage::AddWorktree,
+        AgentWorkStep::MaterializeHome => AgentPreparationStage::MaterializeHome,
+        AgentWorkStep::InstallSkill => AgentPreparationStage::InstallSkill,
+        AgentWorkStep::OpenConversation => AgentPreparationStage::OpenConversation,
+        AgentWorkStep::PublishReady => AgentPreparationStage::PublishReady,
+        _ => return None,
+    })
 }
 
 fn valid_notice_text(value: &str, limit: usize) -> bool {
