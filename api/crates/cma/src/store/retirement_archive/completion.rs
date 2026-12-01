@@ -16,18 +16,23 @@ impl ArchiveStore {
         let parent = accepted(&current, request, bytes)?;
         verify_original_seal(&current, request)?;
         let checked = read_verification(&current, request, verification)?;
-        if let Some(receipt) = parent
+        let gate = parent
             .lifecycle
             .retirement_archive
             .as_ref()
-            .and_then(|gate| gate.verified.as_ref())
-        {
+            .ok_or(REFUSED)?;
+        if let Some(receipt) = &gate.verified {
             check_receipt(&checked, verification, receipt)?;
         }
         let evidence = binary(verification);
         if let Some(stored) = current.get(RESTORE_EVIDENCE) {
             return (stored == &evidence).then_some(()).ok_or(REFUSED);
         }
+        let stored_gate = current
+            .get_document("record")
+            .and_then(|record| record.get_document("lifecycle"))
+            .and_then(|lifecycle| lifecycle.get_document("retirement_archive"))
+            .map_err(|_| REFUSED)?;
         let status = current.get_str("status").map_err(|_| REFUSED)?;
         let lease = current.get("op_lease").cloned().unwrap_or(Bson::Null);
         if lease != Bson::Null {
@@ -41,8 +46,9 @@ impl ArchiveStore {
                 "owner": parent.owner.as_str(),
                     "op_lease": lease,
                     "revision": signed(parent.revision, "archive revision").map_err(|_| REFUSED)?,
-                "record.lifecycle.retirement_archive.operation_id": &request.operation_id,
+                    "record.lifecycle.retirement_archive": stored_gate,
                     ORIGINAL: current.get(ORIGINAL).ok_or(REFUSED)?.clone(),
+                    MANIFEST: current.get(MANIFEST).ok_or(REFUSED)?.clone(),
                     RESTORE: current.get(RESTORE).ok_or(REFUSED)?.clone(),
                     RESTORE_EVIDENCE: { "$exists": false },
                 },
@@ -53,7 +59,16 @@ impl ArchiveStore {
             return Ok(());
         }
         let observed = self.inspect(&request.sandbox_id).await?;
-        accepted(&observed, request, bytes)?;
+        let parent = accepted(&observed, request, bytes)?;
+        verify_original_seal(&observed, request)?;
+        let checked = read_verification(&observed, request, verification)?;
+        if let Some(receipt) = parent
+            .lifecycle
+            .retirement_archive
+            .and_then(|gate| gate.verified)
+        {
+            check_receipt(&checked, verification, &receipt)?;
+        }
         (observed.get(RESTORE_EVIDENCE) == Some(&evidence))
             .then_some(())
             .ok_or(REFUSED)
