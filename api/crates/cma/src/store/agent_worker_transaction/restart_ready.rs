@@ -200,6 +200,7 @@ impl MongoSandboxStore {
             .source
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
+        let reopened_conversation: &str = response.receipt.reopened.conversation_id.0.as_ref();
         if snapshot.agent != *agent
             || accepted.operation_id != lease.op_id
             || snapshot.worktree.revision != source.worktree_revision
@@ -211,7 +212,7 @@ impl MongoSandboxStore {
             || provenance.runtime.generation != source.stop.runtime.generation
             || provenance.runtime.boot_id != source.stop.runtime.boot_id
             || provenance.runtime.home_identity != source.stop.runtime.home_identity
-            || response.receipt.reopened.conversation_id.as_str() != source.conversation_id
+            || reopened_conversation != source.conversation_id
             || attachment.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
             || agent.conversation.runtime_generation != Some(accepted.next_incarnation)
             || snapshot.row.get(PINNED_RESTART_DISPATCH) != Some(&pinned)

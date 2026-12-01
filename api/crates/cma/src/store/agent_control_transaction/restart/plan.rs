@@ -37,22 +37,21 @@ impl PinnedRestartDispatch {
     }
 
     fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
+        let conversation_id: &str = self.payload.agent.conversation_id.0.as_ref();
         self.operation_id == lease.op_id
             && self.write_fence <= lease.op_fence
             && self.provenance.originating_fence == lease.originating_fence()
             && self.provenance.runtime.sandbox_id == agent.sandbox_id.as_str()
             && self.provenance.workspace_id.as_deref() == Some(agent.workspace_id.as_str())
             && self.payload.agent.agent_id.as_str() == agent.id.as_str()
-            && Some(self.payload.agent.conversation_id.as_str())
-                == agent.conversation.conversation_id.as_deref()
+            && Some(conversation_id) == agent.conversation.conversation_id.as_deref()
             && self.payload.rt_op_id
                 == lease
                     .effect_keys(agent.id.as_str())
                     .supervisor_operation_key("restart_agent")
                     .as_str()
             && self.attachment.operation_id == self.payload.rt_op_id
-            && self.attachment.resume_conversation.as_deref()
-                == Some(self.payload.agent.conversation_id.as_str())
+            && self.attachment.resume_conversation.as_deref() == Some(conversation_id)
             && self.attachment.has_valid_sha256()
             && layer2_core::profiles::content_digest(&self.payload)
                 .is_ok_and(|digest| digest == self.payload_sha256)
