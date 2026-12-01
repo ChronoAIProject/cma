@@ -67,6 +67,37 @@ async fn prepared_bootstrap_identity_survives_takeover_and_release() {
         .unwrap();
     assert_eq!(next.claim_fence(), successor.claim_fence() + 1);
     assert_eq!(bootstrap_key(&next), bootstrap_key(&original));
+
+    // A damaged or exhausted durable counter cannot issue a fresh fence.
+    let filter = doc! { "_id": next.record.id.as_str() };
+    for fence in [0_i64, i64::MAX] {
+        store
+            .native_prepared
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "lease_until": NOW, "lease_token.fence": fence } },
+            )
+            .await
+            .unwrap();
+        assert!(store
+            .claim_native_prepared_work(NOW, &lease_deadline())
+            .await
+            .unwrap()
+            .is_none());
+        let row = store
+            .native_prepared
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.get_document("lease_token")
+                .unwrap()
+                .get_i64("fence")
+                .unwrap(),
+            fence
+        );
+    }
     client.database(&name).drop().await.unwrap();
 }
 
