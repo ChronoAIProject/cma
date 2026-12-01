@@ -87,6 +87,23 @@ for (const theme of ['light', 'dark'] as const) {
         await expect.poll(elapsedSeconds).toBeGreaterThanOrEqual(before + 3);
         await expect(time).toBeFocused();
 
+        const startup = rows.getByRole('listitem').filter({ hasText: 'Agent startup' });
+        const startupSeconds = async () =>
+          Number(
+            (await startup.getByText(/s elapsed$/).textContent())?.match(/(\d+)s elapsed$/)?.[1],
+          );
+        const beforeLateProgress = await elapsedSeconds();
+        const beforeLateStartup = await startupSeconds();
+        const late = at(longest + 1);
+        local.report('agent_startup', 'running', late);
+        await expect(summary.locator(`time[datetime="${late}"]`)).toBeVisible();
+        expect(await elapsedSeconds()).toBeGreaterThanOrEqual(beforeLateProgress);
+        expect(await startupSeconds()).toBeGreaterThanOrEqual(beforeLateStartup);
+        await page.clock.runFor(7_000);
+        await expect.poll(elapsedSeconds).toBeGreaterThan(12);
+        await expect(time).toBeFocused();
+        await page.screenshot({ path: info.outputPath('timeline-delayed.png'), fullPage: true });
+
         if (desktop) {
           local.report('desktop_preparation', 'ready', at(11));
           local.report('agent_startup', 'ready', at(12));

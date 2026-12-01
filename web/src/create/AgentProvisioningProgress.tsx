@@ -43,6 +43,7 @@ export function AgentProvisioningProgress({
     readonly label: string;
     readonly now?: number;
     readonly atLastUpdate: boolean;
+    readonly recordedFinish: boolean;
     readonly phaseHistoryUnavailable: boolean;
   };
 }) {
@@ -90,7 +91,7 @@ export function AgentProvisioningProgress({
   // Overlapping phases each keep their own duration. A skewed event must
   // never put the overall timer behind a duration we can already show.
   const elapsed = formatProvisioningDuration(
-    task && measured !== undefined
+    task && !task.recordedFinish && measured !== undefined
       ? steps.reduce((total, step) => Math.max(total, step.durationMs ?? 0), measured)
       : measured,
   );

@@ -136,6 +136,7 @@ export function PreparationView({
         task={{
           now,
           atLastUpdate: model.timing.atLastUpdate,
+          recordedFinish: model.timing.recordedFinish,
           stage: model.stage,
           label: model.label,
           phaseHistoryUnavailable: Boolean(recordedProgress && !model.operation),

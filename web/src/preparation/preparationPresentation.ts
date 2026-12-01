@@ -1,6 +1,6 @@
 import type { AgentLifecycleCreateReceipt, AgentLifecycleOperationView } from '../api/client';
 import type { AgentVisualAction } from '../brand/agentVisual';
-import { orderedProvisioningEvents } from '../create/agentProvisioning';
+import { preparationServerTiming } from './preparationObservation';
 
 export interface PreparationFacts {
   readonly receipt?: AgentLifecycleCreateReceipt;
@@ -62,21 +62,8 @@ export function derivePreparationView(facts: PreparationFacts) {
     ready: 'Cloud computer ready',
     started: 'Started',
   };
-  const acceptedAt =
-    operation?.accepted_at && Number.isFinite(Date.parse(operation.accepted_at))
-      ? operation.accepted_at
-      : undefined;
-  const beginning = acceptedAt ? Date.parse(acceptedAt) : undefined;
-  const timed = orderedProvisioningEvents(operation)
-    .map((event) => ({ event, time: Date.parse(event.occurred_at) }))
-    .filter(({ time }) => Number.isFinite(time) && (beginning === undefined || time >= beginning));
+  const { acceptedAt, timed, observed } = preparationServerTiming(operation);
   const last = timed.at(-1)?.event.occurred_at;
-  // Later sequences can carry earlier timestamps. Keep the furthest observed
-  // instant as the clock floor while retaining sequence order for progress.
-  const observed =
-    beginning === undefined
-      ? undefined
-      : timed.reduce((latest, item) => Math.max(latest, item.time), beginning);
   const final = timed
     .filter(({ event }) =>
       failed
@@ -107,6 +94,7 @@ export function derivePreparationView(facts: PreparationFacts) {
       observed,
       end: final ?? observed,
       live,
+      recordedFinish: final !== undefined,
       atLastUpdate: !live && final === undefined,
     },
     started,

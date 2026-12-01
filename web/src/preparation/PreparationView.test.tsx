@@ -205,11 +205,17 @@ it('resumes from server progress received while hidden and keeps the focused tim
     fireEvent.focus(window);
     expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
     expect(time).toHaveFocus();
-    const repeated = { ...updated, events: updated.events.map((event) => ({ ...event })) };
-    recordPreparationObservation(repeated, updated);
+    const delayed = { ...updated, events: [...updated.events, progress(3, 10)] };
+    recordPreparationObservation(delayed, updated);
+    view.rerender(draw(delayed));
+    expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
+    const repeated = { ...delayed, events: delayed.events.map((event) => ({ ...event })) };
+    recordPreparationObservation(repeated, delayed);
     view.unmount();
     render(draw(repeated));
     expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByText('Setup elapsed: 12s')).toBeVisible();
   } finally {
     hidden.mockRestore();
   }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useProvisioningClock } from '../create/useProvisioningClock';
-import { preparationObservedAt } from './preparationObservation';
+import { advancePreparationAnchor, preparationObservationAnchor } from './preparationObservation';
 import type { PreparationPresentation } from './preparationPresentation';
 
 const monotonicNow = () => performance.now();
@@ -8,25 +8,27 @@ const monotonicNow = () => performance.now();
 export function usePreparationClock(model: PreparationPresentation, visible: boolean) {
   const { observed, end, live } = model.timing;
   const operationId = model.operation?.id;
+  const { acceptedAt } = model;
   const sample = useProvisioningClock(live && visible, monotonicNow);
-  const [anchor, setAnchor] = useState(() => ({
+  const evidence = preparationObservationAnchor(model.operation);
+  const [current, setCurrent] = useState(() => ({
     operationId,
-    acceptedAt: model.acceptedAt,
+    acceptedAt,
     observed,
-    sample: preparationObservedAt(model.operation) ?? sample,
+    evidence,
+    anchor: evidence ?? (observed === undefined ? undefined : { time: observed, sample }),
   }));
-  // Repeated polls of the same progress must not restart the local increment.
-  if (
-    anchor.operationId !== operationId ||
-    anchor.acceptedAt !== model.acceptedAt ||
-    anchor.observed !== observed
-  ) {
-    setAnchor({
+  const sameOperation = current.operationId === operationId && current.acceptedAt === acceptedAt;
+  if (!sameOperation || current.observed !== observed || current.evidence !== evidence) {
+    const next = evidence ?? (observed === undefined ? undefined : { time: observed, sample });
+    setCurrent({
       operationId,
-      acceptedAt: model.acceptedAt,
+      acceptedAt,
       observed,
-      sample: preparationObservedAt(model.operation) ?? sample,
+      evidence,
+      anchor: next && advancePreparationAnchor(sameOperation ? current.anchor : undefined, next),
     });
   }
-  return live && observed !== undefined ? observed + Math.max(0, sample - anchor.sample) : end;
+  const { anchor } = current;
+  return live && anchor ? anchor.time + Math.max(0, sample - anchor.sample) : end;
 }
