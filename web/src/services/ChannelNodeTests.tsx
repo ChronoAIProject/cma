@@ -4,6 +4,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { segment, ServiceError, serviceRequest, type Denied } from './client';
+import { partitionRefusal } from './partitionRecovery';
 import { selectionKey, type ChannelSelection } from './channelTopology';
 
 type ProducerResult = {
@@ -115,9 +116,18 @@ export function ChannelNodeTests({
         error.status >= 400 &&
         error.status < 500
       );
-      const text = uncertain
-        ? 'Test result is unknown. Check channel activity before sending another test.'
-        : error.message;
+      const refusal =
+        !isProducer &&
+        error instanceof ServiceError &&
+        error.status === 503 &&
+        error.code === 'provider_unavailable'
+          ? partitionRefusal(error.code)
+          : undefined;
+      const text =
+        refusal ??
+        (uncertain
+          ? 'Test result is unknown. Check channel activity before sending another test.'
+          : error.message);
       if (isProducer) {
         setProducerResults((values) => ({
           ...values,

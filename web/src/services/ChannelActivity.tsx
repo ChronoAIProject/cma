@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { QuotedContextSummary } from './QuotedContextSummary';
 import { Presence } from '../ui/Presence';
 import { IconCheckOutline16 } from '../ui/icons';
@@ -89,7 +90,15 @@ function activityHistoryBoundary(page: ActivityPage | undefined) {
     : `End of available activity. Activity is retained for up to ${retention}.`;
 }
 
-export function ChannelActivityView({ feed }: { readonly feed: ChannelActivityFeed }) {
+export function ChannelActivityView({
+  feed,
+  recovery,
+  inspectPartition,
+}: {
+  readonly feed: ChannelActivityFeed;
+  readonly recovery?: ReactNode;
+  readonly inspectPartition?: (consumer: string) => (() => void) | undefined;
+}) {
   const { page, connection, retry } = feed;
   const shortIds = page ? resolveEventShortIds(page.items) : [];
   return (
@@ -99,6 +108,7 @@ export function ChannelActivityView({ feed }: { readonly feed: ChannelActivityFe
         <p>Recorded arrival, agent response and delivery status for the original event.</p>
       </div>
       <ActivityConnection connection={connection} retry={retry} refresh />
+      {recovery}
       {!page ? (
         <p className="channel-activity__notice">
           Activity records haven’t loaded. No event or delivery status is confirmed by this view.
@@ -163,6 +173,7 @@ export function ChannelActivityView({ feed }: { readonly feed: ChannelActivityFe
                       eventId={shortId}
                       eventTime={eventTime}
                       consumerDisambiguator={consumerDisambiguators[consumerIndex]}
+                      onInspectPartition={inspectPartition?.(consumer.consumer_id)}
                     />
                   ))}
                   <footer className="channel-activity__event-footer">

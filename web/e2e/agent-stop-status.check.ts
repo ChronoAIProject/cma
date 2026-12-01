@@ -152,6 +152,13 @@ for (const viewportWidth of [390, 1600]) {
         await expect(statuses.filter({ hasText: /Response interrupted/ })).toBeVisible();
         await expect(recover).toHaveCount(0);
         expect(fixture.writes).toHaveLength(0);
+        expect(fixture.controlReceiptReads).toEqual(
+          [posts[0], posts[0]].map((post) => ({
+            ...post,
+            path: `${post!.path}/lookup`,
+            body: JSON.parse(post!.body!),
+          })),
+        );
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
       } finally {
@@ -263,6 +270,9 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
     }
     expect(posts).toHaveLength(2);
     expect(fixture.writes).toHaveLength(0);
+    expect(fixture.controlReceiptReads).toEqual([
+      { ...posts[0], path: `${posts[0]!.path}/lookup`, body: JSON.parse(posts[0]!.body!) },
+    ]);
     expect(fixture.errors).toEqual([]);
     expect(fixture.boundary.errors).toEqual([]);
   } finally {

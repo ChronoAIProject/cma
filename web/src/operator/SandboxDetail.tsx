@@ -11,6 +11,29 @@ import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice, Timestamp, stateWord } from './records';
 import { ReferenceLink } from '../profiles/ReferenceLink';
 
+function failureCategoryLabel(category: string): string {
+  switch (category) {
+    case 'retryable_transient':
+      return 'Retryable failure';
+    case 'terminal_validation':
+      return 'Permanent failure';
+    case 'terminal_security':
+      return 'Security failure';
+    case 'resource_quota':
+      return 'Resource limit';
+    case 'service_not_granted':
+      return 'Service access required';
+    case 'provisioning_failed':
+      return 'Provisioning failure';
+    case 'restore_failed':
+      return 'Restore failure';
+    case 'runtime_lost':
+      return 'Runtime lost';
+    default:
+      return 'Unknown failure category';
+  }
+}
+
 function adminSandboxObservation(detail: AdminSandboxDetail): SandboxStatusObservation {
   const { lifecycle } = detail;
   return {
@@ -88,16 +111,21 @@ export function SandboxDetail({
   const alwaysOnTerminal =
     detail !== undefined &&
     (detail.sandbox.status === 'retiring' || detail.sandbox.status === 'retired');
+  const lastEvent = state.events.at(-1)?.seq ?? 0;
+  const canGoToFirstEvent = after !== 0 && !state.loading;
+  const canGoToNextEvent = !state.loading && state.events.length >= 50 && lastEvent > after;
   return (
     <Modal open title="Sandbox details" description={detail?.sandbox.name} onClose={onClose}>
       <div className="operator-detail">
         <Button
           size="sm"
-          disabled={state.loading}
+          aria-disabled={state.loading || undefined}
+          tabIndex={state.loading ? -1 : undefined}
           aria-label="Refresh details"
           title="Refresh details"
           icon={<IconRefreshOutline16 />}
           onClick={() => {
+            if (state.loading) return;
             setState((previous) => ({ ...previous, loading: true, error: undefined }));
             setAlwaysOnError(undefined);
             setReload((value) => value + 1);
@@ -202,7 +230,9 @@ export function SandboxDetail({
               </dl>
               {detail.sandbox.failure === undefined ? null : (
                 <p className="operator-failure">
-                  {detail.sandbox.failure.detail} <code>{detail.sandbox.failure.class}</code>
+                  <span>{failureCategoryLabel(detail.sandbox.failure.class)}</span>
+                  {' · '}
+                  <span>{detail.sandbox.failure.detail}</span>
                 </p>
               )}
             </section>
@@ -276,8 +306,10 @@ export function SandboxDetail({
               <div className="operator-actions">
                 <Button
                   size="sm"
-                  disabled={after === 0 || state.loading}
+                  aria-disabled={!canGoToFirstEvent || undefined}
+                  tabIndex={canGoToFirstEvent ? undefined : -1}
                   onClick={() => {
+                    if (!canGoToFirstEvent) return;
                     setState((previous) => ({ ...previous, loading: true, error: undefined }));
                     setAfter(0);
                   }}
@@ -286,14 +318,12 @@ export function SandboxDetail({
                 </Button>
                 <Button
                   size="sm"
-                  disabled={
-                    state.loading ||
-                    state.events.length < 50 ||
-                    (state.events.at(-1)?.seq ?? 0) <= after
-                  }
+                  aria-disabled={!canGoToNextEvent || undefined}
+                  tabIndex={canGoToNextEvent ? undefined : -1}
                   onClick={() => {
+                    if (!canGoToNextEvent) return;
                     setState((previous) => ({ ...previous, loading: true, error: undefined }));
-                    setAfter(state.events.at(-1)?.seq ?? 0);
+                    setAfter(lastEvent);
                   }}
                 >
                   Next events
@@ -312,7 +342,9 @@ function EventDetail({ event }: { readonly event: SandboxEvent }) {
   if ('failure' in kind)
     return (
       <p>
-        {kind.failure.detail} <code>{kind.failure.class}</code>
+        <span>{failureCategoryLabel(kind.failure.class)}</span>
+        {' · '}
+        <span>{kind.failure.detail}</span>
       </p>
     );
   if ('from' in kind)

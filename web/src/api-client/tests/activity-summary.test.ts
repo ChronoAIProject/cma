@@ -103,9 +103,11 @@ describe('Activity summary contract', () => {
     const t = transport();
     const admin = new Administration(t.client.config);
     t.answer({ title: 'Forbidden', status: 403, code: 'forbidden' }, 403);
-    await expect(
-      admin.listActivitySummary({ excludeSuccessfulReads: true }),
-    ).rejects.toBeInstanceOf(ApiError);
+    const error: unknown = await admin
+      .listActivitySummary({ excludeSuccessfulReads: true })
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 403, code: 'forbidden' });
     expect(t.calls).toHaveLength(1);
   });
 

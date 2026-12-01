@@ -84,13 +84,13 @@ impl Fixture {
         fixture.base = if migrated {
             fixture.replica().await
         } else {
-            fixture.replica_with_flag(Some(true)).await
+            fixture.spawn_replica().await.0
         };
         fixture
     }
 
     async fn replica(&mut self) -> String {
-        let (base, log) = self.spawn_replica(Some(true)).await;
+        let (base, log) = self.spawn_replica().await;
         let child = self
             .children
             .last_mut()
@@ -104,11 +104,7 @@ impl Fixture {
         readiness::wait_for_capabilities(&self.client, base).await;
     }
 
-    async fn replica_with_flag(&mut self, enabled: Option<bool>) -> String {
-        self.spawn_replica(enabled).await.0
-    }
-
-    async fn spawn_replica(&mut self, enabled: Option<bool>) -> (String, std::path::PathBuf) {
+    async fn spawn_replica(&mut self) -> (String, std::path::PathBuf) {
         let address = free_address();
         let base = format!("http://{address}");
         let mut command = self
@@ -134,18 +130,8 @@ impl Fixture {
                 },
             )
             .env_remove("CMAEG_GITHUB_CONFIG_FILE");
-        match enabled {
-            Some(enabled) => {
-                command.env("CMAEG_GITHUB_ENABLED", enabled.to_string());
-            }
-            None => {
-                command.env_remove("CMAEG_GITHUB_ENABLED");
-            }
-        }
         if self.authoring {
-            command.env("CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED", "true")
-                .env("CMAEG_MULTI_CONSUMER_WRITES_ENABLED", "true")
-                .env("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "true")
+            command.env("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED", "true")
                 .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
                 .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true")
                 .env("CMAEG_NON_HUMAN_PROVIDERS", "cma_codex")
