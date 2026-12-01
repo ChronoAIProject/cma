@@ -52,14 +52,12 @@ export function usageSummary(usage?: AgentUsage) {
   };
 }
 
-export function usageDescription(usage?: AgentUsage): string {
+export function usageDescriptionLines(usage?: AgentUsage): readonly string[] {
   const { context, total, split, turn } = usageSummary(usage);
   return [
     `Context: ${context}. ${usageDefinitions.context}`,
     `Total tokens: ${total}${split === undefined ? '' : ` (${split})`}. ${usageDefinitions.total}`,
     turn === undefined ? '' : `This turn: ${turn}. ${usageDefinitions.turn}`,
     usageDefinitions.billing,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  ].filter(Boolean);
 }

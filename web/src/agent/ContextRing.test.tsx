@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import type { AgentUsage } from '../api/types';
 import { ContextRing } from './ContextRing';
-import { contextFraction, usageDescription } from './usageDescription';
+import { contextFraction, usageDescriptionLines } from './usageDescription';
 
 const usage: AgentUsage = {
   agentId: 'agt_1',
@@ -41,7 +41,7 @@ it('explains repeated context across model calls and uses only the latest contex
   expect(ring()).toHaveAccessibleDescription(
     /Context 21,264 \/ 258,400 \(8%\).*Total tokens 186,625 186,070 input · 555 output.*Each call may include earlier context again\..*This turn 63,218 input · 256 output.*Provider-reported input may include cache reads/,
   );
-  expect(usageDescription(multiRequest)).toContain(
+  expect(usageDescriptionLines(multiRequest).join(' ')).toContain(
     'Total tokens: 186,625 (186,070 input · 555 output · Cache split unknown). Input and output reported across all model calls for this Agent. Each call may include earlier context again.',
   );
 });
@@ -50,9 +50,9 @@ it('says not reported instead of drawing zero when usage or its ceiling is missi
   const { container, rerender } = render(<ContextRing />);
   expect(container.querySelector('.context-ring__arc')).toBeNull();
   expect(ring()).toHaveAccessibleDescription(/Context not reported.*Total tokens not reported/);
-  expect(usageDescription()).toContain('Total tokens: not reported.');
-  expect(usageDescription()).toContain('Billed usage is unavailable here.');
-  expect(usageDescription()).not.toContain('This turn');
+  expect(usageDescriptionLines().join(' ')).toContain('Total tokens: not reported.');
+  expect(usageDescriptionLines().join(' ')).toContain('Billed usage is unavailable here.');
+  expect(usageDescriptionLines().join(' ')).not.toContain('This turn');
   rerender(<ContextRing usage={{ ...usage, contextWindow: undefined, currentTurn: undefined }} />);
   expect(container.querySelector('.context-ring__arc')).toBeNull();
   expect(ring()).toHaveAccessibleDescription(/^Context 54,210 Latest context usage/);
