@@ -335,6 +335,36 @@ fn retired_purge_due(sandbox: &Sandbox, now: &str) -> bool {
             .is_some_and(|(deadline, now)| deadline <= now)
 }
 
+#[tokio::test]
+async fn archive_only_runtime_loss_cannot_be_discovered_or_claimed() {
+    use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, IDLE_AT, NOW};
+
+    let mut failed = sandbox();
+    failed.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
+    failed.recover_runtime_loss(&[], false, NOW.into()).unwrap();
+    assert_eq!(failed.status, SandboxStatus::Failed);
+    assert!(failed.work.is_due(NOW));
+    assert!(failed.in_flight_operation().is_none());
+    failed.validate().unwrap();
+    let store = InMemorySandboxStore::default();
+    store
+        .lock()
+        .sandboxes
+        .insert(failed.id.clone(), failed.clone());
+    assert!(store.due_sandbox_work(NOW, 10).await.unwrap().is_empty());
+    assert!(store
+        .claim_sandbox_work(
+            &failed.id,
+            "worker",
+            NOW.into(),
+            "2026-09-05T00:35:00Z".into(),
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(store.get_sandbox(&failed.id).await.unwrap(), Some(failed));
+}
+
 fn name_in_use(state: &State, owner: &SubjectId, name: &str) -> bool {
     state.sandboxes.values().any(|sandbox| {
         &sandbox.owner == owner && sandbox.name == name && sandbox.retired_at.is_none()

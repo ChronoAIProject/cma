@@ -191,23 +191,6 @@ impl SandboxWorker {
         )
     }
 
-    pub(super) async fn handle_provision_failure(
-        &self,
-        sandbox: Sandbox,
-        failure: WorkerFailure,
-        now: SystemTime,
-        started: tokio::time::Instant,
-    ) -> Result<(), layer2_core::sandbox::SandboxStoreError> {
-        // Readiness has already consumed seconds. A shortened delay must start
-        // at observation completion, never at the stale worker claim timestamp.
-        let observed_at = if self.native_retry_class(&sandbox, &failure).is_some() {
-            rounded_observation(now + started.elapsed())
-        } else {
-            now
-        };
-        self.handle_failure(sandbox, failure, observed_at).await
-    }
-
     #[cfg(test)]
     pub(in crate::sandbox) fn native_retry_delay_for_test(
         &self,
@@ -229,6 +212,7 @@ fn is_provisioning_execution(sandbox: &Sandbox) -> bool {
     })
 }
 
+#[cfg(test)]
 fn rounded_observation(observed: SystemTime) -> SystemTime {
     // Durable due times have whole-second precision. Round up so truncation
     // cannot turn a one-second delay into an immediate scheduler retry.
@@ -268,6 +252,7 @@ fn relay_work_deadline(
     }
 }
 
+#[cfg(test)]
 pub(super) fn native_retry_published(class: Option<&'static str>) {
     if let Some(class) = class {
         metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);

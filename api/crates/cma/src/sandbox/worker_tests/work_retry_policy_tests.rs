@@ -58,6 +58,19 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
     assert_eq!(resumed.owner_epoch, admitted.owner_epoch);
     assert_eq!(resumed.lease.deadline_at_ms, admitted.lease.deadline_at_ms);
     assert_eq!(resumed.keys(), admitted.keys());
+    let selector = doc! { "_id": admitted.resource_id() };
+    let after_reacquisition = fixture.rows.find_one(selector.clone()).await.unwrap();
+    assert_eq!(
+        phases
+            .schedule_retry(&expired, due_at_ms + 1_000)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    assert_eq!(
+        fixture.rows.find_one(selector).await.unwrap(),
+        after_reacquisition
+    );
     let worker = fixture.worker().await;
     let effects = RetryRevive {
         store: &fixture.store,
@@ -375,4 +388,95 @@ fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
         admitted.effect_keys("fixture-sandbox"),
     );
     assert!(successor.renew(now + 1).is_some());
+}
+
+pub(in crate::sandbox::worker_tests) async fn assert_recovery_receipt_refuses_stale_fence_and_superseded_phase(
+) {
+    use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming::ActiveBudget};
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::store::{
+        SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
+        SandboxStore as _,
+    };
+    use layer2_core::sandbox::{SandboxEventKind, SandboxUnpublishedRecoveryQuiescence};
+    use mongodb::bson::doc;
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let parent = harness.create().await;
+    fixture.store.create_sandbox(parent.clone()).await.unwrap();
+    let mut ctx = fixture.ctx.clone();
+    ctx.sandbox_id = parent.id.clone();
+    ctx.lease.op_kind = MajorOpKind::UpdateSandboxImage;
+    let at = layer2_core::now_rfc3339();
+    let mutation = SandboxLifecycleMutation {
+        guard: SandboxMutationGuard::capture(&parent),
+        sandbox: parent.clone(),
+        agents: vec![],
+        agent_scope: SandboxLifecycleAgentScope::Touched,
+        appended_at: at.clone(),
+        events: vec![SandboxEventKind::RuntimeRecoveryQuiesced {
+            receipt: Box::new(SandboxUnpublishedRecoveryQuiescence {
+                operation_id: ctx.lease.op_id.clone(),
+                runtime_id: "fixture-runtime".into(),
+                runtime_generation: ctx.runtime_generation,
+                home_identity: "fixture-home".into(),
+                boot_id: None,
+                provider_plan_sha256: "a".repeat(64),
+                runtime_process_absent: true,
+                conversations: vec![],
+                completed_at: at,
+            }),
+        }],
+    };
+    let selector = doc! { "_id": parent.id.as_str() };
+    let events = fixture
+        .store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap();
+    for (fence_delta, phase, expected) in [
+        (1, OpExecPhase::Executing, Confirmed::StaleFence),
+        (0, OpExecPhase::FencingRollback, Confirmed::Superseded),
+    ] {
+        let mut settled = ctx.lease.clone();
+        settled.op_fence += fence_delta;
+        settled.phase = phase;
+        fixture
+            .rows
+            .update_one(
+                selector.clone(),
+                doc! { "$set": {
+                    "status": "rotating",
+                    "op_lease": mongodb::bson::serialize_to_document(&settled).unwrap(),
+                } },
+            )
+            .await
+            .unwrap();
+        let baseline = fixture.rows.find_one(selector.clone()).await.unwrap();
+        assert_eq!(
+            crate::store::lifecycle_transaction::commit_lifecycle_classified(
+                &fixture.store,
+                mutation.clone(),
+                None,
+                Some(&ctx),
+            )
+            .await
+            .unwrap(),
+            expected,
+        );
+        assert_eq!(
+            fixture.rows.find_one(selector.clone()).await.unwrap(),
+            baseline
+        );
+        assert_eq!(
+            fixture
+                .store
+                .sandbox_events(&parent.id, 0, 10)
+                .await
+                .unwrap(),
+            events
+        );
+    }
+    fixture.drop_database().await;
 }

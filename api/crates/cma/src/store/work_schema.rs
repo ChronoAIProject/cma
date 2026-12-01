@@ -1,7 +1,11 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
-use super::sandbox_mongo::signed;
+use super::lifecycle_transaction::{classify_write, guarded_error, ApplyError};
+use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_transactions::atomic_update::recovery_quiescence_filter;
+use super::sandboxes::sandbox_replacement_fields;
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::sandbox::SandboxStatus;
@@ -404,4 +408,93 @@ mod tests {
             assert!(read::<Document>(&document).is_err());
         }
     }
+}
+
+pub(super) async fn advance_sandbox(
+    store: &MongoSandboxStore,
+    current: &Sandbox,
+    mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
+    recovery: Option<&OperationContext>,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let next = &mutation.sandbox;
+    let mut filter = doc! {
+        "_id": current.id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "channel_reuse_cleanup_execution": { "$exists": false },
+        "revision": signed(current.revision, "sandbox lifecycle revision")
+            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+    };
+    let has_recovery_receipt = mutation.events.iter().any(|event| {
+        matches!(
+            event,
+            layer2_core::sandbox::SandboxEventKind::RuntimeRecoveryQuiesced { .. }
+        )
+    });
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    if has_recovery_receipt != recovery.is_some() {
+        return Err(conflict());
+    }
+    if let Some(ctx) = recovery {
+        let predicate =
+            recovery_quiescence_filter(ctx, current, filter).map_err(|error| match error {
+                SandboxStoreError::Conflict => {
+                    ApplyError::RecoveryRefused(TransitionOutcome::Superseded)
+                }
+                error => ApplyError::Domain(error),
+            })?;
+        let fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+        let outcome = transition_with_fence_where(
+            &store.sandboxes,
+            session,
+            current.id.as_str(),
+            ctx.lease.op_fence,
+            "rotating",
+            publication_filter(current, predicate)?,
+            doc! {"$set": fields},
+        )
+        .await
+        .map_err(guarded_error)?;
+        if outcome != TransitionOutcome::Applied {
+            return Err(ApplyError::RecoveryRefused(outcome));
+        }
+        crate::store::sandbox_usage::save::record_saved(store, session, next, current.revision)
+            .await?;
+        return Ok(());
+    }
+
+    if current.admitted_retained_runtime_transition().is_some() {
+        // A retained transition must hold its original, unexpired claim even
+        // when renewable work is disabled on this worker.
+        let claim = crate::store::work_claim_authority::sandbox_claim(current)
+            .map_err(ApplyError::Domain)?;
+        filter = doc! {"$and":[filter, claim]};
+    }
+    let advanced = store
+        .sandboxes
+        .update_one(
+            publication_filter(current, filter)?,
+            crate::store::work_lease_update::replacement(
+                sandbox_replacement_fields(next).map_err(ApplyError::Domain)?,
+            ),
+        )
+        .session(&mut *session)
+        .await
+        .map_err(classify_write)?;
+    if advanced.matched_count == 1 {
+        crate::store::sandbox_usage::save::record_saved(store, session, next, current.revision)
+            .await?;
+        Ok(())
+    } else {
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    }
+}
+
+fn publication_filter(
+    current: &Sandbox,
+    predicate: mongodb::bson::Document,
+) -> Result<mongodb::bson::Document, ApplyError> {
+    crate::store::work_publication::sandbox(predicate, current.id.as_str())
+        .map(crate::store::work_schema::query)
+        .map_err(ApplyError::Domain)
 }
