@@ -25,7 +25,7 @@ pub(super) struct PredecessorLifecycle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_runtime: Option<Box<crate::sandbox::RuntimeBinding>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkpoint_capture: Option<SandboxCheckpointCapture>,
+    checkpoint_capture: Option<CheckpointCaptureRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_checkpoint: Option<Box<crate::sandbox::SandboxBackgroundCheckpoint>>,
     #[serde(default, skip_serializing_if = "checkpoint_epoch_is_unreserved")]
@@ -47,6 +47,25 @@ pub(super) struct PredecessorLifecycle {
     /// Remains set until this recovery incident succeeds or is explicitly retired.
     #[serde(default, skip_serializing_if = "recovery_not_attempted")]
     pub unpublished_recovery_attempted: bool,
+}
+
+/// The predecessor's stored capture envelope remains readable after the online
+/// checkpoint worker and its work state are removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckpointCaptureRecord {
+    authority: Map<String, Value>,
+    runtime: RuntimeBinding,
+    checkpoint_epoch: u64,
+    phase: CheckpointCapturePhase,
+    work: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CheckpointCapturePhase {
+    Capture,
+    ResumeWriters,
 }
 
 fn checkpoint_epoch_is_unreserved(epoch: &u64) -> bool {
@@ -79,4 +98,47 @@ fn predecessor_retains_the_stored_operation_fields() {
         serde_json::to_value(record).unwrap()["operation"],
         document["operation"]
     );
+}
+
+#[test]
+fn predecessor_preserves_pending_checkpoint_writer_release() {
+    let document = serde_json::json!({
+        "next_authority": 2,
+        "checkpoint_capture": {
+            "authority": {
+                "operation_id": "sandbox-lifecycle-v1:sandbox:1",
+                "generation": 1,
+                "requested_at": "2026-01-01T00:00:00Z",
+                "writer_resume_token": "historical-resume-token",
+                "writer_resume_generation": 0
+            },
+            "runtime": {
+                "runtime_id": "runtime",
+                "runtime_version": "image",
+                "provision_generation": 4,
+                "bound_at": "2026-01-01T00:00:00Z"
+            },
+            "checkpoint_epoch": 4,
+            "phase": "resume_writers",
+            "work": {
+                "step": {"kind": "run_lifecycle_operation"},
+                "ready_at": "2026-01-01T00:00:01Z",
+                "next_fence": 3,
+                "attempts": 1,
+                "lease": {
+                    "holder": "worker",
+                    "fence": 2,
+                    "expires_at": "2026-01-01T00:00:30Z"
+                }
+            }
+        }
+    });
+    let predecessor: PredecessorLifecycle = serde_json::from_value(document.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(predecessor).unwrap()["checkpoint_capture"],
+        document["checkpoint_capture"]
+    );
+    let mut unknown_phase = document;
+    unknown_phase["checkpoint_capture"]["phase"] = "publish".into();
+    assert!(serde_json::from_value::<PredecessorLifecycle>(unknown_phase).is_err());
 }
