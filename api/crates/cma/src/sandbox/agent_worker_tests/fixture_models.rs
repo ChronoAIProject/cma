@@ -461,8 +461,15 @@ pub(super) async fn exercise_failed_startup(
                 );
             }
             check_replay_funding(&fixture.database, &claim, async || {
-                let outcome = custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await;
-                assert!(matches!(outcome, Err(SandboxStoreError::Corrupt(_))), "{outcome:?}");
+                let reason = if claim.first_command.is_some() {
+                    "startup funding disagrees with its admission"
+                } else {
+                    "unexpected startup command funding"
+                };
+                assert_eq!(
+                    custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await,
+                    Err(SandboxStoreError::Corrupt(reason.into())),
+                );
             }).await;
             check_binding_changes(&fixture.database, &claim, async || {
                 assert!(matches!(
