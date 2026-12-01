@@ -498,6 +498,7 @@ impl ProviderHostedControlTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hosted::HostedControlTransport;
 
     #[tokio::test]
     async fn same_fence_history_refuses_ambiguity_and_reserves_newer_origins() {
