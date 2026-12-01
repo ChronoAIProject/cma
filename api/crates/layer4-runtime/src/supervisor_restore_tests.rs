@@ -44,6 +44,14 @@ impl Fixture {
             .unwrap()
     }
 
+    pub(super) async fn start_before_sweeper(&self) -> Arc<Supervisor> {
+        let prepared =
+            Supervisor::prepare_supervisor(self.config.clone(), SupervisorBoundary::default())
+                .await
+                .unwrap();
+        Supervisor::finish_startup(prepared).await.unwrap()
+    }
+
     pub(super) fn request<T>(
         &self,
         supervisor: &Supervisor,

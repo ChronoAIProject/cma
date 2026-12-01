@@ -315,7 +315,7 @@ done
         FencedRequest<RestoreAndReopenBatchPayload>,
     ) {
         let mut fixture = Fixture::new();
-        let original = fixture.start().await;
+        let original = fixture.start_before_sweeper().await;
         let install = fixture.request(&original, 1, bootstrap(11, vec![]));
         let initialized: BootstrapRuntimeResponse =
             receipt(&original, BOOTSTRAP_RUNTIME_PATH, &install).await;
@@ -383,7 +383,8 @@ done
         )
         .unwrap();
         fixture.config.generation += 1;
-        let successor = fixture.start().await;
+        // The test inspects the rename before the background sweeper reclaims it.
+        let successor = fixture.start_before_sweeper().await;
         let request = fixture.request(
             &successor,
             4,

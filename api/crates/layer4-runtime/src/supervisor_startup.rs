@@ -62,7 +62,7 @@ impl Supervisor {
         Ok(supervisor)
     }
 
-    async fn prepare_supervisor(
+    pub(super) async fn prepare_supervisor(
         config: RuntimeConfig,
         writer_boundary: SupervisorBoundary,
     ) -> Result<Arc<Self>> {
