@@ -1,20 +1,60 @@
 use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetireTarget, RetirementPublication};
 use crate::store::sandbox_mongo_integration_tests::sandbox;
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState};
+use layer2_core::sandbox::SandboxStatus;
+
+async fn seed_due_retirement(store: &MongoSandboxStore, id: &str) -> Sandbox {
+    let mut parent = sandbox(id);
+    parent.credential.key_generation = 0;
+    parent.credential.delivered = false;
+    parent.credential.current = None;
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let at = mongodb::bson::DateTime::parse_rfc3339_str(MINUTE)
+        .unwrap()
+        .timestamp_millis();
+    let operation_id = format!("purge-retirement:{id}");
+    let sealed = store
+        .seal_retirement_with_wake(
+            &RetireRequest {
+                sandbox_id: &parent.id,
+                owner: &parent.owner,
+                op_id: &operation_id,
+                member: "retirement-fixture",
+                now_ms: at,
+            },
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+    let receipt = sealed.receipt();
+    let published = store
+        .publish_retirement(
+            &RetireTarget {
+                sandbox_id: &receipt.sandbox_id,
+                owner: &receipt.owner,
+                op_id: &receipt.op_id,
+                write_fence: receipt.op_fence,
+            },
+            at,
+            Duration::ZERO,
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(published, RetirementPublication::Retired { purge_after } if purge_after == MINUTE)
+    );
+    let retired = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(retired.status, SandboxStatus::Retired);
+    retired
+}
 
 async fn terminal_purge_retries_aborted_authority_fence_and_removes_hierarchy_once_case(
     scoped: bool,
     fault: bool,
 ) {
     let f = Fixture::new().await;
-    let mut parent = sandbox("sbx_purge_fence");
-    parent.status = SandboxStatus::Retired;
-    parent.credential.delivered = false;
-    parent.credential.current = None;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::Purge, MINUTE.into());
-    parent.retired_at = Some(MINUTE.into());
-    parent.purge_after = Some(MINUTE.into());
-    f.independent.create_sandbox(parent.clone()).await.unwrap();
+    let parent = seed_due_retirement(&f.independent, "sbx_purge_fence").await;
     f.independent
         .workspaces
         .insert_one(doc! {"_id":"wks_purge", "sandbox_id":parent.id.as_str()})
@@ -103,6 +143,7 @@ async fn terminal_purge_retries_aborted_authority_fence_and_removes_hierarchy_on
     }
     result.expect("purge must retry known-aborted authority writes, not report lost custody");
     assert_fresh_transactions(&starts, if fault { 2 } else { 1 });
+    assert_eq!(commits, 1);
     assert!(stored.is_none());
     assert_eq!((workspaces, checkpoints), (0, 0));
 }

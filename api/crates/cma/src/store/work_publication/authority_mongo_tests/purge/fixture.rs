@@ -12,14 +12,7 @@ impl PurgeFixture {
     pub async fn new() -> Self {
         let f = Fixture::new().await;
         for id in ["sbx_purge_contract", "sbx_unrelated"] {
-            let mut parent = sandbox(id);
-            parent.status = SandboxStatus::Retired;
-            parent.credential.delivered = false;
-            parent.credential.current = None;
-            parent.work = SandboxWorkState::new(SandboxWorkStep::Purge, MINUTE.into());
-            parent.retired_at = Some(MINUTE.into());
-            parent.purge_after = Some(MINUTE.into());
-            f.independent.create_sandbox(parent).await.unwrap();
+            seed_due_retirement(&f.independent, id).await;
             let agent = format!("agent-{id}");
             // Legacy v1 projected children remain purgeable without segment markers.
             for (rows, key) in [
