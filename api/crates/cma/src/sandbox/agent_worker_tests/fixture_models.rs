@@ -119,6 +119,7 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         base_commit: "a".repeat(40),
         home: "/home/cma/.cma/agents/agent-fixture/home".into(),
     };
+    let open_request_sha256 = "d".repeat(64);
     let original = OpenAgentCompleteResponse::new(
         9,
         OpenAgentCompleteReceipt {
@@ -128,7 +129,7 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         },
     );
     assert!(claim
-        .verify_open_reply(original.clone(), &expected, 1)
+        .verify_open_reply(original.clone(), &expected, 1, &open_request_sha256)
         .is_ok());
     claim.context.lease = claim
         .context
@@ -144,11 +145,11 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     };
     *authority_fence += 1;
     assert!(claim
-        .verify_open_reply(original.clone(), &expected, 1)
+        .verify_open_reply(original.clone(), &expected, 1, &open_request_sha256)
         .is_err());
     let replay = OpenAgentCompleteResponse::new(10, original.receipt);
     let verified = claim
-        .verify_open_reply(replay.clone(), &expected, 1)
+        .verify_open_reply(replay.clone(), &expected, 1, &open_request_sha256)
         .unwrap();
     let proof = verified.proof();
     assert_eq!(
@@ -156,6 +157,7 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         replay.receipt.resources.agent_id.as_str()
     );
     assert_eq!(proof.effect_key, replay.receipt.rt_op_id);
+    assert_eq!(proof.open_request_sha256, open_request_sha256);
     assert_eq!(proof.authority_fence, replay.authority_fence);
     assert_eq!(proof.runtime_generation, 1);
     assert_eq!(
@@ -177,7 +179,9 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     ] {
         let mut incomplete = replay.clone();
         incomplete.receipt.conversation_id = ConversationId::new(conversation_id);
-        assert!(claim.verify_open_reply(incomplete, &expected, 1).is_err());
+        assert!(claim
+            .verify_open_reply(incomplete, &expected, 1, &open_request_sha256)
+            .is_err());
     }
     let mutations: [fn(&mut PreparedAgentResources); 5] = [
         |resources| resources.agent_id = AgentSlot::new("another-agent"),
@@ -190,7 +194,7 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         let mut foreign_reply = replay.clone();
         mutate(&mut foreign_reply.receipt.resources);
         assert!(claim
-            .verify_open_reply(foreign_reply, &expected, 1)
+            .verify_open_reply(foreign_reply, &expected, 1, &open_request_sha256)
             .is_err());
     }
 }

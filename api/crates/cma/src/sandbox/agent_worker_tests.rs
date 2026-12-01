@@ -1105,8 +1105,17 @@ mod lifecycle_mongo {
                 scheduled.get_document("op_lease").unwrap().clone(),
             )
             .unwrap();
+        let pinned: layer3_adapter::wire::v4::OpenAgentCompletePayload =
+            mongodb::bson::deserialize_from_document(
+                scheduled
+                    .get_document("startup_open_payload")
+                    .unwrap()
+                    .clone(),
+            )
+            .unwrap();
+        let pinned_digest = layer2_core::profiles::content_digest(&pinned).unwrap();
         let ready_at =
-            chrono::DateTime::parse_from_rfc3339(scheduled.get_str("work_ready_at").unwrap())
+            mongodb::bson::DateTime::parse_rfc3339_str(scheduled.get_str("work_ready_at").unwrap())
                 .unwrap()
                 .timestamp_millis();
         assert!(retry.lease_until_ms <= ready_at);
@@ -1192,6 +1201,7 @@ mod lifecycle_mongo {
             let receipts = effects.ready.lock().unwrap();
             assert_eq!(receipts.len(), 1);
             assert_eq!(receipts[0].effect_key, key.as_str());
+            assert_eq!(receipts[0].open_request_sha256, pinned_digest);
         }
         database.drop().await.unwrap();
     }
