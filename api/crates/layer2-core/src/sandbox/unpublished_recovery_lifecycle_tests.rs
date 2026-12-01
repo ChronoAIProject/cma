@@ -131,9 +131,10 @@ fn terminal_only_recovery_finishes_without_reopening_deleted_agents() {
     let held = history::terminal_snapshot();
     let requested = request(held.clone());
     let original_agents = held.agents.clone();
-    let mut value = apply_unpublished_runtime_recovery(&held, &requested)
-        .unwrap()
-        .sandbox;
+    let mut value =
+        apply_unpublished_runtime_recovery(&held, &requested, recovery_successor(&held.sandbox))
+            .unwrap()
+            .sandbox;
     let receipt = quiescence(&value);
     assert!(receipt.conversations.is_empty());
     reach_reopen(&mut value);
@@ -255,9 +256,16 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
     held.validate().unwrap();
     let mut requested = request(held.clone());
     requested.automatic = true;
-    assert!(apply_unpublished_runtime_recovery(&held, &requested).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &held,
+        &requested,
+        recovery_successor(&held.sandbox)
+    )
+    .is_err());
     requested.automatic = false;
-    let retried = apply_unpublished_runtime_recovery(&held, &requested).unwrap();
+    let retried =
+        apply_unpublished_runtime_recovery(&held, &requested, recovery_successor(&held.sandbox))
+            .unwrap();
     assert!(retried.sandbox.lifecycle.unpublished_recovery_attempted);
     let mut renewed = retried.sandbox;
     reach_reopen(&mut renewed);
@@ -288,7 +296,12 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
     parked_again.validate().unwrap();
     let mut automatic = request(parked_again.clone());
     automatic.automatic = true;
-    assert!(apply_unpublished_runtime_recovery(&parked_again, &automatic).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &parked_again,
+        &automatic,
+        recovery_successor(&parked_again.sandbox)
+    )
+    .is_err());
     let mut bypass = held.sandbox.clone();
     bypass.lifecycle.unpublished_recovery_attempted = false;
     assert!(held
@@ -298,7 +311,12 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
     let mut first = request(snapshot(true));
     first.automatic = true;
     assert!(
-        apply_unpublished_runtime_recovery(&first.snapshot, &first).is_err(),
+        apply_unpublished_runtime_recovery(
+            &first.snapshot,
+            &first,
+            recovery_successor(&first.snapshot.sandbox)
+        )
+        .is_err(),
         "automatic target cannot change"
     );
 }
