@@ -34,6 +34,22 @@ pub enum PreemptionOutcome {
     StaleFence,
 }
 
+/// Location of the persisted generation that authorized a metadata write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RuntimeGenerationField {
+    AgentConversation,
+    SandboxProvision,
+}
+
+impl RuntimeGenerationField {
+    fn path(self) -> &'static str {
+        match self {
+            Self::AgentConversation => "record.conversation.runtime_generation",
+            Self::SandboxProvision => "record.runtime.provision_generation",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum GuardedWriteError {
     Invalid(String),
@@ -169,17 +185,36 @@ pub async fn transition_with_fence(
     expected_status: &str,
     mutation: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
+    transition_with_fence_where(
+        coll,
+        session,
+        id,
+        expected_fence,
+        expected_status,
+        Document::new(),
+        mutation,
+    )
+    .await
+}
+
+/// Conjoin an additional admission predicate with the mandatory lifecycle guards.
+/// A false predicate on a current fence returns [`TransitionOutcome::Superseded`].
+pub async fn transition_with_fence_where(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected_fence: u64,
+    expected_status: &str,
+    predicate: Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
     let expected = crate::signed(expected_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
     validate_mutation(&mutation, &[FENCE_PATH])?;
-    let filter = doc! {
-        "_id": id,
-        FENCE_PATH: expected,
-        // Aggregation $type reports an array as "array" even when it contains integers.
-        "$expr": { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] },
-        "$and": [doc! { STATUS: expected_status }, nonterminal()],
-    };
     let result = coll
-        .update_one(filter, mutation)
+        .update_one(
+            lifecycle_filter(id, Some(expected), expected_status, predicate),
+            mutation,
+        )
         .comment(Bson::from("lifecycle.transition"))
         .session(&mut *session)
         .await?;
@@ -191,6 +226,49 @@ pub async fn transition_with_fence(
         FenceCheck::StaleFence => Ok(TransitionOutcome::StaleFence),
         FenceCheck::Current | FenceCheck::Superseded => Ok(TransitionOutcome::Superseded),
     }
+}
+
+/// Guard a steady-state admission in the caller's aggregate write.
+/// Pass `None` only when the predecessor lease is absent or null.
+/// The caller supplies the revision and other admission predicates, installs
+/// the successor lease, and settles the command in the same session.
+pub fn lifecycle_admission_filter(
+    id: &str,
+    expected_fence: Option<u64>,
+    expected_status: &str,
+    predicate: Document,
+) -> Result<Document, GuardedWriteError> {
+    let expected = expected_fence
+        .map(|fence| crate::signed(fence, FENCE))
+        .transpose()
+        .map_err(GuardedWriteError::Invalid)?;
+    Ok(lifecycle_filter(id, expected, expected_status, predicate))
+}
+
+fn lifecycle_filter(
+    id: &str,
+    expected_fence: Option<i64>,
+    expected_status: &str,
+    predicate: Document,
+) -> Document {
+    let mut conditions = vec![doc! { STATUS: expected_status }, nonterminal()];
+    if !predicate.is_empty() {
+        conditions.push(predicate);
+    }
+    let mut filter = doc! { "_id": id, "$and": conditions };
+    let lease_condition = match expected_fence {
+        Some(expected) => {
+            filter.insert(FENCE_PATH, expected);
+            // Aggregation $type rejects arrays even when they contain integers.
+            doc! { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] }
+        }
+        None => doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] },
+    };
+    filter.insert(
+        "$expr",
+        doc! { "$and": [{ "$eq": [{ "$type": "$status" }, "string"] }, lease_condition] },
+    );
+    filter
 }
 
 /// Take over a document in any nonterminal status and return the new fence.
@@ -257,6 +335,73 @@ pub async fn side_write_with_generation(
     validate_mutation(&mutation, &[LEASE, STATUS, GENERATION])?;
     let mut filter = doc! { "_id": id, GENERATION: generation };
     filter.extend(nonterminal());
+    apply_side_write(coll, session, filter, mutation).await
+}
+
+/// Apply a metadata write for a persisted Agent or Sandbox generation.
+/// The caller's owner, lineage, revision, and claim predicates are evaluated
+/// in the same update as the generation and nonterminal status.
+pub async fn side_write_with_generation_where(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    field: RuntimeGenerationField,
+    expected_generation: u64,
+    predicate: Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    let filter =
+        side_write_generation_filter(id, field, expected_generation, predicate, &mutation)?;
+    apply_side_write(coll, session, filter, mutation).await
+}
+
+/// Build the same metadata guard for an update owned by a transaction wrapper.
+/// Submit the unchanged mutation with this filter in that transaction. A
+/// zero-match update supersedes the result and its companion writes.
+pub fn side_write_generation_filter(
+    id: &str,
+    field: RuntimeGenerationField,
+    expected_generation: u64,
+    predicate: Document,
+    mutation: &Document,
+) -> Result<Document, GuardedWriteError> {
+    let path = field.path();
+    let generation =
+        crate::signed(expected_generation, path).map_err(GuardedWriteError::Invalid)?;
+    validate_mutation(
+        mutation,
+        &[
+            LEASE,
+            STATUS,
+            GENERATION,
+            "record.op_lease",
+            "record.status",
+            RuntimeGenerationField::AgentConversation.path(),
+            RuntimeGenerationField::SandboxProvision.path(),
+        ],
+    )?;
+    let mut conditions = vec![nonterminal()];
+    if !predicate.is_empty() {
+        conditions.push(predicate);
+    }
+    let generation_expr = format!("${path}");
+    Ok(doc! {
+        "_id": id,
+        path: generation,
+        "$and": conditions,
+        "$expr": { "$and": [
+            { "$eq": [{ "$type": "$status" }, "string"] },
+            { "$in": [{ "$type": generation_expr }, ["int", "long"]] },
+        ] },
+    })
+}
+
+async fn apply_side_write(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    filter: Document,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
     let result = coll
         .update_one(filter, mutation)
         .comment(Bson::from("lifecycle.side_write"))
