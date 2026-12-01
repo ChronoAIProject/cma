@@ -1,5 +1,7 @@
 //! Read and fence the exact inactivity evidence for a reviewed retirement.
 
+use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::reviewed_retirement::{
     ReviewedRetirementMember, ReviewedRetirementOutcome, ReviewedRetirementReceipt,
     ReviewedRetirementStore,
@@ -12,11 +14,12 @@ use mongodb::ClientSession;
 
 use super::evidence::{self, scoped::CapturedActivities, LogValidation};
 use super::transaction::ApplyError;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::lifecycle_execution::load_sandbox_agents;
-use crate::store::sandbox_mongo::{commit_transaction, signed, CommitOutcome, MongoSandboxStore};
-use crate::store::sandbox_transactions::save_reviewed_retirement;
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
+use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
@@ -191,7 +194,7 @@ async fn apply_after_snapshot(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let mut sandbox = read_sandbox(&document).map_err(ApplyError::Domain)?;
+    let sandbox = read_sandbox(&document).map_err(ApplyError::Domain)?;
     match classify(member, &sandbox, &document).map_err(ApplyError::Domain)? {
         Candidate::Accepted(receipt) => return Ok((Accepted(receipt), false)),
         Candidate::Existing => return Ok((ObserveExisting, false)),
@@ -202,53 +205,79 @@ async fn apply_after_snapshot(
     if !fence_eligibility(store, member, &sandbox, &agents, sources, now, session).await? {
         return Ok((NotEligible, false));
     }
-    let from = sandbox.status;
-    sandbox
-        .begin_retirement(now.to_owned())
-        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let event = save_reviewed_retirement(
+    let now_ms = seconds_from_rfc3339(now)
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let op_id = format!("reviewed-retire:{}", member.member_sha256);
+    let RetirementOutcome::Sealed(seal) = seal_in_transaction(
         store,
         session,
-        member.revision,
-        &sandbox,
-        now,
-        &SandboxEventKind::StatusChanged {
-            from,
-            to: SandboxStatus::Retiring,
+        &RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: &op_id,
+            member: store
+                .agent_manager_instance
+                .as_deref()
+                .unwrap_or("reviewed-retirement"),
+            now_ms,
         },
     )
     .await
     .map_err(|error| match error {
         crate::store::sandbox_transactions::ApplyError::Domain(error) => ApplyError::Domain(error),
         crate::store::sandbox_transactions::ApplyError::Driver(error) => ApplyError::Driver(error),
-    })?;
+    })?
+    else {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    };
+    let aggregate = store
+        .sandboxes
+        .find_one(doc! { "_id": sandbox.id.as_str() })
+        .projection(doc! { "last_seq": 1, "revision": 1 })
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let counter = |field| {
+        aggregate
+            .get_i64(field)
+            .ok()
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or_else(|| {
+                ApplyError::Domain(SandboxStoreError::Corrupt(format!(
+                    "invalid reviewed retirement {field}"
+                )))
+            })
+    };
     let receipt = ReviewedRetirementReceipt {
         batch_sha256: member.batch_sha256.clone(),
         member_sha256: member.member_sha256.clone(),
         guard_sha256: member.fingerprint().map_err(ApplyError::Domain)?,
         sandbox_id: sandbox.id,
-        accepted_revision: sandbox.revision,
-        event_sequence: event.seq,
+        accepted_revision: counter("revision")?,
+        event_sequence: counter("last_seq")?,
     };
-    let revision = signed(receipt.accepted_revision, "retirement revision")
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(ApplyError::Domain)?;
     let value = mongodb::bson::serialize_to_bson(&receipt).map_err(|_| {
         ApplyError::Domain(SandboxStoreError::Corrupt(
             "invalid retirement receipt".into(),
         ))
     })?;
-    let written = store
-        .sandboxes
-        .update_one(
-            doc! { "_id": receipt.sandbox_id.as_str(), "revision": revision,
-            RECEIPT_FIELD: { "$exists": false } },
-            doc! { "$set": { RECEIPT_FIELD: value } },
-        )
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if written.matched_count != 1 {
+    let written = guarded_update!(
+        &store.sandboxes,
+        session,
+        receipt.sandbox_id.as_str(),
+        seal.op_fence,
+        "retiring",
+        doc! { "$set": { RECEIPT_FIELD: value } },
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(error) => ApplyError::Domain(SandboxStoreError::Corrupt(error)),
+    })?;
+    if written != TransitionOutcome::Applied {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     Ok((Accepted(receipt), true))

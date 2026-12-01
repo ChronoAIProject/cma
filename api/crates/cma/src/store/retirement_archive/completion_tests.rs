@@ -53,15 +53,17 @@ async fn prepare(
     )
     .await
     .unwrap();
+    let verification_bytes = serde_json::to_vec(&verification).unwrap();
     let restored = custody
-        .retain(
-            &request.operation_id,
-            serde_json::to_vec(&verification).unwrap(),
-        )
+        .retain(&request.operation_id, verification_bytes.clone())
         .await
         .unwrap();
     store
         .retain_restore(request, bytes, &restored)
+        .await
+        .unwrap();
+    store
+        .retain_verification_evidence(request, bytes, &verification_bytes)
         .await
         .unwrap();
     (
@@ -114,6 +116,15 @@ async fn changed_or_unreadable_final_authority_preserves_hold_and_committed_repl
     let (receipt, _) = prepare(&temp, &store, &request, &bytes, &custody).await;
     let held = store.inspect(&request.sandbox_id).await.unwrap();
     let authority = std::fs::read(&request.exclusion_receipt).unwrap();
+    let wrong_custody = RetirementArchiveReceipt {
+        custody_sha256: "f".repeat(64),
+        ..receipt.clone()
+    };
+    assert!(store
+        .complete(&request, &bytes, wrong_custody)
+        .await
+        .is_err());
+    assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), held);
     temp.write("exclusion.json", b"changed authority");
     assert!(store
         .complete(&request, &bytes, receipt.clone())
