@@ -1,4 +1,8 @@
 use super::*;
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    RuntimeBinding,
+};
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 
 #[path = "native_create_retry_provenance_tests.rs"]
@@ -254,7 +258,7 @@ async fn native_create_retry_excludes_crashes_credentials_retirement_and_recover
         "retained",
         "retiring",
         "active",
-        "installing",
+        "bound",
         "lifecycle",
         "budget",
     ] {
@@ -306,8 +310,25 @@ async fn native_create_retry_excludes_crashes_credentials_retirement_and_recover
             "retained" => candidate.lifecycle.runtime_generation_high_water = 2,
             "retiring" => candidate.status = SandboxStatus::Retiring,
             "active" => candidate.status = SandboxStatus::Active,
-            "installing" => candidate.status = SandboxStatus::Installing,
-            "lifecycle" => candidate.work.step = SandboxWorkStep::RunLifecycleOperation,
+            "bound" => {
+                candidate.runtime = Some(RuntimeBinding {
+                    boot_id: Some("a".repeat(32)),
+                    runtime_id: "bound-fixture-runtime".into(),
+                    runtime_version: runtime_image(),
+                    provision_generation: Some(1),
+                    bound_at: candidate.updated_at.clone(),
+                });
+            }
+            "lifecycle" => candidate.hydrate_operation_lease(Some(
+                ActiveOpLease::successor(
+                    original.operation_lease(),
+                    "fixture-revive".into(),
+                    MajorOpKind::ReviveSandbox,
+                    "native-test".into(),
+                    0,
+                )
+                .unwrap(),
+            )),
             "budget" => candidate.work.attempts = 5,
             _ => unreachable!(),
         }
