@@ -222,7 +222,15 @@ fn write_with_mode_change(
         }
         Err(error) => return Err(error),
     };
-    let stage_name = format!(".cma-write-{}", uuid::Uuid::new_v4().simple());
+    let stage_identity = (
+        &request.boot_id,
+        &request.path,
+        &request.expected_sha256,
+        &content_sha256,
+    );
+    let stage_identity = serde_json::to_vec(&stage_identity)
+        .map_err(|error| io_error(std::io::Error::other(error)))?;
+    let stage_name = format!(".cma-write-{}", digest(&stage_identity));
     if let Some(original) = &verified {
         original.require_staging_policy(&parent)?;
     }

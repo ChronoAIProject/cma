@@ -41,7 +41,7 @@ pub(crate) fn publish(
     if let Some(existing) = existing(&agent, request, &identity)? {
         return Ok(existing);
     }
-    let stage = Stage::new(&agent, &request.name)?;
+    let stage = Stage::for_transfer(&agent, request)?;
     write_new(&stage.directory, &request.name, content)?;
     write_new(&stage.directory, RECORD, &identity)?;
     stage.directory.sync_all().map_err(io_error)?;
@@ -186,7 +186,7 @@ fn write_new(parent: &File, name: &str, content: &[u8]) -> Result<()> {
     file.sync_all().map_err(io_error)
 }
 
-fn publish_directory(parent: &File, from: &str, to: &str) -> std::io::Result<()> {
+pub(crate) fn publish_directory(parent: &File, from: &str, to: &str) -> std::io::Result<()> {
     let from = CString::new(from).map_err(std::io::Error::other)?;
     let to = CString::new(to).map_err(std::io::Error::other)?;
     #[cfg(target_os = "linux")]
@@ -226,10 +226,20 @@ struct Stage {
     payload: String,
 }
 impl Stage {
+    fn for_transfer(parent: &File, request: &AgentAttachmentRequest) -> Result<Self> {
+        let name = format!(".upload-{}-{}", request.boot_id, request.attachment_id);
+        Self::create(parent, name, &request.name)
+    }
+
+    #[cfg(test)]
     fn new(parent: &File, payload: &str) -> Result<Self> {
-        let name = format!(".upload-{}", uuid::Uuid::new_v4().simple());
+        Self::create(parent, ".upload-test-transfer".into(), payload)
+    }
+
+    fn create(parent: &File, name: String, payload: &str) -> Result<Self> {
         let encoded = cstring(&name)?;
-        // SAFETY: fresh random, single component relative to the retained directory.
+        // SAFETY: validated transfer and boot IDs form one component beneath the
+        // retained directory. Exclusive creation rejects a concurrent writer.
         if unsafe { libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700) } != 0 {
             return Err(io_error(std::io::Error::last_os_error()));
         }
@@ -237,7 +247,7 @@ impl Stage {
             parent: parent.try_clone().map_err(io_error)?,
             directory: child(parent, &name, false)?,
             name,
-            payload: payload.into(),
+            payload: payload.to_owned(),
         })
     }
 }
