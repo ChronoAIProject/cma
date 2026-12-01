@@ -29,23 +29,10 @@ impl Supervisor {
         request: &layer3_adapter::wire::RequestFrame,
     ) -> Result<()> {
         use layer3_adapter::wire::RequestFrame;
-        if matches!(request, RequestFrame::WorkspaceSetup(setup)
-            if setup.operation_id.ends_with(":credential-setup:v1"))
-        {
-            return self.require_credentialed().await;
-        }
-        if matches!(
-            request,
-            RequestFrame::PrepareWorkspace(_)
-                | RequestFrame::WorkspaceSetup(_)
-                | RequestFrame::AddWorktree(_)
-                | RequestFrame::MaterializeAgentHome(_)
-                | RequestFrame::OpenAgent(_)
-                | RequestFrame::CacheSkillArchive(_)
-        ) {
-            self.require_preparation().await
-        } else {
-            self.require_credentialed().await
+        match request {
+            RequestFrame::CacheSkillArchive(_) => self.require_preparation().await,
+            RequestFrame::Resources => Ok(()),
+            _ => self.require_credentialed().await,
         }
     }
     pub(crate) async fn ensure_workspace_idle(&self, workspace: &str) -> Result<()> {

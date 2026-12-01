@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
@@ -192,14 +192,6 @@ impl Supervisor {
             Ok(response) => response,
             Err(error) => error.response(operation),
         }
-    }
-
-    async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {
-        self.install_credential(&frame).await?;
-        Ok(ResponseFrame::Credential(CredentialReceipt {
-            operation_id: frame.operation_id,
-            installed: true,
-        }))
     }
 
     async fn install_credential(&self, frame: &layer3_adapter::CredentialFrame) -> Result<()> {
