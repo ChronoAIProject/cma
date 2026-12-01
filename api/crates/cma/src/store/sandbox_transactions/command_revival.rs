@@ -1,3 +1,4 @@
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::CommandRevivalAuthorization;
 use layer2_core::sandbox::store::{validate_command_revival_transition, SandboxStore};
 use layer2_core::sandbox::Sandbox;
@@ -7,6 +8,7 @@ use super::*;
 use crate::store::{agent_commands, resource_access};
 
 const MARKER: &str = "last_command_revival";
+const WRITE_SERIAL: &str = "command_revival_write_serial";
 
 pub(super) struct Receipt {
     command_id: layer2_core::ids::AgentCommandId,
@@ -77,16 +79,19 @@ pub(super) async fn fence(
             }
             agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
         })?;
-    // A real write serializes with command claims/refusals. Repeated identical
-    // $set values can be no-ops, so every transaction attempt gets a fresh nonce.
-    // Receipt/schema fields stay byte-for-byte unchanged.
-    let receipt = Receipt {
-        command_id,
-        marker: uuid::Uuid::new_v4().to_string(),
-    };
+    // Keep uncertain-commit reconciliation stable across transaction retries.
+    // The serial increment guarantees a write conflict with competing claims.
+    let marker = DeterministicKeyTree::new(
+        candidate.id.as_str(),
+        command_id.as_str(),
+        candidate.revision,
+    )
+    .supervisor_operation_key("command_revival.mongo_receipt")
+    .to_string();
+    let receipt = Receipt { command_id, marker };
     let result = store.agent_commands.update_one(
         doc! { "_id": receipt.command_id.as_str(), "revision": signed(command.revision, "command revision").map_err(|_| conflict())? },
-        doc! { "$set": { MARKER: &receipt.marker } },
+        doc! { "$set": { MARKER: &receipt.marker }, "$inc": { WRITE_SERIAL: 1_i64 } },
     ).session(session).await.map_err(ApplyError::Driver)?;
     if result.matched_count != 1 || result.modified_count != 1 {
         return Err(conflict());
