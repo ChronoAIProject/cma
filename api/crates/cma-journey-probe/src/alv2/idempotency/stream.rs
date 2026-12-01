@@ -1,0 +1,158 @@
+use sha2::{Digest, Sha256};
+
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutputUnit<'a> {
+    pub agent: &'a str,
+    pub turn: u64,
+    pub sequence: u64,
+    pub wire_cursor: u64,
+    pub bytes: &'a [u8],
+}
+
+pub(crate) struct Reconnect<'a> {
+    pub before: u64,
+    pub after: u64,
+    pub from_replica: &'a str,
+    pub to_replica: &'a str,
+    pub resume: Interval<'a>,
+    pub gap: Interval<'a>,
+}
+
+pub(crate) struct Handoff<'a> {
+    pub drained_replica: &'a str,
+    pub serving_replica: &'a str,
+    pub original_turn: u64,
+    pub connection: usize,
+}
+
+pub(crate) struct LogWitness<'a> {
+    pub operation: &'a str,
+    pub original_turn: u64,
+    pub turn_effects: &'a [&'a str],
+    pub sequences: &'a [u64],
+    pub output: &'a [OutputUnit<'a>],
+}
+
+pub(crate) struct LiveStream<'a> {
+    pub agent: &'a str,
+    pub operation: &'a str,
+    pub turn: u64,
+    pub original_replica: &'a str,
+    pub reference: Witness<'a, &'a [u8]>,
+    pub received: Witness<'a, &'a [OutputUnit<'a>]>,
+    pub log: Witness<'a, LogWitness<'a>>,
+    pub handoff: Witness<'a, Handoff<'a>>,
+    pub reconnects: &'a [Reconnect<'a>],
+}
+
+pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdict<Value> {
+    check(
+        id(trial.agent) && id(trial.operation) && id(trial.original_replica) && trial.turn > 0,
+        "stream_identity",
+    )?;
+    let reference = trial.reference.require(scope, Source::Operator)?;
+    let received = trial.received.require(scope, Source::Client)?;
+    let log = trial.log.require(scope, Source::Mongo)?;
+    let handoff = trial.handoff.require(scope, Source::Operator)?;
+    independent(trial.received.evidence, trial.log.evidence)?;
+    independent(trial.received.evidence, trial.handoff.evidence)?;
+    independent(trial.received.evidence, trial.reference.evidence)?;
+
+    check(
+        log.operation == trial.operation
+            && log.original_turn == trial.turn
+            && log.turn_effects.len() == 1
+            && id(log.turn_effects[0]),
+        "original_turn_preserved",
+    )?;
+    let Some(first_log) = log.sequences.first() else {
+        return Err(Issue::Missing("turn_log"));
+    };
+    check(
+        *first_log == 1
+            && log
+                .sequences
+                .windows(2)
+                .all(|pair| pair[0].checked_add(1) == Some(pair[1])),
+        "durable_log_continuity",
+    )?;
+    if received.is_empty() || log.output.is_empty() {
+        return Err(Issue::Missing("committed_output_units"));
+    }
+    check(
+        *received == log.output
+            && received.windows(2).all(|pair| {
+                pair[0].sequence < pair[1].sequence && pair[0].wire_cursor < pair[1].wire_cursor
+            })
+            && received.iter().all(|unit| {
+                unit.agent == trial.agent
+                    && unit.turn == trial.turn
+                    && log.sequences.binary_search(&unit.sequence).is_ok()
+            }),
+        "output_unit_identity_or_continuity",
+    )?;
+    let bytes: Vec<u8> = received
+        .iter()
+        .flat_map(|row| row.bytes.iter().copied())
+        .collect();
+    check(
+        !reference.is_empty() && *reference == bytes.as_slice(),
+        "exact_output_bytes",
+    )?;
+    check(trial.reconnects.len() == 5, "reconnect_count")?;
+    let mut replica = trial.original_replica;
+    let mut replicas = BTreeSet::from([replica]);
+    let mut previous_after = None;
+    let mut handoff_confirmed = false;
+    for (index, reconnect) in trial.reconnects.iter().enumerate() {
+        check(
+            reconnect.from_replica == replica
+                && id(reconnect.to_replica)
+                && previous_after.is_none_or(|after| reconnect.before >= after),
+            "reconnect_lineage",
+        )?;
+        check(
+            received.windows(2).any(|pair| {
+                pair[0].wire_cursor == reconnect.before && pair[1].wire_cursor == reconnect.after
+            }),
+            "reconnect_cursor_boundary",
+        )?;
+        let resume = reconnect.resume.elapsed(scope, Source::Client)?;
+        let gap = reconnect.gap.elapsed(scope, Source::Client)?;
+        check(
+            reconnect.resume.start.clock_id == reconnect.gap.start.clock_id
+                && reconnect.resume.end.ticks_ns == reconnect.gap.end.ticks_ns
+                && reconnect.gap.start.ticks_ns <= reconnect.resume.start.ticks_ns
+                && gap >= resume,
+            "reconnect_clock_lineage",
+        )?;
+        check(resume <= 300_000_000, "resume_latency")?;
+        if handoff.connection == index + 1 {
+            handoff_confirmed = handoff.original_turn == trial.turn
+                && handoff.drained_replica == reconnect.from_replica
+                && handoff.serving_replica == reconnect.to_replica
+                && reconnect.from_replica != reconnect.to_replica;
+        }
+        replica = reconnect.to_replica;
+        replicas.insert(replica);
+        previous_after = Some(reconnect.after);
+    }
+    check(handoff_confirmed && replicas.len() >= 2, "graceful_handoff")?;
+    Ok(json!({
+        "disconnect_count": trial.reconnects.len(),
+        "reconnect_count": trial.reconnects.len(),
+        "distinct_serving_am_count": replicas.len(),
+        "graceful_handoff_confirmed": true,
+        "reference_output_sha256": format!("{:x}", Sha256::digest(reference)),
+        "observed_output_sha256": format!("{:x}", Sha256::digest(&bytes)),
+        "reference_output_bytes": reference.len(),
+        "observed_output_bytes": bytes.len(),
+        "duplicate_log_rows": 0,
+        "missing_output_units": 0,
+        "duplicate_output_units": 0,
+        "distinct_turn_count": log.turn_effects.len(),
+        "original_turn_preserved": true,
+    }))
+}

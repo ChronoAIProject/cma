@@ -14,6 +14,20 @@ pub struct Frame {
     pub value: Value,
 }
 
+impl Frame {
+    pub(super) fn sequence(&self) -> Result<Option<u64>, Reason> {
+        self.id
+            .as_deref()
+            .map(|id| {
+                id.parse::<u64>()
+                    .ok()
+                    .filter(|value| value.to_string() == id)
+                    .ok_or(Reason::Contract)
+            })
+            .transpose()
+    }
+}
+
 pub struct Stream {
     response: Response,
     buffered: Vec<u8>,
