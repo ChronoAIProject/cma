@@ -122,8 +122,7 @@ impl Supervisor {
                 self.runtime_status(receiver).await?;
                 self.credential(credential).await
             }
-            RequestFrame::RecoverWorkspacePrepare(_)
-            | RequestFrame::PrepareWorkspace(_)
+            RequestFrame::PrepareWorkspace(_)
             | RequestFrame::WorkspaceSetup(_)
             | RequestFrame::RemoveWorkspace(_) => unreachable!("workspace requests detach first"),
             RequestFrame::PrepareAgentResources(_)
@@ -133,11 +132,7 @@ impl Supervisor {
             | RequestFrame::MaterializeAgentHome(_)
             | RequestFrame::RemoveAgentHome(_)
             | RequestFrame::OpenAgent(_)
-            | RequestFrame::CloseAgent(_)
-            | RequestFrame::ProveAgentProcessClosed(_)
-            | RequestFrame::FenceAgentRestart(_)
-            | RequestFrame::CloseConfirmedAgentOpen(_)
-            | RequestFrame::BootstrapRestore(_) => Err(RuntimeError::rejected(
+            | RequestFrame::CloseAgent(_) => Err(RuntimeError::rejected(
                 "unknown_frame",
                 "use the fenced v4 lifecycle route",
             )),
@@ -154,13 +149,6 @@ impl Supervisor {
                     &home,
                 )?))
             }
-            RequestFrame::Checkpoint(_)
-            | RequestFrame::CheckpointForTeardown(_)
-            | RequestFrame::ResumeCheckpointWriters(_)
-            | RequestFrame::Restore(_) => Err(RuntimeError::rejected(
-                "unknown_frame",
-                "online checkpoint and restore have been retired",
-            )),
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),
             )),

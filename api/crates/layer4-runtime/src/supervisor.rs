@@ -195,8 +195,7 @@ impl Supervisor {
         }
         if matches!(
             request,
-            RequestFrame::RecoverWorkspacePrepare(_)
-                | RequestFrame::PrepareWorkspace(_)
+            RequestFrame::PrepareWorkspace(_)
                 | RequestFrame::WorkspaceSetup(_)
                 | RequestFrame::RemoveWorkspace(_)
         ) {
@@ -218,11 +217,6 @@ impl Supervisor {
             };
             if let RequestFrame::RemoveWorkspace(reference) = &request {
                 if let Err(error) = self.ensure_workspace_idle(&reference.name).await {
-                    return error.response(operation);
-                }
-            }
-            if let RequestFrame::RecoverWorkspacePrepare(frame) = &request {
-                if let Err(error) = self.authorize_workspace_recovery(frame).await {
                     return error.response(operation);
                 }
             }

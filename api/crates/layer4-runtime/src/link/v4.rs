@@ -391,9 +391,6 @@ where
     R: DeserializeOwned + Serialize + Send + 'static,
 {
     let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
-    if request.restart_runtime.is_some() {
-        return Err(invalid_target());
-    }
     supervisor.verify_mutation_runtime(&provenance.runtime)?;
     let owner = ownership_header(&headers)?;
     let target = target.resolve(&supervisor, provenance)?;
