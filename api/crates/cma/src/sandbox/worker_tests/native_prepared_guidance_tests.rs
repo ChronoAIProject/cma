@@ -43,7 +43,7 @@ async fn native_prepared_guidance_home_survives_owned_replay_without_identity_co
         );
         let effect = layer2_core::DeterministicKeyTree::new(
             prepared.id.as_str(),
-            &format!("native-preparation:{}", prepared.id),
+            format!("native-preparation:{}", prepared.id),
             1,
         )
         .supervisor_operation_key("open_agent_complete")
