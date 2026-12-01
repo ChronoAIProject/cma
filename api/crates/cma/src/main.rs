@@ -41,8 +41,9 @@ mod http_serving;
 mod image_manager_retirement;
 mod media_continuations;
 mod native_dispatch_evidence;
-#[cfg(test)]
 mod outbox {
+    pub(crate) mod credential;
+    #[cfg(test)]
     mod debt_store_mongo_tests;
 }
 #[cfg(test)]
