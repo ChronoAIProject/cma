@@ -248,13 +248,17 @@ impl Lifecycle {
     pub(in super::super) async fn drive_active(&self, id: &SandboxId) -> TestResult<Sandbox> {
         for _ in 0..24 {
             let sandbox = self.sandbox(id).await?;
-            if sandbox.status == SandboxStatus::Active && sandbox.lifecycle.operation.is_none() {
+            if sandbox.status == SandboxStatus::Active && sandbox.in_flight_operation().is_none() {
                 return Ok(sandbox);
             }
             if !self.worker.run_one(id, SystemTime::now()).await? {
                 return Err(format!(
                     "Sandbox {id} has no due work in state {:?} at {:?}: {:?}",
-                    sandbox.status, sandbox.work.step, sandbox.failure,
+                    sandbox.status,
+                    sandbox
+                        .operation_lease()
+                        .map(|lease| (lease.op_kind, lease.phase)),
+                    sandbox.failure,
                 )
                 .into());
             }

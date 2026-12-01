@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     AgentOperationIntent, AgentOperationRecord, SandboxRotationIdentity,
     SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
@@ -38,6 +38,18 @@ fn recovery_fixture_lease(kind: MajorOpKind) -> ActiveOpLease {
     .unwrap()
 }
 
+pub(super) fn recovery_successor(sandbox: &Sandbox) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        format!("unpublished-recovery-{}", sandbox.revision),
+        MajorOpKind::UpdateSandboxImage,
+        HOLDER.into(),
+        now_ms,
+    )
+    .unwrap()
+}
+
 fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
     let mut held = agent("agt_recovery", "native-original", 0);
@@ -56,27 +68,16 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
         sandbox
             .begin_image_rotation("image-v2".into(), NOW.into(), lease)
             .unwrap();
-        // Retained recovery reads the persisted historical lineage.
-        let identity = SandboxRotationIdentity::capture(&sandbox, &[held.clone()]).unwrap();
+        let runtime = sandbox.runtime.as_mut().unwrap();
+        runtime.runtime_id = "agent-sandbox:replacement:replacement-uid".into();
+        runtime.runtime_version = "image-v2".into();
+        runtime.boot_id = Some("c".repeat(32));
+        runtime.provision_generation = Some(2);
+        sandbox.lifecycle.runtime_generation_high_water = 2;
+        let lease = sandbox.in_flight_operation().unwrap().clone();
         sandbox
-            .lifecycle
-            .start_image_rotation(&sandbox.id, NOW.into(), "image-v2".into(), identity)
+            .park_failed_runtime_update(failure("terminal_validation"), &lease, NOW.into())
             .unwrap();
-        let Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) =
-            &mut sandbox.lifecycle.operation
-        else {
-            panic!()
-        };
-        *phase = SandboxImageRotationPhase::ConversationReopen;
-        sandbox
-            .lifecycle
-            .runtime_update
-            .as_mut()
-            .unwrap()
-            .request
-            .as_mut()
-            .unwrap()
-            .failure = Some(failure("terminal_validation"));
     } else {
         sandbox.status = SandboxStatus::Failed;
         sandbox.failure = Some(failure("restore_failed"));
@@ -84,10 +85,6 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
     sandbox.work = SandboxWorkState::settled(NOW.into());
-    if parked_update {
-        // Historical reopen evidence records a prior failed attempt.
-        sandbox.work.attempts = 1;
-    }
     let snapshot = SandboxUnpublishedRecoverySnapshot {
         sandbox,
         agents: vec![held],
@@ -159,7 +156,9 @@ fn failed_reopen_recovery_keeps_original_home_and_every_admitted_child_record() 
                 .unwrap(),
         );
         let request = request(before.clone());
-        let mutation = apply_unpublished_runtime_recovery(&before, &request).unwrap();
+        let lease = recovery_successor(&before.sandbox);
+        let mutation =
+            apply_unpublished_runtime_recovery(&before, &request, lease.clone()).unwrap();
         let after = &mutation.sandbox;
         assert_eq!(after.status, SandboxStatus::Rotating);
         assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
@@ -177,13 +176,15 @@ fn failed_reopen_recovery_keeps_original_home_and_every_admitted_child_record() 
             before.sandbox.lifecycle.checkpoints
         );
         assert_eq!(after.credential, before.sandbox.credential);
-        assert!(matches!(
-            after.lifecycle.operation,
-            Some(SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::CheckpointVerification,
-                ..
-            })
-        ));
+        assert_eq!(after.in_flight_operation(), Some(&lease));
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        let evidence = after.lifecycle.unpublished_recovery.as_ref().unwrap();
+        assert_eq!(evidence.operation_id, lease.op_id);
+        assert_eq!(
+            evidence.identity,
+            SandboxRotationIdentity::capture(&before.sandbox, &before.agents).unwrap()
+        );
+        assert!(evidence.quiescence.is_none());
         assert!(matches!(
             mutation.event,
             SandboxEventKind::RuntimeRecoveryAdmitted { .. }
@@ -279,7 +280,8 @@ fn native_proof_is_exact_to_boot_home_and_complete_original_conversation_set() {
             _ => unreachable!(),
         }
         assert!(
-            apply_unpublished_runtime_recovery(&held, &request).is_err(),
+            apply_unpublished_runtime_recovery(&held, &request, recovery_successor(&held.sandbox))
+                .is_err(),
             "case {case}"
         );
     }
@@ -291,7 +293,7 @@ const END: &str = "2026-09-05T01:00:00Z";
 fn admitted() -> Sandbox {
     let held = snapshot(true);
     let request = request(held.clone());
-    apply_unpublished_runtime_recovery(&held, &request)
+    apply_unpublished_runtime_recovery(&held, &request, recovery_successor(&held.sandbox))
         .unwrap()
         .sandbox
 }
@@ -320,24 +322,26 @@ fn quiescence(sandbox: &Sandbox) -> SandboxUnpublishedRecoveryQuiescence {
 #[test]
 fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
     let mut sandbox = admitted();
-    let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = sandbox.in_flight_operation().unwrap().clone();
+    let fence = lease.op_fence;
     let before = sandbox.clone();
     let source = sandbox.retained_home_recovery().unwrap().clone();
     assert!(sandbox.require_unpublished_runtime_quiescence().is_err());
     assert!(sandbox
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
-        .is_err());
-    assert!(sandbox
         .reserve_lifecycle_runtime_generation(3, HOLDER, fence, NOW.into())
-        .is_err());
-    assert!(sandbox
-        .fail_lifecycle("unproven completion".into(), HOLDER, fence, NOW.into())
         .is_err());
     assert_eq!(sandbox, before);
     let mut bypass = sandbox.clone();
     bypass.lifecycle.unpublished_recovery = None;
     assert!(sandbox
         .validate_runtime_generation_successor(&bypass)
+        .is_err());
+    let mut unproved_failure = bypass;
+    unproved_failure.status = SandboxStatus::Failed;
+    unproved_failure.failure = Some(failure("unproven_completion"));
+    unproved_failure.lifecycle.unpublished_recovery_attempted = false;
+    assert!(sandbox
+        .validate_runtime_generation_successor(&unproved_failure)
         .is_err());
     let receipt = quiescence(&sandbox);
     sandbox
@@ -366,12 +370,14 @@ fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
     assert!(sandbox.work.lease.is_none());
     let encoded = serde_json::to_vec(&sandbox).unwrap();
     let mut resumed: Sandbox = serde_json::from_slice(&encoded).unwrap();
-    resumed.require_unpublished_runtime_quiescence().unwrap();
-    let fence = resumed.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    resumed.hydrate_operation_lease(Some(lease));
     resumed
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
-        .unwrap();
-    let fence = resumed.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+        .lifecycle
+        .rollback_image
+        .clone_from(&sandbox.lifecycle.rollback_image);
+    resumed.require_unpublished_runtime_quiescence().unwrap();
+    assert_eq!(resumed.retained_home_recovery(), Some(&source));
+    source.validate_for(&resumed).unwrap();
     assert_eq!(
         resumed
             .reserve_lifecycle_runtime_generation(3, HOLDER, fence, NOW.into())
@@ -384,7 +390,7 @@ fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
 fn graceful_receipt_must_match_original_operation_boot_plan_and_conversations() {
     for case in 0..11 {
         let mut sandbox = admitted();
-        let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+        let fence = sandbox.in_flight_operation().unwrap().op_fence;
         let original = sandbox.clone();
         let mut receipt = quiescence(&sandbox);
         match case {
@@ -410,7 +416,7 @@ fn graceful_receipt_must_match_original_operation_boot_plan_and_conversations() 
         assert_eq!(sandbox, original);
     }
     let mut sandbox = admitted();
-    let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let fence = sandbox.in_flight_operation().unwrap().op_fence;
     let receipt = quiescence(&sandbox);
     let original = sandbox.clone();
     assert!(sandbox
@@ -435,7 +441,11 @@ fn evidence_cannot_survive_concurrent_queue_or_child_changes() {
             _ => unreachable!(),
         }
         assert!(matches!(
-            apply_unpublished_runtime_recovery(&current, &request),
+            apply_unpublished_runtime_recovery(
+                &current,
+                &request,
+                recovery_successor(&current.sandbox),
+            ),
             Err(SandboxStoreError::Conflict)
         ));
     }
@@ -449,7 +459,10 @@ fn no_agent_recovery_accepts_verified_home_without_a_live_supervisor() {
     let mut request = request(held.clone());
     request.proof.boot_id = None;
     request.proof.runtime_process_absent = true;
-    assert!(apply_unpublished_runtime_recovery(&held, &request).is_ok());
+    assert!(
+        apply_unpublished_runtime_recovery(&held, &request, recovery_successor(&held.sandbox),)
+            .is_ok()
+    );
     held.sandbox.runtime = None;
     assert!(
         held.validate().is_err(),
@@ -460,18 +473,15 @@ fn no_agent_recovery_accepts_verified_home_without_a_live_supervisor() {
 fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
     sandbox.recover_runtime_loss(&[], true, NOW.into()).unwrap();
-    let source = sandbox.retained_home_recovery().unwrap().clone();
-    let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = sandbox.in_flight_operation().unwrap().clone();
     sandbox
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
+        .verify_revive_home(sandbox.retained_home_recovery().unwrap(), &lease)
         .unwrap();
-    let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     sandbox
-        .reserve_lifecycle_runtime_generation(2, HOLDER, fence, NOW.into())
+        .reserve_lifecycle_runtime_generation(2, &lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();
-    let fence = sandbox.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     sandbox
-        .retry_lifecycle(NOW.into(), HOLDER, fence, NOW.into())
+        .retry_lifecycle(NOW.into(), &lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();
     SandboxUnpublishedRecoverySnapshot {
         sandbox,

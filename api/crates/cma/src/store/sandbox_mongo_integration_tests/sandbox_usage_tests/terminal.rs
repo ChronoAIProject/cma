@@ -92,8 +92,7 @@ async fn terminal_failure_stops_compute_retains_disk_and_does_not_release_quota(
             expected_revision: expected,
             sandbox: Box::new(parent.clone()),
             event_at: MINUTE.into(),
-            event: SandboxEventKind::WorkStepFailed {
-                step: parent.work.step,
+            event: SandboxEventKind::Failed {
                 failure: parent.failure.clone().unwrap(),
             },
             command_revival: None,
@@ -101,6 +100,9 @@ async fn terminal_failure_stops_compute_retains_disk_and_does_not_release_quota(
         })
         .await
         .unwrap();
+    let stored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(stored.status, SandboxStatus::Failed);
+    assert_eq!(stored.failure, parent.failure);
     let failed = store.usage(&parent.id).await.unwrap().unwrap();
     assert_eq!(failed.totals.uptime_seconds, 60);
     assert_eq!(failed.totals.cpu_millis_seconds, 60_000);

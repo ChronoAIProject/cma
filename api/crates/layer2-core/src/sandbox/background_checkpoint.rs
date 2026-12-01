@@ -166,7 +166,7 @@ impl SandboxBackgroundCheckpoint {
 
     pub fn source_is_current(&self, sandbox: &Sandbox) -> bool {
         sandbox.status == SandboxStatus::Active
-            && sandbox.lifecycle.operation.is_none()
+            && sandbox.in_flight_operation().is_none()
             && sandbox.lifecycle.checkpoint_capture.is_none()
             && sandbox.runtime.as_ref() == Some(&self.plan.runtime)
             && sandbox

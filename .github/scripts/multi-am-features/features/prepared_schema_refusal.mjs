@@ -35,6 +35,7 @@ export async function preparedSchemaRefusal({adapter, admit, cleanup, recordFail
     check(state.agentId === record.agentId && state.sandboxId === record.sandboxId
       && (changesSchema ? state.schema === 999 : state.schema === changed.schema)
       && state.cleanup_marked === addsCleanup && state.work_lease_changed === changesLease
+      && equal(state.operation, changed.operation)
       && state.receipt_count === changed.receipt_count
       && state.conversation_unpublished === true && state.ready_fences_absent === true,
     'prepared_schema_race_partial_publication');
@@ -102,6 +103,7 @@ export async function preparedOwnerEpochRefusal({adapter, admit, cleanup, record
     state = await race('read');
     check(state.agentId === record.agentId && state.sandboxId === record.sandboxId
       && state.ownerInstance === replaced.ownerInstance && state.ownerEpoch === replaced.ownerEpoch + 1
+      && equal(state.operation, replaced.operation)
       && state.agentUnchanged === true && state.conversation_unpublished === true
       && state.ready_fences_absent === true && state.receipt_count === replaced.receipt_count,
     'prepared_owner_epoch_stale_publication_unproven');
@@ -140,7 +142,11 @@ export async function preparedParentPauseRefusal({api, adapter, admit, cleanup, 
       {timeout: 120000, interval: 100, code: 'prepared_parent_pause_transaction_missing'});
     check(id(held.agentId) && reservations.includes(held.sandboxId)
       && /^[a-f0-9]{64}$/.test(held.transactionSha256) && held.sandboxStatus === 'active'
-      && held.state === 'starting' && held.step === 'open_conversation' && held.receipt_count === 2
+      && held.state === 'starting' && held.operation?.kind === 'start_agent'
+      && held.operation.phase === 'executing' && Number.isSafeInteger(held.operation.fence)
+      && Number.isSafeInteger(held.operation.originatingFence) && held.operation.originatingFence > 0
+      && /^[a-f0-9]{64}$/.test(held.operation.idSha256)
+      && held.operation.fence >= held.operation.originatingFence && held.receipt_count === 2
       && held.conversation_unpublished && held.ready_fences_absent,
     'prepared_parent_pause_precondition_invalid');
     Object.assign(record, {agentId: held.agentId, sandboxId: held.sandboxId});

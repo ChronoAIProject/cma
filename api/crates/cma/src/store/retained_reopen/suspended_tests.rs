@@ -8,14 +8,11 @@ use layer2_core::{
         OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
     },
     sandbox::{
-        store::{
-            AgentLogStore, AgentStore, SandboxEventStore, SandboxLifecycleAgentScope,
-            SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
-            SandboxStore, SandboxWorkerStore, WorkspaceStore,
-        },
+        lifecycle::{MajorOpKind, OpExecPhase},
+        store::{AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, WorkspaceStore},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, RetainedReopenError, RetainedReopenProof,
         RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof,
-        SandboxEventKind, SandboxRevivePhase, SandboxStatus,
+        SandboxEventKind, SandboxReviveFailureClass, SandboxStatus,
     },
     Authorization, Caller, Capability, SubjectId,
 };
@@ -326,55 +323,75 @@ async fn competing_consents_settle_once_and_flag_rollback_keeps_only_exact_repla
 }
 
 async fn save_failed_revival(store: &MongoSandboxStore, id: &SandboxId) {
-    let mut bound = store.get_sandbox(id).await.unwrap().unwrap();
-    let observed_at = bound.updated_at.clone();
-    // Present the already installed synthetic replacement at its restore phase.
-    // The actual terminal state and event go through the ordinary claimed save.
-    let mut replacement = *bound.lifecycle.suspended_runtime.take().unwrap();
-    replacement.provision_generation = Some(4);
+    let current = store.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(current.status, SandboxStatus::Reviving);
+    let lease = current.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    let at = current.updated_at.clone();
+    let mut failed = current.clone();
+    // The retained-reopen receipt tests start from a stored failed predecessor.
+    // Keep the synthetic replacement identity so later admission can qualify it.
+    let mut replacement = *failed.lifecycle.suspended_runtime.take().unwrap();
+    let generation = current.lifecycle.runtime_generation_high_water;
+    assert!(generation > replacement.provision_generation.unwrap());
+    replacement.provision_generation = Some(generation);
     replacement.boot_id = Some("c".repeat(32));
-    bound.runtime = Some(replacement);
-    bound.lifecycle.runtime_generation_high_water = 4;
-    let Some(SandboxLifecycleOperation::Revive { phase, .. }) = bound.lifecycle.operation.as_mut()
-    else {
-        panic!("revive intent is required")
-    };
-    *phase = SandboxRevivePhase::ConversationReopen;
-    let revision = bound.revision;
-    bound.revision += 1;
-    bound.validate().unwrap();
-    store.save_sandbox(revision, bound).await.unwrap();
-    let claimed = store
-        .claim_sandbox_work(
-            id,
-            "fixture-worker",
-            observed_at.clone(),
-            crate::store::sandbox_mongo_integration_tests::work_lease_deadline(),
-        )
-        .await
-        .unwrap()
+    assert_ne!(
+        replacement.boot_id,
+        current.retained_runtime_binding().unwrap().boot_id
+    );
+    replacement.bound_at = at.clone();
+    failed.runtime = Some(replacement);
+    failed.lifecycle.home_recovery = None;
+    failed.work.settle(at.clone());
+    let failure =
+        SandboxReviveFailureClass::RestoreFailed.typed_failure("synthetic failed installation");
+    failed
+        .transition(SandboxStatus::Failed, at.clone(), Some(failure.clone()))
         .unwrap();
-    let mut failed = claimed.clone();
-    let lease = claimed.work.lease.as_ref().unwrap();
-    let failure = failed
-        .fail_lifecycle(
-            "synthetic failed installation".into(),
-            &lease.holder,
-            lease.fence,
-            observed_at.clone(),
-        )
-        .unwrap();
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&claimed),
-            sandbox: failed,
-            agents: Vec::new(),
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: observed_at,
-            events: vec![SandboxEventKind::Failed { failure }],
-        })
+    let mut terminal = lease.clone();
+    terminal.phase = OpExecPhase::FencingRollback;
+    failed.hydrate_operation_lease(Some(terminal.clone()));
+    failed.validate().unwrap();
+
+    let mut session = store.client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
         .await
         .unwrap();
+    let mut fields = sandbox_replacement_fields(&failed).unwrap();
+    fields.insert("op_lease", record_bson(&terminal).unwrap());
+    let updated = store
+        .sandboxes
+        .update_one(
+            doc! {
+                "_id": id.as_str(), "status": "reviving",
+                "revision": signed(current.revision, "Sandbox revision").unwrap(),
+                "op_lease": record_bson(lease).unwrap(),
+            },
+            doc! { "$set": fields },
+        )
+        .session(&mut session)
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    let event = crate::store::sandbox_events::append_in_transaction(
+        store,
+        &mut session,
+        id,
+        at,
+        SandboxEventKind::Failed { failure },
+    )
+    .await;
+    match event {
+        Ok(_) => session.commit_transaction().await.unwrap(),
+        Err(crate::store::sandbox_events::TransactionEventError::Domain(error)) => {
+            panic!("{error}")
+        }
+        Err(crate::store::sandbox_events::TransactionEventError::Driver(error)) => {
+            panic!("{error}")
+        }
+    }
 }
 
 fn legacy_request(snapshot: RetainedReopenSnapshot, key: String) -> RetainedReopenRequest {

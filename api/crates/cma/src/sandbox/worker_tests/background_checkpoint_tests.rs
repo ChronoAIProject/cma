@@ -1,6 +1,6 @@
 use super::checkpoint_maintenance_tests::UnusedArchiveFactory;
 use super::*;
-use crate::sandbox::checkpoint_maintenance::{
+use crate::sandbox::offline_snapshot_export::{
     ExportDependencies, OfflineSnapshotExport, SnapshotExportStore,
 };
 use layer2_core::sandbox::store::AgentStore;

@@ -1,24 +1,13 @@
 use super::*;
-use crate::sandbox::{QueuedAgentMessage, SandboxReviveCause, SandboxRevivePhase};
+use crate::sandbox::{
+    lifecycle::OpExecPhase, next_replacement_runtime_generation, QueuedAgentMessage,
+};
 
 fn stalled_reopen(revive: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut held = snapshot(true);
     if revive {
-        held.sandbox
-            .lifecycle
-            .start_revive(
-                &held.sandbox.id,
-                NOW.into(),
-                SandboxReviveCause::RuntimeLost,
-            )
-            .unwrap();
         held.sandbox.status = SandboxStatus::Reviving;
-        let Some(SandboxLifecycleOperation::Revive { phase, .. }) =
-            &mut held.sandbox.lifecycle.operation
-        else {
-            panic!()
-        };
-        *phase = SandboxRevivePhase::ConversationReopen;
+        held.sandbox.lifecycle.rollback_image = None;
     }
     let update = held
         .sandbox
@@ -34,7 +23,11 @@ fn stalled_reopen(revive: bool) -> SandboxUnpublishedRecoverySnapshot {
         update.started_at = None;
     }
     held.sandbox.lifecycle.runtime_generation_high_water = 16;
-    held.sandbox.runtime.as_mut().unwrap().provision_generation = Some(16);
+    let binding = held.sandbox.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(16);
+    if !revive {
+        binding.runtime_version = "image-v2".into();
+    }
     held.sandbox
         .lifecycle
         .home_recovery
@@ -88,20 +81,8 @@ fn retried_reopen_can_be_explicitly_recovered_with_original_home_and_queued_inpu
         assert_eq!(after.lifecycle.runtime_generation_high_water, 16);
         assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
         assert_ne!(
-            after
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .operation_id,
-            held.sandbox
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .operation_id
+            after.in_flight_operation().unwrap().op_id,
+            held.sandbox.in_flight_operation().unwrap().op_id
         );
         assert_eq!(requested.snapshot.agents, held.agents);
         assert!(after.require_unpublished_runtime_quiescence().is_err());
@@ -109,9 +90,9 @@ fn retried_reopen_can_be_explicitly_recovered_with_original_home_and_queued_inpu
 }
 
 #[test]
-fn stalled_reopen_requires_prior_retry_exact_phase_and_no_worker_authority() {
+fn stalled_reopen_requires_retry_executing_custody_and_exact_runtime() {
     for revive in [false, true] {
-        for case in 0..8 {
+        for case in 0..9 {
             let mut held = stalled_reopen(revive);
             match case {
                 0 => held.sandbox.work.attempts = 0,
@@ -125,25 +106,22 @@ fn stalled_reopen_requires_prior_retry_exact_phase_and_no_worker_authority() {
                 }
                 2 => held.sandbox.hydrate_operation_lease(None),
                 3 => held.sandbox.runtime = None,
-                4 | 5 => match held.sandbox.lifecycle.operation.as_mut().unwrap() {
-                    SandboxLifecycleOperation::Revive { phase, .. } => {
-                        *phase = if case == 4 {
-                            SandboxRevivePhase::HomeRestore
-                        } else {
-                            SandboxRevivePhase::QueuedMessageDelivery
-                        }
-                    }
-                    SandboxLifecycleOperation::ImageRotation { phase, .. } => {
-                        *phase = if case == 4 {
-                            SandboxImageRotationPhase::HomeRestore
-                        } else {
-                            SandboxImageRotationPhase::QueuedMessageDelivery
-                        }
-                    }
-                    _ => unreachable!(),
-                },
+                4 => {
+                    let mut lease = held.sandbox.operation_lease().unwrap().clone();
+                    lease.phase = OpExecPhase::FencingRollback;
+                    held.sandbox.hydrate_operation_lease(Some(lease));
+                }
+                5 => held.sandbox.runtime.as_mut().unwrap().boot_id = None,
                 6 => held.agents[0].conversation.runtime_generation = Some(16),
                 7 => held.agents[0].conversation.active_turn = Some(8),
+                8 => {
+                    held.sandbox
+                        .lifecycle
+                        .home_recovery
+                        .as_mut()
+                        .unwrap()
+                        .home_identity = "foreign-home".into();
+                }
                 _ => unreachable!(),
             }
             assert!(held.validate().is_err(), "revive {revive}, case {case}");
@@ -177,29 +155,28 @@ fn automatic_stalled_recovery_cannot_advance_release_or_start_a_queued_update() 
             .sandbox;
         assert_eq!(after.admitted_runtime_update_target(), Some("image-v2"));
         assert!(after.runtime_update_request().unwrap().automatic);
-        // A prior unpublished-recovery incident is always an ImageRotation.
-        if !revive {
-            let mut attempted = held.clone();
-            attempted.sandbox.lifecycle.unpublished_recovery_attempted = true;
-            attempted.validate().unwrap();
-            requested.snapshot = attempted.clone();
-            assert!(apply_unpublished_runtime_recovery(&attempted, &requested).is_err());
-            requested.automatic = false;
-            apply_unpublished_runtime_recovery(&attempted, &requested).unwrap();
-        }
+        let mut attempted = held.clone();
+        attempted.sandbox.lifecycle.unpublished_recovery_attempted = true;
+        attempted.validate().unwrap();
+        requested.snapshot = attempted.clone();
+        assert!(apply_unpublished_runtime_recovery(&attempted, &requested).is_err());
+        requested.automatic = false;
+        apply_unpublished_runtime_recovery(&attempted, &requested).unwrap();
     }
 }
 
 #[test]
 fn stalled_reopen_never_bypasses_native_source_and_history_proof() {
     let held = stalled_reopen(true);
-    for case in 0..4 {
+    for case in 0..6 {
         let mut requested = request(held.clone());
         match case {
             0 => requested.proof.boot_id = None,
             1 => requested.proof.conversations.clear(),
             2 => requested.proof.runtime_generation = 15,
             3 => requested.proof.requires_native_quiescence = false,
+            4 => requested.proof.boot_id = Some("c".repeat(32)),
+            5 => requested.proof.home_identity = "foreign-home".into(),
             _ => unreachable!(),
         }
         assert!(
@@ -250,19 +227,23 @@ fn no_agent_stalled_revival_preserves_source_and_reservation_high_water() {
     assert_eq!(after.lifecycle.runtime_generation_high_water, 2);
     assert!(after.lifecycle.runtime_provision.is_none());
     let receipt = quiescence(&after);
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = after.in_flight_operation().unwrap().clone();
     after
-        .complete_unpublished_runtime_quiescence(receipt, HOLDER, fence, NOW.into())
+        .complete_unpublished_runtime_quiescence(
+            receipt,
+            &lease.owner_member,
+            lease.op_fence,
+            NOW.into(),
+        )
         .unwrap();
-    let source = after.retained_home_recovery().unwrap().clone();
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    after.require_unpublished_runtime_quiescence().unwrap();
     after
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
+        .retained_home_recovery()
+        .unwrap()
+        .validate_for(&after)
         .unwrap();
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     assert_eq!(
-        after
-            .reserve_lifecycle_runtime_generation(2, HOLDER, fence, NOW.into())
+        next_replacement_runtime_generation(after.lifecycle.runtime_generation_high_water, &[])
             .unwrap(),
         3
     );
@@ -308,14 +289,19 @@ fn no_agent_receipt_transaction_rechecks_complete_agent_set() {
     let mut request = request(held.clone());
     request.proof.boot_id = None;
     request.proof.runtime_process_absent = true;
-    let mut current = apply_unpublished_runtime_recovery(&held, &request)
+    let current = apply_unpublished_runtime_recovery(&held, &request)
         .unwrap()
         .sandbox;
-    let fence = current.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = current.in_flight_operation().unwrap();
     let receipt = quiescence(&current);
     let mut next = current.clone();
-    next.complete_unpublished_runtime_quiescence(receipt.clone(), HOLDER, fence, NOW.into())
-        .unwrap();
+    next.complete_unpublished_runtime_quiescence(
+        receipt.clone(),
+        &lease.owner_member,
+        lease.op_fence,
+        NOW.into(),
+    )
+    .unwrap();
     let mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&current),
         sandbox: next,

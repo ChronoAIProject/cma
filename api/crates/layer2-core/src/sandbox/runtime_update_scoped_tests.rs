@@ -1,14 +1,15 @@
 use super::*;
-use crate::sandbox::custom_runtime::test_support::{
-    finish, image, pause, provision, step, END, HOLDER,
-};
+use crate::sandbox::custom_runtime::test_support::{finish, image, pause, provision};
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::runtime_update_lifecycle_tests::{self, successor};
 use crate::sandbox::store::{
     apply_scoped_image_rotation, runtime_migration_now_ms, Page, PageRequest,
     RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance, SandboxImageRotationRequest,
     SandboxMaintenanceApplication, SandboxStore,
 };
 use crate::sandbox::{
-    RuntimeMigrationIdentity, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
+    RuntimeMigrationIdentity, SandboxInterruption, SandboxInterruptionCause, SandboxRecoveryPause,
+    SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
 };
 use crate::{Authorization, Caller, Capability, SandboxId, SubjectId};
 use std::sync::Arc;
@@ -63,15 +64,32 @@ fn scoped() -> Sandbox {
     *sandbox
 }
 
+fn scoped_update(mut value: Sandbox) -> Sandbox {
+    let revive = value.in_flight_operation().unwrap().clone();
+    assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(value.pending_followup_update(), Some(image('b').as_str()));
+    let source = value.retained_runtime_binding().unwrap().clone();
+    let home = value.lifecycle.home.clone();
+    runtime_update_lifecycle_tests::provision(&mut value);
+    assert_eq!(
+        value.runtime.as_ref().unwrap().runtime_version,
+        source.runtime_version
+    );
+    finish(&mut value);
+    assert_eq!(value.lifecycle.home, home);
+    let update = successor(&value, MajorOpKind::UpdateSandboxImage);
+    value
+        .begin_image_rotation(image('b'), NOW.into(), update.clone())
+        .unwrap();
+    assert_eq!(value.in_flight_operation(), Some(&update));
+    assert!(update.op_fence > revive.op_fence);
+    assert!(value.pending_followup_update().is_none());
+    value
+}
+
 fn reopen() -> Sandbox {
-    let mut value = scoped();
+    let mut value = scoped_update(scoped());
     provision(&mut value, 'b');
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_credential_delivery(HOLDER, f, NOW.into())
-    });
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
-    });
     value
 }
 
@@ -98,7 +116,7 @@ fn held(value: Sandbox) -> SandboxUnpublishedRecoverySnapshot {
 
 #[test]
 fn scoped_failed_retry_preserves_original_request_and_phase() {
-    for mut value in [scoped(), reopen()] {
+    for mut value in [scoped_update(scoped()), reopen()] {
         park(&mut value);
         let before = value.clone();
         for target in [image('b'), image('c')] {
@@ -112,15 +130,15 @@ fn scoped_failed_retry_preserves_original_request_and_phase() {
 
 #[tokio::test]
 async fn scoped_explicit_service_retry_refuses_before_recovery_inspection() {
-    let mut early = scoped();
+    let mut early = scoped_update(scoped());
     park(&mut early);
     let mut failed = reopen();
     park(&mut failed);
     assert!(failed.unpublished_recovery_candidate());
     let mut stalled = reopen();
-    let fence = stalled.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = stalled.in_flight_operation().unwrap().clone();
     stalled
-        .retry_lifecycle(NOW.into(), HOLDER, fence, NOW.into())
+        .retry_lifecycle(NOW.into(), &lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();
     assert!(stalled.unpublished_recovery_candidate());
     assert!(stalled.runtime_update_request().unwrap().failure.is_none());
@@ -152,7 +170,12 @@ fn scoped_explicit_recovery_transition_refuses() {
     let mut requested = request(current.clone());
     requested.target_runtime_version = image('b');
     requested.proof.validate_for(&current).unwrap();
-    assert!(apply_unpublished_runtime_recovery(&current, &requested).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &current,
+        &requested,
+        successor(&current.sandbox, MajorOpKind::UpdateSandboxImage)
+    )
+    .is_err());
     assert_eq!(current, requested.snapshot);
 }
 
@@ -164,11 +187,20 @@ fn scoped_automatic_recovery_keeps_existing_target_once_only() {
     let mut requested = request(current.clone());
     requested.automatic = true;
     requested.target_runtime_version = image('c');
-    assert!(apply_unpublished_runtime_recovery(&current, &requested).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &current,
+        &requested,
+        successor(&current.sandbox, MajorOpKind::UpdateSandboxImage)
+    )
+    .is_err());
     requested.target_runtime_version = image('b');
-    let after = apply_unpublished_runtime_recovery(&current, &requested)
-        .unwrap()
-        .sandbox;
+    let after = apply_unpublished_runtime_recovery(
+        &current,
+        &requested,
+        successor(&current.sandbox, MajorOpKind::UpdateSandboxImage),
+    )
+    .unwrap()
+    .sandbox;
     assert_eq!(
         after.lifecycle.runtime_migration_admission,
         current.sandbox.lifecycle.runtime_migration_admission
@@ -182,7 +214,12 @@ fn scoped_automatic_recovery_keeps_existing_target_once_only() {
     let mut repeated = current.clone();
     repeated.sandbox.lifecycle.unpublished_recovery_attempted = true;
     requested.snapshot = repeated.clone();
-    assert!(apply_unpublished_runtime_recovery(&repeated, &requested).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &repeated,
+        &requested,
+        successor(&repeated.sandbox, MajorOpKind::UpdateSandboxImage)
+    )
+    .is_err());
 }
 
 #[tokio::test]
@@ -209,7 +246,16 @@ async fn scoped_accepted_request_replay_does_not_schedule_work() {
 #[test]
 fn completed_scoped_operation_allows_new_normal_request() {
     let mut value = scoped();
+    value.lifecycle.interruption = Some(SandboxInterruption {
+        cause: SandboxInterruptionCause::RuntimeUnavailable,
+        detected_at: NOW.into(),
+        memory_limit_mib: value.profile.content.memory_mib,
+    });
+    value.lifecycle.home_recovery.as_mut().unwrap().resume_pause = Some(SandboxRecoveryPause {
+        notice: value.lifecycle.paused_notice.clone(),
+    });
     assert!(value.cancel_recovery_pause(NOW).unwrap());
+    let mut value = scoped_update(value);
     provision(&mut value, 'b');
     finish(&mut value);
     assert_eq!(value.status, SandboxStatus::Active);
@@ -232,7 +278,7 @@ fn completed_scoped_operation_allows_new_normal_request() {
 }
 
 #[test]
-fn ordinary_unscoped_failed_retry_and_recovery_remain_available() {
+fn ordinary_unscoped_failed_update_retains_rollback_and_recovery_authority() {
     let current = snapshot(true);
     assert!(current
         .sandbox
@@ -242,7 +288,8 @@ fn ordinary_unscoped_failed_retry_and_recovery_remain_available() {
     let mut retried = current.sandbox.clone();
     assert!(retried
         .request_runtime_update("image-v2".into(), false, NOW.into())
-        .unwrap());
+        .is_err());
+    assert_eq!(retried, current.sandbox);
     let lease = current
         .sandbox
         .operation_lease()
@@ -251,17 +298,23 @@ fn ordinary_unscoped_failed_retry_and_recovery_remain_available() {
         lease.op_kind,
         crate::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage
     );
-    let retry_lease = retried
-        .operation_lease()
-        .expect("retry retains operation custody");
+    let retry_lease = lease
+        .take_over("recovery-member".into(), lease.lease_until_ms)
+        .unwrap();
     assert_eq!(retry_lease.op_id, lease.op_id);
     assert_eq!(retry_lease.op_kind, lease.op_kind);
     assert_eq!(retry_lease.phase, lease.phase);
     assert_eq!(retry_lease.originating_fence(), lease.originating_fence());
-    assert!(retry_lease.op_fence >= lease.op_fence);
-    assert!(retried.runtime_update_request().unwrap().failure.is_none());
+    assert!(retry_lease.op_fence > lease.op_fence);
+    assert_eq!(retry_lease.deadline_at_ms, lease.deadline_at_ms);
+    assert!(retried.runtime_update_request().unwrap().failure.is_some());
     assert_eq!(retried.status, SandboxStatus::Rotating);
-    assert!(apply_unpublished_runtime_recovery(&current, &request(current.clone())).is_ok());
+    assert!(apply_unpublished_runtime_recovery(
+        &current,
+        &request(current.clone()),
+        successor(&current.sandbox, MajorOpKind::UpdateSandboxImage)
+    )
+    .is_ok());
 }
 
 // This read-only service fixture contains a Sandbox created by the supported

@@ -1,5 +1,5 @@
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentStatus};
 use mongodb::bson::{Bson, Document};
 
 pub(super) fn hydrate(row: &Document, agent: &mut Agent) -> Result<(), SandboxStoreError> {
@@ -36,4 +36,18 @@ fn operation_fence(document: &Document) -> Option<u64> {
         .or_else(|_| document.get_i32("op_fence").map(i64::from))
         .ok()?;
     u64::try_from(value).ok().filter(|fence| *fence > 0)
+}
+
+pub(super) fn work_pending(agent: &Agent) -> bool {
+    match agent.status {
+        AgentStatus::Starting
+        | AgentStatus::Stopping
+        | AgentStatus::Restarting
+        | AgentStatus::Deleting => true,
+        AgentStatus::Ready => agent
+            .work
+            .pending_skill()
+            .is_some_and(|skill| skill.origin.is_some()),
+        _ => false,
+    }
 }

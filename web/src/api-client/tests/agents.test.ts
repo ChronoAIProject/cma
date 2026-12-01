@@ -1,6 +1,16 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, RequestAborted, ValidationError } from '../index.js';
+import {
+  agent as snapshotAgent,
+  durable,
+  frame,
+  harness as snapshotHarness,
+  item as snapshotItem,
+  json as snapshotResponse,
+  page as snapshotPage,
+  sse,
+} from './agent-events-v2-fixtures.js';
 import {
   agent,
   agentSummary,
@@ -264,6 +274,87 @@ describe('Agent resource commands', () => {
 });
 
 describe('Agent durable projections', () => {
+  it('keeps Agent snapshot and stream cursors over events hidden from replay', async () => {
+    const { api, fetch } = snapshotHarness();
+    const statusChange = { type: 'status_changed', from: 'stopping', to: 'stopped' };
+    const page = {
+      ...snapshotPage(),
+      items: [snapshotItem(1), snapshotItem(2, statusChange)],
+    };
+    fetch.mockResolvedValueOnce(snapshotResponse(page));
+    expect(await api.snapshot(snapshotAgent)).toEqual(page);
+
+    const hidden = durable(3);
+    const visible = durable(4, statusChange);
+    const eventType = 'cma.agent.event';
+    fetch.mockResolvedValueOnce(
+      sse(frame(eventType, hidden, hidden.cursor) + frame(eventType, visible, visible.cursor)),
+    );
+    const onEvent = vi.fn();
+    const onCursor = vi.fn();
+    await api.events(snapshotAgent, {
+      afterCursor: page.through_cursor,
+      follow: false,
+      onEvent,
+      onCursor,
+    });
+    expect(onEvent.mock.calls).toEqual([
+      [{ type: eventType, data: hidden }],
+      [{ type: eventType, data: visible }],
+    ]);
+    expect(onCursor.mock.calls).toEqual([[hidden.cursor], [visible.cursor]]);
+
+    for (const hiddenKind of [
+      { type: 'work_completed', step: 'close_process' },
+      {
+        type: 'work_failed',
+        step: 'close_process',
+        failure: { class: 'runtime', detail: 'Fixture failure' },
+      },
+      {
+        type: 'initial_preparation_failed',
+        stage: 'add_worktree',
+        failure: { class: 'runtime', detail: 'Fixture diagnostic' },
+      },
+    ]) {
+      fetch.mockResolvedValueOnce(
+        snapshotResponse({ ...page, items: [snapshotItem(1, hiddenKind)] }),
+      );
+      await expect(api.snapshot(snapshotAgent)).rejects.toThrow(/type/);
+    }
+  });
+
+  it('uses lifecycle status transitions to track Stop, Restart and Delete', async () => {
+    const test = transport();
+    const transitions = [
+      ['ready', 'stopping'],
+      ['stopping', 'stopped'],
+      ['stopped', 'restarting'],
+      ['restarting', 'ready'],
+      ['stopped', 'deleting'],
+      ['deleting', 'deleted'],
+    ];
+    const items = transitions.map(([from, to], index) => ({
+      seq: index + 1,
+      appended_at: now,
+      kind: { type: 'status_changed', from, to },
+    }));
+    test.answer({ items });
+    expect(await test.client.agents.events(agent.id)).toEqual({ items });
+
+    for (const kind of [
+      { type: 'work_step_completed', step: 'close_process' },
+      {
+        type: 'initial_preparation_failed',
+        stage: 'add_worktree',
+        failure: { class: 'runtime', detail: 'Fixture diagnostic' },
+      },
+    ]) {
+      test.answer({ items: [{ ...items[0], kind }] });
+      await expect(test.client.agents.events(agent.id)).rejects.toBeInstanceOf(ProtocolError);
+    }
+  });
+
   it('refuses missing or malformed chronological transcript messages', async () => {
     const test = transport();
     const message = { sequence: 2, role: 'user', content: 'Review', appended_at: now };

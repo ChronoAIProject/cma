@@ -243,7 +243,6 @@ pub(in crate::store) async fn seal_in_transaction(
         "work_pending": false,
         "work_ready_at": &now,
         "work_lease_expires_at": Bson::Null,
-        "record.work.step": { "kind": "none" },
         "record.work.ready_at": &now,
         "record.work.attempts": 0,
     });

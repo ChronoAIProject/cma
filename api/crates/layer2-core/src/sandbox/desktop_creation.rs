@@ -6,7 +6,7 @@ use layer3_adapter::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, Sandbox, SandboxStatus};
+use super::{Agent, Sandbox};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -163,7 +163,7 @@ impl DesktopCreationService {
             return result;
         }
         if let Some(sandbox) = parent {
-            if sandbox.status != SandboxStatus::Active || sandbox.lifecycle.operation.is_some() {
+            if !sandbox.status.accepts_work() {
                 result.reason = "The selected Sandbox must already be active. Desktop creation will not restart it.".into();
                 return result;
             }
@@ -216,10 +216,7 @@ pub async fn prepare_desktop(
     }
     let unavailable =
         "Desktop preparation is unavailable. The original Agent and task are retained for retry.";
-    if sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
-        || agent.sandbox_id != sandbox.id
-    {
+    if !sandbox.status.accepts_work() || agent.sandbox_id != sandbox.id {
         return Err(unavailable);
     }
     let binding = sandbox.runtime.as_ref().ok_or(unavailable)?;

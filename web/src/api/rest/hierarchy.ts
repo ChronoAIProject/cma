@@ -5,6 +5,7 @@ import type {
   AgentSummary,
   FirstMessageState,
   SandboxDetail,
+  SandboxLifecycle,
   SandboxSummary,
   SandboxRuntimeUpdate,
   WorkspaceDetail,
@@ -52,6 +53,47 @@ function firstMessage(
       };
 }
 
+export function sandboxLifecycle(
+  value: Wire.SandboxLifecycle | undefined,
+): SandboxLifecycle | undefined {
+  if (value === undefined) return undefined;
+  const { result, interruption, operation } = value;
+  return {
+    pause: value.pause,
+    revive: value.revive,
+    result:
+      result === undefined
+        ? undefined
+        : {
+            state: result.state,
+            code: result.code,
+            operationId: result.operation_id,
+            startedAt: result.started_at,
+            resultDueAt: result.result_due_at,
+            continuing: result.continuing,
+            actions: result.actions,
+            retryAfterSeconds: result.retry_after_seconds,
+            ownerSlotReleased: result.owner_slot_released,
+          },
+    interruption:
+      interruption === undefined
+        ? undefined
+        : {
+            cause: interruption.cause,
+            detectedAt: interruption.detected_at,
+            memoryLimitMib: interruption.memory_limit_mib,
+          },
+    operation:
+      operation === undefined
+        ? undefined
+        : {
+            opId: operation.op_id,
+            opKind: operation.op_kind,
+            phase: operation.phase,
+          },
+  };
+}
+
 export function sandboxSummary(value: Wire.SandboxSummary): SandboxSummary {
   return {
     id: value.id,
@@ -62,61 +104,7 @@ export function sandboxSummary(value: Wire.SandboxSummary): SandboxSummary {
     status: value.status,
     runtimeUpdate:
       value.runtime_update === undefined ? undefined : runtimeUpdate(value.runtime_update),
-    lifecycle:
-      value.lifecycle === undefined
-        ? undefined
-        : {
-            result:
-              value.lifecycle.result === undefined
-                ? undefined
-                : {
-                    state: value.lifecycle.result.state,
-                    code: value.lifecycle.result.code,
-                    operationId: value.lifecycle.result.operation_id,
-                    startedAt: value.lifecycle.result.started_at,
-                    resultDueAt: value.lifecycle.result.result_due_at,
-                    continuing: value.lifecycle.result.continuing,
-                    actions: value.lifecycle.result.actions,
-                    retryAfterSeconds: value.lifecycle.result.retry_after_seconds,
-                    ownerSlotReleased: value.lifecycle.result.owner_slot_released,
-                    blockedRetirementStep: value.lifecycle.result.blocked_retirement_step,
-                  },
-            pause: value.lifecycle.pause,
-            revive: value.lifecycle.revive,
-            interruption:
-              value.lifecycle.interruption === undefined
-                ? undefined
-                : {
-                    cause: value.lifecycle.interruption.cause,
-                    detectedAt: value.lifecycle.interruption.detected_at,
-                    memoryLimitMib: value.lifecycle.interruption.memory_limit_mib,
-                  },
-            backgroundSave:
-              value.lifecycle.background_save === undefined
-                ? undefined
-                : {
-                    phase: value.lifecycle.background_save.phase,
-                    startedAt: value.lifecycle.background_save.started_at,
-                    capturedAt: value.lifecycle.background_save.captured_at,
-                    epoch: value.lifecycle.background_save.epoch,
-                  },
-            checkpoint:
-              value.lifecycle.checkpoint === undefined
-                ? undefined
-                : {
-                    phase: value.lifecycle.checkpoint.phase,
-                    startedAt: value.lifecycle.checkpoint.started_at,
-                    epoch: value.lifecycle.checkpoint.epoch,
-                  },
-            operation:
-              value.lifecycle.operation === undefined
-                ? undefined
-                : {
-                    purpose: value.lifecycle.operation.purpose,
-                    phase: value.lifecycle.operation.phase,
-                    startedAt: value.lifecycle.operation.started_at,
-                  },
-          },
+    lifecycle: sandboxLifecycle(value.lifecycle),
     profile: value.profile,
     alwaysOn: value.always_on,
     lastActivityAt: value.last_activity_at,
