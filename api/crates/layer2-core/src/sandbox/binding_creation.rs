@@ -1,7 +1,8 @@
 use super::binding::{BindingAdmissionFence, ProviderBinding};
 use super::service::{policy_error, store_error};
 use super::store::{
-    SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxStoreError,
+    BindingSandboxRetirement, BindingSandboxRetirementRole, SandboxAdmission, SandboxAdmissionName,
+    SandboxAdmissionResult, SandboxStoreError,
 };
 use super::*;
 use crate::profiles::{ModelAccess, SandboxProfileRevision, SandboxProfileSnapshot};
@@ -117,25 +118,13 @@ impl SandboxService {
         binding: &ProviderBinding,
         id: &crate::SandboxId,
     ) -> Result<bool, SandboxServiceError> {
-        use super::binding::{BindingState, BindingWork};
-        binding.validate().map_err(SandboxServiceError::Corrupt)?;
-        let allowed = binding.existing_agent.is_none()
-            && ((binding.state == BindingState::Retired
-                && matches!(
-                    binding.work,
-                    BindingWork::RetireCurrentConversations | BindingWork::RetireCurrentSandbox
-                )
-                && *id == binding.sandbox_id)
-                || (matches!(
-                    binding.work,
-                    BindingWork::RetirePreviousConversations | BindingWork::RetirePreviousSandbox
-                ) && binding
-                    .previous
-                    .as_ref()
-                    .is_some_and(|old| old.retire_sandbox && old.sandbox_id == *id)));
-        if !allowed {
-            return Err(SandboxServiceError::InvalidState);
-        }
+        let (role, operation_id) = binding.sandbox_retirement_authority(id).map_err(|error| {
+            if error == SandboxStoreError::Conflict {
+                SandboxServiceError::InvalidState
+            } else {
+                store_error(error)
+            }
+        })?;
         let Some(sandbox) = self.store.get_sandbox(id).await.map_err(store_error)? else {
             return Ok(true);
         };
@@ -152,9 +141,85 @@ impl SandboxService {
         }
         let sealed = self
             .store
-            .retire_owned_sandbox(&sandbox, &crate::now_rfc3339())
+            .retire_binding_sandbox(&BindingSandboxRetirement {
+                binding: BindingAdmissionFence::environment(binding),
+                role,
+                sandbox,
+                operation_id,
+                requested_at: crate::now_rfc3339(),
+            })
             .await
             .map_err(store_error)?;
         Ok(sealed.status == SandboxStatus::Retired)
+    }
+}
+
+impl ProviderBinding {
+    /// Bind retirement to the target role and generation across cleanup stages.
+    pub(super) fn sandbox_retirement_authority(
+        &self,
+        id: &crate::SandboxId,
+    ) -> Result<(BindingSandboxRetirementRole, String), SandboxStoreError> {
+        use super::binding::{BindingState, BindingWork};
+
+        self.validate().map_err(SandboxStoreError::Corrupt)?;
+        if self.existing_agent.is_some() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let (role, role_key, generation) = match self.work {
+            BindingWork::RetireCurrentConversations | BindingWork::RetireCurrentSandbox
+                if self.state == BindingState::Retired && self.sandbox_id == *id =>
+            {
+                (
+                    BindingSandboxRetirementRole::Current,
+                    "current",
+                    self.generation,
+                )
+            }
+            BindingWork::RetirePreviousConversations | BindingWork::RetirePreviousSandbox => {
+                let previous = self
+                    .previous
+                    .as_ref()
+                    .filter(|old| old.retire_sandbox && old.sandbox_id == *id)
+                    .ok_or(SandboxStoreError::Conflict)?;
+                (
+                    BindingSandboxRetirementRole::Previous,
+                    "previous",
+                    previous.generation,
+                )
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        let target = crate::profiles::content_digest(&(&self.binding_id, role_key, generation, id))
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let operation_id = crate::DeterministicKeyTree::ingress_scope_key(
+            self.owner.as_str(),
+            "binding-retire-sandbox",
+            &target,
+        );
+        Ok((role, operation_id))
+    }
+}
+
+impl BindingSandboxRetirement {
+    /// Qualify the binding and Sandbox snapshots read by the sealing store.
+    pub fn require_binding_authority(
+        &self,
+        binding: &ProviderBinding,
+        actual: &Sandbox,
+    ) -> Result<(), SandboxStoreError> {
+        if self.binding != BindingAdmissionFence::environment(binding)
+            || self.sandbox.id != actual.id
+            || self.sandbox.owner != binding.owner
+            || actual.owner != binding.owner
+            || actual.credential.source != binding.credential_source()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let (role, operation_id) = binding.sandbox_retirement_authority(&actual.id)?;
+        if self.role != role || self.operation_id != operation_id {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
     }
 }

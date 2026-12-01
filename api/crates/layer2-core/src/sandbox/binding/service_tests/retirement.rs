@@ -1,4 +1,8 @@
 use super::*;
+use crate::sandbox::store::{
+    BindingSandboxRetirement, BindingSandboxRetirementRole, SandboxEventStore, SandboxStoreError,
+    SandboxTransactionStore,
+};
 
 #[tokio::test]
 async fn absent_conversation_delete_commits_a_retiring_tombstone_while_admission_is_stopped() {
@@ -107,6 +111,9 @@ async fn binding_retirement_fences_paused_parent_before_waiting_for_conversation
         lease.op_kind,
         crate::sandbox::lifecycle::MajorOpKind::RetireSandbox
     );
+    let (role, operation_id) = retiring.sandbox_retirement_authority(&parent.id).unwrap();
+    assert_eq!(role, BindingSandboxRetirementRole::Current);
+    assert_eq!(lease.op_id, operation_id);
     assert!(parent.revive_eligibility().is_err());
     assert_eq!(
         f.binding().await.work,
@@ -127,6 +134,111 @@ async fn binding_retirement_fences_paused_parent_before_waiting_for_conversation
         .lock()
         .unwrap()
         .contains_key(&binding.sandbox_id));
+}
+
+#[tokio::test]
+async fn binding_retirement_store_rejects_a_revision_change_after_inspection() {
+    let f = fixture();
+    let binding = f.ready().await;
+    let (conversation, _) = f
+        .service
+        .ensure_conversation(&f.caller, &binding.binding_id, "conversation_one")
+        .await
+        .unwrap();
+    f.service
+        .reconcile_conversation(&binding, &conversation)
+        .await
+        .unwrap();
+    f.service
+        .retire(&f.caller, &binding.binding_id)
+        .await
+        .unwrap();
+    let retiring = f.binding().await;
+    let sandbox = f
+        .store
+        .get_sandbox(&binding.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = f
+        .store
+        .get_workspace(&binding.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = f
+        .store
+        .get_worktree(&conversation.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let agent = f
+        .store
+        .get_agent(&conversation.agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let capacity = f.store.owner_capacity(&binding.owner).await.unwrap();
+    let events = f.store.sandbox_events(&sandbox.id, 0, 20).await.unwrap();
+    let keys = f.custody.keys.lock().unwrap().clone();
+    let (role, operation_id) = retiring.sandbox_retirement_authority(&sandbox.id).unwrap();
+    let request = BindingSandboxRetirement {
+        binding: BindingAdmissionFence::environment(&retiring),
+        role,
+        sandbox: sandbox.clone(),
+        operation_id,
+        requested_at: crate::now_rfc3339(),
+    };
+    request
+        .require_binding_authority(&retiring, &sandbox)
+        .unwrap();
+    let mut wrong_role = request.clone();
+    wrong_role.role = BindingSandboxRetirementRole::Previous;
+    assert_eq!(
+        wrong_role.require_binding_authority(&retiring, &sandbox),
+        Err(SandboxStoreError::Conflict)
+    );
+    let mut wrong_operation = request.clone();
+    wrong_operation.operation_id.push('x');
+    assert_eq!(
+        wrong_operation.require_binding_authority(&retiring, &sandbox),
+        Err(SandboxStoreError::Conflict)
+    );
+
+    let mut newer = retiring.clone();
+    newer.advance_revision(crate::now_rfc3339()).unwrap();
+    f.store
+        .save_binding(Some(retiring.revision), newer)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.store.retire_binding_sandbox(&request).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        f.store.get_sandbox(&sandbox.id).await.unwrap(),
+        Some(sandbox.clone())
+    );
+    assert_eq!(
+        f.store.get_workspace(&workspace.id).await.unwrap(),
+        Some(workspace.clone())
+    );
+    assert_eq!(
+        f.store.sandbox_events(&sandbox.id, 0, 20).await.unwrap(),
+        events
+    );
+    assert_eq!(
+        f.store.get_worktree(&worktree.id).await.unwrap(),
+        Some(worktree.clone())
+    );
+    assert_eq!(
+        f.store.get_agent(&agent.id).await.unwrap(),
+        Some(agent.clone())
+    );
+    let after = f.store.owner_capacity(&binding.owner).await.unwrap();
+    assert_eq!(after.counts, capacity.counts);
+    assert_eq!(after.retiring_released, capacity.retiring_released);
+    assert_eq!(*f.custody.keys.lock().unwrap(), keys);
 }
 
 #[tokio::test]
