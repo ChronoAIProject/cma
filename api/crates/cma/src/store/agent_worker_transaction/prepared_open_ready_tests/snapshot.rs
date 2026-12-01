@@ -112,6 +112,8 @@ async fn prepared_open_ready_fences_each_supported_parent_envelope() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
+    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::{
         store::{
             SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
@@ -143,6 +145,50 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
         Some(SandboxLifecycleOperation::Pause { .. })
     ));
     assert!(pause.sandbox.lifecycle.home.is_some());
+    let parent_id = observed.sandbox.id.as_str();
+    let parent = store
+        .sandboxes
+        .find_one(doc! {"_id": parent_id})
+        .await
+        .unwrap()
+        .unwrap();
+    if !parent.contains_key("op_lease") {
+        // Install the canonical Pause custody on the legacy admission fixture.
+        let lease = ActiveOpLease::successor(
+            None,
+            format!("pause:{parent_id}"),
+            MajorOpKind::PauseSandbox,
+            "fixture-manager".into(),
+            mongodb::bson::DateTime::now().timestamp_millis(),
+        )
+        .unwrap();
+        let mut session = client.start_session().await.unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut session)
+            .await
+            .unwrap();
+        assert_eq!(
+            preempt_with_fence(
+                &store.sandboxes,
+                &mut session,
+                parent_id,
+                mongodb::bson::serialize_to_document(&lease).unwrap(),
+                doc! {"$set": {}},
+            )
+            .await
+            .unwrap(),
+            PreemptionOutcome::Applied { fence: 1 }
+        );
+        session.commit_transaction().await.unwrap();
+    }
+    let lease: ActiveOpLease = store
+        .sandboxes
+        .find_one(doc! {"_id": parent_id})
+        .await
+        .unwrap()
+        .and_then(|row| row.get_document("op_lease").ok().cloned())
+        .map(|lease| mongodb::bson::deserialize_from_document(lease).unwrap())
+        .expect("Pause custody");
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
     let paused = store
         .get_sandbox(&observed.sandbox.id)
         .await

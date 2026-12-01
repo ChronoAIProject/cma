@@ -1,6 +1,10 @@
 //! Replay loading and commit reconciliation for Mongo agent admission.
 
+pub(super) use super::agent_admission::binding_id;
+use super::agent_admission::exact_artifact_matches;
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use layer2_core::sandbox::agent_io::AdmissionReceipt as CommandReceipt;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError,
 };
@@ -24,6 +28,8 @@ pub(super) use unknown_existing::reconcile_existing;
 
 pub(super) struct CreatedReceipt {
     pub(super) creation: AgentCreation,
+    pub(super) startup_command: Option<CommandReceipt>,
+    pub(super) startup_hold: Option<String>,
     pub(super) provenance: layer2_core::sandbox::AgentCreationProvenance,
     pub(super) workspace: Workspace,
     pub(super) sandbox: Sandbox,
@@ -69,6 +75,15 @@ impl From<TransactionLogError> for LoadError {
         match error {
             TransactionLogError::Domain(error) => Self::Domain(error),
             TransactionLogError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
+impl From<GuardedWriteError> for LoadError {
+    fn from(error: GuardedWriteError) -> Self {
+        match error {
+            GuardedWriteError::Invalid(reason) => Self::Domain(SandboxStoreError::Corrupt(reason)),
+            GuardedWriteError::Mongo(error) => Self::Driver(error),
         }
     }
 }
@@ -173,6 +188,22 @@ async fn load_replay_with_session(
         };
     };
     let agent = read_agent(&agent_document).map_err(LoadError::Domain)?;
+    if agent_document.contains_key("startup_command") {
+        super::agent_log_segments::admission::first_message::command_witness(
+            store,
+            &agent_document,
+            &agent,
+            session,
+        )
+        .await?;
+    } else if agent_document
+        .get_document("op_lease")
+        .ok()
+        .and_then(|lease| lease.get_str("op_kind").ok())
+        == Some("start_agent")
+    {
+        return Err(LoadError::Domain(SandboxStoreError::Conflict));
+    }
     if let Some(binding) = &binding {
         Box::pin(super::agent_log_segments::admission::replay::require(
             store,
@@ -240,14 +271,6 @@ async fn load_replay_with_session(
     classify_replay(admission, creation)
         .map(Some)
         .map_err(LoadError::Domain)
-}
-
-pub(super) fn binding_id(admission: &AgentAdmission) -> Result<String, SandboxStoreError> {
-    layer2_core::profiles::content_digest(&(
-        admission.owner.as_str(),
-        admission.creation_key.as_str(),
-    ))
-    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
 pub(super) async fn replay_after_duplicate(
@@ -349,19 +372,28 @@ pub(super) async fn reconcile_created(
     .as_ref()
     .map(read_worktree)
     .transpose()?;
-    let agent = find_at_snapshot(
+    let agent_row = find_at_snapshot(
         &store.agents,
         doc! { "_id": receipt.creation.agent.id.as_str() },
         &mut session,
     )
-    .await?
-    .as_ref()
-    .map(read_agent)
-    .transpose()?;
-    if let Some(agent) = &agent {
+    .await?;
+    let agent = agent_row.as_ref().map(read_agent).transpose()?;
+    let command_matches = if let (Some(agent_row), Some(agent)) = (&agent_row, &agent) {
         super::trigger_first_messages::require_command_receipt_snapshot(store, agent, &mut session)
             .await?;
-    }
+        let startup = super::agent_log_segments::admission::first_message::command_witness(
+            store,
+            agent_row,
+            agent,
+            &mut session,
+        )
+        .await
+        .map_err(|error| load_error(error.into()))?;
+        startup.receipt == receipt.startup_command && startup.hold == receipt.startup_hold
+    } else {
+        false
+    };
     let provenance = find_at_snapshot(
         &store.agent_creation_provenance,
         doc! { "_id": receipt.creation.agent.id.as_str() },
@@ -440,21 +472,11 @@ pub(super) async fn reconcile_created(
         && worktree.as_ref() == Some(&receipt.creation.worktree)
         && agent.as_ref() == Some(&receipt.creation.agent)
         && provenance_matches
+        && command_matches
         && initial_log_matches
         && worktree_event_matches
         && agent_event_matches
         && revival_matches)
-}
-
-fn exact_artifact_matches<T: PartialEq>(
-    actual: Option<&T>,
-    expected: &T,
-) -> Result<bool, SandboxStoreError> {
-    match actual {
-        Some(actual) if actual == expected => Ok(true),
-        Some(_) => Err(SandboxStoreError::SequenceConflict),
-        None => Ok(false),
-    }
 }
 
 async fn find_at_snapshot(

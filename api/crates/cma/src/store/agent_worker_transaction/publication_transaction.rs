@@ -1,4 +1,5 @@
 //! Commit or abort one publication snapshot, including prepared eligibility.
+pub(in crate::store) use super::prepared_replay::publish_startup_ready;
 use super::*;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,

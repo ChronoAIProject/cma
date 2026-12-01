@@ -54,6 +54,7 @@ fn probe_base(now: &str, include_claimed: bool) -> Document {
     let mut filter = doc! {
         "document_schema_version": {"$in": [1_i64, 2_i64]},
         "work_pending": true,
+        "op_lease.op_kind": {"$ne": "start_agent"},
     };
     if !include_claimed {
         filter.insert(
@@ -85,6 +86,7 @@ pub(super) fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool)
 pub(super) fn marker_probe_filter(field: &str) -> Document {
     doc! {
         "work_pending": true,
+        "op_lease.op_kind": {"$ne": "start_agent"},
         field: {"$exists": true},
     }
 }

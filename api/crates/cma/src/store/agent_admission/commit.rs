@@ -1,5 +1,7 @@
 //! Catalogue and snapshot admissions share the current transaction and replay protocol.
 use super::*;
+use crate::store::agent_admission_records::{replay_at_snapshot, CreatedReceipt};
+use crate::store::agent_log_segments::admission::first_message::command_witness;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;
 use tracing::Instrument as _;
@@ -201,18 +203,21 @@ impl MongoSandboxStore {
                 }
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
-                    let reconciliation_time = session.operation_time().ok_or_else(|| {
-                        SandboxStoreError::Unavailable(format!(
-                            "agent admission commit remained unknown with no Mongo operation time: {error}"
-                        ))
-                    })?;
+                    let reconciliation_time = session.operation_time();
                     let commit_error = error.to_string();
                     let unresolved_error = commit_error.clone();
                     let store = self.clone();
                     return wait_for_reconciliation("agent admission commit", async move {
-                        if Box::pin(reconcile_created(&store, &receipt, reconciliation_time))
-                            .await?
-                        {
+                        let confirmed = match reconciliation_time {
+                            Some(time) => {
+                                Box::pin(reconcile_created(&store, &receipt, time)).await?
+                            }
+                            None => {
+                                Box::pin(reconcile_creation_receipt(&store, &admission, &receipt))
+                                    .await?
+                            }
+                        };
+                        if confirmed {
                             Ok(AgentAdmissionResult::Created(receipt.creation))
                         } else {
                             Err(SandboxStoreError::Unavailable(format!(
@@ -237,4 +242,58 @@ impl MongoSandboxStore {
             last_transient.unwrap_or_else(|| "no driver result".into())
         )))
     }
+}
+
+async fn reconcile_creation_receipt(
+    store: &MongoSandboxStore,
+    intent: &AgentAdmission,
+    expected: &CreatedReceipt,
+) -> Result<bool, SandboxStoreError> {
+    let mut snapshot = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let Some(actual) = replay_at_snapshot(store, intent, &mut snapshot).await? else {
+        return Ok(false);
+    };
+    let actual = actual.creation();
+    let original = &expected.creation;
+    if actual.agent.id != original.agent.id
+        || actual.agent.created_at != original.agent.created_at
+        || actual.agent.creation_fingerprint != original.agent.creation_fingerprint
+        || actual.agent.sandbox_id != original.agent.sandbox_id
+        || actual.agent.workspace_id != original.agent.workspace_id
+        || actual.worktree.id != original.worktree.id
+        || actual.worktree.path != original.worktree.path
+        || actual.initial_log != original.initial_log
+    {
+        return Ok(false);
+    }
+    let Some(row) = store
+        .agents
+        .find_one(doc! {"_id": actual.agent.id.as_str()})
+        .session(&mut snapshot)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+    else {
+        return Ok(false);
+    };
+    let startup = command_witness(store, &row, &actual.agent, &mut snapshot)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let Some(provenance) = store
+        .agent_creation_provenance
+        .find_one(doc! {"_id": actual.agent.id.as_str()})
+        .session(&mut snapshot)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+    else {
+        return Ok(false);
+    };
+    let provenance = crate::store::agent_provenance::read(&provenance)?;
+    Ok(provenance == expected.provenance
+        && startup.receipt == expected.startup_command
+        && startup.hold == expected.startup_hold)
 }
