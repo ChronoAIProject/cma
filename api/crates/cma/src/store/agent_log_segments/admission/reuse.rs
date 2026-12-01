@@ -183,7 +183,7 @@ pub(super) async fn reuse_profile_agent(
             .await
             .map_err(classify_agent_insert)?;
     }
-    if reuse_existing || prepared_only {
+    let revived_parent = if reuse_existing || prepared_only {
         let mut next_workspace = workspace.clone();
         next_workspace.revision = next_workspace
             .revision
@@ -199,17 +199,10 @@ pub(super) async fn reuse_profile_agent(
             scope,
         )
         .await?;
-        if let Some(event) = revival {
-            append_in_transaction(
-                store,
-                scope.session(),
-                &sandbox.id,
-                admission.event_at.clone(),
-                event,
-            )
-            .await?;
-        }
-    }
+        revival.is_some()
+    } else {
+        false
+    };
     if attached_first {
         let startup = first_message::startup_lease(store, &agent, scope.session()).await?;
         let fence = startup.as_ref().map(|lease| lease.op_fence);
@@ -260,6 +253,19 @@ pub(super) async fn reuse_profile_agent(
             }
         }
     }
+    let agent = if revived_parent {
+        // Revive can assign the selected Paused child a lease in this transaction.
+        let row = store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .session(scope.session())
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        read_agent(&row).map_err(ApplyError::Domain)?
+    } else {
+        agent
+    };
     let worktree = store
         .worktrees
         .find_one(doc! { "_id": agent.worktree_id.as_str() })
