@@ -1,3 +1,5 @@
+mod rollback_fence;
+
 use super::*;
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
@@ -182,10 +184,9 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     let remaining = u64::try_from(lease.deadline_at_ms.saturating_sub(now_ms)).unwrap_or_default();
     tokio::time::sleep(Duration::from_millis(remaining)).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(
-        fixture.lease(&agent.id).await.phase,
-        OpExecPhase::FencingRollback
-    );
+    let rollback_lease = fixture.lease(&agent.id).await;
+    assert_eq!(rollback_lease.phase, OpExecPhase::FencingRollback);
+    let rolling_back = harness.stored(&agent.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
@@ -200,6 +201,8 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         reservation.get_i64("authority_fence").unwrap()
             > i64::try_from(reply.authority_fence).unwrap()
     );
+    rollback_fence::assert_settled_fence(&fixture.database, &rolling_back, &rollback_lease, &row)
+        .await;
     assert!(!row.contains_key("agent_restart_open_qualification"));
     assert!(harness
         .backend
