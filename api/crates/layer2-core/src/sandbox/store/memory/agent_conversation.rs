@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,
 };
-use crate::sandbox::PendingAgentApprovals;
+use crate::sandbox::{AgentStatus, PendingAgentApprovals};
 use crate::seconds_from_rfc3339;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -133,7 +133,7 @@ impl AgentConversationStore for InMemorySandboxStore {
             .agents
             .get(&mutation.agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
-        if current.work.step.fences_conversation_output() {
+        if current.status == AgentStatus::Restarting {
             return Err(SandboxStoreError::Conflict);
         }
         crate::sandbox::turn_timeout::validate_ordinary_publication(current, &mutation)?;
@@ -371,7 +371,7 @@ fn commit_message(
     } else if state
         .agents
         .get(&current.id)
-        .is_some_and(|agent| agent.work.step.fences_conversation_output())
+        .is_some_and(|agent| agent.status == AgentStatus::Restarting)
         || actual.is_some_and(|checkpoint| {
             Some(checkpoint.runtime_generation) > current.conversation.runtime_generation
         })
