@@ -55,10 +55,13 @@ mod b3b_mongo_contracts {
     };
     use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::agent_io::{
-        AdmittedAgentCommand, AgentCommandStore, AgentCommandWorkerStore, CommandClaimRequest,
+        AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
+        AgentContent, CommandClaimRequest,
     };
     use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
-    use layer3_adapter::{ConversationInput, ConversationInputSender};
+    use layer3_adapter::{
+        ContentBlock, ConversationInput, ConversationInputSender, PromptIdentity,
+    };
     use mongodb::bson::{doc, Bson, Document};
     use mongodb::Client;
 
@@ -92,7 +95,7 @@ mod b3b_mongo_contracts {
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let readback = Arc::new(MongoSandboxStore::open(&peer, &name).await.unwrap());
         let at = layer2_core::now_rfc3339();
-        let (reviving, lease, original, parked) = store.admit_reopen_fixture(&at).await;
+        let (reviving, lease, original, parked, requested) = store.admit_reopen_fixture(&at).await;
         let command_id = &parked.receipt.envelope.command_id;
         let retained = reviving.retained_runtime_binding().unwrap();
         let handle = RuntimeHandle::new(retained.runtime_id.clone());
@@ -119,32 +122,14 @@ mod b3b_mongo_contracts {
                 controller: None,
             },
         };
-        let tombstone = RetainedDirectoryTombstone {
-            home_identity: runtime.home_identity.clone(),
-            incarnation_id: "wkt_retired".into(),
-            path: "/home/test/retired".into(),
-        };
+        let tombstone = requested.first().unwrap();
         let later = RetainedDirectoryTombstone {
             incarnation_id: "wkt_later".into(),
             ..tombstone.clone()
         };
-        let original_entry = mongodb::bson::serialize_to_document(&tombstone).unwrap();
+        let original_entry = mongodb::bson::serialize_to_document(tombstone).unwrap();
         let later_entry = mongodb::bson::serialize_to_document(&later).unwrap();
-        let sandboxes = client.database(&name).collection::<Document>("sandboxes");
         let filter = doc! { "_id": reviving.id.as_str() };
-        assert_eq!(
-            sandboxes
-                .update_one(
-                    filter.clone(),
-                    doc! {
-                        "$set": { "pending_dir_tombstones": [&original_entry] },
-                    }
-                )
-                .await
-                .unwrap()
-                .matched_count,
-            1
-        );
 
         let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
             runtime.clone(),
@@ -176,7 +161,7 @@ mod b3b_mongo_contracts {
                 &ctx.lease,
                 runtime.clone(),
                 agent,
-                vec![tombstone.clone()],
+                requested.clone(),
                 now_ms,
             )
         };
@@ -387,13 +372,33 @@ mod b3b_mongo_contracts {
             .await
             .unwrap();
         let _ = service.execute_claimed_command(&owner, &claimed).await;
-        assert!(matches!(
-            inputs.lock().unwrap().as_slice(),
-            [ConversationInput::RecoverablePrompt { .. }]
-        ));
         let delivered = peer.get_command(id).await.unwrap().unwrap();
         assert_eq!(delivered.receipt, command.receipt);
-        assert!(delivered.work.dispatch.is_some());
+        let dispatch = delivered.work.dispatch.as_ref().unwrap();
+        assert_eq!(dispatch.claim.command_id, *id);
+        let expected_id = PromptIdentity::new(
+            agent.conversation.conversation_id.as_deref().unwrap(),
+            dispatch.runtime_generation,
+            dispatch.turn_sequence,
+        );
+        let AgentCommand::Message { input, .. } = &command.receipt.envelope.command else {
+            panic!("the parked command must be a message");
+        };
+        let [AgentContent::Text {
+            text: expected_text,
+        }] = input.content.as_slice()
+        else {
+            panic!("the original command must contain one text input");
+        };
+        let sent = inputs.lock().unwrap();
+        let [ConversationInput::RecoverablePrompt { content, prompt_id }] = sent.as_slice() else {
+            panic!("expected exactly one recoverable prompt");
+        };
+        assert_eq!(*prompt_id, expected_id);
+        let [ContentBlock::Text(text)] = content.as_slice() else {
+            panic!("the retained input must contain its original text");
+        };
+        assert_eq!(&text.text, expected_text);
     }
 
     #[tokio::test]

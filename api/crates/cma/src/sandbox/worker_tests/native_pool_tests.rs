@@ -62,7 +62,7 @@ impl Pools {
                 image: layer3_adapter::RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: BTreeMap::from([
-                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
