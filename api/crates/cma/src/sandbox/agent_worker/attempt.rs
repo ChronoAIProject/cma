@@ -1,5 +1,6 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
+use futures_util::FutureExt as _;
 use layer2_core::agent_ownership::{
     AgentPlacementTarget, ScopedCandidate, ScopedCursor, WorkScope,
 };
@@ -253,10 +254,32 @@ impl AgentWorker {
                         return Ok(ScheduleOutcome::Idle);
                     }
                     let store = self.dependencies.store.as_ref();
-                    let startup = store
-                        .claim_in(&scope, candidate, now, attempt.workspace_wait_revision())
+                    // Register before the read so a readiness commit during
+                    // the claim can trigger one fresh fenced observation.
+                    let mut readiness = self
+                        .config
+                        .parent_readiness
+                        .as_ref()
+                        .map(|notify| Box::pin(notify.notified()));
+                    if let Some(hint) = readiness.as_mut() {
+                        hint.as_mut().enable();
+                    }
+                    let claim_startup = || {
+                        store.claim_in(&scope, candidate, now, attempt.workspace_wait_revision())
+                    };
+                    let mut startup = claim_startup()
                         .await
                         .map_err(|error| attempt.claim(error))?;
+                    if startup.is_none()
+                        && scope_is_current()
+                        && readiness
+                            .as_mut()
+                            .is_some_and(|hint| hint.as_mut().now_or_never().is_some())
+                    {
+                        startup = claim_startup()
+                            .await
+                            .map_err(|error| attempt.claim(error))?;
+                    }
                     let claim = match startup {
                         Some(startup) => Some(
                             super::support::effects::AgentOperationClaim::from_startup(startup)
