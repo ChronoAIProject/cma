@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::{SandboxReviveCause, WorkspaceOrigin, WorkspaceStatus, WorkspaceWorkStep};
 
 #[async_trait]
@@ -193,6 +194,79 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
 
 #[async_trait]
 impl WorkspaceWorkerStore for InMemorySandboxStore {
+    async fn due_workspace_work_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: &str,
+        after: Option<&ScopedCursor<(String, WorkspaceId)>>,
+        limit: u16,
+    ) -> Result<DuePage<Workspace, (String, WorkspaceId)>, SandboxStoreError> {
+        if limit == 0
+            || limit > MAX_PAGE_SIZE
+            || after.is_some_and(|key| !scope.accepts_cursor(key))
+        {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        if scope.protocol != PROTOCOL_VERSION {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut candidates = self
+            .lock()
+            .workspaces
+            .values()
+            .filter(|workspace| {
+                workspace.work.is_due(now)
+                    && after.is_none_or(|key| {
+                        (&workspace.work.ready_at, &workspace.id) > (&key.after.0, &key.after.1)
+                    })
+            })
+            .filter_map(|workspace| {
+                let shard_id = crate::sandbox_shard_id(workspace.sandbox_id.as_str());
+                scope.buckets.binary_search(&shard_id).ok()?;
+                Some(ScopedCandidate {
+                    id: workspace.clone(),
+                    sandbox_id: workspace.sandbox_id.clone(),
+                    shard_id,
+                    placement_revision: scope.placement_revision,
+                })
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_unstable_by(|a, b| {
+            (&a.id.work.ready_at, &a.id.id).cmp(&(&b.id.work.ready_at, &b.id.id))
+        });
+        candidates.truncate(usize::from(limit));
+        let next = candidates
+            .last()
+            .filter(|_| candidates.len() == usize::from(limit))
+            .map(|row| ScopedCursor {
+                placement_revision: scope.placement_revision,
+                after: (row.id.work.ready_at.clone(), row.id.id.clone()),
+            });
+        Ok(DuePage { candidates, next })
+    }
+
+    async fn claim_workspace_work_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<Workspace>,
+        now: String,
+        lease_expires_at: String,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        if scope.protocol != PROTOCOL_VERSION
+            || !scope.accepts(candidate)
+            || candidate.sandbox_id != candidate.id.sandbox_id
+        {
+            return Ok(None);
+        }
+        self.claim_workspace(
+            &candidate.id.id,
+            Some(&candidate.id),
+            scope.member_instance_id,
+            &now,
+            lease_expires_at,
+        )
+    }
+
     async fn due_workspace_work(
         &self,
         now: &str,
@@ -278,6 +352,19 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
+        self.claim_workspace(id, None, holder, &now, lease_expires_at)
+    }
+}
+
+impl InMemorySandboxStore {
+    fn claim_workspace(
+        &self,
+        id: &WorkspaceId,
+        expected: Option<&Workspace>,
+        holder: &str,
+        now: &str,
+        lease_expires_at: String,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
         let mut state = self.lock();
         let Some(current) = state.workspaces.get(id) else {
             return Ok(None);
@@ -286,7 +373,10 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
-        if !current.work.is_due(&now)
+        if expected.is_some_and(|expected| expected != current)
+            || parent.owner != current.owner
+            || parent.retirement_archive_pending()
+            || !current.work.is_due(now)
             || parent.lifecycle.checkpoint_capture.is_some()
             || parent.defers_lifecycle_workspace(current)
             || parent.status == SandboxStatus::Rotating
@@ -296,7 +386,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut claimed = current.clone();
         claimed
             .work
-            .claim(holder.to_string(), &now, lease_expires_at)
+            .claim(holder.to_string(), now, lease_expires_at)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         claimed.revision = claimed
             .revision
