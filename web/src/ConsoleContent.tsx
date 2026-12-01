@@ -71,7 +71,7 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
-  const panels = useAgentPanel(user.id, selectedAgent);
+  const panels = useAgentPanel(user.id, selectedAgent, surfaceRef);
   const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen } = panels;
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
@@ -375,7 +375,7 @@ export function ConsoleContent({
               fullscreenFallback={panels}
               conversation={ready?.conversation}
               observation={computerObservation}
-              onClose={() => setPanel(undefined)}
+              onClose={panels.closePanel}
               {...fileDownload.sidePanel}
               publicationScope={artifactPublicationScope}
               historyLoading={ready?.historyLoading || !!ready?.historyUnavailable}
