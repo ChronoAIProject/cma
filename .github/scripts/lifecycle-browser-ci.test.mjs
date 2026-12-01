@@ -9,6 +9,15 @@ const workflow = readFileSync(
 );
 const suites = [
   {
+    name: "Local Artifacts and Settings focus contracts",
+    id: "artifacts_settings_focus",
+    timeoutMinutes: 5,
+    config: "artifacts-settings-focus",
+    evidence: "CMA_ARTIFACTS_SETTINGS_EVIDENCE_DIR",
+    directory: "cma-artifacts-settings-focus",
+    files: ["artifacts-settings-focus"],
+  },
+  {
     name: "Local resource lifecycle contracts",
     id: "resource_lifecycle",
     timeoutMinutes: 8,
@@ -180,9 +189,50 @@ function requireLiteral(config, property, value) {
   assert.deepEqual(
     [...entries].map((entry) => entry[1].trim()),
     [value],
-    `Document config must set ${property} exactly once to ${value}`,
+    `Browser config must set ${property} exactly once to ${value}`,
   );
 }
+
+const desktopConfig = readFileSync(
+  new URL("../../web/e2e/desktop-conversation.config.ts", import.meta.url),
+  "utf8",
+);
+const desktopCommand = "npx playwright test --config e2e/desktop-conversation.config.ts";
+const keyboardFiles = [
+  "command-search-selection.check.ts",
+  "gateway-docs-fragment.check.ts",
+];
+
+function verifyDesktopKeyboard(workflow, config) {
+  const name = "Desktop and conversation browser layout";
+  const job = jobRunning(workflow, name);
+  const step = job.split(`name: "${name}"`)[1]?.split("\n      -")[0];
+  assert.equal(step?.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], desktopCommand);
+  assert.doesNotMatch(step, /continue-on-error|\bif:/);
+  const build = job.indexOf('name: "Production build"');
+  assert.ok(build >= 0 && build < job.indexOf(desktopCommand));
+  assert.doesNotMatch(config, /\b(?:testIgnore|grep|grepInvert|projects|shard|repeatEach)\b|\.\.\./);
+  assert.equal([...config.matchAll(/\btestMatch['"]?\s*:/g)].length, 1);
+  const selection = config.match(/testMatch:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+  const files = [...selection.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  for (const file of keyboardFiles)
+    assert.ok(files.includes(file), `Desktop config must discover ${file}`);
+  requireLiteral(config, "testDir", "'.'");
+  requireLiteral(config, "retries", "0");
+  requireLiteral(config, "forbidOnly", "true");
+}
+
+test("Web runs the shell keyboard regressions after the production build", () =>
+  verifyDesktopKeyboard(workflow, desktopConfig));
+test("shell keyboard regressions cannot be omitted or filtered", () => {
+  for (const file of keyboardFiles)
+    assert.throws(() =>
+      verifyDesktopKeyboard(workflow, desktopConfig.replace(`'${file}'`, "'other.check.ts'")),
+    );
+  assert.throws(() =>
+    verifyDesktopKeyboard(workflow.replace(desktopCommand, `${desktopCommand} --grep subset`), desktopConfig),
+  );
+});
 
 function verifyDocuments(workflow, config) {
   const job = jobRunning(workflow, "Document navigation and creation recovery");
