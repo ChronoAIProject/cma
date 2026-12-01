@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub const BOOTSTRAP_RUNTIME_PATH: &str = "/runtime/bootstrap";
+pub const BOOTSTRAP_PREPARED_RUNTIME_PATH: &str = "/runtime/bootstrap/prepared";
 pub const INITIALIZE_WORKSPACE_PATH: &str = "/runtime/workspaces/initialize";
 pub const REMOVE_WORKSPACE_PATH: &str = "/runtime/workspaces/remove";
 pub const OPEN_AGENT_COMPLETE_PATH: &str = "/runtime/agents/open-complete";
@@ -126,6 +127,26 @@ pub struct BootstrapRuntimePayload {
 pub struct BootstrapRuntimeReceipt {
     pub rt_op_id: String,
     pub default_workspace: PublishedWorkspace,
+    pub install_commands: Vec<CommandReceipt>,
+}
+
+pub type BootstrapPreparedRuntimeRequest = FencedRequest<BootstrapPreparedRuntimePayload>;
+pub type BootstrapPreparedRuntimeResponse = FencedReceipt<BootstrapPreparedRuntimeReceipt>;
+
+/// Install an unowned native worker before its separate Workspace preparation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapPreparedRuntimePayload {
+    pub rt_op_id: String,
+    pub install: CommandPlan,
+}
+
+/// The durable installation proof that the prepared worker carries into adoption.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapPreparedRuntimeReceipt {
+    pub rt_op_id: String,
+    pub install_request_sha256: String,
     pub install_commands: Vec<CommandReceipt>,
 }
 

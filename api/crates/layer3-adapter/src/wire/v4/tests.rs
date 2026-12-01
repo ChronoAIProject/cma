@@ -127,6 +127,33 @@ fn bootstrap_preserves_credential_install_and_default_workspace() {
 }
 
 #[test]
+fn prepared_bootstrap_carries_only_installation_and_its_durable_receipt() {
+    assert_eq!(
+        BOOTSTRAP_PREPARED_RUNTIME_PATH,
+        "/runtime/bootstrap/prepared"
+    );
+    let request = json!({"rt_op_id": OP, "install": commands()});
+    assert_request::<BootstrapPreparedRuntimeRequest>(request.clone());
+    assert_receipt::<BootstrapPreparedRuntimeResponse>(json!({
+        "rt_op_id": OP, "install_request_sha256": "a".repeat(64), "install_commands": []
+    }));
+
+    for (field, value) in [
+        ("credential", credential()),
+        ("default_workspace", workspace()),
+    ] {
+        let mut invalid = request.clone();
+        invalid[field] = value;
+        assert!(
+            serde_json::from_value::<BootstrapPreparedRuntimeRequest>(json!({
+                "authority_fence": FENCE, "request": invalid
+            }))
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn workspace_posts_preserve_setup_publication_and_removal_scope() {
     assert_request::<InitializeWorkspaceRequest>(json!({
         "rt_op_id": OP, "workspace": workspace(), "setup": commands()
