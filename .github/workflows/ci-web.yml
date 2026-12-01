@@ -290,6 +290,23 @@ jobs:
           path: "${{ runner.temp }}/cma-sandbox-filter"
           retention-days: 1
       -
+        name: "Local Agents inventory accessibility contracts"
+        id: agents_inventory
+        timeout-minutes: 5
+        env:
+          CMA_AGENTS_INVENTORY_EVIDENCE_DIR: "${{ runner.temp }}/cma-agents-inventory"
+        run: |
+          node node_modules/playwright/cli.js test --config e2e/agents-inventory.config.ts --list
+          node node_modules/playwright/cli.js test --config e2e/agents-inventory.config.ts
+      -
+        name: "Agents inventory failure evidence"
+        if: "failure() && steps.agents_inventory.outcome == 'failure'"
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+        with:
+          name: "agents-inventory-failure"
+          path: "${{ runner.temp }}/cma-agents-inventory"
+          retention-days: 1
+      -
         name: "Local New agent request isolation"
         id: new_agent_request
         timeout-minutes: 5

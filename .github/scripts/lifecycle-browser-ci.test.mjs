@@ -39,6 +39,15 @@ const suites = [
     directory: "cma-sandbox-filter",
     files: ["sandbox-status-filter", "sandbox-sidebar-scroll"],
   },
+  {
+    name: "Local Agents inventory accessibility contracts",
+    id: "agents_inventory",
+    timeoutMinutes: 5,
+    config: "agents-inventory",
+    evidence: "CMA_AGENTS_INVENTORY_EVIDENCE_DIR",
+    directory: "cma-agents-inventory",
+    files: ["agents-inventory-accessibility"],
+  },
 ];
 
 function invocation(suite) {
