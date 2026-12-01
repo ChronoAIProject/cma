@@ -144,15 +144,15 @@ impl MongoSandboxStore {
             let snapshot =
                 validate_lineage_transaction(self, &record.requester, session, false).await?;
             let sandbox = &snapshot.resource.lineage.sandbox;
-            let hot_grant_superseded =
-                match (expected, next, record.progress.sandbox_operation_fence) {
-                    (AgentAccessPhase::Updating, AgentAccessPhase::Notifying, Some(captured)) => {
-                        super::grant::read_sandbox_operation_fence(self, &sandbox.id, session)
-                            .await?
-                            != captured
-                    }
-                    _ => false,
-                };
+            let hot_grant_superseded = if expected == AgentAccessPhase::Updating
+                && next == AgentAccessPhase::Notifying
+            {
+                let current =
+                    super::grant::read_sandbox_operation_fence(self, &sandbox.id, session).await?;
+                record.progress.sandbox_operation_fence != Some(current)
+            } else {
+                false
+            };
             let parent_operation = if next == AgentAccessPhase::Granting
                 || record.phase == AgentAccessPhase::Reviving && next == AgentAccessPhase::Notifying
             {
@@ -184,6 +184,11 @@ impl MongoSandboxStore {
                 }).session(&mut *session).await? > 0 { return Err(AgentAccessError::Conflict.into()); }
                 record.phase = next;
                 record.progress = progress.clone();
+                if expected == AgentAccessPhase::Reviving && next == AgentAccessPhase::Notifying {
+                    // validate_progress proved the exact completed Revive above.
+                    record.progress.sandbox_operation_fence =
+                        parent_operation.as_ref().map(|lease| lease.op_fence);
+                }
             }
             fence(self, &snapshot, session).await?;
             let revision = record.revision;
@@ -282,7 +287,6 @@ fn validate_progress(
     snapshot: &layer2_core::sandbox::store::AgentProvenanceSnapshot,
     parent_operation: Option<&ActiveOpLease>,
 ) -> Result<(), AgentAccessError> {
-    use layer2_core::sandbox::SandboxWorkStep;
     let sandbox = &snapshot.resource.lineage.sandbox;
     if next == AgentAccessPhase::WaitingQuiet && *progress != AgentAccessProgress::default() {
         return Err(AgentAccessError::Conflict);
@@ -318,11 +322,6 @@ fn validate_progress(
             .ok_or(AgentAccessError::NotFound)?;
         let services = sandbox.credential.effective_reaches();
         if sandbox.status != SandboxStatus::Active
-            || sandbox.lifecycle.operation.is_some()
-            || !matches!(
-                sandbox.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
             || (record.phase == AgentAccessPhase::Reviving
                 && parent_operation.is_none_or(|lease| {
                     !super::grant::matches_completed_operation(
@@ -332,14 +331,12 @@ fn validate_progress(
                     )
                 }))
             || (record.phase == AgentAccessPhase::Updating
-                && progress.hot_update.as_ref().is_none_or(|hot| {
-                    sandbox.runtime.as_ref() != Some(&hot.runtime)
-                        || sandbox.lifecycle.next_authority != hot.lifecycle_next_authority
-                }))
+                && progress
+                    .hot_update
+                    .as_ref()
+                    .is_none_or(|hot| sandbox.runtime.as_ref() != Some(&hot.runtime)))
             || (record.phase == AgentAccessPhase::Updating
-                && (sandbox.work.lease.is_some()
-                    || sandbox.lifecycle.checkpoint_capture.is_some()
-                    || !sandbox.credential.revoke_debt.is_empty()
+                && (!sandbox.credential.revoke_debt.is_empty()
                     || sandbox
                         .credential
                         .service_scope

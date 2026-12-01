@@ -310,7 +310,8 @@ async fn mongo_hot_notification_transition_requires_old_key_revoked_and_exact_sc
     let mut progress = applied.progress.clone();
     progress.delivered_credential = ready.credential.current.clone();
     progress.delivered_runtime = ready.runtime.clone();
-    for case in 0..4 {
+    assert_eq!(applied.progress.sandbox_operation_fence, Some(0));
+    for case in 0..3 {
         let mut changed = ready.clone();
         match case {
             0 => changed
@@ -323,8 +324,7 @@ async fn mongo_hot_notification_transition_requires_old_key_revoked_and_exact_sc
                 .unwrap()
                 .services
                 .push(ServiceId::new("unexpected")),
-            2 => changed.credential.service_scope.as_mut().unwrap().revision += 1,
-            _ => changed.lifecycle.next_authority += 1,
+            _ => changed.credential.service_scope.as_mut().unwrap().revision += 1,
         }
         put(&store, &changed).await;
         assert_eq!(
@@ -360,17 +360,11 @@ async fn mongo_hot_notification_transition_requires_old_key_revoked_and_exact_sc
 async fn mongo_hot_notification_transition_settles_superseded_sandbox_fence() {
     let (client, name, store, original) = super::super::tests::approved_fixture().await;
     let lease = original.lease.as_ref().unwrap();
-    let mut applied = store
+    let applied = store
         .grant_live_access_request_services(lease)
         .await
         .unwrap();
-    // Model the immutable fence captured by an admission that saw no retained operation.
-    applied.progress.sandbox_operation_fence = Some(0);
-    store
-        .agent_access_requests
-        .replace_one(doc! {"_id": &applied.id}, document(&applied).unwrap())
-        .await
-        .unwrap();
+    assert_eq!(applied.progress.sandbox_operation_fence, Some(0));
     let mut sandbox = store
         .get_sandbox(&applied.requester.sandbox_id)
         .await

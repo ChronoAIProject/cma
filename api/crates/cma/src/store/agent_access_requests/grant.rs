@@ -170,10 +170,18 @@ pub(super) async fn read_sandbox_operation_fence(
         .session(&mut *session)
         .await?
         .ok_or(AgentAccessError::NotFound)?;
-    match retained_lifecycle_lease(&row)? {
-        None => Ok(0),
-        Some(lease) if lease.op_fence > 0 => Ok(lease.op_fence),
-        Some(_) => Err(AgentAccessError::Unavailable.into()),
+    sandbox_operation_fence(&row).map_err(Into::into)
+}
+
+pub(super) fn sandbox_operation_fence(row: &Document) -> Result<u64, AgentAccessError> {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => Ok(0),
+        Some(Bson::Document(lease)) => match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) if *fence > 0 => Ok(*fence as u64),
+            Some(Bson::Int64(fence)) if *fence > 0 => Ok(*fence as u64),
+            _ => Err(AgentAccessError::Unavailable),
+        },
+        _ => Err(AgentAccessError::Unavailable),
     }
 }
 

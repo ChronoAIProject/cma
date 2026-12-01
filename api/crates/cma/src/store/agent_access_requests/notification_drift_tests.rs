@@ -2,10 +2,11 @@ use super::*;
 use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::agent_io::{
-    AgentResponseStatus, CommandClaim, CommandDispatch, CommandFailure,
+    AgentCommandStore, AgentResponseStatus, CommandClaim, CommandDispatch, CommandFailure,
+    CommandLedgerError, CommandReservation, CommandReservationResult,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStore};
 use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
 
 async fn put_sandbox(store: &MongoSandboxStore, sandbox: &Sandbox) {
@@ -88,6 +89,131 @@ async fn mongo_notification_refuses_new_operation_fence_before_intent() {
         0
     );
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_reservation_rechecks_the_hot_grant_fence() {
+    for already_admitted in [false, true] {
+        let (client, name, store, approved) = super::super::super::tests::approved_fixture().await;
+        let lease = approved.lease.as_ref().unwrap();
+        let applied = store
+            .grant_live_access_request_services(lease)
+            .await
+            .unwrap();
+        assert_eq!(applied.progress.sandbox_operation_fence, Some(0));
+        let mut sandbox = current_sandbox(&store, &applied).await;
+        sandbox.credential.key_generation += 1;
+        let credential = sandbox.credential.current.as_mut().unwrap();
+        credential.generation = sandbox.credential.key_generation;
+        credential.provider_key_id = "notification-delivered-key".into();
+        put_sandbox(&store, &sandbox).await;
+
+        let mut progress = applied.progress.clone();
+        progress.delivered_runtime = sandbox.runtime.clone();
+        progress.delivered_credential = sandbox.credential.current.clone();
+        store
+            .advance_access_request(
+                lease,
+                AgentAccessPhase::Updating,
+                AgentAccessPhase::Notifying,
+                progress,
+            )
+            .await
+            .unwrap();
+        let selected = store.prepare_access_notification(lease).await.unwrap();
+        assert_eq!(selected.phase, AgentAccessPhase::Notifying);
+        let (agent, sandbox) = store
+            .verify_access_request_lineage(&selected)
+            .await
+            .unwrap();
+        let command = command(&selected);
+        let request = CommandReservation {
+            binding: None,
+            envelope: command.receipt.envelope,
+            key_sha256: command.key_sha256,
+            response_id: command.receipt.response_id,
+            admitted_at: command.receipt.admitted_at,
+            queue_deadline: command.queue_deadline,
+            queue_capacity: 4,
+            expected_agent_revision: agent.revision,
+            parent: SandboxMutationGuard::capture(&sandbox),
+            policy: layer2_core::resource_access::ResourcePolicyFence {
+                sandbox_id: sandbox.id.clone(),
+                sandbox_created_at: sandbox.created_at.clone(),
+                policy_revision: 0,
+            },
+            authority_deadline: None,
+            admission_audit: None,
+        };
+        let fence = selected.progress.sandbox_operation_fence.unwrap();
+        if !already_admitted {
+            for (lease, error) in [
+                (mongodb::bson::Bson::Null, CommandLedgerError::StaleClaim),
+                (
+                    doc! {"op_fence": 7_i32}.into(),
+                    CommandLedgerError::StaleClaim,
+                ),
+                (
+                    doc! {"op_fence": 7_i64}.into(),
+                    CommandLedgerError::StaleClaim,
+                ),
+                (doc! {"op_fence": 0_i32}.into(), CommandLedgerError::Corrupt),
+                (doc! {"op_fence": 0_i64}.into(), CommandLedgerError::Corrupt),
+                (
+                    doc! {"op_fence": [7_i64]}.into(),
+                    CommandLedgerError::Corrupt,
+                ),
+            ] {
+                store
+                    .sandboxes
+                    .update_one(
+                        doc! {"_id": sandbox.id.as_str()},
+                        doc! {"$set": {"op_lease": lease}},
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    store
+                        .reserve_command_at_sandbox_fence(request.clone(), 100)
+                        .await,
+                    Err(error),
+                );
+            }
+            store
+                .sandboxes
+                .update_one(
+                    doc! {"_id": sandbox.id.as_str()},
+                    doc! {"$unset": {"op_lease": ""}},
+                )
+                .await
+                .unwrap();
+        }
+        let original = if already_admitted {
+            let CommandReservationResult::Created(command) = store
+                .reserve_command_at_sandbox_fence(request.clone(), fence)
+                .await
+                .unwrap()
+            else {
+                panic!("first notification must be admitted once");
+            };
+            Some(command)
+        } else {
+            None
+        };
+        install_new_operation_fence(&store, &selected).await;
+        assert_eq!(
+            store.reserve_command_at_sandbox_fence(request, fence).await,
+            original.map_or(Err(CommandLedgerError::StaleClaim), |command| {
+                Ok(CommandReservationResult::Existing(command))
+            }),
+        );
+        assert_eq!(
+            store.agent_commands.count_documents(doc! {}).await.unwrap(),
+            u64::from(already_admitted),
+        );
+        client.database(&name).drop().await.unwrap();
+    }
 }
 
 #[tokio::test]

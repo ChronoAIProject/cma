@@ -60,6 +60,12 @@ impl AgentAccessWorker {
             {
                 Some(status) => status,
                 None => {
+                    let Some(expected_fence) = record.progress.sandbox_operation_fence else {
+                        self.store
+                            .fail_access_request(lease, "agent_notification_authority_unproved")
+                            .await?;
+                        return Ok(());
+                    };
                     if matches!(
                         sandbox.status,
                         SandboxStatus::Pausing | SandboxStatus::Paused
@@ -86,7 +92,7 @@ impl AgentAccessWorker {
                             credential,
                             CommandSubmissionSource::Api,
                             submission,
-                            record.progress.sandbox_operation_fence,
+                            Some(expected_fence),
                         )
                         .await
                         .map_err(command_error)?
