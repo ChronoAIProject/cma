@@ -116,6 +116,8 @@ fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
 }
 
 impl super::AgentWorker {
+    /// Returns whether this attempt installed a recording. Recovery callers
+    /// can skip a redundant wake when the exact recording was already live.
     pub(super) async fn attach_runtime_witness(
         &self,
         store: &MongoSandboxStore,
@@ -146,6 +148,12 @@ impl super::AgentWorker {
         let fence = observed.attachment.authority_fence;
         let reuse = records_attachment(registry, target, &authority.token, fence);
         if !reuse {
+            if registry
+                .published_attachment(target)
+                .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
             let channel = self
                 .reconnect_runtime_witness(authority, &observed, updates)

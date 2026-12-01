@@ -170,7 +170,7 @@ pub(super) async fn crash_before_first_prompt_write_keeps_the_original_binding()
 pub(super) async fn recover_startup_attachment(
     fixture: &mut super::first_message_contention_tests::scoped_startup::Fixture,
     ready: &Agent,
-    authority: &layer2_core::agent_ownership::Authority,
+    authority: &Arc<layer2_core::agent_ownership::Authority>,
     command_id: &layer2_core::ids::AgentCommandId,
 ) {
     fixture.harness.registry.detach_owner(&authority.token);

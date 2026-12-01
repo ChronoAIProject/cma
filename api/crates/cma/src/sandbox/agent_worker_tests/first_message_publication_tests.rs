@@ -483,7 +483,10 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
     let conversation = snapshot.agents[&slot].to_string();
     assert_eq!(prompt.slot, slot);
-    assert_eq!(prompt.conversation_id.as_str(), conversation);
+    assert_eq!(
+        prompt.conversation_id,
+        layer3_adapter::ConversationId::new(&conversation)
+    );
     assert_eq!(prompt.handle, fixture.harness.runtime);
     assert_eq!(prompt.authority_fence, lease.op_fence);
     assert_eq!(
