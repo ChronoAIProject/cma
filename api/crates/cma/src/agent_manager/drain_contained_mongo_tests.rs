@@ -279,3 +279,95 @@ async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() 
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[cfg(unix)]
+const SIGTERM_READY: &str = "DRAIN_SIGNAL_HANDLER_READY";
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn sigterm_publishes_draining_before_handoff_and_exits_within_25s() {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "agent_manager::drain::drain_sigterm_child",
+            "--nocapture",
+        ])
+        .kill_on_drop(true)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let line = output.next_line().await.unwrap();
+            let Some(line) = line else {
+                panic!("drain child exited before installing SIGTERM handling");
+            };
+            if line.ends_with(SIGTERM_READY) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let status = tokio::time::timeout_at(deadline, async {
+        assert!(Command::new("kill")
+            .arg("-TERM")
+            .arg(child.id().unwrap().to_string())
+            .status()
+            .await
+            .unwrap()
+            .success());
+        child.wait().await.unwrap()
+    })
+    .await
+    .expect("drain child did not exit within 25s of SIGTERM");
+    assert!(status.success(), "{status}");
+}
+
+#[cfg(unix)]
+pub(super) async fn run_sigterm_child() {
+    let (client, name, manager, authority, receiver) = fixture(
+        false,
+        false,
+        MaintenancePolicy::ContainFailures,
+        "CHRONO_TEST_MONGODB_URI",
+    )
+    .await;
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut terminate = signal(SignalKind::terminate()).unwrap();
+    println!("{SIGTERM_READY}");
+    assert!(terminate.recv().await.is_some());
+    let process_until = Instant::now() + Duration::from_secs(25);
+    let drain = manager.drain_contained(DrainCause::Shutdown, process_until);
+    tokio::pin!(drain);
+    tokio::select! {
+        () = receiver.entered.notified() => {}
+        outcome = &mut drain => panic!("drain finished before receiver handoff: {outcome:?}"),
+    }
+    let membership = manager.coordinator.store.membership().await.unwrap();
+    let exact = membership
+        .members
+        .iter()
+        .find(|member| member.instance_id == authority.token.instance_id)
+        .unwrap();
+    assert!(exact.draining);
+    assert!(!exact.can_claim(membership.now_ms));
+    receiver.resume.notify_one();
+    drain.await.unwrap();
+    assert!(manager
+        .coordinator
+        .store
+        .owner(&authority.token.agent_id)
+        .await
+        .unwrap()
+        .is_none());
+    client.database(&name).drop().await.unwrap();
+}

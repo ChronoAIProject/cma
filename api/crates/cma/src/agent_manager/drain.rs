@@ -110,3 +110,10 @@ impl AgentManager {
 #[cfg(test)]
 #[path = "drain_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+#[ignore = "helper invoked only by sigterm_publishes_draining_before_handoff_and_exits_within_25s"]
+async fn drain_sigterm_child() {
+    super::drain_contained_mongo_tests::run_sigterm_child().await;
+}
