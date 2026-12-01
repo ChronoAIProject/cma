@@ -192,11 +192,24 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
     let mut broken = reopen();
     broken["agent_id"] = json!("agent-2");
     broken["conversation_id"] = json!("conversation-2");
+    let tombstone = json!({
+        "home_identity": "retained-home-1",
+        "incarnation_id": "retired-workspace-1",
+        "path": "/fixture/old-repo"
+    });
     assert_request::<RestoreAndReopenBatchRequest>(json!({
         "rt_op_id": OP, "credential": credential(),
-        "pending_dir_tombstones": ["/fixture/old-repo", "/fixture/agent-3"],
+        "pending_dir_tombstones": [tombstone],
         "agents": [reopen(), broken]
     }));
+    for field in ["home_identity", "incarnation_id", "path"] {
+        let mut incomplete = tombstone.clone();
+        incomplete.as_object_mut().unwrap().remove(field);
+        assert!(serde_json::from_value::<RetainedDirectoryTombstone>(incomplete).is_err());
+    }
+    assert!(
+        serde_json::from_value::<RetainedDirectoryTombstone>(json!("/fixture/old-repo")).is_err()
+    );
     assert_receipt::<RestoreAndReopenBatchResponse>(json!({
         "rt_op_id": OP,
         "agents": [
