@@ -4,7 +4,6 @@ mod conversations;
 mod home_recovery;
 #[path = "../native_pause_revive.rs"]
 pub(in crate::sandbox) mod native_pause_revive;
-mod pause;
 mod publish_active;
 mod queue;
 pub(in crate::sandbox) mod reopen_output;

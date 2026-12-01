@@ -267,16 +267,6 @@ pub(super) struct VerifiedReviveBatch {
 }
 
 impl SandboxWorker {
-    /// The adapter waits for exact controller suspension and complete compute
-    /// absence before it reports success.
-    pub(super) async fn suspend_retained_sandbox(&self, sandbox: &Sandbox) -> Result<()> {
-        let binding = sandbox.runtime.as_ref().ok_or_else(|| {
-            AdapterError::Rejected("Pause has no recorded runtime binding".into())
-        })?;
-        let request = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
-        self.dependencies.adapter.suspend_runtime(&request).await
-    }
-
     pub(in crate::sandbox) async fn execute_retained_revive(
         &self,
         store: &MongoSandboxStore,
