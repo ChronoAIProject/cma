@@ -177,7 +177,7 @@ mod b5_mongo_contracts {
         use crate::store::outbox_debts::UnbindTarget;
         use layer2_core::sandbox::binding::{BindingState, BindingStore};
         use layer2_core::sandbox::store::WorktreeStore;
-        use layer2_core::sandbox::{AgentWorkStep, Worktree, WorktreeStatus};
+        use layer2_core::sandbox::{Worktree, WorktreeStatus};
 
         let (database, store) =
             crate::store::MongoSandboxStore::open_routed_retirement_fixture().await;
@@ -239,9 +239,7 @@ mod b5_mongo_contracts {
             if startup {
                 let mut starting = agent.clone();
                 starting.status = AgentStatus::Starting;
-                starting
-                    .work
-                    .schedule(AgentWorkStep::OpenConversation, rfc3339_at(now));
+                starting.work.ready_at = rfc3339_at(now);
                 store.seed_b5_claimed_start(&starting).await;
             }
         }
@@ -500,7 +498,7 @@ mod b5_mongo_contracts {
         parent.lifecycle.runtime_generation_high_water = 1;
         parent.status = layer2_core::sandbox::SandboxStatus::Active;
         let at = parent.created_at.clone();
-        parent.work.schedule(SandboxWorkStep::None, at.clone());
+        settle_fixture_sandbox_work(at.clone(), &mut parent);
         parent
             .begin_pause(at, Some("fixture pause notice".into()))
             .unwrap();
@@ -609,7 +607,7 @@ mod b5_mongo_contracts {
             return;
         }
         parent.status = layer2_core::sandbox::SandboxStatus::Active;
-        parent.work.schedule(SandboxWorkStep::None, at.clone());
+        settle_fixture_sandbox_work(at.clone(), &mut parent);
         match status {
             Pausing => parent.begin_pause(at, None).unwrap(),
             Paused | Reviving => {
@@ -634,7 +632,7 @@ mod b5_mongo_contracts {
                     )
                     .unwrap();
                 parent.lifecycle.operation = None;
-                parent.work.schedule(SandboxWorkStep::None, at.clone());
+                settle_fixture_sandbox_work(at.clone(), &mut parent);
                 if status == Reviving {
                     parent
                         .begin_revive(SandboxReviveCause::ExplicitRequest, at)

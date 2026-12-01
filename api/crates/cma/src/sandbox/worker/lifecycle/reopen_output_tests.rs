@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::SandboxMutationGuard;
-use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{AgentUpdateOutcome, SandboxStatus};
 use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
@@ -59,11 +59,14 @@ fn guard() -> AgentReopenGuard {
             owner: layer2_core::SubjectId::new("owner"),
             expected_revision: 1,
             status: SandboxStatus::Reviving,
-            work_step: SandboxWorkStep::RunLifecycleOperation,
-            lease: None,
-            operation: None,
+            op_lease: layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                None,
+                "reopen-fixture".into(),
+                layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox,
+                "fixture-worker".into(),
+                1,
+            ),
             runtime: None,
-            checkpoint_capture: None,
             background_checkpoint: None,
             checkpoint_epoch_high_water: 0,
         },

@@ -1,9 +1,10 @@
 //! Aggregate transitions after exact runtime absence has been established.
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     Agent, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
     SandboxPausePhase, SandboxReviveCause, SandboxReviveFailureClass, SandboxRotationIdentity,
-    SandboxStatus, SandboxWorkStep,
+    SandboxStatus, SandboxWorkState,
 };
 
 impl Sandbox {
@@ -22,7 +23,12 @@ impl Sandbox {
         // started child creation. Its provisioning worker reserves a replacement
         // generation; checkpoint-based recovery would incorrectly fail it.
         if self.status == SandboxStatus::Provisioning
-            && self.work.step == super::SandboxWorkStep::ProvisionRuntime
+            && self.in_flight_operation().is_some_and(|lease| {
+                matches!(
+                    lease.op_kind,
+                    MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+                )
+            })
             && self.credential.key_generation == 0
             && !self.credential.delivered
             && self.credential.current.is_none()
@@ -56,11 +62,18 @@ impl Sandbox {
         let mut next = self.clone();
         next.lifecycle.checkpoint_capture = None;
         next.runtime = None;
+        next.work = SandboxWorkState {
+            authority_protocol: self.work.authority_protocol,
+            execution: self.work.execution,
+            prepared_installation_digest: self.work.prepared_installation_digest.clone(),
+            retirement_credential_recovery: self.work.retirement_credential_recovery,
+            next_fence: self.work.next_fence,
+            ..SandboxWorkState::settled(at.clone())
+        };
         if self.status == SandboxStatus::Retiring {
             // Runtime absence settles process authority, but snapshot and home
             // deletion remain durable retirement work.
             next.lifecycle.cancel_operation();
-            next.work.schedule(SandboxWorkStep::StopAgents, at.clone());
             next.updated_at = at;
             next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;
             next.validate()?;
@@ -74,8 +87,29 @@ impl Sandbox {
                     Some(Box::new(self.runtime.clone().ok_or_else(invalid_recovery)?));
             }
             next.recover_retained_home(self, recovered_agents, &at)?;
-            next.work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
+            let operation = next
+                .lifecycle
+                .operation
+                .as_ref()
+                .ok_or_else(invalid_recovery)?;
+            let kind = if next.status == SandboxStatus::Rotating {
+                MajorOpKind::UpdateSandboxImage
+            } else {
+                MajorOpKind::ReviveSandbox
+            };
+            let admitted_at_ms = crate::seconds_from_rfc3339(&at)
+                .and_then(|seconds| i64::try_from(seconds).ok())
+                .and_then(|seconds| seconds.checked_mul(1000))
+                .ok_or_else(invalid_recovery)?;
+            let lease = ActiveOpLease::successor(
+                self.operation_lease(),
+                operation.authority().operation_id.clone(),
+                kind,
+                "unclaimed".into(),
+                admitted_at_ms,
+            )
+            .ok_or_else(invalid_recovery)?;
+            next.hydrate_operation_lease(Some(lease));
         } else {
             // Keep archive metadata for historical reads. Only a verified retained
             // home can provide authority for a new runtime.
@@ -87,7 +121,6 @@ impl Sandbox {
                     "the sandbox runtime was lost without a recoverable retained home",
                 )),
             )?;
-            next.work.schedule(SandboxWorkStep::None, at.clone());
         }
         next.updated_at = at;
         next.revision = self.revision.checked_add(1).ok_or_else(invalid_recovery)?;

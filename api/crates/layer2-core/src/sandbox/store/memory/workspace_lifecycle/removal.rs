@@ -179,9 +179,8 @@ pub(super) fn finish_memory_effect(
     at: &str,
     event: SandboxEventKind,
 ) -> Result<Workspace, SandboxStoreError> {
-    workspace
-        .work
-        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    workspace.work.reset_schedule(at.to_owned());
+    workspace.hydrate_operation_lease(None);
     workspace
         .transition(status, at.to_owned(), failure)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;

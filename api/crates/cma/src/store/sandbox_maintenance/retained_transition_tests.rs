@@ -2,7 +2,7 @@ use super::*;
 use crate::store::runtime_canary::CanaryPolicy;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, database};
 use crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home;
-use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::SandboxWorkState;
 use layer3_adapter::RetainedStartupPolicyPredecessor;
 use mongodb::bson::Bson;
 
@@ -181,7 +181,7 @@ pub(crate) async fn retained_fixture(
     sandbox.status = SandboxStatus::Paused;
     sandbox.lifecycle.suspended_runtime = Some(Box::new(binding));
     sandbox.lifecycle.home = Some(Box::new(home(&sandbox.id)));
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, now_rfc3339());
+    sandbox.work = SandboxWorkState::settled(now_rfc3339());
 
     let attachment = sandbox
         .lifecycle

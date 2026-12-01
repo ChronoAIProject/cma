@@ -107,10 +107,7 @@ fn sandbox(id: &str, owner: &str, status: SandboxStatus, runtime_version: &str) 
             revoke_debt: Vec::new(),
             sign_in: super::super::SandboxSignInState::NotRequired,
         },
-        work: super::super::SandboxWorkState::new(
-            super::super::SandboxWorkStep::WaitForCredentialRotation,
-            NOW.into(),
-        ),
+        work: super::super::SandboxWorkState::settled(NOW.into()),
         limits: super::super::SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -165,10 +162,7 @@ fn workspace(sandbox: &Sandbox, id: &str) -> Workspace {
         source: super::super::WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: super::super::WorkspaceWorkState::new(
-            super::super::WorkspaceWorkStep::None,
-            NOW.into(),
-        ),
+        work: super::super::WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
@@ -209,7 +203,7 @@ fn agent(sandbox: &Sandbox, workspace: &Workspace, id: &str, status: AgentStatus
             operation: None,
             queued_messages: vec![],
         },
-        work: super::super::AgentWorkState::new(super::super::AgentWorkStep::None, NOW.into()),
+        work: super::super::AgentWorkState::settled(NOW.into()),
         failure: None,
         title: Some("Proof search".into()),
         created_at: NOW.into(),

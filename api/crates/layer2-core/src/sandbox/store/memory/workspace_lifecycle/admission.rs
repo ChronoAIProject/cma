@@ -75,8 +75,11 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                 WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
                 _ => SandboxReviveCause::WorkspaceCreation,
             };
+            let revive_lease = (sandbox.status == SandboxStatus::Paused)
+                .then(|| super::super::retained_reopen::revive_lease(sandbox))
+                .transpose()?;
             let event = next_sandbox
-                .record_creation_admission(cause, admission.event_at.clone())
+                .record_creation_admission(cause, admission.event_at.clone(), revive_lease)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             candidate
                 .sandboxes
@@ -182,7 +185,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         let mut next = current;
         next.transition(WorkspaceStatus::Removing, now.clone(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        next.work.schedule(WorkspaceWorkStep::Remove, now.clone());
+        next.work.reset_schedule(now.clone());
         let mut effect = WorkspaceEffectState::admitted(
             state.workspace_effects.get(id),
             &next,
@@ -226,9 +229,7 @@ fn validate_fresh(
     );
     if !origin_matches
         || workspace.revision != 1
-        || workspace.status != WorkspaceStatus::Preparing
-        || !workspace.work.is_unclaimed_initial_prepare()
-        || workspace.resolved_commit.is_some()
+        || !workspace.is_unclaimed_initial_prepare()
         || workspace.ready_at.is_some()
         || workspace.failed.is_some()
         || workspace.removed_at.is_some()

@@ -8,8 +8,8 @@ use layer2_core::sandbox::lifecycle::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, AgentStatus, AgentWorkStep,
-    FirstMessageDelivery, FirstMessageFailure,
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationFailure, AgentStatus, FirstMessageDelivery,
+    FirstMessageFailure,
 };
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -234,7 +234,13 @@ pub(crate) fn terminal_agent(
         .max(held_fence)
         .checked_add(1)
         .ok_or(SandboxStoreError::Conflict)?;
-    next.work.schedule(AgentWorkStep::None, at.into());
+    next.work.settle(at.into());
+    next.hydrate_operation_fence(
+        current
+            .operation_fence()
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?,
+    );
     next.conversation.turn_timeout = None;
     next.conversation.queued_messages.clear();
     next.conversation.last_seq = logs.last().ok_or(SandboxStoreError::SequenceConflict)?.seq;
@@ -389,7 +395,7 @@ mod tests {
                 operation: None,
                 queued_messages: Vec::new(),
             },
-            work: AgentWorkState::new(AgentWorkStep::OpenConversation, at.into()),
+            work: AgentWorkState::settled(at.into()),
             failure: None,
             title: None,
             created_at: at.into(),
@@ -424,13 +430,22 @@ mod tests {
             )
             .unwrap(),
         );
-        let fence = agent
-            .work
-            .claim("test-worker".into(), at, "2026-11-01T00:00:01Z".into())
-            .unwrap();
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+        let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1000;
+        let lease = ActiveOpLease::successor(
+            None,
+            format!("start:{}", agent.id),
+            MajorOpKind::StartAgent,
+            "test-worker".into(),
+            now_ms,
+        )
+        .unwrap();
+        let fence = lease.op_fence;
+        agent.hydrate_operation_lease(Some(lease));
         let (terminal, events) = terminal_agent(&agent, at).unwrap();
         assert_eq!(terminal.status, AgentStatus::Deleted);
-        assert_eq!(terminal.work.step, AgentWorkStep::None);
+        assert!(terminal.operation_lease().is_none());
+        assert!(terminal.operation_fence() > fence);
         assert!(terminal.work.lease.is_none());
         assert!(terminal.work.next_fence > fence);
         assert!(!terminal.work.owns("test-worker", fence));

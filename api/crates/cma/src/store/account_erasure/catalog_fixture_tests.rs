@@ -400,7 +400,7 @@ pub(super) fn orphan_debt(owner: &str, sandbox: &str, status: &str) -> Document 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn d5_outbox_erasure_retains_unsettled_or_orphaned_owner_debt() {
-    use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+    use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 
     let db = database().await;
     let collection = db.collection::<Document>(OUTBOX_DEBTS);
@@ -445,7 +445,7 @@ async fn d5_outbox_erasure_retains_unsettled_or_orphaned_owner_debt() {
 #[ignore = "requires CMA_AUTHENTICATED_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
     use cma_service_migrations::{
-        lifecycle_v2::{LEDGER, MIGRATION_ID, OUTBOX_DEBTS},
+        atomic_lifecycle::{LEDGER, MIGRATION_ID, OUTBOX_DEBTS},
         Runner,
     };
     use futures_util::TryStreamExt;

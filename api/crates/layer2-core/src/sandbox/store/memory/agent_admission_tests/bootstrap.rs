@@ -1,10 +1,9 @@
 use super::*;
 use crate::resource_access::{ResourceAccessStore, ResourceTarget};
 use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{
-    AgentStartupPublication, AgentStartupReady, AgentWorkerStore, WorktreeStore,
-};
-use crate::sandbox::{AgentWorkStep, WorktreeStatus};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::store::{AgentStartupPublication, AgentWorkerStore, WorktreeStore};
+use crate::sandbox::WorktreeStatus;
 
 async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     let store = ready_store(2).await;
@@ -14,7 +13,7 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let reference = crate::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
@@ -24,7 +23,16 @@ async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
         operation_id: "bootstrap-one".into(),
     };
     parent.status = SandboxStatus::Provisioning;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
+    parent.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        format!("create:{}", parent.id),
+        MajorOpKind::ProvisionSandbox,
+        "bootstrap-worker".into(),
+        (crate::seconds_from_rfc3339(NOW).unwrap() * 1000)
+            .try_into()
+            .unwrap(),
+    ));
     parent.profile.content.workspace_profiles = vec![reference];
     drop(state);
     let mut request = admission("unused");
@@ -53,7 +61,7 @@ async fn bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_bef
             != matches!(right, AgentAdmissionResult::Created(_))
     );
     let creation = left.creation();
-    assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
     assert!(creation.worktree.base_commit.is_empty());
     assert!(creation.agent.conversation.conversation_id.is_none());
     let parent = store
@@ -138,7 +146,6 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
 {
     use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
     use std::time::SystemTime;
-
     let (store, request) = pending().await;
     let creation = created(store.admit_agent(request).await.unwrap());
     let agent = &creation.agent;
@@ -190,84 +197,86 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
         .get_mut(&creation.worktree.id)
         .unwrap()
         .owner = agent.owner.clone();
-    let claim = store
-        .claim_in(&scope, &candidate, now, None)
+    let authority = super::super::startup_commands::tests::fixture_authority(
+        &agent.id,
+        scope.member_instance_id,
+    );
+    authority
+        .run(async {
+            let claim = store
+                .claim_in(&scope, &candidate, now, None)
+                .await
+                .map_err(|err| err.store_error)
+                .unwrap()
+                .unwrap();
+            assert_eq!(claim.worktree.base_commit, base);
+            assert_eq!(claim.receiver_epoch, Some(11));
+            use AgentStartupPublication::{Committed, Replayed, Superseded};
+            let lease = store.startup_custody(&claim, None).await.unwrap().unwrap();
+            let mut wrong_epoch = claim.clone();
+            wrong_epoch.receiver_epoch = Some(12);
+            let renewal = store
+                .startup_custody(&wrong_epoch, Some(&lease))
+                .await
+                .unwrap();
+            assert!(renewal.is_none());
+            let proof = super::super::startup_commands::fixture_startup_proof(&store, &claim);
+            let mut wrong_digest = proof.clone();
+            wrong_digest.open_request_sha256 = "0".repeat(64);
+            let at = crate::rfc3339_at(now);
+            let reject_wrong_proofs = || async {
+                for (claim, proof) in [(&wrong_epoch, &proof), (&claim, &wrong_digest)] {
+                    let result = store
+                        .publish_startup_ready(claim, proof, &at)
+                        .await
+                        .unwrap();
+                    assert_eq!(result, Superseded);
+                }
+            };
+            reject_wrong_proofs().await;
+            assert_eq!(
+                store.startup_custody(&claim, None).await.unwrap(),
+                Some(lease)
+            );
+            assert!(store.lock().agent_startup[&agent.id].publication.is_none());
+            let publish = || store.publish_startup_ready(&claim, &proof, &at);
+            let mut forged = proof.clone();
+            forged.worktree_base_commit = "b".repeat(40);
+            assert!(matches!(
+                store.publish_startup_ready(&claim, &forged, &at).await,
+                Err(SandboxStoreError::InvalidTransaction(_))
+            ));
+            let set_base = |base| {
+                let mut state = store.lock();
+                let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
+                workspace.resolved_commit = Some(base);
+            };
+            set_base(forged.worktree_base_commit);
+            assert_eq!(publish().await.unwrap(), Superseded);
+            set_base(base.clone());
+            assert_eq!(publish().await.unwrap(), Committed);
+            let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
+            let worktree = store
+                .get_worktree(&agent.worktree_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(publish().await.unwrap(), Replayed);
+            assert_eq!(
+                store.get_agent(&agent.id).await.unwrap(),
+                Some(ready.clone())
+            );
+            let replayed_tree = store.get_worktree(&agent.worktree_id).await.unwrap();
+            assert_eq!(replayed_tree.as_ref(), Some(&worktree));
+            assert_eq!(ready.status, AgentStatus::Ready);
+            assert_eq!(worktree.status, WorktreeStatus::Ready);
+            assert_eq!(worktree.base_commit, base);
+            assert!(ready.work.receipts.is_empty());
+            assert!(ready.work.cleanup_debt.is_empty());
+            reject_wrong_proofs().await;
+        })
         .await
-        .map_err(|err| err.store_error)
-        .unwrap()
         .unwrap();
-    assert_eq!(claim.worktree.base_commit, base);
-    let effect = claim
-        .lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    let proof = AgentStartupReady {
-        agent_id: agent.id.clone(),
-        effect_key: effect.to_string(),
-        open_request_sha256: "a".repeat(64),
-        authority_fence: claim.lease.op_fence,
-        runtime_generation: 1,
-        conversation_id: "fixture-conversation".into(),
-        worktree_path: claim.worktree.path.clone(),
-        worktree_branch: format!("cma/{}-{effect}", claim.worktree.name),
-        worktree_base_commit: base.clone(),
-    };
-    let wrong_base = "b".repeat(40);
-    let at = crate::rfc3339_at(now);
-    let mut forged = proof.clone();
-    forged.worktree_base_commit.clone_from(&wrong_base);
-    assert!(matches!(
-        store.publish_startup_ready(&claim, &forged, &at).await,
-        Err(SandboxStoreError::InvalidTransaction(_))
-    ));
-    store
-        .lock()
-        .workspaces
-        .get_mut(&agent.workspace_id)
-        .unwrap()
-        .resolved_commit = Some(wrong_base);
-    assert_eq!(
-        store
-            .publish_startup_ready(&claim, &proof, &at)
-            .await
-            .unwrap(),
-        AgentStartupPublication::Superseded
-    );
-    store
-        .lock()
-        .workspaces
-        .get_mut(&agent.workspace_id)
-        .unwrap()
-        .resolved_commit = Some(base.clone());
-    assert_eq!(
-        store
-            .publish_startup_ready(&claim, &proof, &at)
-            .await
-            .unwrap(),
-        AgentStartupPublication::Committed
-    );
-    let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let worktree = store
-        .get_worktree(&agent.worktree_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        store
-            .publish_startup_ready(&claim, &proof, &at)
-            .await
-            .unwrap(),
-        AgentStartupPublication::Replayed
-    );
-    let replayed_agent = store.get_agent(&agent.id).await.unwrap();
-    let replayed_tree = store.get_worktree(&agent.worktree_id).await.unwrap();
-    assert_eq!(replayed_agent.as_ref(), Some(&ready));
-    assert_eq!(replayed_tree.as_ref(), Some(&worktree));
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(worktree.status, WorktreeStatus::Ready);
-    assert_eq!(worktree.base_commit, base);
-    assert!(ready.work.receipts.is_empty());
-    assert!(ready.work.cleanup_debt.is_empty());
 }
 
 async fn reservation(
@@ -389,7 +398,7 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
         state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
     }
     let creation = created(store.admit_agent(request).await.unwrap());
-    assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(creation.agent.status, AgentStatus::Starting);
     assert!(creation.worktree.base_commit.is_empty());
     let parent = store
         .get_sandbox(&creation.agent.sandbox_id)
@@ -455,7 +464,12 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, WorkspaceWorkStep::Prepare);
+    assert_eq!(claimed.status, WorkspaceStatus::Preparing);
+    assert!(claimed
+        .work
+        .lease
+        .as_ref()
+        .is_some_and(|lease| lease.holder == "workspace-worker"));
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, original.revision + 1);
     assert!(claimed.failed.is_none());

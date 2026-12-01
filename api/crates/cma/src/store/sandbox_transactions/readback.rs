@@ -412,7 +412,7 @@ pub(super) async fn reconcile(
         }
         (
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival, origin_recorded),
+            Receipt::SaveSandbox(event, revival),
         ) => {
             let stored = store
                 .sandboxes
@@ -424,14 +424,9 @@ pub(super) async fn reconcile(
                 .as_ref()
                 .map(read_sandbox)
                 .transpose()?;
-            let mut expected = std::borrow::Cow::Borrowed(sandbox.as_ref());
-            if *origin_recorded {
-                expected.to_mut().lifecycle.runtime_image_origin =
-                    Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
-            }
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?
-                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), &expected)
+                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), sandbox)
                     && reconcile_event_with_snapshot_session(store, event, &mut session)
                         .await?
                         .is_some(),

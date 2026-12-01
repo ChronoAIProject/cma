@@ -5,7 +5,7 @@ use crate::store::agent_log_integrity::{
     trusted_summary, AppendCapacity, LogSummary, INTEGRITY_FIELD, NORMAL_AGENT_LOG_ENTRIES,
     QUARANTINE_FIELD,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::validate_agent_repeated_failure;
 use layer2_core::sandbox::AgentLogKind;
 use std::sync::{
@@ -96,7 +96,8 @@ pub(super) async fn read(
     // The retained marker still has to match in the existing snapshot check.
     let eligible_close_retry = selection.ordinary
         && caller == ScanCaller::WorkerPublication(MajorOpKind::StopAgent)
-        && current.work.step == AgentWorkStep::CloseProcess
+        && current.status == AgentStatus::Stopping
+        && stop_lease(current, mutation).is_some()
         && (ordinary_append
             || selection.repeated_marker.is_some_and(|marker| {
                 validate_agent_repeated_failure(current, mutation, marker, Some(marker)).is_ok()
@@ -255,8 +256,9 @@ fn publication_operation(row: &Document, holder: &str, fence: u64) -> Option<Maj
 fn eligible(current: &Agent, mutation: &AgentWorkMutation) -> bool {
     // This is selection, never mutation authority. The unchanged publication
     // validator and Agent CAS still fence lease, revision, work and identity.
-    current.work.step == AgentWorkStep::CloseProcess
-        && mutation.agent.work.step == AgentWorkStep::CloseProcess
+    current.status == AgentStatus::Stopping
+        && stop_lease(current, mutation)
+            .is_some_and(|lease| mutation.agent.operation_lease() == Some(lease))
         && current.status == mutation.agent.status
         && current.conversation.last_seq < NORMAL_AGENT_LOG_ENTRIES
         && mutation.worktree.is_none()
@@ -268,6 +270,15 @@ fn eligible(current: &Agent, mutation: &AgentWorkMutation) -> bool {
                 if payload["type"].as_str() == Some("work_step_failed")
                     && payload["step"].as_str() == Some("close_process")
         )
+}
+
+fn stop_lease<'a>(current: &'a Agent, mutation: &AgentWorkMutation) -> Option<&'a ActiveOpLease> {
+    current.operation_lease().filter(|lease| {
+        lease.op_kind == MajorOpKind::StopAgent
+            && lease.phase == OpExecPhase::Executing
+            && lease.op_fence == mutation.fence
+            && lease.owner_member == mutation.holder
+    })
 }
 
 fn snapshot_key(row: &Document) -> Result<Vec<u8>, ApplyError> {

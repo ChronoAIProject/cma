@@ -42,7 +42,7 @@ async fn admit_early_agent(harness: &Harness, parent: &Sandbox, at: String) {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::pending(at.clone()),
+        work: WorkspaceWorkState::new(at.clone()),
         next_worktree_number: 1,
         created_at: at.clone(),
         ready_at: None,

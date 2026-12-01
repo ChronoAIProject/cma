@@ -23,9 +23,8 @@ use layer2_core::profiles::{
     WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-    FirstMessageRecord, FixedSandboxCredentialPrerequisite, Sandbox, SandboxCredentialPrerequisite,
-    Workspace,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageRecord,
+    FixedSandboxCredentialPrerequisite, Sandbox, SandboxCredentialPrerequisite, Workspace,
 };
 use layer2_core::trigger_domain::{
     BrokerHandoff, BrokerHandoffState, InMemoryLaunchStore, InMemoryTriggerStore,
@@ -448,7 +447,7 @@ impl TestApp {
         {
             use layer2_core::sandbox::{
                 SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-                SandboxStatus, SandboxWorkState, SandboxWorkStep,
+                SandboxStatus, SandboxWorkState,
             };
             *contexts.sandbox.lock().unwrap() = Some(Sandbox {
                 id: SandboxId("sbx_existing".into()),
@@ -471,7 +470,7 @@ impl TestApp {
                     revoke_debt: Vec::new(),
                     sign_in: SandboxSignInState::NotRequired,
                 },
-                work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+                work: SandboxWorkState::settled(NOW.into()),
                 limits: SandboxLimits {
                     max_workspaces: 4,
                     max_agents_per_workspace: 4,
@@ -580,7 +579,7 @@ impl TestApp {
                 operation: None,
                 queued_messages: Vec::new(),
             },
-            work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+            work: AgentWorkState::settled(NOW.into()),
             failure: None,
             title: Some("Existing Agent".into()),
             created_at: NOW.into(),

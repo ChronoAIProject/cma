@@ -158,8 +158,7 @@ pub(in crate::store) fn filter(store: &MongoSandboxStore) -> Vec<Document> {
     // is missing, and the parent checks below evaluate to false without
     // duplicating the hint validation AST.
     let mut equal = vec![
-        doc! {"$in": ["$record.status", ["ready", "working", "waiting_approval"]]},
-        doc! {"$eq": ["$record.work.step", "publish_connection"]},
+        super::super::discovery::retained_connection(),
         doc! {"$eq": [format!("{p}.status"), "active"]},
         doc! {"$eq": [format!("{p}.id"), "$record.sandbox_id"]},
         doc! {"$eq": [format!("{p}.owner"), "$record.owner"]},

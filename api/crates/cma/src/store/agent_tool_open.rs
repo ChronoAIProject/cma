@@ -18,9 +18,7 @@ use mongodb::ClientSession;
 use serde::de::DeserializeOwned;
 
 use layer2_core::resource_access::ResourceLineage;
-use layer2_core::sandbox::{
-    Agent, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus, WorktreeStatus,
-};
+use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
 pub(super) fn matches(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
@@ -50,27 +48,38 @@ pub(super) fn published(lineage: &ResourceLineage, request: &AgentOpenRequest) -
 }
 
 pub(super) fn valid_fence(agent: &Agent, request: &AgentOpenRequest, fence: u64) -> bool {
-    initial_attachment(agent, request)
-        && fence > 0
-        && agent
-            .work
-            .lease
-            .as_ref()
-            .map_or(agent.work.next_fence == fence, |lease| {
-                lease.fence == fence
-                    && layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some_and(|expiry| {
-                        std::time::UNIX_EPOCH + std::time::Duration::from_secs(expiry)
-                            > std::time::SystemTime::now()
-                    })
-            })
+    initial_attachment(agent, request) && fence > 0 && live_start_fence(agent) == Some(fence)
 }
 
 fn initial_attachment(agent: &Agent, request: &AgentOpenRequest) -> bool {
     AgentProcessAction::Open.incarnation(agent.id.as_str(), &request.operation_id) == Some(1)
-        && !matches!(
-            agent.work.step,
-            AgentWorkStep::RestartConversation | AgentWorkStep::RestartTeardown
-        )
+        && agent.status != AgentStatus::Restarting
+        && agent
+            .operation_lease()
+            .is_none_or(|lease| lease.op_kind != MajorOpKind::RestartAgent)
+}
+
+pub(super) fn live_start_fence(agent: &Agent) -> Option<u64> {
+    let lease = agent.operation_lease()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis();
+    let now = i64::try_from(now).ok()?;
+    (agent.status == AgentStatus::Starting
+        && lease.op_kind == MajorOpKind::StartAgent
+        && lease.phase == OpExecPhase::Executing
+        && lease.lease_until_ms > now
+        && lease.deadline_at_ms > now)
+        .then_some(lease.op_fence)
+}
+
+pub(super) fn settled_initial_fence(agent: &Agent, fence: u64) -> bool {
+    fence > 0
+        && agent.status.is_live()
+        && agent.status != AgentStatus::Starting
+        && agent.operation_lease().is_none()
+        && agent.operation_fence() == fence
 }
 
 /// Open authority carried by the typed dispatch and reused during publication replay.
@@ -117,11 +126,13 @@ pub(in crate::store) async fn read_verified(
         return Ok(None);
     }
     let row: Document = cursor.deserialize_current().map_err(unavailable)?;
-    match agent.status.name() {
-        "starting" | "restarting" if read_agent(&row)? == *agent => {
+    match agent.status {
+        AgentStatus::Starting | AgentStatus::Restarting if read_agent(&row)? == *agent => {
             pending(&row, lineage, expected)
         }
-        "ready" | "working" | "waiting_approval" => verify_published_row(&row, lineage, expected),
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
+            verify_published_row(&row, lineage, expected)
+        }
         _ => Ok(None),
     }
 }
@@ -230,7 +241,7 @@ fn pending(
                     == expected.effect_id
                 && content_digest(&payload).map_err(corrupt)? == expected.request_sha256
         }
-        MajorOpKind::RestartAgent => {
+        MajorOpKind::RestartAgent if agent.status == AgentStatus::Restarting => {
             let Some(dispatch) = field::<PinnedRestartDispatch>(row, PINNED_RESTART_DISPATCH)?
             else {
                 return Ok(None);

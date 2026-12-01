@@ -95,7 +95,7 @@ pub(super) fn workspace(
         source: WorkspaceSource::Empty,
         resolved_commit: Some(resolved_commit),
         status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::settled(stamp.into()),
+        work: WorkspaceWorkState::new(stamp.into()),
         next_worktree_number: 1,
         created_at: stamp.into(),
         ready_at: Some(stamp.into()),

@@ -66,7 +66,7 @@ async fn lifecycle_commands_are_owner_bound_gap_free_and_concurrently_idempotent
     paused.name = "lifecycle-revive".into();
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    paused.work = SandboxWorkState::settled(NOW.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(7));
     store.create_sandbox(paused.clone()).await.unwrap();
     let SandboxLifecycleCommandResult::Accepted(revived) = store

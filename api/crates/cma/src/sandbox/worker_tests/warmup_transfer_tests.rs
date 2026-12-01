@@ -19,7 +19,7 @@ async fn prepare(harness: &Harness, candidate: &Sandbox) -> WarmSandbox {
     let installing = prepare_environment(harness.adapter.as_ref(), "test", &record, None)
         .await
         .unwrap();
-    assert_eq!(installing.state, WarmSandboxState::Installing);
+    assert_eq!(installing.state, WarmSandboxState::Bootstrapping);
     let ready = prepare_environment(harness.adapter.as_ref(), "test", &installing, None)
         .await
         .unwrap();
@@ -222,7 +222,7 @@ async fn changed_identity_or_incomplete_install_cannot_be_claimed() {
                 .reaches
                 .push(ServiceId::new("additional-service")),
             2 => image.push_str("-changed"),
-            _ => reservation.state = WarmSandboxState::Installing,
+            _ => reservation.state = WarmSandboxState::Bootstrapping,
         }
         let before = changed.clone();
         assert!(reservation

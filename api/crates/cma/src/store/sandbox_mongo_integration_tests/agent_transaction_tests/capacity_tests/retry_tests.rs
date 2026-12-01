@@ -1,220 +1,234 @@
 use super::*;
-use layer2_core::sandbox::store::{
-    plan_agent_cleanup_capacity_retry, validate_agent_cleanup_capacity_log,
-};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{AGENT_LOG_CAPACITY_FAILURE, NORMAL_AGENT_LOG_ENTRIES};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use std::time::{Duration, UNIX_EPOCH};
 
-fn fixture(step: AgentWorkStep) -> Agent {
-    let mut agent = conversation_agent_for_rules("agt_cleanup_retry_capacity");
-    agent = ready_publication_claim(agent, "retained-conversation");
-    agent.status = match step {
-        AgentWorkStep::EnsureProcessClosed
-        | AgentWorkStep::RemoveHome
-        | AgentWorkStep::RemoveWorktree
-        | AgentWorkStep::PublishDeleted => AgentStatus::Stopped,
-        _ => AgentStatus::Ready,
-    };
-    agent.requested_stop_reason = agent.status.is_live().then_some(AgentStopReason::Owner);
-    agent.work.step = step;
-    agent.work.lease = None;
-    agent
-        .work
-        .claim("worker".into(), NOW, MINUTE.into())
-        .unwrap();
-    agent.conversation.last_seq = 10_000;
-    agent
+fn at_millis(at: &str) -> i64 {
+    i64::try_from(seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000
 }
 
-fn plan(agent: &Agent, last: Option<&AgentLogEntry>) -> AgentWorkMutation {
-    plan_agent_cleanup_capacity_retry(
-        agent,
-        last,
-        "worker",
-        agent.work.lease.as_ref().unwrap().fence,
-        NOW,
-        MINUTE,
-    )
-    .unwrap()
-}
-
-fn marker(publication: &AgentWorkMutation) -> AgentLogEntry {
-    AgentLogEntry {
-        agent_id: publication.agent.id.clone(),
-        seq: publication.agent.conversation.last_seq,
-        appended_at: publication.appended_at.clone(),
-        kind: publication.agent_logs[0].clone(),
+fn fixture(kind: MajorOpKind) -> Agent {
+    let mut current = conversation_agent_for_rules("agt_cleanup_retry_capacity");
+    match kind {
+        MajorOpKind::StopAgent => {
+            current.status = AgentStatus::Stopping;
+            current.requested_stop_reason = Some(AgentStopReason::Owner);
+        }
+        MajorOpKind::DeleteAgent => {
+            current.status = AgentStatus::Deleting;
+            current.stopped_at = Some(NOW.into());
+            current.stop_reason = Some(AgentStopReason::Owner);
+        }
+        MajorOpKind::StartAgent => current.status = AgentStatus::Starting,
+        MajorOpKind::Turn => current.status = AgentStatus::Working,
+        _ => unreachable!("fixture requires an Agent operation"),
     }
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("capacity-retry:{}", current.id),
+        kind,
+        "worker".into(),
+        at_millis(NOW),
+    )
+    .unwrap();
+    current.hydrate_operation_lease(Some(lease));
+    current.conversation.last_seq = NORMAL_AGENT_LOG_ENTRIES;
+    current
+}
+
+fn capacity_failure() -> TypedFailure {
+    TypedFailure {
+        class: AGENT_LOG_CAPACITY_FAILURE.into(),
+        detail: concat!(
+            "Cleanup publication reached the normal Agent history limit. ",
+            "The original cleanup request remains pending; no process or filesystem effect is claimed complete. ",
+            "Inspect runtime access and retained recovery evidence. ",
+            "Further retries retain timing and attempt counts without appending duplicate capacity diagnostics."
+        )
+        .into(),
+    }
+}
+
+fn retained_tail(agent: &Agent) -> AgentLogEntry {
+    AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq: agent.conversation.last_seq,
+        appended_at: NOW.into(),
+        kind: AgentLogKind::LifecycleCapacityExhausted {
+            failure: capacity_failure(),
+        },
+    }
+}
+
+fn plan(
+    current: &Agent,
+    lease: &ActiveOpLease,
+    observed: Option<&AgentLogEntry>,
+    persisted: Option<&AgentLogEntry>,
+    at: &str,
+    ready_at: &str,
+) -> Result<AgentWorkMutation, SandboxStoreError> {
+    AgentWorkMutation::plan_scoped_capacity_retry(
+        current,
+        lease,
+        (observed, persisted),
+        &capacity_failure(),
+        at,
+        ready_at,
+    )
 }
 
 #[test]
 fn cleanup_capacity_retry_is_bounded_without_losing_attempts_or_effect_evidence() {
-    for step in [
-        AgentWorkStep::FenceInteraction,
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishStopped,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-        AgentWorkStep::PublishDeleted,
-    ] {
-        let mut current = fixture(step);
+    for kind in [MajorOpKind::StopAgent, MajorOpKind::DeleteAgent] {
+        let mut current = fixture(kind);
         let original = current.clone();
-        let mut last = None;
+        let original_lease = original.operation_lease().unwrap();
+        let tail = retained_tail(&current);
         let epoch = seconds_from_rfc3339(NOW).unwrap();
         for attempt in 0..130 {
             let at = rfc3339_at(UNIX_EPOCH + Duration::from_secs(epoch + attempt * 60));
             let due = rfc3339_at(UNIX_EPOCH + Duration::from_secs(epoch + (attempt + 1) * 60));
             if attempt != 0 {
-                current
-                    .work
-                    .claim("worker".into(), &at, due.clone())
+                let successor = current
+                    .operation_lease()
+                    .unwrap()
+                    .reacquire_expired(at_millis(&at))
                     .unwrap();
+                current.hydrate_operation_lease(Some(successor));
                 current.revision += 1;
             }
-            let fence = current.work.lease.as_ref().unwrap().fence;
-            let mutation = plan_agent_cleanup_capacity_retry(
-                &current,
-                last.as_ref(),
-                "worker",
-                fence,
-                &at,
-                &due,
-            )
-            .unwrap();
-            validate_agent_cleanup_capacity_log(&current, &mutation, last.as_ref()).unwrap();
+            let lease = current.operation_lease().unwrap();
+            let mutation = plan(&current, lease, Some(&tail), Some(&tail), &at, &due).unwrap();
+            assert_eq!(mutation.expected_agent_revision, current.revision);
+            assert_eq!(mutation.fence, lease.op_fence);
+            assert_eq!(mutation.holder, lease.owner_member);
             assert_eq!(
-                publication_capacity(&current, &mutation),
-                if current.status.is_live() {
-                    AppendCapacity::StopOrFailure
-                } else {
-                    AppendCapacity::Delete
-                }
+                lease.originating_fence(),
+                original_lease.originating_fence()
             );
-            assert_eq!(mutation.agent_logs.len(), usize::from(attempt == 0));
+            assert_eq!(lease.op_id, original_lease.op_id);
+            assert_eq!(lease.deadline_at_ms, original_lease.deadline_at_ms);
+            assert!(mutation.agent_logs.is_empty());
+            assert!(mutation.worktree.is_none());
+            assert!(mutation.sandbox_event.is_none());
             assert_eq!(mutation.agent.work.attempts, attempt as u32 + 1);
             assert_eq!(mutation.agent.work.ready_at, due);
-            assert!(mutation.agent.work.lease.is_none());
+            assert_eq!(mutation.agent.operation_lease(), Some(lease));
             assert_eq!(mutation.agent.work.receipts, original.work.receipts);
             assert_eq!(mutation.agent.work.cleanup_debt, original.work.cleanup_debt);
             assert_eq!(mutation.agent.status, original.status);
-            if attempt == 0 {
-                last = Some(marker(&mutation));
-            }
             current = mutation.agent;
         }
-        assert_eq!(
-            current.conversation.last_seq,
-            original.conversation.last_seq + 1
-        );
+        assert_eq!(current.conversation, original.conversation);
     }
 }
 
 #[test]
-fn cleanup_capacity_retry_requires_exact_retained_marker_and_refuses_duplicates() {
-    let current = fixture(AgentWorkStep::CloseProcess);
-    let first = plan(&current, None);
-    let last = marker(&first);
-    let mut current = first.agent;
-    current
-        .work
-        .claim("worker".into(), MINUTE, TWO_MINUTES.into())
-        .unwrap();
+fn cleanup_capacity_retry_requires_exact_retained_marker_and_refuses_stale_replay() {
+    let mut current = fixture(MajorOpKind::StopAgent);
+    let previous = current.operation_lease().unwrap().clone();
+    let tail = retained_tail(&current);
+    let first = plan(&current, &previous, Some(&tail), Some(&tail), NOW, MINUTE).unwrap();
+    current = first.agent;
+    let successor = previous.reacquire_expired(at_millis(MINUTE)).unwrap();
+    current.hydrate_operation_lease(Some(successor.clone()));
     current.revision += 1;
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    let retry = plan_agent_cleanup_capacity_retry(
+    let retry = plan(
         &current,
-        Some(&last),
-        "worker",
-        fence,
+        &successor,
+        Some(&tail),
+        Some(&tail),
         MINUTE,
         TWO_MINUTES,
     )
     .unwrap();
     assert!(retry.agent_logs.is_empty());
     for variant in 0..5 {
-        let mut invalid = last.clone();
+        let mut invalid = tail.clone();
+        let mut failure = capacity_failure();
         match variant {
             0 => invalid.agent_id = AgentId("agt_different".into()),
             1 => invalid.seq -= 1,
             2 => {
-                let AgentLogKind::LifecycleCapacityExhausted { failure } = &invalid.kind else {
-                    panic!("expected the capacity diagnostic");
-                };
                 invalid.kind = AgentLogKind::InitialPreparationFailed {
                     stage: layer2_core::sandbox::AgentPreparationStage::OpenConversation,
-                    failure: failure.clone(),
+                    failure,
                 };
             }
             3 => {
-                let AgentLogKind::LifecycleCapacityExhausted { failure } = &mut invalid.kind else {
-                    panic!("expected the capacity diagnostic");
-                };
                 failure.detail.push('!');
+                invalid.kind = AgentLogKind::LifecycleCapacityExhausted { failure };
             }
             _ => {
-                let AgentLogKind::LifecycleCapacityExhausted { failure } = &mut invalid.kind else {
-                    panic!("expected the capacity diagnostic");
-                };
                 failure.class = "agent_runtime_unavailable".into();
+                invalid.kind = AgentLogKind::LifecycleCapacityExhausted { failure };
             }
         }
-        assert_eq!(
-            validate_agent_cleanup_capacity_log(&current, &retry, Some(&invalid)),
-            Err(SandboxStoreError::Conflict)
-        );
+        assert!(matches!(
+            plan(
+                &current,
+                &successor,
+                Some(&tail),
+                Some(&invalid),
+                MINUTE,
+                TWO_MINUTES
+            ),
+            Err(SandboxStoreError::SequenceConflict)
+        ));
     }
-    assert_eq!(
-        validate_agent_cleanup_capacity_log(&current, &retry, None),
+    assert!(matches!(
+        plan(&current, &successor, Some(&tail), None, MINUTE, TWO_MINUTES),
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+    assert!(matches!(
+        plan(
+            &current,
+            &previous,
+            Some(&tail),
+            Some(&tail),
+            MINUTE,
+            TWO_MINUTES
+        ),
         Err(SandboxStoreError::Conflict)
-    );
-    let duplicate =
-        plan_agent_cleanup_capacity_retry(&current, None, "worker", fence, MINUTE, TWO_MINUTES)
-            .unwrap();
-    assert_eq!(
-        validate_agent_cleanup_capacity_log(&current, &duplicate, Some(&last)),
-        Err(SandboxStoreError::Conflict)
-    );
+    ));
 }
 
 #[test]
 fn cleanup_capacity_retry_rejects_expired_or_changed_authority() {
-    let current = fixture(AgentWorkStep::CloseProcess);
-    let first = plan(&current, None);
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    for (holder, fence, at, due) in [
-        ("other", fence, NOW, MINUTE),
-        ("worker", fence + 1, NOW, MINUTE),
-        ("worker", fence, MINUTE, TWO_MINUTES),
-        ("worker", fence, NOW, NOW),
+    let current = fixture(MajorOpKind::StopAgent);
+    let lease = current.operation_lease().unwrap();
+    let mut wrong_holder = lease.clone();
+    wrong_holder.owner_member = "other".into();
+    let mut wrong_fence = lease.clone();
+    wrong_fence.op_fence += 1;
+    let mut wrong_operation = lease.clone();
+    wrong_operation.op_id.push_str(":successor");
+    let tail = retained_tail(&current);
+    for (lease, at, due) in [
+        (&wrong_holder, NOW, MINUTE),
+        (&wrong_fence, NOW, MINUTE),
+        (&wrong_operation, NOW, MINUTE),
+        (lease, MINUTE, TWO_MINUTES),
+        (lease, NOW, NOW),
     ] {
         assert!(matches!(
-            plan_agent_cleanup_capacity_retry(&current, None, holder, fence, at, due,),
+            plan(&current, lease, Some(&tail), Some(&tail), at, due),
             Err(SandboxStoreError::Conflict)
         ));
     }
-    for variant in 0..6 {
-        let mut invalid = first.clone();
-        match variant {
-            0 => invalid.agent.work.attempts += 1,
-            1 => invalid.agent.conversation.conversation_id = Some("other-conversation".into()),
-            2 => invalid.agent.requested_stop_reason = None,
-            3 => invalid.agent.owner = SubjectId("other-owner".into()),
-            4 => invalid.agent.revision += 1,
-            _ => invalid.agent.work.next_fence += 1,
-        }
-        assert_eq!(
-            validate_agent_cleanup_capacity_log(&current, &invalid, None),
-            Err(SandboxStoreError::Conflict),
-            "variant {variant}"
-        );
-    }
-    for step in [
-        AgentWorkStep::PublishConnection,
-        AgentWorkStep::OpenConversation,
-    ] {
+    for kind in [MajorOpKind::Turn, MajorOpKind::StartAgent] {
+        let other = fixture(kind);
         assert!(matches!(
-            plan_agent_cleanup_capacity_retry(&fixture(step), None, "worker", fence, NOW, MINUTE,),
+            plan(
+                &other,
+                other.operation_lease().unwrap(),
+                Some(&tail),
+                Some(&tail),
+                NOW,
+                MINUTE,
+            ),
             Err(SandboxStoreError::Conflict)
         ));
     }

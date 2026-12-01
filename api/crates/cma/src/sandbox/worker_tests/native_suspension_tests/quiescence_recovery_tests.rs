@@ -75,7 +75,8 @@ async fn quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt(
         .await
         .unwrap();
     let parked = fixture.harness.stored(&admitted.id).await;
-    assert_eq!(parked.work.step, SandboxWorkStep::None);
+    assert!(parked.runtime_update_request().unwrap().failure.is_some());
+    assert!(parked.work.lease.is_none());
     assert_eq!(parked.lifecycle.operation, admitted.lifecycle.operation);
     assert_eq!(
         parked.lifecycle.unpublished_recovery,

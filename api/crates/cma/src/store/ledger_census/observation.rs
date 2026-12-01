@@ -1,15 +1,11 @@
 use super::{Census, Member, Request, Result, Row, INVALID, MAX_SOURCE};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
-    agent_failure_pacing::ownership::SETTLED_OPERATION, agents::read_agent,
-    sandboxes::read_sandbox, workspaces::read_workspace, worktrees::read_worktree,
-};
-use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
-    Agent, SandboxStoreError,
+    agents::read_agent, sandboxes::read_sandbox, workspaces::read_workspace,
+    worktrees::read_worktree,
 };
 use mongodb::{
-    bson::{doc, Bson, Document},
+    bson::{doc, Document},
     options::Hint,
     Client, ClientSession, Database,
 };
@@ -83,7 +79,7 @@ async fn classify(reader: &mut Reader<'_>, member: &Member) -> Result<Classifica
     if document.contains_key(crate::store::agent_log_integrity::QUARANTINE_FIELD) {
         return Ok(("agent_quarantined_preserve", None));
     }
-    let Ok(agent) = read_census_agent(&document) else {
+    let Ok(agent) = read_agent(&document) else {
         return Ok(("agent_unreadable_preserve", None));
     };
     if agent.id.as_str() != member.agent_id || agent.sandbox_id.as_str() != member.sandbox_id {
@@ -119,70 +115,24 @@ async fn classify(reader: &mut Reader<'_>, member: &Member) -> Result<Classifica
     }
 }
 
-fn read_census_agent(document: &Document) -> std::result::Result<Agent, SandboxStoreError> {
-    let mut agent = read_agent(document)?;
-    let invalid = || SandboxStoreError::Corrupt("invalid Agent census operation custody".into());
-    let lease = match document.get("op_lease") {
-        None | Some(Bson::Null) => None,
-        // Startup settlement leaves only the last allocated fence.
-        Some(Bson::Document(lease)) if lease.len() == 1 => {
-            let fence = lease.get_i64("op_fence").map_err(|_| invalid())?;
-            let settled = document
-                .get_document(SETTLED_OPERATION)
-                .map_err(|_| invalid())?;
-            if fence <= 0 || settled.get_i64("op_fence").ok() != Some(fence) {
-                return Err(invalid());
-            }
-            None
-        }
-        Some(Bson::Document(lease)) => {
-            let lease: ActiveOpLease =
-                mongodb::bson::deserialize_from_document(lease.clone()).map_err(|_| invalid())?;
-            if lease.op_id.is_empty()
-                || lease.owner_member.is_empty()
-                || lease.originating_fence() == 0
-                || lease.originating_fence() > lease.op_fence
-                || !matches!(
-                    lease.op_kind,
-                    MajorOpKind::StartAgent
-                        | MajorOpKind::Turn
-                        | MajorOpKind::StopAgent
-                        | MajorOpKind::RestartAgent
-                        | MajorOpKind::DeleteAgent
-                )
-            {
-                return Err(invalid());
-            }
-            Some(lease)
-        }
-        Some(_) => return Err(invalid()),
-    };
-    agent.hydrate_operation_lease(lease);
-    Ok(agent)
-}
-
-struct Reader<'a> {
-    database: &'a Database,
-    session: &'a mut ClientSession,
-    used: &'a mut usize,
-    hash: &'a mut Sha256,
-}
-
 #[cfg(test)]
 #[test]
-fn census_reads_numbered_delete_custody_from_the_agent_row() {
-    use crate::store::{agent_access_fixtures, agents::agent_document, sandbox_maintenance};
-    use layer2_core::sandbox::AgentStatus;
+fn census_reads_live_delete_custody_without_reactivating_settled_operations() {
+    use crate::store::{
+        agent_failure_pacing::ownership::SETTLED_OPERATION, agents::agent_document,
+        sandbox_maintenance::mongo_integration_tests::ready_agent,
+        sandbox_mongo_integration_tests::sandbox,
+    };
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind},
+        AgentStatus,
+    };
 
-    let parent = agent_access_fixtures::sandbox("census");
-    let mut agent =
-        sandbox_maintenance::mongo_integration_tests::ready_agent(&parent, "agt_census");
+    let parent = sandbox("census");
+    let mut agent = ready_agent(&parent, "agt_census");
     agent.status = AgentStatus::Deleting;
     let mut document = agent_document(&agent).unwrap();
-    assert!(read_census_agent(&document)
-        .unwrap()
-        .operation_lease()
-        .is_none());
+    assert!(read_agent(&document).unwrap().operation_lease().is_none());
 
     let lease = ActiveOpLease::successor(
         None,
@@ -192,22 +142,46 @@ fn census_reads_numbered_delete_custody_from_the_agent_row() {
         100,
     )
     .unwrap();
-    let mut stored = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let stored = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let fence = stored.get_i64("op_fence").unwrap();
     document.insert("op_lease", stored.clone());
-    let loaded = read_census_agent(&document).unwrap();
-    assert_eq!(loaded.operation_lease(), Some(&lease));
+    assert_eq!(
+        read_agent(&document).unwrap().operation_lease(),
+        Some(&lease)
+    );
 
-    stored.remove("op_id");
-    document.insert("op_lease", stored);
-    assert!(read_census_agent(&document).is_err());
+    for (operation_id, settled_fence) in [
+        ("another-operation", fence),
+        (lease.op_id.as_str(), fence + 1),
+    ] {
+        document.insert(
+            SETTLED_OPERATION,
+            doc! {"operation_id": operation_id, "op_fence": settled_fence},
+        );
+        assert_eq!(
+            read_agent(&document).unwrap().operation_lease(),
+            Some(&lease)
+        );
+    }
+    document.insert(
+        SETTLED_OPERATION,
+        doc! {"operation_id": &lease.op_id, "op_fence": fence},
+    );
+    let settled = read_agent(&document).unwrap();
+    assert!(settled.operation_lease().is_none());
+    assert_eq!(settled.operation_fence(), lease.op_fence);
 
-    document.insert("op_lease", doc! {"op_fence": 1_i64});
-    assert!(read_census_agent(&document).is_err());
-    document.insert(SETTLED_OPERATION, doc! {"op_fence": 1_i64});
-    assert!(read_census_agent(&document)
-        .unwrap()
-        .operation_lease()
-        .is_none());
+    let mut malformed = stored;
+    malformed.remove("op_id");
+    document.insert("op_lease", malformed);
+    assert!(read_agent(&document).is_err());
+}
+
+struct Reader<'a> {
+    database: &'a Database,
+    session: &'a mut ClientSession,
+    used: &'a mut usize,
+    hash: &'a mut Sha256,
 }
 
 impl Reader<'_> {

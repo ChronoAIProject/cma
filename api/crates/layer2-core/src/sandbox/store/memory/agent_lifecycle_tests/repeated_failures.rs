@@ -2,7 +2,7 @@ use super::*;
 use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::store::{
     plan_agent_repeated_failure, validate_agent_repeated_failure, AgentRepeatedFailure,
-    SandboxStoreError,
+    AgentWorkMutation, SandboxStoreError,
 };
 use crate::sandbox::{Agent, AgentLogEntry, TypedFailure};
 

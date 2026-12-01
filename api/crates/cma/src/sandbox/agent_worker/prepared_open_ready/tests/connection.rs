@@ -321,7 +321,7 @@ async fn prepared_connection_replaced_channel_nonce_cannot_reuse_original_observ
         .await
         .unwrap()
         .unwrap();
-    let staged = LiveAgentRegistry::default();
+    let staged = Arc::new(LiveAgentRegistry::default());
     let updates = DurableAgentUpdateRecorder::new(Arc::new(fixture.store().clone()));
     let stage = || {
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
