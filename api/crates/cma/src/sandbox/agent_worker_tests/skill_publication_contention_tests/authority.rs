@@ -76,7 +76,7 @@ async fn skill_completion_keeps_original_owner_epoch() {
 }
 
 #[tokio::test]
-async fn skill_result_uses_parents_observed_before_install() {
+async fn skill_dispatch_refuses_parent_changes_after_material_pin() {
     for change in [
         Change::ParentRuntime,
         Change::ParentPause,
@@ -85,14 +85,14 @@ async fn skill_result_uses_parents_observed_before_install() {
     ] {
         let (mut h, skills, claimed) = skill_fixture().await;
         h.backend.record_install_skill_requests();
-        // Change the durable parent after the original runtime was adopted and
-        // material was pinned, before the native response and first publication.
+        // Change the durable parent after recovering the runtime and pinning
+        // material, before the worker can dispatch the typed request.
         let store = inject(&mut h, skills, Fault::AfterPin(change));
         let result = h
             .worker
             .execute_claimed_for_test(claimed.clone(), h.now)
             .await;
-        assert_eq!(h.backend.install_skill_requests().len(), 1, "{change:?}");
+        assert_eq!(h.backend.install_skill_requests().len(), 0, "{change:?}");
         assert_eq!(result, Err(SandboxStoreError::Conflict), "{change:?}");
         assert_eq!(attempts(&store), 0, "{change:?}");
         assert_eq!(
