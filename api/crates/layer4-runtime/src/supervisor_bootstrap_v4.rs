@@ -34,7 +34,7 @@ impl Supervisor {
                 output_limit_bytes: install.output_limit_bytes,
             },
         };
-        crate::workspace_source::staging::validate(&workspace)?;
+        crate::workspace_source::validate_staging_request(&workspace)?;
 
         let frame = self
             .validate_bootstrap_credential(&rt_op_id, credential)

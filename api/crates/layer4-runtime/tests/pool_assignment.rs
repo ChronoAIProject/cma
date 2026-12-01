@@ -221,12 +221,10 @@ impl Fixture {
                 workspace_id: None,
             },
         );
+        let env = &assignment.environment;
         let response = client
             .post(format!("http://{}{BOOTSTRAP_RUNTIME_PATH}", self.address))
-            .header(
-                "x-cma-runtime-token",
-                &assignment.environment["CHRONO_RUNTIME_CONTROL_TOKEN"],
-            )
+            .header("x-cma-runtime-token", &env["CHRONO_RUNTIME_CONTROL_TOKEN"])
             .json(&request)
             .send()
             .await
@@ -236,7 +234,7 @@ impl Fixture {
         validate_bootstrap_receipt_for_home(
             &request,
             &receipt,
-            std::path::Path::new(&assignment.environment["CHRONO_RUNTIME_HOME"]),
+            env["CHRONO_RUNTIME_HOME"].as_ref(),
         )
         .unwrap();
         receipt
