@@ -46,6 +46,7 @@ pub fn apply_agent_sign_in(
         .ok_or(SandboxStoreError::Conflict)?;
     if current.status != AgentStatus::Starting
         || (notice && mutation.agent.status != AgentStatus::Starting)
+        || (opened && mutation.agent.operation_lease().is_some())
         || lease.op_kind != MajorOpKind::StartAgent
         || lease.phase != OpExecPhase::Executing
         || lease.op_id.is_empty()

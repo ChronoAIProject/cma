@@ -28,6 +28,9 @@ pub(in crate::store) fn matches_startup_record(
     current: &Agent,
     claim: &AgentStartupClaim,
 ) -> Result<bool, SandboxStoreError> {
+    if current.conversation.first_message != claim.agent.conversation.first_message {
+        return Ok(false);
+    }
     let encode = |agent: &Agent| record_bson(agent).map_err(SandboxStoreError::Corrupt);
     let claimed = encode(&claim.agent)?;
     if encode(current)? == claimed {
