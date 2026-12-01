@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) async fn replace_workspace_profile(store: &InMemorySandboxStore) {
+    let id = crate::WorkspaceId("workspace".into());
+    let mut workspace = store.get_workspace(&id).await.unwrap().unwrap();
+    let revision = workspace.revision;
+    workspace.revision += 1;
+    workspace.profile.content.setup_commands = vec!["printf fixture".into()];
+    workspace.profile.digest = crate::profiles::content_digest(&workspace.profile.content).unwrap();
+    store.save_workspace(revision, workspace).await.unwrap();
+}
+
 pub(super) async fn complete_then_change_model(store: &InMemorySandboxStore) {
     use crate::sandbox::agent_operation_dispatch::{new_operation, operation_log, runtime_target};
     use crate::sandbox::store::{

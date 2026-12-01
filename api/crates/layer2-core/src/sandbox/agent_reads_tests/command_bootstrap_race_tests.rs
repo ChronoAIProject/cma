@@ -153,19 +153,6 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                         .await
                         .unwrap();
                 }
-                Progress::ChangedWorkspaceProfile => {
-                    let id = crate::WorkspaceId("workspace".into());
-                    let mut workspace = self.store.get_workspace(&id).await.unwrap().unwrap();
-                    let revision = workspace.revision;
-                    workspace.revision += 1;
-                    workspace.profile.content.setup_commands = vec!["printf fixture".into()];
-                    workspace.profile.digest =
-                        crate::profiles::content_digest(&workspace.profile.content).unwrap();
-                    self.store
-                        .save_workspace(revision, workspace)
-                        .await
-                        .unwrap();
-                }
                 Progress::ConversationDelivery | Progress::ReplacedDelivery => {
                     delivery::observe_operation(&self.store, self.progress).await;
                 }
@@ -177,7 +164,11 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                 Progress::Parent
                 | Progress::EveryAttempt
                 | Progress::SlowRefresh
-                | Progress::ChangedScope => {
+                | Progress::ChangedScope
+                | Progress::ChangedWorkspaceProfile => {
+                    if matches!(self.progress, Progress::ChangedWorkspaceProfile) {
+                        prepared::replace_workspace_profile(&self.store).await;
+                    }
                     let mut parent = self
                         .store
                         .get_sandbox(&SandboxId("sandbox".into()))
@@ -435,7 +426,6 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
             )
             .await
             .unwrap_err();
-        println!("refresh progress {progress:?} returned {error:?}");
         match progress {
             Progress::Stop => assert!(matches!(
                 error,
@@ -447,10 +437,17 @@ async fn bootstrap_refresh_preserves_explicit_revision_and_refuses_stop_or_polic
                     ResourceAccessStoreError::Conflict
                 ))
             )),
-            _ => assert!(matches!(
-                error,
-                CommandAdmissionError::Ledger(CommandLedgerError::KnownAborted)
-            )),
+            _ => {
+                let expected = if explicit {
+                    CommandLedgerError::KnownAborted
+                } else {
+                    CommandLedgerError::Conflict
+                };
+                assert!(
+                    matches!(error, CommandAdmissionError::Ledger(ref actual) if *actual == expected),
+                    "{progress:?}: {error:?}"
+                );
+            }
         }
         assert_eq!(
             authority.calls.load(Ordering::SeqCst),
