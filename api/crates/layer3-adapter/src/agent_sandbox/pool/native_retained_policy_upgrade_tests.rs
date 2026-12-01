@@ -1,5 +1,9 @@
 use super::*;
+use crate::agent_sandbox::pool::runtime_upgrade::{
+    replace_image, RuntimeUpgradeProof, UPGRADE_ANNOTATION,
+};
 use crate::agent_sandbox::{RetainedStartupPolicyPredecessor, RetainedStartupPolicyUpgrade};
+use crate::{hosted, provider_request_digest};
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
 
@@ -75,29 +79,36 @@ async fn historical_fixture() -> Resume {
     fixture
 }
 
+fn historical_request(
+    mut request: ProviderSandboxRequest,
+    policy: Option<bool>,
+) -> ProviderSandboxRequest {
+    request
+        .env
+        .insert("CHRONO_RUNTIME_CONTRACT".into(), "3".into());
+    request
+        .metadata
+        .insert("cma/runtime-contract".into(), "3".into());
+    match policy {
+        Some(policy) => request
+            .env
+            .insert(hosted::JOURNAL_RECOVERY.into(), policy.to_string()),
+        None => request.env.remove(hosted::JOURNAL_RECOVERY),
+    };
+    request.metadata.remove("cma/spec-sha256");
+    let fingerprint = hosted::provider_request_fingerprint(&request).unwrap();
+    request
+        .metadata
+        .insert("cma/spec-sha256".into(), fingerprint);
+    request
+}
+
 #[tokio::test]
 async fn retained_upgrade_verifies_all_historical_journal_policies_and_replays() {
-    use crate::{hosted, provider_request_digest};
-
     for policy in [None, Some(false), Some(true)] {
         let fixture = historical_fixture().await;
-        let mut historical = fixture.previous.clone();
-        historical
-            .env
-            .insert("CHRONO_RUNTIME_CONTRACT".into(), "3".into());
-        historical
-            .metadata
-            .insert("cma/runtime-contract".into(), "3".into());
-        if let Some(policy) = policy {
-            historical
-                .env
-                .insert(hosted::JOURNAL_RECOVERY.into(), policy.to_string());
-        }
-        historical.metadata.remove("cma/spec-sha256");
-        let fingerprint = hosted::provider_request_fingerprint(&historical).unwrap();
-        historical
-            .metadata
-            .insert("cma/spec-sha256".into(), fingerprint.clone());
+        let historical = historical_request(fixture.previous.clone(), policy);
+        let fingerprint = &historical.metadata["cma/spec-sha256"];
         let digest = provider_request_digest(&historical).unwrap();
         {
             let mut state = fixture.fixture.state.lock().unwrap();
@@ -129,48 +140,170 @@ async fn retained_upgrade_verifies_all_historical_journal_policies_and_replays()
             successor_generation: 2,
             journal_recovery: false,
         };
-        let next = historical
-            .retained_startup_policy_successor(&image, 2, false)
+        assert_lost_reply_replays(&fixture, &historical, &admission).await;
+    }
+}
+
+async fn assert_lost_reply_replays(
+    fixture: &Resume,
+    previous: &ProviderSandboxRequest,
+    admission: &RetainedStartupPolicyUpgrade<'_>,
+) -> serde_json::Value {
+    let next = previous
+        .retained_startup_policy_successor(
+            admission.target_image,
+            admission.successor_generation,
+            admission.journal_recovery,
+        )
+        .unwrap();
+    let patch = format!("PATCH {MEMBER}");
+    fixture
+        .fixture
+        .state
+        .lock()
+        .unwrap()
+        .lose
+        .push(patch.clone());
+    assert!(dispatch(fixture, admission).await.is_err());
+    let proof = {
+        let mut state = fixture.fixture.state.lock().unwrap();
+        assert_eq!(
+            state
+                .calls
+                .iter()
+                .filter(|(call, _)| call == &patch)
+                .count(),
+            1
+        );
+        let member = state.rows.get_mut(MEMBER).unwrap();
+        let annotations = &member["metadata"]["annotations"];
+        assert_eq!(
+            annotations["cma/runtime-contract"],
+            crate::RUNTIME_CONTRACT_VERSION
+        );
+        assert_eq!(
+            annotations["cma/native-runtime-request-sha256"],
+            provider_request_digest(&next).unwrap()
+        );
+        assert_eq!(
+            annotations["cma/spec-sha256"],
+            next.metadata["cma/spec-sha256"]
+        );
+        assert!(!next.env.contains_key(hosted::JOURNAL_RECOVERY));
+        let proof: serde_json::Value =
+            serde_json::from_str(annotations[UPGRADE_ANNOTATION].as_str().unwrap()).unwrap();
+        assert_eq!(proof["version"], 3);
+        member["metadata"]["resourceVersion"] = json!("42");
+        state.calls.clear();
+        proof
+    };
+    dispatch(fixture, admission).await.unwrap();
+    fixture.no_writes();
+    proof
+}
+
+fn record_version_two(
+    fixture: &Resume,
+    original: &ProviderSandboxRequest,
+    historical: &ProviderSandboxRequest,
+    policy: bool,
+) -> String {
+    let origin = fixture.home.receipt.native_authority.as_deref().unwrap();
+    let digest = provider_request_digest(historical).unwrap();
+    // Build the persisted v2 shape directly. The current writer emits v3.
+    let proof = json!({
+        "version": 2,
+        "origin_sha256": provider_request_digest(origin).unwrap(),
+        "previous_image": original.image.uri,
+        "previous_generation": 1,
+        "previous_request_sha256": provider_request_digest(original).unwrap(),
+        "image": historical.image.uri,
+        "generation": 2,
+        "request_sha256": digest,
+        "previous_proof_sha256": null,
+        "retained_policy": {
+            "operation_id": "historical-retained-policy-operation",
+            "predecessor_resource_version": "38",
+            "journal_recovery": policy,
+        },
+    });
+    let mut state = fixture.fixture.state.lock().unwrap();
+    let member = state.rows.get_mut(MEMBER).unwrap();
+    let mut spec = member["spec"].clone();
+    replace_image(&mut spec, &historical.image.uri).unwrap();
+    spec["operatingMode"] = json!("Running");
+    let spec_digest = provider_request_digest(&spec).unwrap();
+    spec["operatingMode"] = json!("Suspended");
+    member["spec"] = spec;
+    let annotations = member["metadata"]["annotations"].as_object_mut().unwrap();
+    for (key, value) in &historical.metadata {
+        annotations.insert(key.clone(), json!(value));
+    }
+    annotations.insert("cma/agent-sandbox-spec".into(), json!(spec_digest));
+    annotations.insert("cma/native-runtime-request-sha256".into(), json!(digest));
+    annotations.insert(UPGRADE_ANNOTATION.into(), json!(proof.to_string()));
+    provider_request_digest(&serde_json::from_value::<RuntimeUpgradeProof>(proof).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn retained_upgrade_reads_version_two_proofs_and_refuses_changed_policy() {
+    for policy in [false, true] {
+        let mut fixture = historical_fixture().await;
+        let original = historical_request(fixture.previous.clone(), None);
+        let prior_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        fixture.previous = original
+            .retained_startup_policy_successor(&prior_image, 2, false)
             .unwrap();
-        fixture
-            .fixture
-            .state
-            .lock()
-            .unwrap()
-            .lose
-            .push(format!("PATCH {MEMBER}"));
-        assert!(dispatch(&fixture, &admission).await.is_err());
-        {
-            let mut state = fixture.fixture.state.lock().unwrap();
-            let patch = format!("PATCH {MEMBER}");
-            assert_eq!(
-                state
-                    .calls
-                    .iter()
-                    .filter(|(call, _)| call == &patch)
-                    .count(),
-                1
-            );
-            let member = state.rows.get_mut(MEMBER).unwrap();
-            let annotations = &member["metadata"]["annotations"];
-            assert_eq!(
-                annotations["cma/runtime-contract"],
-                crate::RUNTIME_CONTRACT_VERSION
-            );
-            assert_eq!(
-                annotations["cma/native-runtime-request-sha256"],
-                provider_request_digest(&next).unwrap()
-            );
-            assert_eq!(
-                annotations["cma/spec-sha256"],
-                next.metadata["cma/spec-sha256"]
-            );
-            assert!(!next.env.contains_key(hosted::JOURNAL_RECOVERY));
-            member["metadata"]["resourceVersion"] = json!("42");
-            state.calls.clear();
-        }
-        dispatch(&fixture, &admission).await.unwrap();
+        let historical = historical_request(fixture.previous.clone(), Some(policy));
+        let prior_digest = record_version_two(&fixture, &original, &historical, policy);
+        let observed = predecessor(&fixture).await.unwrap();
+        assert_eq!(observed.generation, 2);
+        assert_eq!(observed.image, prior_image);
+        assert_eq!(
+            observed.request_sha256,
+            provider_request_digest(&historical).unwrap()
+        );
+        assert_eq!(observed.journal_recovery, policy);
         fixture.no_writes();
+
+        let target_image = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+        let admission = RetainedStartupPolicyUpgrade {
+            operation_id: "retained-policy-operation",
+            predecessor: &observed,
+            target_image: &target_image,
+            successor_generation: 3,
+            journal_recovery: false,
+        };
+        for changed in [None, Some(!policy)] {
+            let changed_request = historical_request(fixture.previous.clone(), changed);
+            record_version_two(&fixture, &original, &changed_request, policy);
+            let changed_predecessor = RetainedStartupPolicyPredecessor {
+                request_sha256: provider_request_digest(&changed_request).unwrap(),
+                journal_recovery: changed.unwrap_or_default(),
+                ..observed.clone()
+            };
+            let inspection_error = predecessor(&fixture).await.unwrap_err();
+            let dispatch_error = dispatch(
+                &fixture,
+                &RetainedStartupPolicyUpgrade {
+                    predecessor: &changed_predecessor,
+                    ..admission
+                },
+            )
+            .await
+            .unwrap_err();
+            for error in [inspection_error, dispatch_error] {
+                assert!(matches!(error, crate::AdapterError::Rejected(message)
+                    if message == "runtime request differs from its explicit image upgrade"));
+            }
+            fixture.no_writes();
+        }
+        assert_eq!(
+            record_version_two(&fixture, &original, &historical, policy),
+            prior_digest
+        );
+        let new_proof = assert_lost_reply_replays(&fixture, &historical, &admission).await;
+        assert_eq!(new_proof["previous_proof_sha256"], prior_digest);
     }
 }
 
@@ -215,38 +348,16 @@ async fn retained_policy_upgrade_replays_an_exact_lost_ack_after_version_advance
         successor_generation: 2,
         journal_recovery: true,
     };
-    fixture
-        .fixture
-        .state
-        .lock()
-        .unwrap()
-        .lose
-        .push(format!("PATCH {MEMBER}"));
-    assert!(dispatch(&fixture, &admission).await.is_err());
-    {
-        let mut state = fixture.fixture.state.lock().unwrap();
-        let row = state.rows.get_mut(MEMBER).unwrap();
-        let proof: serde_json::Value = serde_json::from_str(
-            row["metadata"]["annotations"]["cma/native-runtime-upgrade"]
-                .as_str()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(proof["version"], 3);
-        assert_eq!(
-            proof["retained_policy"]["operation_id"],
-            admission.operation_id
-        );
-        assert_eq!(proof["retained_policy"]["journal_recovery"], true);
-        assert_eq!(
-            proof["retained_policy"]["predecessor_resource_version"],
-            observed.resource_version
-        );
-        row["metadata"]["resourceVersion"] = json!("42");
-        state.calls.clear();
-    }
-    dispatch(&fixture, &admission).await.unwrap();
-    fixture.no_writes();
+    let proof = assert_lost_reply_replays(&fixture, &fixture.previous, &admission).await;
+    assert_eq!(
+        proof["retained_policy"]["operation_id"],
+        admission.operation_id
+    );
+    assert_eq!(proof["retained_policy"]["journal_recovery"], true);
+    assert_eq!(
+        proof["retained_policy"]["predecessor_resource_version"],
+        observed.resource_version
+    );
     let mut other_predecessor = observed.clone();
     other_predecessor.resource_version = "42".into();
     admission.predecessor = &other_predecessor;
