@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority};
 use layer2_core::sandbox::SandboxStatus;
 
@@ -15,7 +16,7 @@ impl ManagedSandboxCredentials {
         sandbox: &Sandbox,
         intent: &CredentialIssuance,
     ) -> Result<(), CredentialError> {
-        if sandbox.status != SandboxStatus::Retiring || !sandbox.work.step.is_retirement() {
+        if sandbox.status != SandboxStatus::Retiring || sandbox.in_flight_operation().is_none() {
             return Err(CredentialError::Uncertain);
         }
         if self
@@ -66,6 +67,10 @@ impl ManagedSandboxCredentials {
 }
 
 fn require_retirement_claim(sandbox: &Sandbox) -> Result<(), CredentialError> {
+    let operation = sandbox
+        .in_flight_operation()
+        .filter(|operation| operation.phase == OpExecPhase::Executing)
+        .ok_or(CredentialError::Uncertain)?;
     let lease = sandbox
         .work
         .lease
@@ -77,7 +82,7 @@ fn require_retirement_claim(sandbox: &Sandbox) -> Result<(), CredentialError> {
         .any(|authority| {
             matches!(authority.claimed(), ClaimedWork::Sandbox(row)
             if row.id == sandbox.id && row.owner == sandbox.owner
-                && row.status == SandboxStatus::Retiring && row.work.step == sandbox.work.step
+                && row.status == SandboxStatus::Retiring && row.in_flight_operation() == Some(operation)
                 && row.work.lease.as_ref().is_some_and(|held|
                     held.holder == lease.holder && held.fence == lease.fence))
         })
