@@ -39,9 +39,10 @@ const DEADLINE: Duration = Duration::from_secs(10);
 async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
     let (client, name) = database("stale_turn_recorder_checkpoint").await;
     let mut parent = active_sandbox("sbx_stale_turn_recorder");
-    parent.lifecycle.home = Some(Box::new(
-        crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id),
-    ));
+    let home =
+        crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id);
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
     let runtime = parent.runtime.as_mut().unwrap();
     runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.boot_id = Some("b".repeat(32));
@@ -54,7 +55,7 @@ async fn stale_turn_settlement_compares_the_acknowledged_acp_checkpoint() {
             runtime: handle.clone(),
             boot_id: runtime.boot_id.clone().unwrap(),
             provision_generation: runtime.provision_generation.unwrap(),
-            home_identity: "h".repeat(43),
+            home_identity,
             conversation_id: CONVERSATION.into(),
             conversation_generation: 1,
             original_open_operation: format!("agent:{SLOT}:open:v1"),
