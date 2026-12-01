@@ -451,6 +451,10 @@ fn operation(value: &crate::sandbox::Sandbox, kind: MajorOpKind) -> ActiveOpLeas
 fn stored_sandbox() -> crate::sandbox::Sandbox {
     let mut value = sandbox();
     value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+    value.lifecycle.runtime_generation_high_water = 1;
+    let binding = value.runtime.as_mut().unwrap();
+    binding.provision_generation = Some(1);
+    binding.boot_id = Some("a".repeat(32));
     value.revision = 1;
     value
 }
