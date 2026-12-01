@@ -68,6 +68,7 @@ async fn c5_delete_active_and_paused_unbind_once() {
             assert_eq!(harness.backend.requests().await.len(), requests_before);
             assert_paused_tombstones(&fixture, &agent, &home).await;
         } else {
+            assert_eq!(accepted.agent().status, AgentStatus::Deleting);
             assert_eq!(
                 fixture.lease(&agent.id).await.op_kind,
                 MajorOpKind::DeleteAgent
@@ -152,6 +153,7 @@ async fn c5b_delete_during_starting_fences_late_open() {
             requested_at: layer2_core::now_rfc3339(),
         };
         let accepted = harness.store.schedule_agent_delete(request.clone()).await.unwrap();
+        assert_eq!(accepted.agent().status, AgentStatus::Deleting);
         let delete_lease = fixture.lease(&agent.id).await;
         assert_eq!(delete_lease.op_kind, MajorOpKind::DeleteAgent);
         assert!(delete_lease.op_fence > startup_lease.op_fence);
