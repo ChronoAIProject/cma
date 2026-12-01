@@ -78,3 +78,12 @@ pub(crate) fn completion(agent: &Agent, tree: &Worktree) -> AgentWorkMutation {
         ],
     }
 }
+
+impl crate::store::sandbox_mongo::MongoSandboxStore {
+    pub(crate) fn prepared_open_test_publication(
+        agent: &Agent,
+        tree: &Worktree,
+    ) -> (AgentWorkMutation, AgentStartupReady) {
+        (completion(agent, tree), proof(agent, tree))
+    }
+}

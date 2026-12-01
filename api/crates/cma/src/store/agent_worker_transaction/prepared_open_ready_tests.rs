@@ -419,48 +419,6 @@ async fn prepared_open_ready_refuses_changed_observation_receipt_ownership_and_p
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn prepared_open_ready_parent_write_conflicts_after_snapshot_read() {
-    use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
-    let (client, name, store, agent, observed) = fixture().await;
-    let mut session = client.start_session().await.unwrap();
-    let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    scope
-        .find_one(&store.sandboxes, doc! {"_id":observed.sandbox.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    let mut pause = client.start_session().await.unwrap();
-    crate::store::sandbox_mongo::start_transaction(&mut pause)
-        .await
-        .unwrap();
-    let (pausing, lease) = store
-        .stage_retained_pause(
-            &mut pause,
-            &observed.sandbox,
-            RetainedPause {
-                operation_id: "prepared-ready-parent-race",
-                owner_member: "open-worker",
-                owner_epoch: 1,
-                at: "2026-09-05T00:00:00Z",
-                cause: RetainedPauseCause::Manual,
-                notice: None,
-            },
-        )
-        .await
-        .unwrap();
-    pause.commit_transaction().await.unwrap();
-    assert_eq!(pausing.status, layer2_core::sandbox::SandboxStatus::Pausing);
-    assert_eq!(pausing.in_flight_operation(), Some(&lease));
-    assert!(
-        matches!(apply_publication_observed(&store,&completion(&agent,&observed.worktree),Some((&observed, &proof(&agent, &observed.worktree))),None,&mut publication_history::AttemptHistory::default(),PublicationGuards::default(),scope).await,Err(ApplyError::Driver(error)) if is_transient(&error))
-    );
-    session.abort_transaction().await.unwrap();
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_unknown_commit_requires_complete_atomic_evidence() {
     let (client, name, store, agent, observed) = fixture().await;
     let done = completion(&agent, &observed.worktree);
