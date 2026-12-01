@@ -73,7 +73,7 @@ async fn stage(
             let ControlRequest::Delete(request) = &request else {
                 return Err(conflict());
             };
-            let finality = qualify_offline_delete(store, scope, &current).await?;
+            let finality = qualify_offline_delete(store, scope, &current, true).await?;
             let (deleted, _) = settle_offline_delete(
                 store,
                 scope,
@@ -81,6 +81,7 @@ async fn stage(
                 &lease,
                 finality,
                 &request.requested_at,
+                true,
             )
             .await?;
             return Ok(AgentControlResult::Scheduled(deleted));
@@ -102,8 +103,7 @@ async fn stage(
     }
     let operation_id = child_control_id(workspace_lease, target.agent_id.as_str(), stopping);
     let operation = ControlOperation::restore(request, operation_id).map_err(ApplyError::Domain)?;
-    let workspace_stop = stopping && status == AgentStatus::Paused;
-    admit_control(store, &operation, scope, current, workspace_stop)
+    admit_control(store, &operation, scope, current, true)
         .await
         .map(|(result, _)| result)
 }
@@ -162,21 +162,23 @@ pub(super) async fn qualify_offline_delete<'a>(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
     snapshot: &'a ControlSnapshot,
+    workspace_control: bool,
 ) -> Result<delete::ChildDeleteFinality<'a>, ApplyError> {
-    if snapshot.sandbox.runtime.is_some()
-        || snapshot
-            .sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .is_none()
+    if workspace_control
+        && (snapshot.sandbox.runtime.is_some()
+            || snapshot
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .is_none())
     {
         return Err(conflict());
     }
     delete::paused_finality(store, scope, snapshot)
         .await
-        .map_err(offline_error)
+        .map_err(|error| offline_error(error, workspace_control))
 }
 
 pub(super) async fn settle_offline_delete(
@@ -186,13 +188,14 @@ pub(super) async fn settle_offline_delete(
     lease: &ActiveOpLease,
     finality: delete::ChildDeleteFinality<'_>,
     at: &str,
+    workspace_control: bool,
 ) -> Result<(Agent, RecordedRestart), ApplyError> {
     let target = AgentControlTarget::from(agent);
     let (outcome, history) = store
         .settle_child_delete(scope, &target, lease, finality, at)
         .await
         .map_err(|error| match error {
-            TransactionLogError::Domain(error) => offline_error(error),
+            TransactionLogError::Domain(error) => offline_error(error, workspace_control),
             TransactionLogError::Driver(error) => ApplyError::Driver(error),
         })?;
     if outcome != TransitionOutcome::Applied {
@@ -203,7 +206,11 @@ pub(super) async fn settle_offline_delete(
     Ok((deleted, history))
 }
 
-fn offline_error(error: SandboxStoreError) -> ApplyError {
+fn offline_error(error: SandboxStoreError, workspace_control: bool) -> ApplyError {
+    if !workspace_control {
+        // Preserve the standalone HTTP control's established storage error mapping.
+        return storage_error(error);
+    }
     match error {
         SandboxStoreError::Conflict | SandboxStoreError::SandboxNotReady => conflict(),
         SandboxStoreError::Unavailable(detail) => {
