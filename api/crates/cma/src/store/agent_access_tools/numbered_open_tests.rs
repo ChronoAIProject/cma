@@ -1,6 +1,5 @@
 use super::*;
 use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::wire::v4::{
