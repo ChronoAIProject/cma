@@ -1,11 +1,12 @@
 use super::*;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend, InMemoryHostedBackend};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+    InMemoryHostedBackend,
 };
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    AgentLaunch, ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
+    ConversationChannel, ConversationUpdate, HomeVolumeAttachment, HomeVolumeReceipt,
     HomeVolumeRequest, HomeVolumeScope, HomeVolumeStore, RoutedHomeVolumes, RuntimeHandle,
     RuntimeImage, RuntimeObservation,
 };
@@ -138,20 +139,35 @@ impl HostedBackend for Backend {
             .await
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
         self.hosted
             .backend
-            .open_agent(
+            .exchange_mutation(&self.hosted.pod(handle).await?, request)
+            .await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &layer3_adapter::AgentSlot,
+        authority_fence: u64,
+        conversation: &str,
+        cwd: &str,
+        settings: HostedAgentOpenSettings,
+        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        self.hosted
+            .backend
+            .attach_agent(
                 &self.hosted.pod(handle).await?,
-                launch,
-                resume,
+                slot,
+                authority_fence,
+                conversation,
+                cwd,
                 settings,
                 updates,
             )

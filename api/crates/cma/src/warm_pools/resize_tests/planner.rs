@@ -1,11 +1,9 @@
 use super::super::*;
 use layer3_adapter::agent_sandbox::NativePoolDrainStatus;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
-};
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::RuntimeHandle;
 
 pub(in crate::warm_pools) struct PoolBackend<P>(pub(in crate::warm_pools) P);
 
@@ -24,15 +22,12 @@ impl<P: NativePoolControl + 'static> HostedBackend for PoolBackend<P> {
     ) -> layer3_adapter::Result<ResponseFrame> {
         unreachable!("resizing a pool cannot contact an owned runtime")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        unreachable!("resizing a pool cannot open an Agent")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("resizing a pool cannot mutate a runtime")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         unreachable!("resizing a pool cannot tear down an owned runtime")
