@@ -74,7 +74,6 @@ mod b5_mongo_contracts {
     use super::super::retirement_retry_tests::{confirmed_home, mongo};
     use super::*;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-    use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
