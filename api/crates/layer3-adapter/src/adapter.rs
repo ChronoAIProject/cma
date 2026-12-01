@@ -167,6 +167,11 @@ pub trait SandboxAdapter: Send + Sync {
     async fn runtime_inventory(&self) -> Result<Vec<RuntimeObservation>> {
         Err(unsupported("runtime inventory is not supported"))
     }
+    /// Return false only after an authoritative read confirms absence across every route.
+    /// Incomplete reads and unsupported routes must return an error.
+    async fn runtime_exists_for_sandbox(&self, _sandbox_id: &str) -> Result<bool> {
+        Err(unsupported("runtime existence lookup is not supported"))
+    }
     /// Attach local runtime state only after proving one exact provider row.
     async fn adopt_runtime(
         &self,
