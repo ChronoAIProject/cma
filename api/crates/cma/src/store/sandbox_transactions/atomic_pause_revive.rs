@@ -640,9 +640,24 @@ impl MongoSandboxStore {
         match staged {
             Ok(Confirmed::Applied(permit)) => match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => Ok(Confirmed::Applied(permit)),
-                CommitOutcome::Unknown(error)
-                | CommitOutcome::Retry(error)
-                | CommitOutcome::Failed(error) => Err(db_unavailable(error)),
+                CommitOutcome::Unknown(error) => {
+                    let mut replay =
+                        sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
+                    if ctx.lease.phase == OpExecPhase::Executing {
+                        replay.insert("$and", [executing_before_deadline()]);
+                    }
+                    replay.insert(
+                        field,
+                        bson::serialize_to_bson(&permit)
+                            .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
+                    );
+                    self.read_sandbox_operation_commit(&session, replay, error)
+                        .await?;
+                    Ok(Confirmed::Replayed(permit))
+                }
+                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                    Err(db_unavailable(error))
+                }
             },
             outcome => {
                 session.abort_guarded().await.map_err(db_unavailable)?;
@@ -1321,6 +1336,7 @@ impl MongoSandboxStore {
     ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
 
         if ctx.resource != OperationResource::Sandbox
@@ -1353,9 +1369,26 @@ impl MongoSandboxStore {
         match staged {
             Ok(TransitionOutcome::Applied) => match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-                CommitOutcome::Retry(error)
-                | CommitOutcome::Unknown(error)
-                | CommitOutcome::Failed(error) => Err(unavailable(error)),
+                CommitOutcome::Unknown(error) => {
+                    let mut replay = sandbox_phase_filter(
+                        SandboxStatus::Reviving.as_str(),
+                        ctx,
+                        OpExecPhase::Executing,
+                        true,
+                    )?;
+                    replay.insert("$and", [executing_before_deadline()]);
+                    replay.insert(
+                        "op_revive_dispatch",
+                        bson::serialize_to_bson(&dispatch)
+                            .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
+                    );
+                    self.read_sandbox_operation_commit(&session, replay, error)
+                        .await?;
+                    Ok(Confirmed::Replayed(()))
+                }
+                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                    Err(unavailable(error))
+                }
             },
             outcome => {
                 session.abort_guarded().await.map_err(unavailable)?;
@@ -2038,6 +2071,10 @@ fn numeric_matches(value: &Bson, expected: i64) -> bool {
         Bson::Int64(value) => *value == expected,
         _ => false,
     }
+}
+
+fn executing_before_deadline() -> Document {
+    doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } }
 }
 
 fn retained_snapshot_matches(row: &Document, expected: &Sandbox) -> Result<bool, ApplyError> {
