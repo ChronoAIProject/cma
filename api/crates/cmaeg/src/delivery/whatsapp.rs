@@ -40,7 +40,7 @@ impl Sender {
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
         // Native sends do not consume or change a relay acknowledgement token.
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         if crate::whatsapp::forms::compile::requested(message) {
             return (rejected("whatsapp_form_preparation_required"), effects);
         }
@@ -379,6 +379,7 @@ impl Sender {
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(platform_id.clone());
                     if first.is_none() {
                         first = Some(platform_id);
                     }

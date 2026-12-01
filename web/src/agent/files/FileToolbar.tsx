@@ -1,9 +1,14 @@
-import { useRef } from 'react';
+import { useImperativeHandle, useRef, type Ref } from 'react';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16, IconPlusOutline16, IconPaperclipOutline16 } from '../../ui/icons';
 import { fileBlockLabel, type FileBlockReason } from './fileAccessState';
 
+export interface FileToolbarFocus {
+  focusAfterDismiss(): void;
+}
+
 export function FileToolbar({
+  ref,
   hidden,
   onHidden,
   busy,
@@ -13,6 +18,7 @@ export function FileToolbar({
   onCreate,
   onUpload,
 }: {
+  readonly ref?: Ref<FileToolbarFocus>;
   readonly hidden: boolean;
   readonly onHidden: (hidden: boolean) => void;
   readonly busy: boolean;
@@ -23,10 +29,23 @@ export function FileToolbar({
   readonly onUpload: (files: readonly File[]) => void;
 }) {
   const upload = useRef<HTMLInputElement>(null);
+  const showHidden = useRef<HTMLInputElement>(null);
+  const refresh = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusAfterDismiss() {
+        const button = refresh.current;
+        (button && !button.disabled ? button : showHidden.current)?.focus();
+      },
+    }),
+    [],
+  );
   return (
     <div className="agent-files__toolbar">
       <label className="agent-files__hidden">
         <input
+          ref={showHidden}
           type="checkbox"
           checked={hidden}
           onChange={(event) => onHidden(event.target.checked)}
@@ -35,6 +54,7 @@ export function FileToolbar({
       </label>
       <Button
         size="sm"
+        ref={refresh}
         icon={<IconRefreshOutline16 />}
         aria-label="Refresh files"
         title="Refresh files"

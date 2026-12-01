@@ -12,6 +12,7 @@ qualification-hooks = ["layer2-core/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 metrics = { workspace = true }
 # For the terminal plane's raw input, which arrives base64-encoded because a

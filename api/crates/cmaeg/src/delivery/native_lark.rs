@@ -34,7 +34,7 @@ impl Sender {
         event: &EventRefPayload,
         message: &OutboundMessage,
     ) -> (IntentReceipt, SendEffects) {
-        let effects = SendEffects::default();
+        let mut effects = SendEffects::default();
         let ReplyAddress::NativeLark(reply) = &event.reply else {
             return (unsupported(), effects);
         };
@@ -256,6 +256,7 @@ impl Sender {
                         };
                         break;
                     }
+                    effects.confirmed_part_ids.push(id.clone());
                     if first.is_none() {
                         first = Some(id);
                         retained = Some(receipt);

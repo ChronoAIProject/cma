@@ -85,7 +85,7 @@ impl DeliveryCoordinator {
             message,
             gate,
             Some((destination, operation)),
-            None,
+            (ReplySource::Stream, None),
         )
         .await
     }
@@ -96,17 +96,10 @@ impl DeliveryCoordinator {
         message: OutboundMessage,
         gate: Arc<dyn SendGate>,
         default_destination: Option<(super::destination::DefaultDestination, String)>,
-        answer_response_id: Option<String>,
+        source: (ReplySource, Option<String>),
     ) -> IntentReceipt {
-        self.reply_observed(
-            channel,
-            event,
-            message,
-            gate,
-            default_destination,
-            (ReplySource::Stream, answer_response_id),
-        )
-        .await
+        self.reply_observed(channel, event, message, gate, default_destination, source)
+            .await
     }
     async fn reply_observed(
         &self,

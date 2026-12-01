@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, SystemTime},
 };
@@ -15,6 +15,7 @@ use tokio::time::Instant;
 pub(super) struct BindingHolds {
     holds: Mutex<BTreeMap<SandboxId, Hold>>,
     metrics_enabled: AtomicBool,
+    runtime_policy: OnceLock<Arc<cma_runtime_policy::SnapshotCell>>,
     diagnostics_enabled: AtomicBool,
 }
 
@@ -61,8 +62,13 @@ impl Hold {
 }
 
 impl BindingHolds {
+    #[cfg(test)]
     pub(super) fn set_metrics(&self, enabled: bool) {
         self.metrics_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(super) fn install_policy(&self, policy: Arc<cma_runtime_policy::SnapshotCell>) {
+        self.runtime_policy.get_or_init(|| policy);
     }
 
     pub(super) fn enable_diagnostics(&self) {
@@ -195,7 +201,21 @@ impl BindingHolds {
             }
         }
         tracing::info!(parent: None, held_bindings = holds.len(), "sandbox binding hold summary");
-        if self.metrics_enabled.load(Ordering::Relaxed) {
+        let enabled = self.runtime_policy.get().map_or_else(
+            || self.metrics_enabled.load(Ordering::Relaxed),
+            |policy| {
+                crate::runtime_policy::enabled(
+                    policy.as_ref(),
+                    cma_runtime_policy::RuntimeSwitchKey::SandboxBindingHoldMetrics,
+                )
+            },
+        );
+        metrics::gauge!("cma_sandbox_binding_holds_metrics_available").set(if enabled {
+            1.0
+        } else {
+            0.0
+        });
+        if enabled {
             metrics::gauge!("cma_sandbox_binding_holds_local").set(holds.len() as f64);
         }
     }

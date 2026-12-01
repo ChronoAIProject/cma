@@ -242,8 +242,22 @@
               "null"
             ]
           },
+          "confirmed_part_ids": {
+            "description": "Confirmed platform message IDs of accepted parts when reported separately.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "destination": {
             "type": "string"
+          },
+          "effect_id": {
+            "description": "Stable identity for one logical side message.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observed_at": {
             "description": "When the gateway observed the actual transport outcome.",

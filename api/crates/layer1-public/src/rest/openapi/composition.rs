@@ -71,6 +71,18 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(crate::responses::document());
     document.merge(crate::agui::document());
     document.merge(crate::agent_v2::document());
+    document.merge(crate::rest::repository_connection_facts::document());
+    document
+        .extensions
+        .get_or_insert_with(Default::default)
+        .insert(
+            "x-cma-browser-repository-access-projection".into(),
+            serde_json::json!({
+                "method": "POST",
+                "path": "/auth/connections/repository-access",
+                "schema": {"$ref": "#/components/schemas/RepositoryAccessProjection"}
+            }),
+        );
     super::identity::secure_operations(&mut document);
     capacity::describe(&mut document);
     document

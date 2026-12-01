@@ -1,0 +1,54 @@
+.github-connection-card {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.github-connection-card h3,
+.github-connection-card p {
+  margin: 0;
+}
+
+.github-connection-card__choices,
+.github-connection-card__rows {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.github-connection-card__rows {
+  display: grid;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.github-connection-card__rows > li {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 0.5rem;
+}
+
+.github-connection-card__choice {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.github-connection-card__refresh {
+  scroll-margin: 0.5rem;
+}
+
+.github-connection-card__continue {
+  max-width: 100%;
+  height: auto;
+  min-height: 2rem;
+  white-space: normal;
+}

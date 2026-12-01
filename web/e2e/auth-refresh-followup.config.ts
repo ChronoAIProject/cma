@@ -17,6 +17,7 @@ if (
 export default defineConfig({
   ...credentialRecovery,
   testMatch: [
+    'account-session-continuity.check.ts',
     'auth-refresh-followup.check.ts',
     'auth-sign-out.check.ts',
     'auth-sign-out-transport.check.ts',

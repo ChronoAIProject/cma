@@ -226,6 +226,18 @@ export function channelRequest(
   };
 }
 const channelKeys = ['name', 'connection_ref', 'connection_admission', 'partition', 'reply'];
+export function routingProjection(base: Fields, draft: Fields, section: EditorSection): Fields {
+  if (section.kind === 'channel')
+    return { ...draft, default_consumer: base.default_consumer, consumers: base.consumers };
+  if (section.kind !== 'consumer') return base;
+  if (section.id === 'default') return { ...base, default_consumer: draft.default_consumer };
+  const next = records(draft.consumers).find((v) => v.id === section.id);
+  return {
+    ...base,
+    consumers: records(base.consumers).map((v) => (v.id === section.id && next ? next : v)),
+  };
+}
+
 export function selectedDraft(base: Fields, draft: Fields, section: EditorSection): Fields {
   if (section.kind === 'producer') {
     const sources = Array.isArray(base.sources) ? [...base.sources] : [];

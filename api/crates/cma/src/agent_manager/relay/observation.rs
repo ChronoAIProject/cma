@@ -21,8 +21,13 @@ pub(super) struct Observation {
     client: reqwest::Client,
 }
 impl Relay {
+    #[cfg(test)]
     pub(crate) fn enable_observation_open_trace(&self) {
-        self.observation_open_trace.get_or_init(|| ());
+        self.observation_open_trace.get_or_init(|| None);
+    }
+
+    pub(crate) fn install_observation_policy(&self, policy: Arc<cma_runtime_policy::SnapshotCell>) {
+        self.observation_open_trace.get_or_init(|| Some(policy));
     }
 
     pub(crate) fn install_observation(
