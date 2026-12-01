@@ -105,7 +105,33 @@ pub(super) fn control_error(error: AgentControlStoreError) -> AgentServiceError 
         AgentControlStoreError::StatusConflict { status } => {
             AgentServiceError::StatusConflict { status }
         }
-        AgentControlStoreError::WorkConflict { step } => AgentServiceError::WorkConflict { step },
+        AgentControlStoreError::WorkConflict { step } => {
+            use crate::sandbox::AgentWorkStep;
+            let op_kind = match step {
+                AgentWorkStep::WaitForWorkspace
+                | AgentWorkStep::AddWorktree
+                | AgentWorkStep::MaterializeHome
+                | AgentWorkStep::OpenConversation
+                | AgentWorkStep::PublishReady => MajorOpKind::StartAgent,
+                AgentWorkStep::DispatchFirstMessage => MajorOpKind::Turn,
+                AgentWorkStep::FenceInteraction
+                | AgentWorkStep::CloseProcess
+                | AgentWorkStep::PublishStopped => MajorOpKind::StopAgent,
+                AgentWorkStep::RestartConversation | AgentWorkStep::RestartTeardown => {
+                    MajorOpKind::RestartAgent
+                }
+                AgentWorkStep::EnsureProcessClosed
+                | AgentWorkStep::RemoveHome
+                | AgentWorkStep::RemoveWorktree
+                | AgentWorkStep::PublishDeleted => MajorOpKind::DeleteAgent,
+                AgentWorkStep::InstallSkill
+                | AgentWorkStep::PublishConnection
+                | AgentWorkStep::None => {
+                    return AgentServiceError::ControlConflict;
+                }
+            };
+            AgentServiceError::WorkConflict { op_kind }
+        }
         AgentControlStoreError::StopReasonConflict => AgentServiceError::StopReasonConflict,
         AgentControlStoreError::Conflict | AgentControlStoreError::RestartEvidenceRequired => {
             AgentServiceError::ControlConflict
