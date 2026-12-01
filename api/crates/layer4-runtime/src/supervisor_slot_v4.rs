@@ -10,18 +10,20 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
 use tokio::time::Instant;
 
+use super::super::AgentProcess;
 use super::receipts::{invalid_slot_record, SlotBinding};
-use super::{AgentProcess, Supervisor};
+use super::Supervisor;
 use crate::bridge::{Bridge, StartupConversation};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::supervisor::agent_resources::slot_workspace;
 use crate::workspace_removal_paths::{self, Presence};
 #[cfg(target_os = "linux")]
-use crate::writer_process::slot_process_group::SlotProcessGroup;
+use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(55);
 const REOPEN_TIMEOUT: Duration = Duration::from_secs(40);
+#[cfg(target_os = "linux")]
 const REAP_TIMEOUT: Duration = Duration::from_millis(800);
 
 pub(in crate::supervisor) struct SlotProcess {
@@ -31,14 +33,20 @@ pub(in crate::supervisor) struct SlotProcess {
     published_operation: Mutex<Option<String>>,
     sealed: AtomicBool,
     #[cfg(target_os = "linux")]
-    custody: SlotProcessGroup,
+    custody: SlotCustody,
+}
+
+#[cfg(target_os = "linux")]
+pub(in crate::supervisor) enum SlotCustody {
+    Verified(SlotProcessGroup),
+    Unconfirmed(Option<Arc<SlotCgroup>>),
 }
 
 impl SlotProcess {
     pub(in crate::supervisor) fn new(
         launch: AgentLaunch,
         bridge: Arc<Bridge>,
-        #[cfg(target_os = "linux")] custody: SlotProcessGroup,
+        #[cfg(target_os = "linux")] custody: SlotCustody,
     ) -> Self {
         Self {
             launch,
@@ -82,6 +90,13 @@ impl SlotProcess {
         Some(self.launch.operation_id.clone())
     }
 
+    pub(in crate::supervisor) fn confirms_conversation(
+        &self,
+        conversation: &ConversationId,
+    ) -> bool {
+        self.confirmed.get() == Some(conversation)
+    }
+
     pub async fn confirm(&self, expected: Option<&ConversationId>) -> Result<ConversationId> {
         if let Some(confirmed) = self.confirmed.get() {
             if expected.is_some_and(|expected| expected != confirmed)
@@ -91,6 +106,12 @@ impl SlotProcess {
                 return Err(invalid_slot_record());
             }
             return Ok(confirmed.clone());
+        }
+        #[cfg(target_os = "linux")]
+        if matches!(&self.custody, SlotCustody::Unconfirmed(_)) {
+            return Err(finality(
+                "slot leader custody could not be established at spawn",
+            ));
         }
         let (conversation, budget) = match expected {
             Some(id) => (StartupConversation::Load(id), REOPEN_TIMEOUT),
@@ -108,19 +129,38 @@ impl SlotProcess {
     }
 
     #[cfg(target_os = "linux")]
-    pub async fn quiesce(&self) -> Result<()> {
+    pub async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<()> {
         self.sealed.store(true, Ordering::Release);
         self.bridge.seal_slot_ingress().await;
-        self.custody.quiesce().await.map_err(finality)?;
+        match &self.custody {
+            SlotCustody::Verified(group) => group.quiesce(siblings).await.map_err(finality)?,
+            SlotCustody::Unconfirmed(Some(cgroup)) => {
+                cgroup.kill_and_wait_empty().await.map_err(finality)?
+            }
+            SlotCustody::Unconfirmed(None) => {
+                if let Some(Ok(group)) = self
+                    .bridge
+                    .writer_session_root()
+                    .map(|root| SlotProcessGroup::capture(root, None))
+                {
+                    group.quiesce(siblings).await.map_err(finality)?;
+                }
+            }
+        }
         tokio::time::timeout(REAP_TIMEOUT, self.bridge.wait_reaped())
             .await
             .map_err(|_| finality("slot leader was not reaped before the deadline"))?
             .map_err(finality)?;
+        if matches!(&self.custody, SlotCustody::Unconfirmed(None)) {
+            crate::writer_process::verify_slot_namespace_absence(siblings)
+                .await
+                .map_err(finality)?;
+        }
         Ok(())
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub async fn quiesce(&self) -> Result<()> {
+    pub async fn quiesce(&self, _siblings: &[(i32, u64)]) -> Result<()> {
         Err(finality(
             "strict slot finality requires Linux process evidence",
         ))
@@ -207,15 +247,12 @@ impl Supervisor {
         binding
             .home_identity
             .ok_or_else(invalid_slot_record)?
-            .require(std::path::Path::new(&plan.home))?;
+            .require(Path::new(&plan.home))?;
         binding
             .worktree_identity
             .ok_or_else(invalid_slot_record)?
-            .require(std::path::Path::new(&plan.cwd))?;
-        crate::conversation::verify_named(
-            std::path::Path::new(&plan.home),
-            &plan.conversation_id.0,
-        )?;
+            .require(Path::new(&plan.cwd))?;
+        crate::conversation::verify_named(Path::new(&plan.home), &plan.conversation_id.0)?;
         let conversation = match self
             .confirm_slot_process(
                 permit,
@@ -241,14 +278,15 @@ impl Supervisor {
         slot: &AgentSlot,
     ) -> Fenced<()> {
         crate::paths::safe_component(slot.as_str(), "agent slot")?;
+        let workspace = match permit.scope() {
+            MutationScope::Sandbox => None,
+            MutationScope::Workspace { workspace } => Some(workspace.as_str()),
+            MutationScope::AgentSlot { .. } => Some(slot_workspace(permit, slot)?),
+        };
         let mut binding = SlotBinding::read(&self.config, slot)?;
         if let Some(binding) = &binding {
-            match permit.scope() {
-                MutationScope::Sandbox => {}
-                MutationScope::Workspace { workspace } => binding.require_workspace(workspace)?,
-                MutationScope::AgentSlot { .. } => {
-                    binding.require_workspace(slot_workspace(permit, slot)?)?;
-                }
+            if let Some(workspace) = workspace {
+                binding.require_workspace(workspace)?;
             }
         } else if self
             .mutations
@@ -285,7 +323,26 @@ impl Supervisor {
                     "live bridge disagrees with the recorded slot writer",
                 ));
             }
-            process.quiesce().await?;
+            #[cfg(target_os = "linux")]
+            let siblings = self
+                .agents
+                .read()
+                .await
+                .values()
+                .filter_map(|entry| {
+                    let sibling = entry.slot.as_ref()?;
+                    if Arc::ptr_eq(&process, sibling) {
+                        return None;
+                    }
+                    match &sibling.custody {
+                        SlotCustody::Verified(group) => Some(group.identity()),
+                        SlotCustody::Unconfirmed(_) => None,
+                    }
+                })
+                .collect::<Vec<_>>();
+            #[cfg(not(target_os = "linux"))]
+            let siblings = [];
+            process.quiesce(&siblings).await?;
             if let Some(mut binding) = binding.take() {
                 binding.writer = None;
                 if let Err(refusal) = self.write_slot_binding(permit, binding).await? {

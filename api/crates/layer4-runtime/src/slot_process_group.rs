@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{parse_stat, process_table, ProcessRecord};
+use super::{parse_stat, process_table, verify_fallback_absence, ProcessRecord};
 
 const GRACE: Duration = Duration::from_millis(500);
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -121,6 +121,18 @@ impl SlotCgroup {
         }
     }
 
+    pub(crate) async fn kill_and_wait_empty(&self) -> Result<(), String> {
+        self.kill().map_err(|error| error.to_string())?;
+        tokio::time::timeout(DEADLINE, async {
+            while self.populated().map_err(|error| error.to_string())? {
+                tokio::time::sleep(POLL).await;
+            }
+            Ok::<_, String>(())
+        })
+        .await
+        .map_err(|_| "unconfirmed slot cgroup still has live processes".to_owned())?
+    }
+
     pub(crate) fn kill(&self) -> io::Result<()> {
         write_control(self.kill.as_raw_fd(), b"1")
     }
@@ -183,9 +195,13 @@ impl SlotProcessGroup {
         })
     }
 
-    pub(crate) async fn quiesce(&self) -> Result<(), String> {
+    pub(crate) fn identity(&self) -> (i32, u64) {
+        (self.root, self.start)
+    }
+
+    pub(crate) async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<(), String> {
         let started = Instant::now();
-        let result = self.quiesce_inner(started).await;
+        let result = self.quiesce_inner(started, siblings).await;
         let containment = if self.cgroup.is_some() {
             "cgroup"
         } else {
@@ -210,7 +226,7 @@ impl SlotProcessGroup {
         result
     }
 
-    async fn quiesce_inner(&self, started: Instant) -> Result<(), String> {
+    async fn quiesce_inner(&self, started: Instant, siblings: &[(i32, u64)]) -> Result<(), String> {
         if let Some(group) = &self.cgroup {
             group
                 .kill()
@@ -237,6 +253,13 @@ impl SlotProcessGroup {
                 .map_err(|error| format!("inspect slot cgroup: {error}"))?
                 .unwrap_or(false);
             if members.is_empty() && !cgroup_populated {
+                if self.cgroup.is_none() {
+                    verify_fallback_absence(
+                        &process_table()?,
+                        std::process::id() as i32,
+                        siblings,
+                    )?;
+                }
                 if quiet {
                     return Ok(());
                 }
@@ -416,7 +439,7 @@ mod tests {
             let writer: i32 = fs::read_to_string(writer).unwrap().trim().parse().unwrap();
             let record = read_process(writer).unwrap().unwrap();
             assert_eq!(record.session != self.group.root, detached);
-            self.group.quiesce().await.unwrap();
+            self.group.quiesce(&[]).await.unwrap();
             self.child.wait().await.unwrap();
             let count = self.group.live_members().unwrap().1.len();
             assert_eq!(count, 0);

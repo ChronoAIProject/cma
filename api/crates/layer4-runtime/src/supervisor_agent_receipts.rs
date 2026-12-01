@@ -24,6 +24,8 @@ pub(in crate::supervisor) struct SlotBinding {
     pub home_plan_digest: Option<String>,
     pub home_adoption: Option<HomeAdoption>,
     pub worktree_identity: Option<DirectoryIdentity>,
+    #[serde(default)]
+    pub worktree_stage_attempt: u32,
     pub registration: Option<(PathBuf, DirectoryIdentity)>,
     pub conversation: Option<ConversationId>,
     pub writer: Option<SlotWriter>,
@@ -35,6 +37,10 @@ pub(in crate::supervisor) struct HomeAdoption {
     pub operation: String,
     pub replacement: DirectoryIdentity,
     pub plan_digest: String,
+    #[serde(default)]
+    pub populated: bool,
+    #[serde(default)]
+    pub stage_attempt: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +69,15 @@ impl DirectoryIdentity {
         }
     }
 
+    pub(in crate::supervisor) fn require_directory(self, directory: &std::fs::File) -> Result<()> {
+        let stat = directory.metadata().map_err(slot_record_io)?;
+        if stat.is_dir() && (stat.dev(), stat.ino()) == (self.device, self.inode) {
+            Ok(())
+        } else {
+            Err(invalid_slot_record())
+        }
+    }
+
     pub(in crate::supervisor) fn require(self, path: &Path) -> Result<()> {
         match Self::inspect(path)? {
             Some(observed) if observed == self => Ok(()),
@@ -72,6 +87,23 @@ impl DirectoryIdentity {
 }
 
 impl SlotBinding {
+    pub(in crate::supervisor) fn same_writer_lineage(&self, previous: &Self) -> bool {
+        self.slot == previous.slot
+            && self.workspace == previous.workspace
+            && self.worktree == previous.worktree
+            && self.operation == previous.operation
+            && self.resources == previous.resources
+            && self.worktree_identity == previous.worktree_identity
+            && self.worktree_stage_attempt == previous.worktree_stage_attempt
+            && self.home_identity == previous.home_identity
+            && self.home_plan_digest == previous.home_plan_digest
+            && self.registration == previous.registration
+            && self.conversation == previous.conversation
+            && self.writer == previous.writer
+            && self.home_adoption.is_none()
+            && previous.home_adoption.is_none()
+    }
+
     pub(in crate::supervisor) fn require_workspace(&self, workspace: &str) -> Result<()> {
         if self.workspace != workspace {
             return Err(invalid_slot_record());
@@ -96,15 +128,58 @@ impl SlotBinding {
             .ok_or_else(invalid_slot_record)
     }
 
+    pub(in crate::supervisor) fn publish_initial_home(
+        mut self,
+        config: &RuntimeConfig,
+        plan: &layer3_adapter::AgentHomePlan,
+    ) -> Result<Self> {
+        let adoption = self.home_adoption.take().ok_or_else(invalid_slot_record)?;
+        if self.home_identity.is_some()
+            || !adoption.populated
+            || adoption.operation != plan.operation_id
+            || adoption.plan_digest != plan.request_sha256
+        {
+            return Err(invalid_slot_record());
+        }
+        let home = config.agent_home(self.slot.as_str());
+        if DirectoryIdentity::inspect(&home)?.is_none() {
+            let staging = crate::agent_home::adoption_stage_path(
+                config,
+                self.slot.as_str(),
+                &adoption.operation,
+                adoption.stage_attempt,
+            );
+            adoption.replacement.require(&staging)?;
+            crate::agent_home::StagedHome {
+                staging,
+                target: home,
+            }
+            .publish()?;
+        } else {
+            adoption.replacement.require(&home)?;
+        }
+        self.home_identity = Some(adoption.replacement);
+        self.home_plan_digest = Some(adoption.plan_digest);
+        self.write(config)?;
+        Ok(self)
+    }
+
     pub(in crate::supervisor) fn publish_home_adoption(
         mut self,
         config: &RuntimeConfig,
     ) -> Result<()> {
         let adoption = self.home_adoption.take().ok_or_else(invalid_slot_record)?;
+        if !adoption.populated {
+            return Err(invalid_slot_record());
+        }
         let previous = self.home_identity.ok_or_else(invalid_slot_record)?;
         let home = config.agent_home(self.slot.as_str());
-        let stage =
-            crate::agent_home::staging_path(config, self.slot.as_str(), &adoption.operation);
+        let stage = crate::agent_home::adoption_stage_path(
+            config,
+            self.slot.as_str(),
+            &adoption.operation,
+            adoption.stage_attempt,
+        );
         let parent = home.parent().ok_or_else(invalid_slot_record)?;
         let directory = OpenOptions::new()
             .read(true)
@@ -267,7 +342,7 @@ pub(in crate::supervisor) fn invalid_slot_record() -> RuntimeError {
     )
 }
 
-fn slot_record_io(error: std::io::Error) -> RuntimeError {
+pub(in crate::supervisor) fn slot_record_io(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("agent_slot_record_unavailable", error.to_string())
 }
 
@@ -353,76 +428,14 @@ pub(in crate::supervisor) fn worktree_stage(home: &Path, operation: &str) -> Res
     Ok(home.join(".cma/staging").join(operation).join("worktree"))
 }
 
-pub(in crate::supervisor) async fn inspect_staged_worktree(
-    config: &RuntimeConfig,
-    target: &WorktreeTarget,
-    stage: &Path,
-    operation: &str,
-) -> Result<Option<crate::worktree::AddedWorktree>> {
-    if slot_registration(&config.home, target, stage, operation)?.is_none() {
-        return Ok(None);
+impl SlotBinding {
+    pub(in crate::supervisor) fn worktree_stage(&self, home: &Path) -> Result<PathBuf> {
+        let stage = worktree_stage(home, self.worktree_operation()?)?;
+        if self.worktree_stage_attempt == 0 {
+            return Ok(stage);
+        }
+        Ok(stage.with_extension(self.worktree_stage_attempt.to_string()))
     }
-    let git = crate::git::GitRunner::new(config.allow_local_git);
-    let branch = crate::worktree::slot_branch(&target.name, operation);
-    let actual = git
-        .checked(
-            stage,
-            ["symbolic-ref", "--short", "HEAD"],
-            "verify staged slot branch",
-        )
-        .await?;
-    if actual.stdout.trim() != branch {
-        return Err(invalid_slot_record());
-    }
-    let base_commit = crate::workspace_source::resolve_commit(stage, &git, "HEAD").await?;
-    Ok(Some(crate::worktree::AddedWorktree {
-        path: stage.to_path_buf(),
-        branch,
-        base_commit,
-    }))
-}
-
-pub(in crate::supervisor) fn publish_worktree(
-    config: &RuntimeConfig,
-    binding: &SlotBinding,
-    target: &Path,
-) -> Result<()> {
-    let stage = worktree_stage(&config.home, binding.worktree_operation()?)?;
-    let identity = binding.worktree_identity.ok_or_else(invalid_slot_record)?;
-    let (metadata, registered) = binding
-        .registration
-        .as_ref()
-        .ok_or_else(invalid_slot_record)?;
-    registered.require(metadata)?;
-    if DirectoryIdentity::inspect(target)?.is_none() {
-        identity.require(&stage)?;
-        crate::fs_durability::rename_noreplace(&stage, target).map_err(slot_record_io)?;
-    }
-    identity.require(target)?;
-    let canonical = target.join(".git");
-    let reverse = metadata.join("gitdir");
-    if !crate::worktree::real_file(&reverse)? {
-        return Err(invalid_slot_record());
-    }
-    let recorded = std::fs::read_to_string(&reverse).map_err(slot_record_io)?;
-    if Path::new(recorded.trim_end()) == canonical {
-        return Ok(());
-    }
-    if Path::new(recorded.trim_end()) != stage.join(".git") {
-        return Err(invalid_slot_record());
-    }
-    let staged = metadata.join("gitdir.cma-stage");
-    let path = canonical.to_str().ok_or_else(invalid_slot_record)?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&staged)
-        .map_err(slot_record_io)?;
-    writeln!(file, "{path}").map_err(slot_record_io)?;
-    file.sync_all().map_err(slot_record_io)?;
-    crate::fs_durability::rename(&staged, &reverse).map_err(slot_record_io)
 }
 
 pub(in crate::supervisor) async fn remove_slot_branch(
@@ -431,12 +444,14 @@ pub(in crate::supervisor) async fn remove_slot_branch(
 ) -> Result<()> {
     use crate::workspace_removal_paths::{inspect_live, Presence};
 
-    if binding.registration.is_none()
-        || inspect_live(
-            &config.home,
-            &binding.workspace,
-            &binding.worktree.workspace,
-        )? != Presence::Original
+    let Some(resources) = &binding.resources else {
+        return Ok(());
+    };
+    if inspect_live(
+        &config.home,
+        &binding.workspace,
+        &binding.worktree.workspace,
+    )? != Presence::Original
     {
         return Ok(());
     }
@@ -453,7 +468,16 @@ pub(in crate::supervisor) async fn remove_slot_branch(
         )
         .await?;
     let commit = observed.stdout.trim();
-    if !commit.is_empty() {
+    if commit == resources.base_commit
+        && super::Supervisor::matches_slot_branch(
+            &git,
+            &repository,
+            &reference,
+            binding.worktree_operation()?,
+            commit,
+        )
+        .await?
+    {
         git.checked(
             &repository,
             ["update-ref", "--no-deref", "-d", &reference, commit],

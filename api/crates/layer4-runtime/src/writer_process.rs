@@ -1,9 +1,11 @@
 #[cfg(any(target_os = "linux", test))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(target_os = "linux")]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(all(test, target_os = "linux"))]
+use std::time::Instant;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 const TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(target_os = "linux")]
 const POLL: Duration = Duration::from_millis(10);
@@ -22,7 +24,7 @@ pub(super) struct ProcessRecord {
 #[path = "slot_process_group.rs"]
 pub(crate) mod slot_process_group;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn quiesce(
     roots: &BTreeSet<i32>,
     supervisor: Option<i32>,
@@ -71,7 +73,7 @@ pub(super) fn quiesce(
     }
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 fn writer_states(
     table: &BTreeMap<i32, ProcessRecord>,
     roots: &BTreeSet<i32>,
@@ -117,6 +119,73 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
             (*pid != supervisor && !matches!(record.state, 'Z' | 'X')).then_some(*pid)
         })
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
+    let supervisor = std::process::id() as i32;
+    verify_fallback_absence(&process_table()?, supervisor, siblings)?;
+    tokio::time::sleep(POLL).await;
+    verify_fallback_absence(&process_table()?, supervisor, siblings)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_fallback_absence(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    siblings: &[(i32, u64)],
+) -> Result<(), String> {
+    let mut ancestors = BTreeSet::new();
+    let mut next = supervisor;
+    while next > 0 && ancestors.insert(next) {
+        let current = table
+            .get(&next)
+            .ok_or("supervisor ancestry changed during slot scan")?;
+        next = current.parent;
+    }
+    let verified = siblings
+        .iter()
+        .filter_map(|&(pid, started)| {
+            let root = table.get(&pid)?;
+            if root.started == started && root.session == pid && root.group == pid {
+                Some((pid, started))
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut sibling_processes = table
+        .iter()
+        .filter_map(|(&pid, record)| {
+            verified
+                .get(&record.session)
+                .is_some_and(|started| record.started >= *started)
+                .then_some(pid)
+        })
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = sibling_processes.len();
+        for (&pid, record) in table {
+            if sibling_processes.contains(&record.parent)
+                && table
+                    .get(&record.parent)
+                    .is_some_and(|parent| parent.started <= record.started)
+            {
+                sibling_processes.insert(pid);
+            }
+        }
+        if sibling_processes.len() == before {
+            break;
+        }
+    }
+    if table.iter().any(|(pid, record)| {
+        !matches!(record.state, 'Z' | 'X')
+            && !ancestors.contains(pid)
+            && !sibling_processes.contains(pid)
+    }) {
+        return Err("unattributed live processes prevent process-zero proof by session".into());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -215,12 +284,12 @@ fn number<'a, T: std::str::FromStr>(
         .ok_or_else(|| format!("process {pid} has no {name}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn quiet(state: char) -> bool {
     matches!(state, 'T' | 't' | 'Z' | 'X')
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     if unsafe { libc::kill(pid, signal) } == 0 {
         return Ok(true);
@@ -232,7 +301,7 @@ fn signal(pid: i32, signal: i32, operation: &str) -> Result<bool, String> {
     Err(format!("{operation} writer process {pid}: {error}"))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     for pid in members {
         signal(*pid, libc::SIGCONT, "resume")?;
@@ -257,22 +326,22 @@ pub(super) fn resume(members: &[i32]) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume(_members: &[i32]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn resume_best_effort(members: &[i32]) {
     for pid in members {
         let _ = signal(*pid, libc::SIGCONT, "resume");
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(test, not(target_os = "linux")))]
 pub(super) fn resume_best_effort(_members: &[i32]) {}
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn resume_best_effort_set(members: &BTreeSet<i32>) {
     resume_best_effort(&members.iter().copied().collect::<Vec<_>>());
 }

@@ -6,6 +6,7 @@ use super::super::*;
 pub(crate) mod v4_slots {
     use super::*;
     use layer3_adapter::wire::v4::*;
+    use layer3_adapter::{wire::FencedRequest, HomeFile};
 
     pub(crate) struct SlotFixture {
         directory: PathBuf,
@@ -83,25 +84,15 @@ pub(crate) mod v4_slots {
             let supervisor = Supervisor::start(config.clone(), SupervisorBoundary::default())
                 .await
                 .unwrap();
-            *supervisor.phase.write().await = Phase::Credentialed;
-            let auth = crate::control_auth::ControlAuth::from_token(TOKEN.into()).unwrap();
-            let router = crate::link::router(supervisor.clone()).layer(
-                axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
-            );
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap();
-            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-            Self {
-                directory,
-                config,
-                supervisor,
-                client: reqwest::Client::new(),
-                address,
-                server,
-            }
+            worktree_successor_tests::serve_slot_fixture(directory, config, supervisor).await
         }
 
-        fn request<T>(&self, fence: u64, origin: u64, request: T) -> FencedRequest<T> {
+        pub(in crate::supervisor) fn request<T>(
+            &self,
+            fence: u64,
+            origin: u64,
+            request: T,
+        ) -> FencedRequest<T> {
             FencedRequest::new_v4(fence, request, self.provenance(origin))
         }
 
@@ -118,7 +109,11 @@ pub(crate) mod v4_slots {
             }
         }
 
-        async fn post(&self, path: &str, body: &impl serde::Serialize) -> reqwest::Response {
+        pub(in crate::supervisor) async fn post(
+            &self,
+            path: &str,
+            body: &impl serde::Serialize,
+        ) -> reqwest::Response {
             self.client
                 .post(format!("http://{}{path}", self.address))
                 .header("x-cma-runtime-token", TOKEN)
@@ -128,7 +123,12 @@ pub(crate) mod v4_slots {
                 .unwrap()
         }
 
-        fn open(&self, fence: u64, key: char, protocol: &str) -> OpenAgentCompleteRequest {
+        pub(in crate::supervisor) fn open(
+            &self,
+            fence: u64,
+            key: char,
+            protocol: &str,
+        ) -> OpenAgentCompleteRequest {
             self.request(
                 fence,
                 fence,
@@ -176,15 +176,24 @@ pub(crate) mod v4_slots {
                 .unwrap()
         }
 
-        async fn stop(&self, fence: u64) {
-            let request = ControlRequest::StopAgent(self.request(
+        async fn output_stream(&self) -> uuid::Uuid {
+            let bridge = self.supervisor.bridge(SLOT).await.unwrap();
+            bridge.retained_output.stream_id()
+        }
+
+        fn stop_request(&self, fence: u64) -> ControlRequest {
+            ControlRequest::StopAgent(self.request(
                 fence,
                 fence,
                 StopAgentPayload {
                     rt_op_id: format!("{fence:064x}"),
                     slot: AgentSlot::new(SLOT),
                 },
-            ));
+            ))
+        }
+
+        pub(in crate::supervisor) async fn stop(&self, fence: u64) {
+            let request = self.stop_request(fence);
             let response: ControlResponse = self
                 .post("/runtime/control", &request)
                 .await
@@ -204,38 +213,17 @@ pub(crate) mod v4_slots {
     impl Drop for SlotFixture {
         fn drop(&mut self) {
             self.server.abort();
-            std::fs::remove_dir_all(&self.directory).unwrap();
+            if !self.directory.as_os_str().is_empty() {
+                std::fs::remove_dir_all(&self.directory).unwrap();
+            }
         }
-    }
-
-    #[tokio::test]
-    async fn v4_slot_open_reply_loss_reuses_conversation_and_pid() {
-        let fixture = SlotFixture::new().await;
-        let request = fixture.open(1, 'a', "1");
-        let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &request).await;
-        assert!(response.status().is_success());
-        drop(response);
-        let home = fixture.config.agent_home(SLOT);
-        let process = std::fs::read(home.join("process")).unwrap();
-        let replay = fixture.opened().await;
-        assert_eq!(replay.authority_fence, 1);
-        assert_eq!(replay.receipt.rt_op_id, request.request.rt_op_id);
-        assert_eq!(
-            replay.receipt.conversation_id,
-            layer3_adapter::ConversationId::new("conversation-1")
-        );
-        assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
-        assert_eq!(
-            std::fs::read(home.join("conversation-effects")).unwrap(),
-            b"created\n"
-        );
-        fixture.stop(2).await;
     }
 
     #[tokio::test]
     async fn v4_slot_warm_adoption_reuses_process_and_transfers_attachment_key() {
         let fixture = SlotFixture::new().await;
         let opened = fixture.opened().await.receipt;
+        let original_stream = fixture.output_stream().await;
         let home = fixture.config.agent_home(SLOT);
         let pid = std::fs::read(home.join("process")).unwrap();
         let operation = "b".repeat(64);
@@ -267,6 +255,7 @@ pub(crate) mod v4_slots {
         };
         assert_eq!(receipt.receipt.rt_op_id, operation);
         assert_eq!(receipt.receipt.conversation_id, opened.conversation_id);
+        assert_eq!(receipt.receipt.output_stream_id, original_stream);
         assert_eq!(std::fs::read(home.join("process")).unwrap(), pid);
         assert_eq!(
             std::fs::read(home.join("conversation-effects")).unwrap(),
@@ -308,31 +297,6 @@ pub(crate) mod v4_slots {
                 .unwrap()
                 .count(),
             0
-        );
-    }
-
-    #[tokio::test]
-    async fn v4_slot_retained_worktree_lookup_checks_registered_incarnation() {
-        let fixture = SlotFixture::new().await;
-        let opened = fixture.opened().await.receipt;
-        fixture.stop(2).await;
-        let matches = |operation: &str| {
-            crate::worktree::matches_retained_incarnation(
-                &fixture.config.home,
-                "project",
-                SLOT,
-                operation,
-            )
-        };
-        assert!(matches(&opened.rt_op_id).unwrap());
-        assert!(!matches(&"e".repeat(64)).unwrap());
-        let tree = PathBuf::from(opened.resources.worktree_path);
-        std::fs::rename(&tree, tree.with_extension("previous")).unwrap();
-        assert!(!matches(&opened.rt_op_id).unwrap());
-        std::fs::create_dir(&tree).unwrap();
-        assert_eq!(
-            matches(&opened.rt_op_id).unwrap_err().code,
-            "worktree_incarnation_unconfirmed"
         );
     }
 
@@ -381,6 +345,7 @@ pub(crate) mod v4_slots {
 
         let fixture = SlotFixture::new().await;
         let opened = fixture.opened().await.receipt;
+        let original_stream = fixture.output_stream().await;
         fixture.stop(2).await;
         let mut plan = fixture.open(3, 'c', "1").request.resources;
         plan.files[0].bytes = b"adopted".to_vec();
@@ -395,6 +360,8 @@ pub(crate) mod v4_slots {
         binding.home_adoption = Some(HomeAdoption {
             operation: operation.clone(),
             replacement: DirectoryIdentity::inspect(&stage).unwrap().unwrap(),
+            populated: true,
+            stage_attempt: 0,
             plan_digest: super::super::super::agent_resources::slot_home_plan(
                 &operation,
                 plan.clone(),
@@ -435,6 +402,11 @@ pub(crate) mod v4_slots {
         };
         assert_eq!(receipt.receipt.rt_op_id, operation);
         assert_eq!(receipt.receipt.conversation_id, opened.conversation_id);
+        assert_ne!(receipt.receipt.output_stream_id, original_stream);
+        assert_eq!(
+            receipt.receipt.output_stream_id,
+            fixture.output_stream().await
+        );
         assert_eq!(std::fs::read(home.join("profile")).unwrap(), b"adopted");
         assert_eq!(
             std::fs::read(home.join("conversation-effects")).unwrap(),
@@ -465,6 +437,7 @@ pub(crate) mod v4_slots {
             home_plan_digest: None,
             home_adoption: None,
             worktree_identity: None,
+            worktree_stage_attempt: 0,
             registration: None,
             conversation: None,
             writer: None,
@@ -495,59 +468,18 @@ pub(crate) mod v4_slots {
         assert!(!home.exists());
     }
 
-    #[tokio::test]
-    async fn v4_slot_stale_purge_cannot_remove_newer_incarnation() {
-        let fixture = SlotFixture::new().await;
-        let opened = fixture.opened().await.receipt;
-        fixture.stop(2).await;
-        let restart = ControlRequest::RestartAgent(fixture.request(
-            3,
-            3,
-            RestartAgentPayload {
-                rt_op_id: "c".repeat(64),
-                agent: ReopenAgent {
-                    agent_id: opened.resources.agent_id.clone(),
-                    conversation_id: opened.conversation_id,
-                    cwd: opened.resources.worktree_path.clone(),
-                    home: opened.resources.home,
-                    launch: SlotFixture::launch("1"),
-                },
-            },
-        ));
-        fixture
-            .post("/runtime/control", &restart)
-            .await
-            .error_for_status()
-            .unwrap();
-        let home = fixture.config.agent_home(SLOT);
-        let process = std::fs::read(home.join("process")).unwrap();
-        let stale = fixture.request(
-            2,
-            2,
-            PurgeAgentSlotPayload {
-                rt_op_id: "b".repeat(64),
-                slot: opened.resources.agent_id,
-                worktree: Some(WorktreeTarget {
-                    workspace: "project".into(),
-                    name: SLOT.into(),
-                }),
-            },
-        );
-        let response = fixture.post("/runtime/agents/agent-1/purge", &stale).await;
-        assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
-        assert_eq!(
-            response.json::<MutationRefusal>().await.unwrap(),
-            MutationRefusal::StaleFence { current_fence: 3 }
-        );
-        assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
-        assert!(std::path::Path::new(&opened.resources.worktree_path).is_dir());
-        fixture.stop(4).await;
+    mod worktree_successor_tests {
+        include!("supervisor_worktree_successor_tests.rs");
     }
 }
 
 impl Supervisor {
+    pub(in crate::supervisor) async fn slot_fixture() -> v4_slots::SlotFixture {
+        v4_slots::SlotFixture::new().await
+    }
+
     pub(crate) async fn opened_slot_fixture() -> v4_slots::SlotFixture {
-        let fixture = v4_slots::SlotFixture::new().await;
+        let fixture = Self::slot_fixture().await;
         fixture.opened().await;
         fixture
     }

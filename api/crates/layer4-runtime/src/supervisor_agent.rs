@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use layer3_adapter::wire::v4::AgentProcessPlan;
 use layer3_adapter::AgentLaunch;
 
-use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
+use super::{Supervisor, MAX_AGENT_SLOTS};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_store::ProcessFilter;
 use crate::paths::{path_is_directory, safe_component};
@@ -82,24 +83,36 @@ impl Supervisor {
                 "worktree already has a durable agent open",
             ));
         }
-        if launch.program.is_empty()
-            || launch.program.contains('\0')
-            || launch.args.iter().any(|argument| argument.contains('\0'))
-        {
-            return Err(RuntimeError::rejected(
-                "agent_program_invalid",
-                "agent program or argument contains an invalid value",
-            ));
-        }
-        Ok(())
+        validate_program(&launch.program, &launch.args)
+    }
+
+    pub(crate) fn validate_slot_launch_plan(&self, plan: &AgentProcessPlan) -> Result<()> {
+        validate_program(&plan.program, &plan.args)?;
+        self.process_environment(&plan.env).map(drop)
     }
 
     pub(super) fn launch_environment(
         &self,
         launch: &AgentLaunch,
     ) -> Result<BTreeMap<String, String>> {
+        let mut environment = self.process_environment(&launch.env)?;
+        environment.insert("HOME".into(), launch.home.clone());
+        environment.insert(
+            "CMA_BROWSER_SOCKET".into(),
+            crate::browser::directory(&self.config, &self.boot_id, launch.agent_id.as_str())
+                .join("browser.sock")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        Ok(environment)
+    }
+
+    fn process_environment(
+        &self,
+        overrides: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>> {
         let mut environment = self.config.process_env.clone();
-        for (name, value) in &launch.env {
+        for (name, value) in overrides {
             super::validate_environment(name, value)?;
             if (super::reserved(name)
                 || (self.config.github_proxy.is_some()
@@ -113,14 +126,19 @@ impl Supervisor {
             }
             environment.insert(name.clone(), value.clone());
         }
-        environment.insert("HOME".into(), launch.home.clone());
-        environment.insert(
-            "CMA_BROWSER_SOCKET".into(),
-            crate::browser::directory(&self.config, &self.boot_id, launch.agent_id.as_str())
-                .join("browser.sock")
-                .to_string_lossy()
-                .into_owned(),
-        );
         Ok(environment)
     }
+}
+
+fn validate_program(program: &str, args: &[String]) -> Result<()> {
+    if program.is_empty()
+        || program.contains('\0')
+        || args.iter().any(|argument| argument.contains('\0'))
+    {
+        return Err(RuntimeError::rejected(
+            "agent_program_invalid",
+            "agent program or argument contains an invalid value",
+        ));
+    }
+    Ok(())
 }

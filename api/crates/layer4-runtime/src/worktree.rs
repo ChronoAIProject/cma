@@ -1,13 +1,16 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use layer3_adapter::{wire::v4::WorktreeTarget, WorktreeReceipt, WorktreeRef, WorktreeRequest};
+use layer3_adapter::wire::v4::WorktreeTarget;
+#[cfg(test)]
+use layer3_adapter::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
 
 use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 use crate::workspace_source::resolve_commit;
 
+#[cfg(test)]
 pub(crate) async fn add(
     home: &Path,
     allow_local_git: bool,
@@ -66,7 +69,15 @@ async fn add_at(
         || branch_name(&target.name),
         |(_, operation)| slot_branch(&target.name, operation),
     );
-    let base_commit = preflight_resource(home, allow_local_git, target, base, &branch).await?;
+    let base_commit = preflight_resource(
+        home,
+        allow_local_git,
+        target,
+        base,
+        &branch,
+        stage.is_some(),
+    )
+    .await?;
     let repository = home.join(&target.workspace);
     let path = stage
         .as_ref()
@@ -75,14 +86,49 @@ async fn add_at(
     let git = GitRunner::new(allow_local_git);
     let mut args = vec![OsString::from("worktree"), OsString::from("add")];
     if let Some((_, operation)) = &stage {
-        args.extend(["--lock", "--reason", operation].map(OsString::from));
+        let reference = format!("refs/heads/{branch}");
+        if !branch_exists(&git, &repository, &branch).await? {
+            let empty = "0".repeat(base_commit.len());
+            let marker = crate::supervisor::Supervisor::slot_branch_marker(operation);
+            git.checked(
+                &repository,
+                [
+                    "update-ref",
+                    "--create-reflog",
+                    "--no-deref",
+                    "-m",
+                    &marker,
+                    &reference,
+                    &base_commit,
+                    &empty,
+                ],
+                "reserve the slot branch",
+            )
+            .await?;
+        }
+        if !crate::supervisor::Supervisor::matches_slot_branch(
+            &git,
+            &repository,
+            &reference,
+            operation,
+            &base_commit,
+        )
+        .await?
+        {
+            return Err(add_indeterminate(
+                "the staged branch has foreign or changed authority",
+            ));
+        }
+        args.extend(["--detach", "--lock", "--reason", operation].map(OsString::from));
+        args.extend([path.as_os_str().to_owned(), OsString::from(&base_commit)]);
+    } else {
+        args.extend([
+            OsString::from("-b"),
+            OsString::from(&branch),
+            path.as_os_str().to_owned(),
+            OsString::from(&base_commit),
+        ]);
     }
-    args.extend([
-        OsString::from("-b"),
-        OsString::from(&branch),
-        path.as_os_str().to_owned(),
-        OsString::from(&base_commit),
-    ]);
     if let Err(error) = git
         .checked_checkout(&repository, args, "add worktree")
         .await
@@ -111,6 +157,7 @@ pub(crate) fn matches_retained_incarnation(
 ) -> Result<bool> {
     safe_component(workspace, "workspace name")?;
     safe_component(name, "worktree name")?;
+    crate::supervisor::Supervisor::validate_retained_worktree_incarnation(incarnation_id)?;
     crate::supervisor::Supervisor::matches_retained_worktree(home, workspace, name, incarnation_id)
 }
 
@@ -120,6 +167,7 @@ async fn preflight_resource(
     target: &WorktreeTarget,
     base: &str,
     branch: &str,
+    staging: bool,
 ) -> Result<String> {
     safe_component(&target.workspace, "workspace name")?;
     safe_component(&target.name, "worktree name")?;
@@ -136,7 +184,7 @@ async fn preflight_resource(
     }
     let git = GitRunner::new(allow_local_git);
     let base_commit = resolve_commit(&repository, &git, base).await?;
-    if branch_exists(&git, &repository, branch).await? {
+    if !staging && branch_exists(&git, &repository, branch).await? {
         return Err(RuntimeError::rejected(
             "worktree_exists",
             "worktree branch already exists",
@@ -145,6 +193,7 @@ async fn preflight_resource(
     Ok(base_commit)
 }
 
+#[cfg(test)]
 pub(crate) async fn inspect_add(
     home: &Path,
     allow_local_git: bool,
@@ -240,6 +289,7 @@ async fn cleanup_failed_add(git: &GitRunner, repository: &Path, path: &Path, bra
         .await;
 }
 
+#[cfg(test)]
 pub(crate) async fn remove(
     home: &Path,
     allow_local_git: bool,
@@ -294,56 +344,21 @@ pub(crate) async fn remove(
     Ok(())
 }
 
-pub(crate) async fn preflight_remove(
-    home: &Path,
-    allow_local_git: bool,
-    reference: &WorktreeRef,
-) -> Result<()> {
-    validate_remove_request(reference)?;
-    safe_component(&reference.workspace, "workspace name")?;
-    safe_component(&reference.name, "worktree name")?;
-    let repository = home.join(&reference.workspace);
-    if !repository_exists(&repository)? {
-        return Ok(());
-    }
-    let path = expected_path(home, &reference.workspace, &reference.name);
-    real_directory_or_absent(&path)?;
-    let git = GitRunner::new(allow_local_git);
-    branch_exists(&git, &repository, &branch_name(&reference.name)).await?;
-    Ok(())
-}
-
-pub(crate) fn validate_add_request(request: &WorktreeRequest) -> Result<()> {
+#[cfg(test)]
+fn validate_add_request(request: &WorktreeRequest) -> Result<()> {
     let expected = format!("worktree:{}:{}:add:v1", request.workspace, request.name);
-    validate_operation(
-        request.has_valid_sha256(),
-        &request.operation_id,
-        &request.request_sha256,
-        &expected,
-    )
+    validate_operation(request.has_valid_sha256(), &request.operation_id, &expected)
 }
 
-pub(crate) fn validate_remove_request(request: &WorktreeRef) -> Result<()> {
+#[cfg(test)]
+fn validate_remove_request(request: &WorktreeRef) -> Result<()> {
     let expected = format!("worktree:{}:{}:remove:v1", request.workspace, request.name);
-    validate_operation(
-        request.has_valid_sha256(),
-        &request.operation_id,
-        &request.request_sha256,
-        &expected,
-    )
+    validate_operation(request.has_valid_sha256(), &request.operation_id, &expected)
 }
 
-fn validate_operation(
-    digest_matches: bool,
-    operation_id: &str,
-    request_sha256: &str,
-    expected: &str,
-) -> Result<()> {
-    let lower_sha256 = request_sha256.len() == 64
-        && request_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    if !digest_matches || operation_id != expected || operation_id.len() > 256 || !lower_sha256 {
+#[cfg(test)]
+fn validate_operation(digest_matches: bool, operation: &str, expected: &str) -> Result<()> {
+    if !digest_matches || operation != expected || operation.len() > 256 {
         return Err(RuntimeError::rejected(
             "worktree_operation_invalid",
             "worktree operation identity is invalid",
@@ -385,11 +400,7 @@ fn require_repository(repository: &Path) -> Result<()> {
 
 pub(crate) fn repository_exists(repository: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(repository) {
-        Ok(metadata)
-            if metadata.is_dir()
-                && !metadata.file_type().is_symlink()
-                && path_is_directory(&repository.join(".git")) =>
-        {
+        Ok(metadata) if metadata.is_dir() && path_is_directory(&repository.join(".git")) => {
             Ok(true)
         }
         Ok(_) => Err(RuntimeError::rejected(
@@ -409,17 +420,10 @@ fn ensure_worktree_parent(parent: &Path) -> Result<()> {
             "workspace .worktrees path is not a directory",
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::fs_durability::create_dir(parent).map_err(|error| {
-                RuntimeError::unavailable(
-                    "worktree_io_failed",
-                    format!("create .worktrees directory: {error}"),
-                )
-            })
+            crate::fs_durability::create_dir(parent)
+                .map_err(worktree_io("create .worktrees directory"))
         }
-        Err(error) => Err(RuntimeError::unavailable(
-            "worktree_io_failed",
-            format!("inspect .worktrees directory: {error}"),
-        )),
+        Err(error) => Err(worktree_io("inspect .worktrees directory")(error)),
     }
 }
 
@@ -435,6 +439,7 @@ pub(crate) fn real_directory_or_absent(path: &Path) -> Result<bool> {
     }
 }
 
+#[cfg(test)]
 async fn symbolic_branch(git: &GitRunner, path: &Path) -> Result<String> {
     git.checked(
         path,

@@ -4,7 +4,9 @@ use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
 use layer3_adapter::AgentLaunch;
 
 use super::agent::receipts::{SlotBinding, SlotWriter};
-use super::agent::slot_v4::{finality, SlotProcess};
+use super::agent::slot_v4::SlotProcess;
+#[cfg(target_os = "linux")]
+use super::agent::slot_v4::{finality, SlotCustody};
 use crate::bridge::Bridge;
 use crate::failure::RuntimeError;
 use crate::mutation_ledger::{Fenced, MutationPermit};
@@ -14,10 +16,6 @@ use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 use super::Supervisor;
 
 impl Supervisor {
-    pub(crate) fn agent_process_restart_enabled(&self) -> bool {
-        self.config.agent_process_restart_enabled
-    }
-
     pub(in crate::supervisor) async fn start_slot_process(
         &self,
         permit: &MutationPermit,
@@ -60,35 +58,47 @@ impl Supervisor {
             boot: self.boot_id.clone(),
             operation: operation.to_owned(),
         });
-        if let Err(refusal) = self.write_slot_binding(permit, binding).await? {
+        if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
             return Ok(Err(refusal));
         }
-        let bridge = Arc::new(
-            Bridge::start_contained(
-                &launch,
-                &environment,
-                self.config.capacity_recovery_enabled,
-                entry,
-            )
-            .map_err(|error| RuntimeError::unavailable("agent_spawn_failed", error.to_string()))?,
-        );
+        let bridge = match Bridge::start_contained(&launch, &environment, true, entry) {
+            Ok(bridge) => Arc::new(bridge),
+            Err(error) => {
+                // Command::spawn supplies the OS error. Bridge post-spawn
+                // invariant errors carry no OS code and keep the writer held.
+                if error.raw_os_error().is_some() {
+                    let config = self.config.clone();
+                    if let Err(refusal) = self
+                        .mutations
+                        .mutation_ledger()?
+                        .publish_mutation(permit, move || {
+                            let mut current = SlotBinding::read(&config, &binding.slot)?
+                                .ok_or_else(super::agent::receipts::invalid_slot_record)?;
+                            if !current.same_writer_lineage(&binding) {
+                                return Err(super::agent::receipts::invalid_slot_record());
+                            }
+                            current.writer = None;
+                            current.write(&config)
+                        })
+                        .await?
+                    {
+                        return Ok(Err(refusal));
+                    }
+                }
+                return Err(RuntimeError::unavailable(
+                    "agent_spawn_failed",
+                    error.to_string(),
+                ));
+            }
+        };
 
         #[cfg(target_os = "linux")]
-        let custody = {
-            let root = bridge
-                .writer_session_root()
-                .ok_or_else(|| finality("slot bridge has no observable leader"))?;
-            match SlotProcessGroup::capture(root, cgroup.clone()) {
-                Ok(custody) => custody,
-                Err(error) => {
-                    // Pre-exec already entered the pinned cgroup. It remains
-                    // safe to signal even when the leader exited during spawn.
-                    if let Some(cgroup) = cgroup {
-                        cgroup.kill().map_err(finality)?;
-                    }
-                    return Err(finality(error));
-                }
-            }
+        let custody = match bridge
+            .writer_session_root()
+            .map(|root| SlotProcessGroup::capture(root, cgroup.clone()))
+        {
+            Some(Ok(group)) => SlotCustody::Verified(group),
+            _ => SlotCustody::Unconfirmed(cgroup),
         };
         Ok(Ok(SlotProcess::new(
             launch,

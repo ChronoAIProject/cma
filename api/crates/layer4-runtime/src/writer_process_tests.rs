@@ -64,6 +64,44 @@ fn stat(
     )
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
+    let record = |pid, parent, session, start| {
+        parse_stat(
+            pid,
+            &stat(pid, "process", 'S', parent, session, session, start),
+        )
+        .unwrap()
+    };
+    let supervisor = record(1, 0, 1, 1);
+    let sibling = record(5, 1, 5, 100);
+    let sibling_child = record(6, 5, 5, 101);
+    let mut live = BTreeMap::from([(1, supervisor), (5, sibling), (6, sibling_child)]);
+    let siblings = [(5, 100)];
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+
+    // Another slot's detached descendant is attributable while its ancestry
+    // reaches a verified sibling. A recycled parent cannot establish custody.
+    live.insert(7, record(7, 6, 7, 102));
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+    live.insert(6, record(6, 5, 5, 103));
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    live.remove(&7);
+
+    // A detached child is still live after its original session leader exits.
+    live.insert(8, record(8, 1, 8, 104));
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    live.remove(&8);
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+
+    // A later scan may expose the child only after it loses its original parent.
+    live.insert(8, record(8, 1, 8, 104));
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    live.remove(&8);
+    assert!(verify_fallback_absence(&live, 1, &[(5, 99)]).is_err());
+}
+
 #[test]
 fn inspection_failures_still_prevent_a_writer_fence() {
     let fixture = ProcFixture::new(&[43]);
