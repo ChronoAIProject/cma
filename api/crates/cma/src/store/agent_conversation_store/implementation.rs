@@ -288,7 +288,7 @@ pub(super) mod mongo_cases {
             })
             .await
             .unwrap();
-        assert!(disarmed.get_i64("count").unwrap() > armed.get_i64("count").unwrap());
+        assert!(disarmed.get_i32("count").unwrap() > armed.get_i32("count").unwrap());
         assert_eq!(result.unwrap(), next.outcome);
         let replica = MongoSandboxStore::open(&admin, &name).await.unwrap();
         assert_eq!(
