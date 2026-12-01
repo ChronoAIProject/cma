@@ -19,6 +19,7 @@ export function TargetStep({
   value,
   profiles,
   errors,
+  modelInput,
   disabled,
   onChange,
   onSelect,
@@ -27,13 +28,20 @@ export function TargetStep({
   readonly value: TriggerContent;
   readonly profiles: SelectedProfiles;
   readonly errors: Readonly<Record<string, string>>;
+  readonly modelInput: Ref<HTMLInputElement>;
   readonly disabled: boolean;
   readonly onChange: (value: SetStateAction<TriggerContent>) => void;
   readonly onSelect: (kind: ProfileKind, choice: PublisherProfileChoice) => void;
 }) {
   if (value.target.inline !== undefined) {
     return (
-      <InlineTargetStep value={value} errors={errors} disabled={disabled} onChange={onChange} />
+      <InlineTargetStep
+        value={value}
+        errors={errors}
+        modelInput={modelInput}
+        disabled={disabled}
+        onChange={onChange}
+      />
     );
   }
   const sandbox = profiles.sandbox;

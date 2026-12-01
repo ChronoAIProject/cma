@@ -1,22 +1,31 @@
 import { Picker } from '../ui/Picker';
-import type { SetStateAction } from 'react';
+import type { Ref, SetStateAction } from 'react';
 import type { TriggerContent, TriggerInlineTarget } from '@cma/client';
 import { Presence } from '../ui/Presence';
 import { Input } from '../ui/Input';
 import { inlineResultSentence } from './model';
+import {
+  inlineEffortChoices,
+  inlinePermissionChoices,
+  unknownEffortLabel,
+  unknownPermissionLabel,
+} from './inlineTargetLabels';
 
 export function InlineTargetStep({
   value,
   errors,
+  modelInput,
   disabled,
   onChange,
 }: {
   readonly value: TriggerContent;
   readonly errors: Readonly<Record<string, string>>;
+  readonly modelInput: Ref<HTMLInputElement>;
   readonly disabled: boolean;
   readonly onChange: (value: SetStateAction<TriggerContent>) => void;
 }) {
   const target = value.target.inline as TriggerInlineTarget;
+  const modelError = errors['target.inline.agent.model'];
   const updateTarget = (next: SetStateAction<TriggerInlineTarget>) =>
     onChange((current) => ({
       ...current,
@@ -45,11 +54,25 @@ export function InlineTargetStep({
         <label htmlFor="trigger-inline-model">Model</label>
         <Input
           id="trigger-inline-model"
+          ref={modelInput}
           value={target.agent.model ?? ''}
           disabled={disabled}
           placeholder="Deployment default"
+          aria-invalid={modelError !== undefined}
+          aria-describedby={
+            modelError === undefined ? 'trigger-inline-model-hint' : 'trigger-inline-model-error'
+          }
           onChange={(event) => updateAgent({ model: event.target.value || undefined })}
         />
+        {modelError === undefined ? (
+          <p id="trigger-inline-model-hint" className="trigger-caption">
+            Leave blank to use the deployment default.
+          </p>
+        ) : (
+          <p id="trigger-inline-model-error" className="trigger-error" role="alert">
+            {modelError}
+          </p>
+        )}
       </div>
       <div className="trigger-field">
         <label htmlFor="trigger-inline-reasoning">Reasoning effort</label>
@@ -57,16 +80,10 @@ export function InlineTargetStep({
           id="trigger-inline-reasoning"
           value={target.agent.reasoning_effort}
           disabled={disabled}
-          onChange={(choice) =>
-            updateAgent({
-              reasoning_effort: choice as typeof target.agent.reasoning_effort,
-            })
-          }
+          onChange={(reasoning_effort) => updateAgent({ reasoning_effort })}
           label="Reasoning effort"
-          options={(['minimal', 'low', 'medium', 'high', 'x_high'] as const).map((effort) => ({
-            value: effort,
-            label: effort,
-          }))}
+          options={inlineEffortChoices}
+          unknownValueLabel={unknownEffortLabel}
         />
       </div>
       <div className="trigger-field">
@@ -75,16 +92,10 @@ export function InlineTargetStep({
           id="trigger-inline-permission"
           value={target.agent.permission_mode}
           disabled={disabled}
-          onChange={(choice) =>
-            updateAgent({
-              permission_mode: choice as typeof target.agent.permission_mode,
-            })
-          }
+          onChange={(permission_mode) => updateAgent({ permission_mode })}
           label="Permission level"
-          options={[
-            { value: 'guarded', label: 'Guarded' },
-            { value: 'autonomous', label: 'Autonomous' },
-          ]}
+          options={inlinePermissionChoices}
+          unknownValueLabel={unknownPermissionLabel}
         />
       </div>
       <div className="trigger-field">
