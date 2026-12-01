@@ -365,6 +365,8 @@ pub(super) mod mongo_cases {
             .update_one(filter, doc! {"$unset":{"op_lease":""}})
             .await
             .unwrap();
+        super::super::checkpoint_authority_tests::anchor_and_historical(&replica, &running, &only)
+            .await;
         let at = layer2_core::now_rfc3339();
         let mut ready = running.clone();
         ready
@@ -382,10 +384,12 @@ pub(super) mod mongo_cases {
         replica.commit_agent_conversation(close).await.unwrap();
         assert_eq!(
             replica
-                .commit_agent_message_update(running, Some(next), only, None)
+                .commit_agent_message_update(running.clone(), Some(next), only.clone(), None)
                 .await,
             Err(SandboxStoreError::Conflict)
         );
+        let terminal = replica.get_agent(&running.id).await.unwrap().unwrap();
+        super::super::checkpoint_authority_tests::capacity_and_owner(replica, terminal, only).await;
         client.database(&name).drop().await.unwrap();
     }
 

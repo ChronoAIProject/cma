@@ -37,6 +37,8 @@ mod admission_tests;
 pub(in crate::store) mod capacity_prefix;
 pub(in crate::store) mod checkpoint;
 #[cfg(test)]
+mod checkpoint_authority_tests;
+#[cfg(test)]
 mod checkpoint_tests;
 mod cleanup_admission;
 mod implementation;

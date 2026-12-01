@@ -36,7 +36,7 @@ export async function* frames(
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const reader = response.body.getReader();
   let unfinished = false;
-  let nonemptyLine = false;
+  let line: 'empty' | 'comment' | 'field' = 'empty';
   let previousCarriageReturn = false;
   try {
     while (true) {
@@ -50,7 +50,7 @@ export async function* frames(
         } catch (cause) {
           throw new TransportError('AG-UI stream ended during a UTF-8 character', { cause });
         }
-        if (unfinished || nonemptyLine)
+        if (unfinished || line === 'field')
           throw new TransportError('AG-UI stream ended before the SSE frame was complete');
         return;
       }
@@ -60,14 +60,15 @@ export async function* frames(
         for (const lineBreak of chunk.matchAll(/[\r\n]/g)) {
           const end = lineBreak.index;
           if (end > start || lineBreak[0] !== '\n' || !previousCarriageReturn) {
-            unfinished = nonemptyLine || end > start;
-            nonemptyLine = false;
+            if (line === 'empty' && end > start) line = chunk[start] === ':' ? 'comment' : 'field';
+            if (line !== 'comment') unfinished = line === 'field';
+            line = 'empty';
           }
           previousCarriageReturn = lineBreak[0] === '\r';
           start = end + 1;
         }
         if (start < chunk.length) {
-          nonemptyLine = true;
+          if (line === 'empty') line = chunk[start] === ':' ? 'comment' : 'field';
           previousCarriageReturn = false;
         }
         parser.feed(chunk);

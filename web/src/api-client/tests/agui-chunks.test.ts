@@ -62,6 +62,35 @@ it('accepts an empty finite SSE snapshot', async () => {
   expect(h.events).toEqual([]);
 });
 
+it.each([
+  { chunks: [': keep-alive\n'], cursors: [] },
+  { chunks: [frame('RUN_STARTED', 1), ': keep-alive\r\n'], cursors: [1] },
+  { chunks: [frame('RUN_STARTED', 1), ': keep-', 'alive\r', '\n'], cursors: [1] },
+])('accepts complete SSE comments at EOF ($chunks)', async ({ chunks, cursors }) => {
+  const h = harness();
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  h.fetch.mockResolvedValueOnce(
+    new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+  );
+  await h.client.replay(agent, { follow: false, onEvent: h.onEvent });
+  expect(h.events.map(({ cursor }) => cursor)).toEqual(cursors);
+});
+
+it('rejects an SSE event missing its blank line even after a comment', async () => {
+  const h = harness();
+  h.fetch.mockResolvedValueOnce(sse(frame('RUN_STARTED', 1).slice(0, -1) + ': keep-alive\n'));
+  await expect(
+    h.client.replay(agent, { follow: false, onEvent: h.onEvent }),
+  ).rejects.toBeInstanceOf(TransportError);
+  expect(h.events).toEqual([]);
+});
+
 it.each([false, true])(
   'reassembles chunks without a run failure after interruption (read error: %s)',
   async (readError) => {

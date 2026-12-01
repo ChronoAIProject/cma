@@ -6,7 +6,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
-use mongodb::bson::{Bson, Document, Timestamp};
+use mongodb::bson::{Bson, Document};
 
 use super::*;
 use crate::store::sandbox_mongo::{commit_checkpoint, record_bson};
@@ -134,6 +134,7 @@ async fn commit_inner(
     authority: Authority,
 ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
     next.validate()?;
+    let owner = layer2_core::agent_ownership::execution_owner();
     let _writer = store.agent_writes.lock(&current.id).await;
     let _platform = match &mutation {
         Some(mutation) => store.conversation_platform_guard(mutation).await,
@@ -201,15 +202,28 @@ async fn commit_inner(
                 }
             }
         }
-        let expected = matches!(authority, Authority::Live).then(|| {
+        let capacity = match &authority {
+            Authority::Capacity(proof) => Some(proof),
+            _ => None,
+        };
+        let expected = (matches!(authority, Authority::Live) || capacity.is_some()).then(|| {
             mutation
                 .as_ref()
                 .map_or(&current, |mutation| &mutation.agent)
         });
         let applied = Box::pin(async {
             if let Some(expected) = expected {
-                scoped::fence_checkpoint_replay(store, expected, &next, reanchor, &mut scope)
-                    .await?;
+                scoped::fence_checkpoint_replay(
+                    store,
+                    publication::ReplayAuthority {
+                        expected,
+                        capacity: capacity.is_some(),
+                        repair_anchor: reanchor,
+                    },
+                    &next,
+                    &mut scope,
+                )
+                .await?;
             }
             scoped::checkpoint::apply(
                 store,
@@ -280,17 +294,14 @@ async fn commit_inner(
                 let commit_error = error.to_string();
                 let unresolved = commit_error.clone();
                 let store = store.clone();
-                let capacity = match &authority {
-                    Authority::Capacity(proof) => Some(proof.clone()),
-                    _ => None,
-                };
+                let capacity = capacity.cloned();
                 let observed = commit_is_observed();
                 let expected = expected.cloned();
                 let (confirmed, confirmed_at) =
                     wait_for_reconciliation("agent message commit", async move {
-                        let confirmed = Box::pin(reconcile(
+                        let confirmed = Box::pin(publication::reconcile_checkpoint(
                             &store,
-                            (&current.id, expected.as_ref()),
+                            (&current.id, expected.as_ref(), owner.as_ref()),
                             &next,
                             snapshot_time,
                             reanchor,
@@ -432,69 +443,4 @@ pub(in crate::store) async fn write_metadata(
         }
     }
     Err(ApplyError::Domain(SandboxStoreError::Conflict))
-}
-
-async fn reconcile(
-    store: &MongoSandboxStore,
-    identity: (&AgentId, Option<&Agent>),
-    next: &AgentMessageCheckpoint,
-    snapshot_time: Timestamp,
-    require_anchor: bool,
-    capacity: Option<&layer2_core::sandbox::store::AgentConversationCapacitySettlement>,
-    publication: Option<&ConversationReceipt>,
-) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-    let (id, expected) = identity;
-    let mut session = snapshot_session(store, Some(snapshot_time)).await?;
-    let row = store
-        .agents
-        .find_one(doc! { "_id": id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let agent = read_agent(&row)?;
-    let actual = read(&row)?;
-    if let (Some(expected), Some(saved)) = (
-        expected,
-        actual
-            .as_ref()
-            .filter(|saved| saved.update_id == next.update_id),
-    ) {
-        publication::require_checkpoint_replay(expected, &agent, &row, saved, next)?;
-    }
-    if super::super::agent_log_segments::read_format(&row)?.is_some()
-        && actual.as_ref() != Some(next)
-    {
-        return Ok(None);
-    }
-    if let Some(receipt) = publication {
-        if actual.as_ref() != Some(next)
-            || !reconcile_conversation_snapshot(store, receipt, &mut session).await?
-        {
-            return Ok(None);
-        }
-    }
-    if let Some(proof) = capacity {
-        let receipt = ConversationReceipt {
-            segmented: None,
-            command_dispatch: None,
-            agent: proof.mutation().agent.clone(),
-            logs: proof.checkpoint().outcome.appended.clone(),
-        };
-        if actual.as_ref() != Some(proof.checkpoint())
-            || !capacity_prefix::matches(&row, proof)?
-            || (publication.is_none()
-                && !reconcile_conversation_snapshot(store, &receipt, &mut session).await?)
-        {
-            return Ok(None);
-        }
-    }
-    let outcome = replay_at_anchor(actual.as_ref(), next, require_anchor)?;
-    if let Some(expected) = expected.filter(|_| outcome.is_some()) {
-        publication::require_current_replay(store, expected, next).await?;
-    }
-    Ok(outcome)
 }

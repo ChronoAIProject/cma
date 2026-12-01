@@ -45,24 +45,21 @@ pub(in crate::store) async fn fence_checkpoint_writer(
 
 pub(in crate::store) async fn fence_checkpoint_replay(
     store: &MongoSandboxStore,
-    expected: &Agent,
+    authority: domain::publication::ReplayAuthority<'_>,
     next: &AgentMessageCheckpoint,
-    reanchor: bool,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
     let row = scope
-        .find_one(&store.agents, doc! {"_id": expected.id.as_str()})
+        .find_one(&store.agents, doc! {"_id": authority.expected.id.as_str()})
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let saved = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
-    let Some(saved) = saved.filter(|receipt| {
-        receipt.update_id == next.update_id && (!reanchor || receipt.after_seq >= next.after_seq)
-    }) else {
+    let Some(saved) = saved.filter(|receipt| receipt.update_id == next.update_id) else {
         return Ok(());
     };
     let actual = read_agent(&row).map_err(ApplyError::Domain)?;
-    domain::publication::require_checkpoint_replay(expected, &actual, &row, &saved, next)
+    domain::publication::require_checkpoint_replay(authority, &actual, &row, &saved, next)
         .map_err(ApplyError::Domain)?;
     // Write the observed Agent row so preemption and replay cannot both win.
     domain::checkpoint::write_metadata(
