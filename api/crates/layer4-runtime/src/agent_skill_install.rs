@@ -162,8 +162,10 @@ pub(crate) async fn install_guarded(
     let target = parent.join(&request.skill.id);
     let reservation = Stage::reserve(&evidence, &parent, &prefix)?;
     let result = prepare_and_publish(config, client, request, check, &reservation, &target).await;
-    let cleaned = reservation.clean(&evidence);
-    result.and_then(|receipt| cleaned.map(|()| receipt))
+    if let Err(error) = reservation.clean(&evidence) {
+        tracing::warn!(code = %error.code, "skill stage cleanup refused");
+    }
+    result
 }
 
 async fn prepare_and_publish(

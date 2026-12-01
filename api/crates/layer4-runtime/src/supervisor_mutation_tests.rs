@@ -362,6 +362,7 @@ mod slots {
         use std::io::Write as _;
 
         let fixture = Supervisor::slot_fixture().await;
+        fixture.bootstrap().await;
         let config = &fixture.supervisor.config;
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         zip.start_file("SKILL.md", zip::write::SimpleFileOptions::default())
@@ -398,12 +399,12 @@ mod slots {
         let workspace = fixture.provenance(1).workspace_id.unwrap();
         let home = config.agent_home(SLOT);
         assert!(!fixture
-            .post("/runtime/control", &request(1, 'b', workspace.clone()))
+            .post("/runtime/control", &request(2, 'b', workspace.clone()))
             .await
             .status()
             .is_success());
         assert!(!home.exists());
-        fixture.opened().await;
+        fixture.open_at(2).await;
         let skills = home.join("skills");
         std::fs::create_dir_all(&skills).unwrap();
         let stage = skills.join(format!(".cma-skill-{}", install.request_sha256));
@@ -412,7 +413,7 @@ mod slots {
         assert!(!fixture
             .post(
                 "/runtime/control",
-                &request(2, 'c', "another-workspace".into())
+                &request(3, 'c', "another-workspace".into())
             )
             .await
             .status()
@@ -424,7 +425,7 @@ mod slots {
         std::fs::rename(&home, &old_home).unwrap();
         std::fs::create_dir_all(&skills).unwrap();
         assert!(!fixture
-            .post("/runtime/control", &request(3, 'd', workspace.clone()))
+            .post("/runtime/control", &request(4, 'd', workspace.clone()))
             .await
             .status()
             .is_success());
@@ -433,7 +434,7 @@ mod slots {
         std::fs::remove_dir(&home).unwrap();
         std::fs::rename(&old_home, &home).unwrap();
 
-        let install_request = request(4, 'e', workspace);
+        let install_request = request(5, 'e', workspace);
         for _ in 0..2 {
             let response = fixture.post("/runtime/control", &install_request).await;
             let status = response.status();
@@ -445,10 +446,10 @@ mod slots {
             );
             let result: ControlResponse = serde_json::from_slice(&body).unwrap();
             assert!(matches!(result, ControlResponse::InstallSkill(reply)
-                if reply.authority_fence == 4 && reply.receipt.rt_op_id == "e".repeat(64)));
+                if reply.authority_fence == 5 && reply.receipt.rt_op_id == "e".repeat(64)));
         }
         assert_eq!(std::fs::read(target).unwrap(), b"skill fixture");
         assert_eq!(std::fs::read(stage.join("owner")).unwrap(), b"preserved");
-        fixture.stop(5).await;
+        fixture.stop(6).await;
     }
 }
