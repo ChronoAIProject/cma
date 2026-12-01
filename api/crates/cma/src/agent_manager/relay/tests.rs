@@ -24,17 +24,11 @@ pub(crate) use cluster_fixture::{
 };
 use cluster_fixture::{cluster_with_capacity, cluster_with_middleware};
 use tokio::task::JoinHandle;
+pub(crate) use transport_auth::install_fixture_policy;
 use transport_auth::test_auth;
 
 pub(crate) fn public_routes(relay: &Arc<Relay>, router: Router) -> Router {
     relay.routes(router)
-}
-
-pub(crate) fn install_fixture_policy(relay: &Relay, subject: layer2_core::SubjectId) {
-    assert!(relay
-        .public_access
-        .set(Arc::new(transport_auth::TransportPolicy(subject)))
-        .is_ok());
 }
 
 /// A canonical request ID, which the request context preserves end to end.

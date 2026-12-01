@@ -52,3 +52,10 @@ pub(super) async fn test_auth(
     }
     next.run(request).await
 }
+
+pub(crate) fn install_fixture_policy(relay: &Relay, subject: layer2_core::SubjectId) {
+    assert!(relay
+        .public_access
+        .set(Arc::new(TransportPolicy(subject)))
+        .is_ok());
+}
