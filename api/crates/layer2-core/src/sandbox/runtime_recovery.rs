@@ -35,11 +35,9 @@ impl Sandbox {
                 && matches!(
                     self.status,
                     SandboxStatus::Provisioning
-                        | SandboxStatus::Installing
                         | SandboxStatus::Pausing
                         | SandboxStatus::Reviving
                         | SandboxStatus::Rotating
-                        | SandboxStatus::CredentialRotating
                         | SandboxStatus::Retiring
                 ))
     }

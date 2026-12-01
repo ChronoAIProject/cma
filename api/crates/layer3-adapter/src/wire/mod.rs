@@ -82,55 +82,6 @@ impl<T> FencedReceipt<T> {
     }
 }
 
-/// Credential installation acknowledgement correlated with the request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialReceipt {
-    pub operation_id: String,
-    pub installed: bool,
-}
-
-/// Agent process-open acknowledgement.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentOpenReceipt {
-    pub operation_id: String,
-    pub request_sha256: String,
-    pub agent_id: AgentSlot,
-    pub cwd: String,
-    pub home: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_id: Option<String>,
-}
-
-/// Correlated proof that an agent home was published.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentHomeReceipt {
-    pub operation_id: String,
-    pub request_sha256: String,
-    pub agent_id: AgentSlot,
-    pub path: String,
-}
-
-/// Correlated proof that an agent process was stopped.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentCloseReceipt {
-    pub operation_id: String,
-    pub request_sha256: String,
-    pub agent_id: AgentSlot,
-}
-
-/// Correlated proof that a stopped agent's home was removed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentHomeRemoveReceipt {
-    pub operation_id: String,
-    pub request_sha256: String,
-    pub agent_id: AgentSlot,
-}
-
 /// Operation named by a typed runtime failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

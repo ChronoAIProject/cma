@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 #[cfg(target_os = "linux")]
 use layer3_adapter::{wire::v4::*, HomeFile};
-use layer3_adapter::{CredentialFrame, RuntimeCredential};
 
 use super::*;
 
@@ -54,12 +54,14 @@ async fn deliver_credential(supervisor: &Supervisor, operation_id: &str) -> Resu
     let _operation = supervisor.operation_gate.lock().await;
     supervisor.recover_journals_locked().await?;
     supervisor
-        .install_credential_for_test(&CredentialFrame {
-            operation_id: operation_id.into(),
-            value: RuntimeCredential::new("test-credential"),
-            custody_generation: Some(1),
-            github_route: None,
-        })
+        .install_credential_for_test(
+            operation_id,
+            &CredentialPlan {
+                value: RuntimeCredential::new("test-credential"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+        )
         .await
 }
 
