@@ -105,7 +105,16 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
     published.sort_by(|left, right| left.id.cmp(&right.id));
     logs.sort_by(|left, right| (&left.agent_id, left.seq).cmp(&(&right.agent_id, right.seq)));
     let mut result = persist_sandbox(
-        store, request, retirement, &current, last_seq, *mutation, published, logs, session,
+        store,
+        request,
+        retirement,
+        &current,
+        row.get("op_lease"),
+        last_seq,
+        *mutation,
+        published,
+        logs,
+        session,
     )
     .await?;
     if let RecoveryApplication::Persist(receipt) = &mut result {

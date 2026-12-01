@@ -23,6 +23,22 @@ mod completion_tests;
 #[path = "schema_compatibility_tests.rs"]
 mod schema_compatibility_tests;
 
+fn begin_fixture_retirement(sandbox: &mut Sandbox, operation_id: &str) -> ActiveOpLease {
+    let now = std::time::SystemTime::now();
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        operation_id.into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-manager".into(),
+        mongodb::bson::DateTime::from_system_time(now).timestamp_millis(),
+    )
+    .unwrap();
+    sandbox
+        .begin_retirement(layer2_core::rfc3339_at(now), lease.clone())
+        .unwrap();
+    lease
+}
+
 pub(super) async fn fixture() -> (Temp, ArchiveStore, Request, Vec<u8>) {
     let client = Client::with_uri_str(
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo required"),
@@ -42,9 +58,7 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     let mut request = request(&temp);
     request.sandbox_id = "sbx_retirement_fixture".into();
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(&request.sandbox_id);
-    sandbox
-        .begin_retirement(layer2_core::now_rfc3339())
-        .unwrap();
+    let lease = begin_fixture_retirement(&mut sandbox, &request.operation_id);
     request.expected_revision = sandbox.revision;
     let mut home = SandboxHome::reserve(
         &sandbox.id,
@@ -69,14 +83,6 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.validate().unwrap();
     let mut source = crate::store::sandboxes::sandbox_document(&sandbox, 1).unwrap();
-    let lease = ActiveOpLease::successor(
-        None,
-        request.operation_id.clone(),
-        MajorOpKind::RetireSandbox,
-        "fixture-manager".into(),
-        1_000,
-    )
-    .unwrap();
     source.insert(
         "op_lease",
         mongodb::bson::serialize_to_document(&lease).unwrap(),
@@ -85,7 +91,7 @@ async fn fixture_on(database: Database) -> (Temp, ArchiveStore, Request, Vec<u8>
     let event = crate::store::sandbox_events::event_document(&SandboxEvent {
         sandbox_id: sandbox.id,
         seq: 1,
-        appended_at: layer2_core::now_rfc3339(),
+        appended_at: sandbox.updated_at,
         kind: SandboxEventKind::StatusChanged {
             from: SandboxStatus::Active,
             to: SandboxStatus::Retiring,

@@ -138,7 +138,16 @@ pub(super) async fn apply(
     )
     .await?;
     persist_sandbox(
-        store, request, retirement, &current, last_seq, *mutation, agents, logs, session,
+        store,
+        request,
+        retirement,
+        &current,
+        document.get("op_lease"),
+        last_seq,
+        *mutation,
+        agents,
+        logs,
+        session,
     )
     .await
 }
@@ -149,6 +158,7 @@ async fn persist_sandbox(
     request: &SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
     current: &Sandbox,
+    observed_lease: Option<&Bson>,
     last_seq: u64,
     mutation: layer2_core::sandbox::store::SandboxRuntimeLossMutation,
     agents: Vec<Agent>,
@@ -171,6 +181,11 @@ async fn persist_sandbox(
             Some(action) => record_bson(action)
                 .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
             None => mongodb::bson::Bson::Document(doc! {"$exists": false}),
+        };
+        let predecessor_lease = match observed_lease {
+            Some(Bson::Null) => Bson::Document(doc! { "$type": "null" }),
+            Some(lease) => lease.clone(),
+            None => Bson::Document(doc! { "$exists": false }),
         };
         let mut fields = sandbox_replacement_fields(&mutation.sandbox).map_err(ApplyError::Domain)?;
         if let Some(image) = &mutation.recovery_image {
@@ -203,7 +218,7 @@ async fn persist_sandbox(
                     native_retirement_action::FIELD: retirement_filter,
                     "revision": signed(mutation.expected_revision, "runtime-loss Sandbox revision")
                         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                    "op_lease": document.get("op_lease").cloned().unwrap_or(Bson::Null),
+                    "op_lease": predecessor_lease,
                     "record.runtime": record_bson(&request.expected_runtime)
                         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                     "last_seq": signed(last_seq, "runtime-loss Sandbox event sequence")
