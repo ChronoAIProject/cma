@@ -10,6 +10,12 @@ pub(super) struct ModelCreditRefusal {
     pending: Option<AdmissionHold>,
 }
 
+pub(super) struct ReservationPolicy {
+    pub(super) requires_funding: bool,
+    pub(super) may_refresh: bool,
+    pub(super) sandbox_fence: Option<u64>,
+}
+
 impl ModelCreditRefusal {
     pub(super) async fn settle(&mut self) -> Result<(), CommandAdmissionError> {
         if let Some(held) = &self.pending {
@@ -75,12 +81,12 @@ impl AgentCommandService {
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
         mut request: CommandReservation,
-        required: bool,
-        may_refresh: bool,
+        policy: ReservationPolicy,
         deferred_refusal: &mut ModelCreditRefusal,
     ) -> Result<Result<CommandReservationResult, CommandLedgerError>, CommandAdmissionError> {
         let capability = command_capability(&request.envelope.command);
-        let funding = required
+        let funding = policy
+            .requires_funding
             .then(|| {
                 self.model_funding
                     .as_ref()
@@ -127,13 +133,20 @@ impl AgentCommandService {
             .with_authority_bound(authorized, capability, async {
                 // During the store call a dropped future may hide a commit.
                 let in_flight = refusal.pending.take();
-                let result = self.store.reserve_command(request).await;
+                let result = match policy.sandbox_fence {
+                    Some(fence) => {
+                        self.store
+                            .reserve_command_at_sandbox_fence(request, fence)
+                            .await
+                    }
+                    None => self.store.reserve_command(request).await,
+                };
                 refusal.pending =
                     in_flight.filter(|held| admission_refused(&result, &held.checkpoint));
                 result
             })
             .await;
-        if may_refresh && matches!(&result, Ok(Err(CommandLedgerError::KnownAborted))) {
+        if policy.may_refresh && matches!(&result, Ok(Err(CommandLedgerError::KnownAborted))) {
             deferred_refusal.pending = refusal.pending.take();
         } else {
             refusal.settle().await?;

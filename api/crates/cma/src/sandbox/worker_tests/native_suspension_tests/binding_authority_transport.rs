@@ -1,9 +1,9 @@
 use super::*;
 use layer3_adapter::{
     agent_sandbox::AgentSandboxClient,
-    hosted::{HostedAgentOpenSettings, HostedControlTransport},
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame},
-    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeStatus,
+    hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt},
+    wire::ResponseFrame,
+    RuntimeStatus,
 };
 
 type Fault = (bool, String, &'static str, serde_json::Value);
@@ -94,8 +94,6 @@ impl HostedControlTransport for StatusTransport {
             agent_skill_upgrade: false,
             agent_model_catalog: true,
             agent_browser: false,
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
         });
@@ -103,15 +101,12 @@ impl HostedControlTransport for StatusTransport {
         self.boundary(true);
         Ok(response)
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("reconciliation must not reopen a child")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("reconciliation must not issue runtime mutations")
     }
     async fn retire(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         assert!(self.replacement_boot.load(Ordering::SeqCst));
