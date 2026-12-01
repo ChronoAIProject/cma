@@ -232,6 +232,10 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     .await
     .unwrap()
     .unwrap();
+    // A second recovery sees only the durable proof of the now joined writer.
+    join_workspace_setup(&config, &operation, &cwd)
+        .await
+        .unwrap();
     for pid in writers
         .split_whitespace()
         .map(|value| value.parse::<i32>().unwrap())
@@ -244,6 +248,48 @@ async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
     }
     assert!(sibling.try_wait().unwrap().is_none());
     assert_eq!(std::fs::read(cwd.join("runs")).unwrap(), b"once\n");
+    sibling.kill().await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn recovered_setup_without_join_proof_preserves_a_writer_outside_its_checkout() {
+    let root = root("unconfirmed-workspace");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "f".repeat(64);
+    let checkout = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let mut writer = tokio::process::Command::new("/bin/bash")
+        .args(["-c", "exec 3>held; cd /; printf ready >&3; exec sleep 30"])
+        .current_dir(&checkout)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut sibling = tokio::process::Command::new("/bin/sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::read(checkout.join("held")).as_deref().ok() != Some(b"ready") {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let error = join_workspace_setup(&config, &operation, &checkout)
+        .await
+        .unwrap_err();
+    assert!(error.retryable);
+    assert_eq!(error.code, "command_writer_unconfirmed");
+    assert!(writer.try_wait().unwrap().is_none());
+    assert!(sibling.try_wait().unwrap().is_none());
+    assert!(checkout.join("held").is_file());
+    writer.kill().await.unwrap();
     sibling.kill().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

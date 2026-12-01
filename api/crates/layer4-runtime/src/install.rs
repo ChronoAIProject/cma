@@ -198,6 +198,8 @@ fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompl
 // Workspace setup has its own durable stage and the same bounded shell runner.
 mod workspace_setup {
     use std::collections::HashMap;
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -247,10 +249,17 @@ mod workspace_setup {
         let (cancel, mut cancelled) = watch::channel(false);
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
+        let proof = joined_path(cwd)?;
+        let identity = checkout_identity(cwd)?;
         {
             let mut active = setups()?;
             if active.contains_key(cwd) {
                 return Err(command_join_error());
+            }
+            match crate::fs_durability::remove_file(&proof) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(proof_io(error)),
             }
             active.insert(cwd.to_owned(), Setup { cancel, joined });
         }
@@ -268,15 +277,14 @@ mod workspace_setup {
             // refusal so the recovery caller cannot infer absence from the path.
             let finality = match &result {
                 Err(error) if error.retryable => Err(error.clone()),
-                _ => Ok(()),
+                _ => publish_joined(&proof, &identity),
             };
+            settle.send_replace(Some(finality.clone()));
             if finality.is_ok() {
                 let mut active = setups()?;
-                settle.send_replace(Some(finality));
                 active.remove(&cwd);
-            } else {
-                settle.send_replace(Some(finality));
             }
+            finality?;
             result
         });
         let result = worker.await;
@@ -302,14 +310,9 @@ mod workspace_setup {
                 .clone()
                 .ok_or_else(command_join_error)?;
         }
-        #[cfg(target_os = "linux")]
-        {
-            let cwd = cwd.to_owned();
-            tokio::task::spawn_blocking(move || require_setup_writer_absent(&cwd))
-                .await
-                .map_err(|_| command_join_error())??;
-        }
-        Ok(())
+        // After restart, a scan of current directories cannot account for a
+        // writer that changed directories or for an escaped descendant.
+        require_joined(cwd)
     }
 
     fn validate_setup_directory(config: &RuntimeConfig, operation: &str, cwd: &Path) -> Result<()> {
@@ -338,27 +341,57 @@ mod workspace_setup {
         )
     }
 
-    #[cfg(target_os = "linux")]
-    fn require_setup_writer_absent(cwd: &Path) -> Result<()> {
-        let processes = crate::writer_process::process_table().map_err(|error| {
-            tracing::warn!(%error, "could not inspect workspace setup writers");
-            command_join_error()
-        })?;
-        for (pid, process) in processes {
-            if matches!(process.state, 'Z' | 'X') {
-                continue;
-            }
-            match std::fs::read_link(format!("/proc/{pid}/cwd")) {
-                Ok(path) if path.starts_with(cwd) => return Err(command_join_error()),
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    tracing::warn!(pid, %error, "could not inspect a process working directory");
-                    return Err(command_join_error());
-                }
-            }
+    fn joined_path(cwd: &Path) -> Result<PathBuf> {
+        Ok(cwd
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(invalid_setup_path)?
+            .join("setup-writers-joined"))
+    }
+
+    fn checkout_identity(cwd: &Path) -> Result<String> {
+        let metadata = std::fs::symlink_metadata(cwd).map_err(proof_io)?;
+        if !metadata.is_dir() {
+            return Err(command_join_error());
+        }
+        Ok(format!("{}:{}\n", metadata.dev(), metadata.ino()))
+    }
+
+    fn publish_joined(path: &Path, identity: &str) -> Result<()> {
+        let temporary = path.with_extension("partial");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&temporary)
+            .map_err(proof_io)?;
+        file.write_all(identity.as_bytes()).map_err(proof_io)?;
+        file.sync_all().map_err(proof_io)?;
+        crate::fs_durability::rename(&temporary, path).map_err(proof_io)
+    }
+
+    fn require_joined(cwd: &Path) -> Result<()> {
+        let identity = checkout_identity(cwd)?;
+        let proof = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(joined_path(cwd)?)
+            .map_err(proof_io)?;
+        if !proof.metadata().map_err(proof_io)?.is_file() {
+            return Err(command_join_error());
+        }
+        let mut bytes = Vec::new();
+        proof.take(64).read_to_end(&mut bytes).map_err(proof_io)?;
+        if bytes != identity.as_bytes() {
+            return Err(command_join_error());
         }
         Ok(())
+    }
+
+    fn proof_io(error: std::io::Error) -> RuntimeError {
+        tracing::warn!(%error, "could not establish workspace setup writer finality");
+        command_join_error()
     }
 }
 
