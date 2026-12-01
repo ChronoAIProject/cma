@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::runtime_update_lifecycle_tests::successor;
 
 #[tokio::test]
@@ -43,12 +43,18 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         })
         .await
         .unwrap();
-    let Some(crate::sandbox::SandboxLifecycleOperation::ImageRotation { identity, .. }) =
-        admitted.lifecycle.operation
-    else {
-        panic!()
-    };
-    assert!(identity.agents.is_empty());
+    let lease = admitted
+        .in_flight_operation()
+        .expect("numbered update custody");
+    assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(
+        admitted.admitted_runtime_update_target(),
+        Some("image-latest")
+    );
+    let recovery = admitted.lifecycle.unpublished_recovery.as_ref().unwrap();
+    assert_eq!(recovery.operation_id, lease.op_id);
+    assert!(recovery.proof.conversations.is_empty());
     for original in &before.agents {
         assert_eq!(
             store.get_agent(&original.id).await.unwrap().as_ref(),
