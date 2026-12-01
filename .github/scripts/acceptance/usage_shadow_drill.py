@@ -1,6 +1,7 @@
 """Coordinate the usage shadow drill with a supplied NyxID test executable."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -184,6 +185,31 @@ def write_json(path, value):
         json.dump(value, output, indent=2)
 
 
+def write_status(destination, run):
+    # Expose a verdict only after serialization and close have succeeded.
+    output = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=destination, prefix=".status-", delete=False,
+    )
+    pending = Path(output.name)
+    try:
+        with output:
+            json.dump(run, output, indent=2)
+        pending.replace(destination / "status.json")
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def record_failure(run, stage):
+    try:
+        yield
+    except BaseException:
+        # Keep diagnostics useful without exporting exception text.
+        run["failed_stages"].append(stage)
+        raise
+
+
 def completed(child):
     process, log = child
     code = process.wait(timeout=90)
@@ -332,6 +358,33 @@ def exercise(drill, sender, receiver, receiver_case):
             "statements": len(statements["originals"]), "streams": streams}
 
 
+def run_drill(drill, sender, receiver, receiver_case, destination, run):
+    try:
+        with record_failure(run, "exercise"):
+            drill.start_mongo()
+            if receiver is None:
+                completed(drill.sender(sender, "seed"))
+                manifest = read(drill.scratch / "manifest.json")
+                run.update(events=len(manifest["events"]), statements=len(manifest["statements"]))
+            else:
+                run.update(exercise(drill, sender, receiver, receiver_case))
+    except BaseException:
+        run["last_started_stage"] = next(reversed(drill.stages), "mongo")
+        raise
+    finally:
+        try:
+            with record_failure(run, "cleanup"):
+                cleanup = drill.stop()
+                run["cleanup"] = cleanup
+                require(cleanup["children_exited"] is True and cleanup["container_removed"] is True,
+                        "drill cleanup is incomplete")
+                run["cleanup_completed"] = True
+        finally:
+            with record_failure(run, "export"):
+                drill.export(destination)
+                run["evidence_exported"] = True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Build receipt JSON supplies cma and nyxid records with source, source_sha, binary, binary_sha256, "
@@ -350,33 +403,30 @@ def main():
     pins = read(args.build_receipt)
     sender = binary(pins["cma"], args.cma_sha)
     receiver = None if args.seed_only else binary(pins["nyxid"], args.nyxid_sha, args.nyxid_base)
+    receiver_case = None if args.seed_only else pins["nyxid"]["test"]
     args.evidence.mkdir(mode=0o700)
-    run = {"status": "incomplete"}
-    with tempfile.TemporaryDirectory(prefix="cma-usage-shadow-") as temporary:
-        drill = Drill(Path(temporary))
+    fields = ("binary_sha256", "source_sha", "base_sha", "lock_sha256", "fixtures", "build_command", "toolchain")
+    names = ("cma",) if args.seed_only else ("cma", "nyxid")
+    run = {
+        "status": "incomplete",
+        "failed_stages": [],
+        "cleanup_completed": False,
+        "evidence_exported": False,
+        "builds": {name: {key: pins[name][key] for key in fields if key in pins[name]} for name in names},
+    }
+    try:
+        with record_failure(run, "setup"):
+            scratch = tempfile.TemporaryDirectory(prefix="cma-usage-shadow-")
         try:
-            drill.start_mongo()
-            if args.seed_only:
-                completed(drill.sender(sender, "seed"))
-                manifest = read(drill.scratch / "manifest.json")
-                run = {"status": "seed_only", "events": len(manifest["events"]), "statements": len(manifest["statements"])}
-            else:
-                run = {"status": "passed", **exercise(drill, sender, receiver, pins["nyxid"]["test"])}
-        except Exception:
-            run["last_started_stage"] = next(reversed(drill.stages), "mongo")
-            raise
+            with record_failure(run, "setup"):
+                drill = Drill(Path(scratch.name))
+            run_drill(drill, sender, receiver, receiver_case, args.evidence, run)
         finally:
-            try:
-                run["cleanup"] = drill.stop()
-            finally:
-                try:
-                    drill.export(args.evidence)
-                finally:
-                    fields = ("binary_sha256", "source_sha", "base_sha", "lock_sha256",
-                              "fixtures", "build_command", "toolchain")
-                    run["builds"] = {name: {key: pins[name][key] for key in fields if key in pins[name]}
-                                     for name in (("cma",) if args.seed_only else ("cma", "nyxid"))}
-                    write_json(args.evidence / "status.json", run)
+            with record_failure(run, "scratch_cleanup"):
+                scratch.cleanup()
+        run["status"] = "seed_only" if args.seed_only else "passed"
+    finally:
+        write_status(args.evidence, run)
 
 
 if __name__ == "__main__":
