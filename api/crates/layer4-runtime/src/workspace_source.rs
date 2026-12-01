@@ -1,6 +1,6 @@
 use std::ffi::OsString;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-
 #[cfg(test)]
 use std::path::PathBuf;
 
@@ -10,8 +10,6 @@ use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 
-// The contract-4 dispatcher adopts these shared primitives as part of the
-// coordinated runtime cutover.
 #[path = "workspace_staging.rs"]
 #[allow(dead_code)]
 pub(crate) mod staging;
@@ -40,7 +38,12 @@ fn require_unpublished_workspace(
 
 fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata> {
     let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
-    for directory in [path.to_owned(), path.join(".git"), path.join(".git/info")] {
+    let original = std::fs::symlink_metadata(path)
+        .map_err(|error| io_error("inspect workspace checkout", error))?;
+    if !original.is_dir() {
+        return Err(invalid("workspace checkout is unsafe"));
+    }
+    for directory in [path.join(".git"), path.join(".git/info")] {
         if !path_is_directory(&directory) {
             return Err(invalid("workspace checkout is unsafe"));
         }
@@ -52,7 +55,43 @@ fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata
         return Err(invalid("workspace identity marker is unsafe"));
     }
     require_workspace_identity(path, workspace_id)?;
-    std::fs::symlink_metadata(path).map_err(|error| io_error("inspect workspace checkout", error))
+    let current = std::fs::symlink_metadata(path)
+        .map_err(|error| io_error("recheck workspace checkout", error))?;
+    if !current.is_dir() || (current.dev(), current.ino()) != (original.dev(), original.ino()) {
+        return Err(invalid(
+            "workspace checkout changed during identity verification",
+        ));
+    }
+    Ok(original)
+}
+
+fn verified_discard_checkout(
+    home: &Path,
+    checkout: &Path,
+    workspace_id: &str,
+    checkpoint: Option<(u64, u64)>,
+) -> Result<trash::OwnedPath> {
+    let verified = checked_checkout(checkout, workspace_id)
+        .map_err(|error| discard_unconfirmed(error.detail))?;
+    if checkpoint.is_some_and(|expected| expected != (verified.dev(), verified.ino())) {
+        return Err(discard_unconfirmed(
+            "workspace checkout differs from its checkpoint",
+        ));
+    }
+    #[cfg(all(test, target_os = "linux"))]
+    crate::supervisor::Supervisor::run_workspace_discard_hook(checkout);
+    let owned = trash::OwnedPath::capture(home, checkout)
+        .map_err(|error| discard_unconfirmed(error.detail))?;
+    if !owned.matches(&verified) {
+        return Err(discard_unconfirmed(
+            "workspace checkout changed before isolation",
+        ));
+    }
+    Ok(owned)
+}
+
+fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {
+    RuntimeError::unavailable("workspace_cleanup_unconfirmed", detail)
 }
 
 fn checked_staged_checkout(
@@ -459,26 +498,3 @@ fn io_error(operation: &'static str, error: std::io::Error) -> RuntimeError {
 #[cfg(test)]
 #[path = "workspace_source_tests.rs"]
 pub(crate) mod tests;
-
-#[cfg(test)]
-pub(crate) async fn restart_after_writer_release(
-    config: &crate::config::RuntimeConfig,
-) -> std::sync::Arc<crate::supervisor::Supervisor> {
-    use std::time::Duration;
-
-    use crate::{supervisor::Supervisor, writer_fence::SupervisorBoundary};
-
-    // The old Supervisor's SQLite worker releases custody on its own thread.
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            match Supervisor::start(config.clone(), SupervisorBoundary::default()).await {
-                Err(error) if error.code == "mutation_ledger_writer_held" => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                result => return result.unwrap(),
-            }
-        }
-    })
-    .await
-    .expect("old SQLite worker released runtime ledger custody")
-}

@@ -12,7 +12,10 @@ use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use super::validate_staging_request as validate;
-use super::{checked_checkout, read_staging_json as read_json, staging_digest};
+use super::{
+    checked_checkout, discard_unconfirmed, read_staging_json as read_json, staging_digest,
+    verified_discard_checkout,
+};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::{fs_durability, paths::path_is_directory, workspace_source};
@@ -252,47 +255,46 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
     }
     let discarded = read_json::<Intent>(&directory.join("discarded.json"))?;
     if discarded.as_ref().is_some_and(|record| record != &intent) {
-        return Err(RuntimeError::unavailable(
-            "workspace_cleanup_unconfirmed",
-            "workspace discard evidence belongs to another request",
-        ));
+        return Err(discard_unconfirmed("discard record is foreign"));
     }
     let checkout_root = directory.join("checkout");
     ensure_directory(&config.home, &checkout_root)?;
     let checkout = checkout_root.join(&payload.workspace.name);
     let checkout_exists = exists(&checkout)?;
-    if let Some(checkpoint) = read_json::<Checkpoint>(&directory.join("stage.json"))? {
+    let checkpoint = read_json::<Checkpoint>(&directory.join("stage.json"))?;
+    if let Some(checkpoint) = &checkpoint {
         checkpoint.validate(&payload.setup)?;
         if checkpoint.request_sha256 != intent.request_sha256
             || checkpoint.operation.rt_op_id != intent.rt_op_id
             || checkpoint.operation.stage == InitializeWorkspaceStage::Published
         {
-            return Err(invalid(
+            return Err(discard_unconfirmed(
                 "cannot discard a foreign or published workspace checkpoint",
             ));
         }
         if !checkout_exists && discarded.is_none() {
-            return Err(RuntimeError::unavailable(
-                "workspace_cleanup_unconfirmed",
+            return Err(discard_unconfirmed(
                 "staged checkout is absent without matching discard evidence",
             ));
         }
-        if checkout_exists {
-            let current = checked_checkout(&checkout, &payload.workspace.workspace_id)?;
-            if current.dev() != checkpoint.device || current.ino() != checkpoint.inode {
-                return Err(invalid(
-                    "workspace directory identity changed before discard",
-                ));
-            }
-        }
     }
+    let owned = checkout_exists
+        .then(|| {
+            verified_discard_checkout(
+                &config.home,
+                &checkout,
+                &payload.workspace.workspace_id,
+                checkpoint.map(|stage| (stage.device, stage.inode)),
+            )
+        })
+        .transpose()?;
     // The refusal survives a crash after the move.
     persist(&directory.join("discarded.json"), &intent)?;
-    if !checkout_exists {
+    let Some(owned) = owned else {
         return super::trash::sync_move_parents(&config.home, &checkout_root);
-    }
-    let owned = super::trash::OwnedPath::capture(&config.home, &checkout)?;
-    super::trash::atomic_move_to_trash(&config.home, &owned, &payload.rt_op_id)?;
+    };
+    super::trash::atomic_move_to_trash(&config.home, &owned, &payload.rt_op_id)
+        .map_err(|error| discard_unconfirmed(error.detail))?;
     super::require_unpublished_workspace(config, payload)
 }
 

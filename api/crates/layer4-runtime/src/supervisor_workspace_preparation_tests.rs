@@ -1,11 +1,29 @@
 use std::path::PathBuf;
-#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use super::{status, Fixture, Supervisor, SupervisorBoundary};
 use crate::workspace_journal::{self, Begin};
-use crate::workspace_source::restart_after_writer_release;
 use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+
+impl Supervisor {
+    pub(crate) async fn restart_after_writer_release(
+        config: &crate::config::RuntimeConfig,
+    ) -> std::sync::Arc<Self> {
+        // The old Supervisor's SQLite worker releases custody on its own thread.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match Self::start(config.clone(), SupervisorBoundary::default()).await {
+                    Err(error) if error.code == "mutation_ledger_writer_held" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    result => return result.unwrap(),
+                }
+            }
+        })
+        .await
+        .expect("old SQLite worker released runtime ledger custody")
+    }
+}
 
 fn request(source: WorkspaceSource) -> WorkspaceRequest {
     WorkspaceRequest::new(
@@ -81,7 +99,7 @@ async fn interrupted_clone_settles_without_losing_files_or_inventing_runtime_rea
         // Both the first recovery and a subsequent boot must serve the actual
         // installation state while retaining the terminal workspace outcome.
         for fence in 2..=3 {
-            let restarted = restart_after_writer_release(&fixture.config).await;
+            let restarted = Supervisor::restart_after_writer_release(&fixture.config).await;
             let observed = status(restarted.dispatch(fixture.status()).await);
             assert_eq!(observed.installation_ready, installed);
             assert!(!observed.credential_ready && !observed.restore_pending);

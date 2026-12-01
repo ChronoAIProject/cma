@@ -91,7 +91,7 @@ impl OwnedPath {
         })
     }
 
-    fn matches(&self, metadata: &fs::Metadata) -> bool {
+    pub(super) fn matches(&self, metadata: &fs::Metadata) -> bool {
         metadata.is_dir() && metadata.dev() == self.device && metadata.ino() == self.inode
     }
 }

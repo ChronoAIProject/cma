@@ -34,8 +34,16 @@ impl Supervisor {
         let config = &self.config;
         let operation = &request.rt_op_id;
         let plan = &request.setup;
+        let workspace_name = &request.workspace.name;
         let stage = match staging::prepare_with(config, &request, |cwd| async move {
-            crate::command::run_workspace_setup(config, operation, &cwd, plan).await
+            crate::install::run_workspace_setup_with_writers(
+                config,
+                operation,
+                &cwd,
+                plan,
+                self.workspace_setup_siblings(workspace_name),
+            )
+            .await
         })
         .await
         {
@@ -52,7 +60,13 @@ impl Supervisor {
                 let has_discard_evidence =
                     staging::can_discard_without_setup_join(config, &request);
                 if !has_discard_evidence {
-                    crate::command::join_workspace_setup(config, operation, &cwd).await?;
+                    crate::install::join_workspace_setup_with_writers(
+                        config,
+                        operation,
+                        &cwd,
+                        self.workspace_setup_siblings(workspace_name),
+                    )
+                    .await?;
                 }
                 let config = self.config.clone();
                 match ledger
@@ -83,6 +97,22 @@ impl Supervisor {
         ledger
             .publish_mutation(permit, move || stage.publish())
             .await
+    }
+
+    async fn workspace_setup_siblings(&self, workspace: &str) -> Vec<(i32, u64)> {
+        self.agents
+            .read()
+            .await
+            .values()
+            .filter_map(|process| {
+                let (name, _) =
+                    crate::worktree::parse_path(&self.config.home, Path::new(&process.launch.cwd))?;
+                if name == workspace {
+                    return None;
+                }
+                process.verified_writer_identity()
+            })
+            .collect()
     }
 
     pub(crate) async fn remove_workspace_effect(
@@ -333,6 +363,33 @@ fn unconfirmed() -> RuntimeError {
 
 fn inventory_io(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_child_inventory_unavailable", error.to_string())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+type WorkspaceDiscardHook = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
+
+#[cfg(all(test, target_os = "linux"))]
+static WORKSPACE_DISCARD_HOOK: std::sync::Mutex<Option<WorkspaceDiscardHook>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+impl Supervisor {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn set_workspace_discard_hook(path: &Path, hook: impl FnOnce() + Send + 'static) {
+        let mut pending = WORKSPACE_DISCARD_HOOK.lock().unwrap();
+        assert!(pending.replace((path.to_owned(), Box::new(hook))).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn run_workspace_discard_hook(path: &Path) {
+        let hook = WORKSPACE_DISCARD_HOOK
+            .lock()
+            .unwrap()
+            .take_if(|(expected, _)| expected == path);
+        if let Some((_, action)) = hook {
+            action();
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -419,7 +419,7 @@ impl RecoveryFixture {
         }
         let runtime = if let Some(previous) = self.runtime.take() {
             drop(previous);
-            restart_after_writer_release(&self.config).await
+            crate::supervisor::Supervisor::restart_after_writer_release(&self.config).await
         } else {
             crate::supervisor::Supervisor::start(
                 self.config.clone(),

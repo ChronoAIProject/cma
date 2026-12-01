@@ -9,6 +9,8 @@ use layer3_adapter::wire::v4::{
 use crate::failure::RuntimeError;
 use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
 use crate::supervisor::mutation_fingerprint;
+#[cfg(target_os = "linux")]
+use crate::supervisor::Supervisor;
 use crate::workspace_source::{
     staging,
     tests::{stage_request, RecoveryFixture},
@@ -124,20 +126,7 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
 #[tokio::test]
 async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
     for sweep_before_restart in [false, true] {
-        let mut fixture = RecoveryFixture::unstarted();
-        let sweeper_lock = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(
-                fixture
-                    .config
-                    .state_root
-                    .join("workspace-trash-sweeper.lock"),
-            )
-            .unwrap();
-        sweeper_lock.try_lock().unwrap();
-        fixture.restart().await;
-        fixture.bootstrap().await;
+        let (mut fixture, _sweeper_lock) = recovery_with_paused_sweep().await;
 
         let mut request = stage_request();
         request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
@@ -263,5 +252,149 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
             fs::read(live.join("successor-content")).unwrap(),
             b"retained"
         );
+    }
+}
+
+async fn recovery_with_paused_sweep() -> (RecoveryFixture, fs::File) {
+    let mut fixture = RecoveryFixture::unstarted();
+    let sweeper_lock = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(
+            fixture
+                .config
+                .state_root
+                .join("workspace-trash-sweeper.lock"),
+        )
+        .unwrap();
+    sweeper_lock.try_lock().unwrap();
+    fixture.restart().await;
+    fixture.bootstrap().await;
+    (fixture, sweeper_lock)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn workspace_discard_over_http_requires_exact_staged_checkout() {
+    #[derive(Clone, Copy, Debug)]
+    enum Checkout {
+        MissingIdentity,
+        ForeignIdentity,
+        MatchingIdentity,
+        ReplacedAfterVerification,
+    }
+    use Checkout::*;
+
+    for case in [
+        MissingIdentity,
+        ForeignIdentity,
+        MatchingIdentity,
+        ReplacedAfterVerification,
+    ] {
+        let (fixture, _sweeper_lock) = recovery_with_paused_sweep().await;
+        let config = &fixture.config;
+        let mut request = stage_request();
+        request.setup.commands = vec!["printf retained > retained-file; exit 7".into()];
+        let rejected = staging::prepare_with(config, &request, |cwd| {
+            let request = &request;
+            async move {
+                crate::command::run_workspace_setup(config, &request.rt_op_id, &cwd, &request.setup)
+                    .await
+            }
+        })
+        .await
+        .err()
+        .expect("the fixture setup command failed");
+        assert_eq!(rejected.code, "command_failed");
+
+        let directory = config.home.join(".cma/staging").join(&request.rt_op_id);
+        let checkpoint = directory.join("stage.json");
+        let discard = directory.join("discarded.json");
+        let intent = directory.join("intent.json");
+        let intent_bytes = fs::read(&intent).unwrap();
+        let checkout = directory.join("checkout").join(&request.workspace.name);
+        let lineage = checkout.join(".git/info/cma-workspace-id");
+        let inode = checkout.metadata().unwrap().ino();
+        let saved = directory.join("original-checkout");
+        if !matches!(case, ReplacedAfterVerification) {
+            fs::remove_file(&checkpoint).unwrap();
+        }
+        match case {
+            MissingIdentity => {
+                fs::rename(checkout.join(".git"), checkout.join("saved-git")).unwrap()
+            }
+            ForeignIdentity => fs::write(&lineage, "workspace-foreign").unwrap(),
+            MatchingIdentity => fs::remove_file(checkout.join(".git/refs/heads/main")).unwrap(),
+            ReplacedAfterVerification => {
+                let replacement = directory.join("replacement");
+                fs::create_dir_all(replacement.join(".git/info")).unwrap();
+                fs::write(
+                    replacement.join(".git/info/cma-workspace-id"),
+                    &request.workspace.workspace_id,
+                )
+                .unwrap();
+                fs::write(replacement.join("retained-file"), b"replacement").unwrap();
+                let moved_checkout = checkout.clone();
+                let saved = saved.clone();
+                Supervisor::set_workspace_discard_hook(&checkout, move || {
+                    fs::rename(&moved_checkout, saved).unwrap();
+                    fs::rename(replacement, moved_checkout).unwrap();
+                });
+            }
+        }
+
+        let response = fixture
+            .post(INITIALIZE_WORKSPACE_PATH, &fixture.envelope(1, 1, &request))
+            .await;
+        assert_eq!(fs::read(&intent).unwrap(), intent_bytes, "{case:?}");
+        assert!(
+            !config.home.join(&request.workspace.name).exists(),
+            "{case:?}"
+        );
+        let trash = config.home.join(".trash");
+        if matches!(case, MatchingIdentity) {
+            assert_eq!(response.status(), INITIALIZE_WORKSPACE_DISCARDED_STATUS);
+            assert_eq!(fs::read(&discard).unwrap(), intent_bytes);
+            assert!(!checkout.exists());
+            let mut entries = fs::read_dir(&trash).unwrap();
+            let entry = entries.next().unwrap().unwrap().path();
+            assert!(entries.next().is_none());
+            assert_eq!(entry.metadata().unwrap().ino(), inode);
+            assert_eq!(fs::read(entry.join("retained-file")).unwrap(), b"retained");
+            continue;
+        }
+
+        assert_eq!(
+            response.status(),
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            "{case:?}"
+        );
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["code"],
+            "workspace_cleanup_unconfirmed",
+            "{case:?}"
+        );
+        assert!(!discard.exists(), "{case:?}");
+        assert!(
+            !trash.exists() || fs::read_dir(trash).unwrap().next().is_none(),
+            "{case:?}"
+        );
+        if matches!(case, ReplacedAfterVerification) {
+            assert_eq!(saved.metadata().unwrap().ino(), inode);
+            assert_ne!(checkout.metadata().unwrap().ino(), inode);
+            assert_eq!(fs::read(saved.join("retained-file")).unwrap(), b"retained");
+            assert_eq!(
+                fs::read(checkout.join("retained-file")).unwrap(),
+                b"replacement"
+            );
+            assert!(checkpoint.is_file());
+        } else {
+            assert_eq!(checkout.metadata().unwrap().ino(), inode);
+            assert_eq!(
+                fs::read(checkout.join("retained-file")).unwrap(),
+                b"retained"
+            );
+            assert!(!checkpoint.exists());
+        }
     }
 }
