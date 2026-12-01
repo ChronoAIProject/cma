@@ -156,10 +156,7 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
         .unwrap();
     done.agent.revision += 1;
     done.agent.updated_at = done.appended_at.clone();
-    done.agent.conversation.last_seq += 1;
-    done.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::CloseProcess,
-    }];
+    done.agent_logs.clear();
     assert_eq!(
         f.store.commit_agent_work(done.clone()).await,
         Err(SandboxStoreError::Conflict)

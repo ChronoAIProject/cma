@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::store::AgentRetryObservation;
+use layer2_core::sandbox::store::{plan_agent_repeated_failure, AgentRetryObservation};
 use std::time::{Duration, SystemTime};
 
 const PARENT: &str = "agent_parent_not_ready";
@@ -15,6 +15,15 @@ fn stamp(seconds: u64) -> String {
 }
 
 async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &str) {
+    let at = stamp(seconds);
+    store
+        .append_agent_log(
+            id,
+            at.clone(),
+            super::fixture::retained_connection_failure(class, "read-only parent observation"),
+        )
+        .await
+        .unwrap();
     let current = store
         .claim_agent_work(id, "worker", stamp(seconds), stamp(seconds + 600))
         .await
@@ -46,34 +55,24 @@ async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &
             .unwrap()
             .revision,
     };
-    let fence = current.work.lease.as_ref().unwrap().fence;
-    let mut next = current.clone();
-    next.work
-        .retry("worker", fence, stamp(seconds + 30))
+    let marker = store
+        .agent_log_entry(id, current.conversation.last_seq)
+        .await
+        .unwrap()
         .unwrap();
-    next.revision += 1;
-    next.updated_at = stamp(seconds);
-    next.conversation.last_seq += 1;
+    let retry = plan_agent_repeated_failure(
+        &current,
+        Some(&marker),
+        class,
+        "worker",
+        current.work.lease.as_ref().unwrap().fence,
+        &at,
+        &stamp(seconds + 30),
+    )
+    .unwrap()
+    .expect("retained failure must authorize exactly one retry");
     store
-        .commit_agent_work_retry(
-            AgentWorkMutation {
-                expected_agent_revision: current.revision,
-                holder: "worker".into(),
-                fence,
-                agent: next,
-                appended_at: stamp(seconds),
-                worktree: None,
-                sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::PublishConnection,
-                    failure: TypedFailure {
-                        class: class.into(),
-                        detail: "read-only parent observation".into(),
-                    },
-                }],
-            },
-            observed,
-        )
+        .commit_agent_work_repeated_failure(retry, Some(observed))
         .await
         .unwrap();
 }
