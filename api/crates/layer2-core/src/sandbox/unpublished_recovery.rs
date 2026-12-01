@@ -295,7 +295,8 @@ impl SandboxUnpublishedRecoverySnapshot {
             if !ids.insert(&agent.id)
                 || agent.sandbox_id != self.sandbox.id
                 || agent.owner != self.sandbox.owner
-                || agent.work.step.is_pending()
+                || agent.operation_lease().is_some()
+                || agent.work.pending_skill().is_some()
                 || agent.work.lease.is_some()
                 || (deleted
                     && (agent

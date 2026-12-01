@@ -211,7 +211,6 @@ fn unresolved_recovery_allows_explicit_retry_but_cannot_admit_another_automatic_
         .unwrap();
     assert!(renewed.in_flight_operation().is_none());
     assert!(renewed.work.lease.is_none());
-    assert!(renewed.work.lease.is_none());
     assert!(renewed.lifecycle.unpublished_recovery_attempted);
     assert_eq!(
         renewed
