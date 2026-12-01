@@ -243,8 +243,8 @@ pub(super) fn publish(
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
         .map_err(corrupt)?;
-    next.work.step = crate::sandbox::AgentWorkStep::None;
-    next.work.lease = None;
+    next.work.settle(at.to_owned());
+    next.hydrate_operation_fence(lease.op_fence);
     next.conversation.last_seq = next
         .conversation
         .last_seq
