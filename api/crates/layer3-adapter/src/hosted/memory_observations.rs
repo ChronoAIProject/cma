@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use super::{process, InMemoryHostedBackend, MemoryAgent, MutationScope};
+use super::{process, workspace, InMemoryHostedBackend, MemoryAgent, MutationScope};
 use crate::wire::v4::{
-    InitializeWorkspaceRequest, InitializeWorkspaceResponse, OpenAgentCompleteRequest,
-    OpenAgentCompleteResponse,
+    InitializeWorkspaceFailureEvidence, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
+    OpenAgentCompleteRequest, OpenAgentCompleteResponse,
 };
 use crate::{
     AdapterError, AgentSlot, ContentBlock, ConversationChannel, ConversationId, ConversationInput,
@@ -32,9 +32,7 @@ pub struct InMemoryPromptAcceptance {
     pub content: Vec<ContentBlock>,
 }
 
-pub(super) struct MutationTrace<Request, Response>(
-    Mutex<Vec<InMemoryMutationObservation<Request, Response>>>,
-);
+struct MutationTrace<Request, Response>(Mutex<Vec<InMemoryMutationObservation<Request, Response>>>);
 
 impl<Request, Response> Default for MutationTrace<Request, Response> {
     fn default() -> Self {
@@ -43,7 +41,7 @@ impl<Request, Response> Default for MutationTrace<Request, Response> {
 }
 
 impl<Request: Clone, Response: Clone> MutationTrace<Request, Response> {
-    pub(super) fn record(&self, handle: &RuntimeHandle, request: &Request) -> usize {
+    fn record(&self, handle: &RuntimeHandle, request: &Request) -> usize {
         let mut calls = self.0.lock().unwrap();
         let entry = calls.len();
         calls.push(InMemoryMutationObservation {
@@ -54,7 +52,7 @@ impl<Request: Clone, Response: Clone> MutationTrace<Request, Response> {
         entry
     }
 
-    pub(super) fn complete(&self, entry: usize, response: &crate::Result<Response>) {
+    fn complete(&self, entry: usize, response: &crate::Result<Response>) {
         self.0.lock().unwrap()[entry].response = Some(response.clone());
     }
 
@@ -73,8 +71,8 @@ struct PromptObservations {
 
 #[derive(Default)]
 pub(super) struct MemoryObservations {
-    pub(super) initialize_workspace:
-        MutationTrace<InitializeWorkspaceRequest, InitializeWorkspaceResponse>,
+    initialize_workspace: MutationTrace<InitializeWorkspaceRequest, InitializeWorkspaceResponse>,
+    workspace_source_refusals: Mutex<HashMap<String, &'static str>>,
     open_agent_complete: MutationTrace<OpenAgentCompleteRequest, OpenAgentCompleteResponse>,
     prompts: Mutex<PromptObservations>,
 }
@@ -84,6 +82,17 @@ impl InMemoryHostedBackend {
     #[doc(hidden)]
     pub fn record_receiver_observations(&self) {
         self.observations.get_or_init(MemoryObservations::default);
+    }
+
+    /// Discard the next admitted initialization for this Workspace with a synthetic source error.
+    #[doc(hidden)]
+    pub fn refuse_next_workspace_initialization(&self, workspace_id: &str, reason: &'static str) {
+        self.observations
+            .get_or_init(MemoryObservations::default)
+            .workspace_source_refusals
+            .lock()
+            .unwrap()
+            .insert(workspace_id.to_owned(), reason);
     }
 
     #[doc(hidden)]
@@ -130,6 +139,58 @@ impl InMemoryHostedBackend {
             .unwrap()
             .lost_acknowledgements
             .insert((handle.clone(), slot.clone(), prompt_id.clone()));
+    }
+
+    pub(super) async fn observe_initialize_workspace(
+        &self,
+        handle: &RuntimeHandle,
+        request: &InitializeWorkspaceRequest,
+    ) -> crate::Result<InitializeWorkspaceResponse> {
+        let observations = self.observations.get();
+        let trace = observations.map(|obs| &obs.initialize_workspace);
+        let entry = trace.map(|trace| trace.record(handle, request));
+        let workspace = &request.request.workspace;
+        let response = self
+            .mutate(
+                handle,
+                MutationScope::Workspace(workspace.workspace_id.clone()),
+                "initialize_workspace",
+                request,
+                |runtime, payload| {
+                    workspace::initialize(runtime, payload, || {
+                        if let Some(reason) = observations.and_then(|obs| {
+                            obs.workspace_source_refusals
+                                .lock()
+                                .unwrap()
+                                .remove(&workspace.workspace_id)
+                        }) {
+                            return Err(AdapterError::InitializeWorkspaceDiscarded(
+                                InitializeWorkspaceFailureEvidence {
+                                    rt_op_id: payload.rt_op_id.clone(),
+                                    workspace_id: workspace.workspace_id.clone(),
+                                    name: workspace.name.clone(),
+                                    authority_fence: request.authority_fence,
+                                    reason: crate::ingress_budget::diagnostic::text(reason),
+                                },
+                            ));
+                        }
+                        Ok(())
+                    })
+                },
+            )
+            .await
+            .map_err(|error| match error {
+                // A settled discard is re-enveloped at the currently accepted fence.
+                AdapterError::InitializeWorkspaceDiscarded(mut evidence) => {
+                    evidence.authority_fence = request.authority_fence;
+                    AdapterError::InitializeWorkspaceDiscarded(evidence)
+                }
+                error => error,
+            });
+        if let Some((trace, entry)) = trace.zip(entry) {
+            trace.complete(entry, &response);
+        }
+        response
     }
 
     pub(super) async fn observe_open_complete(
@@ -363,11 +424,43 @@ mod tests {
                 setup: bootstrap.request.install,
             },
         );
-        let initialized = adapter
+        backend
+            .refuse_next_workspace_initialization("observed-workspace", "repository_ref_not_found");
+        let refused = adapter
             .initialize_workspace(&handle, &initialize)
+            .await
+            .unwrap_err();
+        let AdapterError::InitializeWorkspaceDiscarded(evidence) = &refused else {
+            panic!("receiver must report the exact Workspace discard");
+        };
+        assert_eq!(evidence.rt_op_id, initialize.request.rt_op_id);
+        assert_eq!(evidence.workspace_id, "observed-workspace");
+        assert_eq!(evidence.name, "observed");
+        assert_eq!(evidence.authority_fence, 1);
+        assert_eq!(evidence.reason, "repository_ref_not_found");
+        let mut replay = initialize.clone();
+        replay.authority_fence = 2;
+        assert!(matches!(
+            adapter.initialize_workspace(&handle, &replay).await,
+            Err(AdapterError::InitializeWorkspaceDiscarded(evidence)) if evidence.authority_fence == 2
+        ));
+        assert!(!backend
+            .snapshot(&handle)
+            .await
+            .unwrap()
+            .workspaces
+            .contains_key("observed"));
+        let mut replacement = initialize.clone();
+        replacement.authority_fence = 3;
+        replacement.provenance.as_mut().unwrap().originating_fence = 3;
+        replacement.request.rt_op_id =
+            super::super::state::digest(b"observed-workspace-replacement");
+        let initialized = adapter
+            .initialize_workspace(&handle, &replacement)
             .await
             .unwrap();
         let mut invalid = initialize.clone();
+        invalid.authority_fence = 3;
         invalid.request.setup.commands.push("fixture".into());
         let refusal = adapter.initialize_workspace(&handle, &invalid).await;
         assert!(matches!(
@@ -375,13 +468,13 @@ mod tests {
             Err(AdapterError::OperationIdentityConflict(_))
         ));
         let workspace_calls = backend.initialize_workspace_observations();
-        assert_eq!(workspace_calls.len(), 2);
-        assert_eq!(workspace_calls[0].handle, handle);
+        assert_eq!(workspace_calls.len(), 4);
         assert_eq!(workspace_calls[0].request, initialize);
-        assert_eq!(workspace_calls[0].response, Some(Ok(initialized)));
-        assert_eq!(workspace_calls[1].request, invalid);
+        assert_eq!(workspace_calls[0].response, Some(Err(refused)));
+        assert_eq!(workspace_calls[2].response, Some(Ok(initialized)));
+        assert_eq!(workspace_calls[3].request, invalid);
         assert!(matches!(
-            workspace_calls[1].response,
+            workspace_calls[3].response,
             Some(Err(AdapterError::OperationIdentityConflict(_)))
         ));
 
@@ -398,7 +491,6 @@ mod tests {
         let open_calls = backend.open_agent_complete_observations();
         assert_eq!(open_calls.len(), 2);
         assert_eq!(open_calls[0].handle, handle);
-        assert_eq!(open_calls[0].request.authority_fence, 1);
         assert_eq!(open_calls[0].response, Some(Ok(opened)));
         assert_eq!(open_calls[1].request, opening);
         assert_eq!(open_calls[1].response, Some(Ok(replayed)));
