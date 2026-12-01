@@ -262,7 +262,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
     assert_eq!(
         f.store
             .agent_commands
-            .find_one(source_filter)
+            .find_one(source_filter.clone())
             .session(&mut tx)
             .await
             .unwrap(),
