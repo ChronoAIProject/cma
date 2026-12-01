@@ -85,7 +85,8 @@ pub(crate) fn root(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -
     Ok(root)
 }
 
-pub(crate) fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<()> {
+#[cfg(test)]
+fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<()> {
     validate(request)?;
     let path = root(config, request)?.join(&request.skill.id);
     if request.upgrade.is_some() {
