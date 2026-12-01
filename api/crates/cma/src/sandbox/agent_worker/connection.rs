@@ -2,14 +2,18 @@ use std::time::SystemTime;
 
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::{AgentWorkPublicationParents, SandboxStoreError};
-use layer2_core::sandbox::{
-    Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery, SandboxStatus, WorkspaceStatus,
-};
+use layer2_core::sandbox::{Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery};
+#[cfg(test)]
+use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
 
 use super::attempt::scoped_store_unavailable;
 use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
-use super::startup_support::{live_target, registry_failure};
-use super::support::{claimed_fence, AgentContext, WorkerFailure};
+use super::startup_support::live_target;
+#[cfg(test)]
+use super::startup_support::registry_failure;
+use super::support::claimed_fence;
+#[cfg(test)]
+use super::support::{AgentContext, WorkerFailure};
 use super::{AgentWorker, ConnectionSweep};
 
 const MAX_PUBLICATION_RETRIES: usize = 8;
@@ -24,18 +28,24 @@ impl super::AgentWorkerConfig {
 impl AgentWorker {
     pub(crate) async fn reconcile_connections_in(
         &self,
-        _now: SystemTime,
+        now: SystemTime,
         scope: &WorkScope<'_>,
     ) -> Result<usize, SandboxStoreError> {
         if scope.buckets.is_empty() {
             return Ok(0);
         }
-        Err(scoped_store_unavailable())
+        self.scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?
+            .effects
+            .connections
+            .reconcile_in(scope, now)
+            .await
     }
 
     pub(crate) async fn reconcile_connection_slice_in(
         &self,
-        _now: SystemTime,
+        now: SystemTime,
         sweep: &mut ConnectionSweep,
         scope: &WorkScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
@@ -43,9 +53,16 @@ impl AgentWorker {
             *sweep = ConnectionSweep::default();
             return Ok(true);
         }
-        Err(scoped_store_unavailable())
+        self.scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?
+            .effects
+            .connections
+            .reconcile_slice_in(scope, now, sweep)
+            .await
     }
 
+    #[cfg(test)]
     pub(super) async fn publish_connection(
         &self,
         agent: Agent,
@@ -113,6 +130,7 @@ impl AgentWorker {
         .await
     }
 
+    #[cfg(test)]
     pub(super) async fn connection_context(
         &self,
         agent: &Agent,

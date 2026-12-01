@@ -39,6 +39,7 @@ pub(crate) struct CredentialMaintenanceGrant {
 
 #[derive(Clone, Copy)]
 pub(crate) enum CredentialIssuanceFence<'a> {
+    Create(&'a OperationContext),
     Revive(&'a OperationContext),
     Active(&'a CredentialMaintenanceGrant),
 }

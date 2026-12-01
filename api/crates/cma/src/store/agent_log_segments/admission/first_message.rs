@@ -1,7 +1,341 @@
-use layer2_core::sandbox::{
-    store::{AgentAdmission, SandboxStoreError},
-    AgentOrigin,
+use crate::store::agent_admission::ApplyError;
+use crate::store::agent_commands;
+use crate::store::agents::startup_operation_id;
+use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
+use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_am_mongo_primitives::guarded_update;
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
+use layer2_core::sandbox::agent_io::{
+    command_key_digest, AdmissionReceipt, AgentAuthorizationRevision, AgentCommand,
+    AgentCommandEnvelope, AgentCommandSource, AgentSourceKind, CommandReservation,
+    CommandReservationResult, AGENT_IO_SCHEMA_VERSION, MAX_COMMAND_QUEUE_CAPACITY,
 };
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::{
+    store::{AgentAdmission, SandboxMutationGuard, SandboxStoreError},
+    Agent, AgentOrigin, Sandbox,
+};
+use layer2_core::DeterministicKeyTree;
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::ClientSession;
+
+const FIELD: &str = "startup_command";
+const HOLD_FIELD: &str = "startup_command_hold";
+
+pub(in crate::store) struct StartupCommandWitness {
+    pub receipt: Option<AdmissionReceipt>,
+    pub hold: Option<String>,
+    pub pending: bool,
+}
+
+pub(super) async fn reserve(
+    store: &MongoSandboxStore,
+    admission: &AgentAdmission,
+    agent: &Agent,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> Result<AdmissionReceipt, ApplyError> {
+    let first = admission.first_message.as_ref().ok_or_else(conflict)?;
+    let actor = admission
+        .created_by
+        .clone()
+        .unwrap_or_else(|| ResourceActor::Human {
+            subject: agent.owner.clone(),
+        });
+    if actor.ordinary_subject() != Some(&agent.owner) {
+        return Err(ApplyError::Domain(
+            SandboxStoreError::FirstMessageAttributionInvalid,
+        ));
+    }
+    let policy = store
+        .resource_policies
+        .find_one(doc! {"_id": sandbox.id.as_str()})
+        .session(&mut *session)
+        .await
+        .map_err(ApplyError::Driver)?
+        .as_ref()
+        .map(crate::store::resource_access::read_inventory_policy)
+        .transpose()
+        .map_err(|error| corrupt(error.to_string()))?;
+    let owner = policy.as_ref().map_or_else(
+        || ResourceOwner::Person {
+            subject: agent.owner.clone(),
+        },
+        |policy| policy.owner.clone(),
+    );
+    let revision = policy.as_ref().map_or(0, |policy| policy.revision);
+    let op_id = startup_operation_id(&admission.origin, &admission.owner, &admission.creation_key);
+    let (command_id, response_id) = command_ids(&op_id, agent);
+    let command = AgentCommand::message(first.text.clone());
+    let request = CommandReservation {
+        binding: None,
+        envelope: AgentCommandEnvelope {
+            continuation: None,
+            schema_version: AGENT_IO_SCHEMA_VERSION,
+            command_id,
+            agent_id: agent.id.clone(),
+            owner,
+            actor,
+            source: AgentCommandSource {
+                kind: AgentSourceKind::Api,
+                reference: op_id.clone(),
+            },
+            correlation_id: op_id.clone(),
+            request_fingerprint: command
+                .fingerprint()
+                .map_err(|error| corrupt(error.to_string()))?,
+            authorization: AgentAuthorizationRevision {
+                authority_id: format!("agent-startup:{op_id}"),
+                policy_revision: revision.max(1),
+                grant_revision: None,
+                replay_principal: None,
+            },
+            command,
+        },
+        key_sha256: command_key_digest(&op_id).map_err(|error| corrupt(error.to_string()))?,
+        response_id: Some(response_id),
+        admitted_at: admission.event_at.clone(),
+        queue_deadline: "9999-12-31T23:59:59Z".to_owned(),
+        queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
+        expected_agent_revision: agent.revision,
+        parent: SandboxMutationGuard::capture(sandbox),
+        policy: ResourcePolicyFence {
+            sandbox_id: sandbox.id.clone(),
+            sandbox_created_at: sandbox.created_at.clone(),
+            policy_revision: revision,
+        },
+        authority_deadline: None,
+        admission_audit: None,
+    };
+    match store
+        .reserve_startup(session, &request, admission.admission_cause())
+        .await
+        .map_err(command_error)?
+    {
+        CommandReservationResult::Created(record) => Ok(record.receipt),
+        CommandReservationResult::Existing(_) => Err(conflict()),
+    }
+}
+
+pub(in crate::store) fn command_ids(
+    operation: &str,
+    agent: &Agent,
+) -> (AgentCommandId, AgentResponseId) {
+    let keys = DeterministicKeyTree::new(agent.id.as_str(), operation, 1);
+    (
+        AgentCommandId(format!(
+            "cmd_{}",
+            keys.supervisor_operation_key("first_command")
+        )),
+        AgentResponseId(format!(
+            "resp_{}",
+            keys.supervisor_operation_key("first_response")
+        )),
+    )
+}
+
+pub(super) async fn record(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    command: Option<&AdmissionReceipt>,
+    session: &mut ClientSession,
+) -> Result<Option<String>, ApplyError> {
+    let encoded = record_bson(&command).map_err(corrupt)?;
+    let hold = match command {
+        Some(command) => command_hold(store, agent, command, session)
+            .await
+            .map_err(admission_guard_error)?,
+        None => None,
+    };
+    let outcome = guarded_update!(
+        &store.agents,
+        session,
+        agent.id.as_str(),
+        1,
+        "starting",
+        doc! {"$set": {FIELD: encoded, HOLD_FIELD: record_bson(&hold).map_err(corrupt)?}},
+    )
+    .await
+    .map_err(admission_guard_error)?;
+    if outcome != TransitionOutcome::Applied {
+        return Err(conflict());
+    }
+    Ok(hold)
+}
+
+pub(in crate::store) async fn command_witness(
+    store: &MongoSandboxStore,
+    agent_row: &Document,
+    agent: &Agent,
+    session: &mut ClientSession,
+) -> Result<StartupCommandWitness, GuardedWriteError> {
+    let value = agent_row
+        .get(FIELD)
+        .ok_or_else(|| invalid("startup command evidence is absent"))?;
+    let hold = agent_row
+        .get(HOLD_FIELD)
+        .ok_or_else(|| invalid("startup funding evidence is absent"))?;
+    if *value == Bson::Null {
+        if *hold != Bson::Null {
+            return Err(invalid("unexpected startup command funding"));
+        }
+        return Ok(StartupCommandWitness {
+            receipt: None,
+            hold: None,
+            pending: false,
+        });
+    }
+    let expected: AdmissionReceipt = mongodb::bson::deserialize_from_bson(value.clone())
+        .map_err(|error| invalid(error.to_string()))?;
+    let row = store
+        .agent_commands
+        .find_one(doc! {
+            "_id": expected.envelope.command_id.as_str(), "agent_id": agent.id.as_str(),
+        })
+        .session(&mut *session)
+        .await?
+        .ok_or_else(|| invalid("startup command is absent"))?;
+    let command = agent_commands::read_command(&row).map_err(|error| invalid(error.to_string()))?;
+    let first = agent.conversation.first_message.as_ref();
+    let source_matches = match expected.envelope.source.kind {
+        AgentSourceKind::Api => {
+            let operation = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
+            let (command_id, response_id) = command_ids(&operation, agent);
+            expected.envelope.source.reference == operation
+                && expected.envelope.command_id == command_id
+                && expected.response_id.as_ref() == Some(&response_id)
+                && expected.envelope.actor.ordinary_subject() == Some(&agent.owner)
+                && matches!(expected.envelope.command, AgentCommand::Message { .. })
+                && first.is_none_or(|first| {
+                    first.common_binding.is_none()
+                        && expected.envelope.command == AgentCommand::message(first.text.clone())
+                })
+        }
+        _ => first.is_some_and(|first| {
+            first
+                .common_binding
+                .as_ref()
+                .is_some_and(|binding| binding.receipt() == &expected)
+        }),
+    };
+    if command.receipt != expected || expected.envelope.agent_id != agent.id || !source_matches {
+        return Err(invalid("startup command disagrees with its admission"));
+    }
+    if let Ok(lease) = agent_row.get_document("op_lease") {
+        if lease.contains_key("op_id") {
+            let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
+                .map_err(|error| invalid(error.to_string()))?;
+            let key = lease
+                .effect_keys(agent.id.as_str())
+                .supervisor_operation_key("open_agent_complete");
+            let identity = doc! {"op_id": &lease.op_id, "admission_key": key.as_str()};
+            if row.get_document("startup_operation").ok() != Some(&identity) {
+                return Err(invalid(
+                    "first command belongs to a different startup operation",
+                ));
+            }
+        }
+    }
+    let actual_hold = command_hold(store, agent, &expected, session).await?;
+    if hold != &record_bson(&actual_hold).map_err(invalid)? {
+        return Err(invalid("startup funding disagrees with its admission"));
+    }
+    Ok(StartupCommandWitness {
+        receipt: Some(expected),
+        hold: actual_hold,
+        pending: row.get_str("status").ok() == Some("pending_startup"),
+    })
+}
+
+async fn command_hold(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    command: &AdmissionReceipt,
+    session: &mut ClientSession,
+) -> Result<Option<String>, GuardedWriteError> {
+    let key = format!("command:{}", command.envelope.command_id);
+    let row = store
+        .model_budget
+        .find_one(doc! {"_id": &key})
+        .projection(doc! {"record.owner": 1, "record.agent_id": 1, "record.reservation": 1})
+        .session(session)
+        .await?;
+    let Some(row) = row else { return Ok(None) };
+    let hold = row
+        .get_document("record")
+        .map_err(|error| invalid(error.to_string()))?;
+    if hold.get_str("owner").ok() != Some(agent.owner.as_str())
+        || hold.get_str("agent_id").ok() != Some(agent.id.as_str())
+        || hold.get_document("reservation").is_err()
+    {
+        return Err(invalid("startup funding belongs to a different Agent"));
+    }
+    Ok(Some(key))
+}
+
+fn admission_guard_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(error) => corrupt(error),
+    }
+}
+
+fn invalid(error: impl Into<String>) -> GuardedWriteError {
+    GuardedWriteError::Invalid(error.into())
+}
+
+fn corrupt(error: String) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Corrupt(error))
+}
+
+fn conflict() -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Conflict)
+}
+
+pub(in crate::store) fn command_error(error: agent_commands::ApplyError) -> ApplyError {
+    match error {
+        agent_commands::ApplyError::Domain(error) => {
+            ApplyError::Domain(agent_commands::binding::domain_error(error))
+        }
+        agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+    }
+}
+
+pub(in crate::store) fn command_guard_error(
+    error: agent_commands::ApplyError,
+) -> GuardedWriteError {
+    match error {
+        agent_commands::ApplyError::Domain(error) => invalid(error.to_string()),
+        agent_commands::ApplyError::Driver(error) => error.into(),
+    }
+}
+
+pub(in crate::store) async fn release_matches(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    expected: &AdmissionReceipt,
+    session: &mut ClientSession,
+) -> Result<bool, GuardedWriteError> {
+    let key = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let fence = i64::try_from(lease.op_fence).map_err(|error| invalid(error.to_string()))?;
+    Ok(store
+        .agent_commands
+        .find_one(doc! {
+            "_id": expected.envelope.command_id.as_str(),
+            "agent_id": agent.id.as_str(),
+            "startup_operation": {"op_id": &lease.op_id, "admission_key": key.as_str()},
+            "startup_release_fence": fence,
+            "status": {"$exists": true, "$ne": "pending_startup"},
+        })
+        .projection(doc! {"_id": 1})
+        .session(session)
+        .await?
+        .is_some())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AdmissionPath {

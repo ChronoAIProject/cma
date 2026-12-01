@@ -416,19 +416,13 @@ impl MongoSandboxStore {
         outcome: RetirementOutcome,
         reviewed: Option<&ReviewedRetirementReceipt>,
     ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
-        let (receipt, mut filter) = match &outcome {
-            RetirementOutcome::Sealed(receipt) | RetirementOutcome::Replayed(receipt) => (
-                receipt,
-                doc! { "status": { "$in": ["retiring", "retired"] } },
-            ),
-            RetirementOutcome::Retired {
-                receipt,
-                purge_after,
-            } => (
-                receipt,
-                doc! { "status": "retired", "purge_after": purge_after },
-            ),
+        let mut filter = match &outcome {
+            RetirementOutcome::Retired { purge_after, .. } => {
+                doc! { "status": "retired", "purge_after": purge_after }
+            }
+            _ => doc! { "status": { "$in": ["retiring", "retired"] } },
         };
+        let receipt = outcome.receipt();
         filter.extend(doc! {
             "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
             "owner_slot_released": true,
@@ -449,43 +443,42 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        if reviewed.is_some() {
-            read_sandbox(&row)?;
+        if let Some(expected) = reviewed {
+            if Self::decode_reviewed_retirement_receipt(&row)?.as_ref() != Some(expected) {
+                return Ok(None);
+            }
         }
-        let lease = mongodb::bson::deserialize_from_document(
-            row.get_document("op_lease")
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                .clone(),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let seal =
-            super::atomic_retire::Seal::read(&row, &receipt.sandbox_id, &receipt.owner, &lease)
-                .map_err(|error| match error {
-                    ApplyError::Domain(error) => error,
-                    ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
-                })?;
-        if row.get_str("status").ok() == Some("retired") {
-            let purge_after = row
-                .get_str("purge_after")
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            return Ok(Some(RetirementOutcome::Retired {
+        qualify_retirement_snapshot(&row, outcome).map(Some)
+    }
+}
+
+/// Workspace reconciliation calls this on the parent in its own snapshot.
+pub(super) fn qualify_retirement_snapshot(
+    row: &Document,
+    outcome: RetirementOutcome,
+) -> Result<RetirementOutcome, SandboxStoreError> {
+    let invalid =
+        || SandboxStoreError::Corrupt("retirement readback disagrees with its receipt".into());
+    let (sandbox, _, seal) = super::atomic_retire::Seal::read_snapshot(row)?;
+    if &seal.receipt != outcome.receipt() {
+        return Err(invalid());
+    }
+    match (sandbox.status, &outcome) {
+        (SandboxStatus::Retired, _) => {
+            let purge_after = row.get_str("purge_after").map_err(|_| invalid())?;
+            if matches!(&outcome, RetirementOutcome::Retired { purge_after: expected, .. } if expected != purge_after)
+            {
+                return Err(invalid());
+            }
+            Ok(RetirementOutcome::Retired {
                 receipt: seal.receipt,
                 purge_after: purge_after.into(),
-            }));
+            })
         }
-        Ok(Some(outcome))
-    }
-
-    pub(in crate::store) async fn retirement_readback(
-        &self,
-        filter: Document,
-    ) -> Result<bool, SandboxStoreError> {
-        self.sandboxes
-            .find_one(filter)
-            .projection(doc! { "_id": 1 })
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map(|row| row.is_some())
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+        (
+            SandboxStatus::Retiring,
+            RetirementOutcome::Sealed(_) | RetirementOutcome::Replayed(_),
+        ) => Ok(outcome),
+        _ => Err(invalid()),
     }
 }

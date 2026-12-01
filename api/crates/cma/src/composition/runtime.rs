@@ -194,7 +194,6 @@ pub(super) fn lifecycle_config(
         native_home_readiness_recheck_enabled: config
             .features
             .native_home_readiness_recheck_enabled,
-        native_install_fallback_enabled: config.features.native_install_fallback_enabled,
         native_publisher_reopen_fallback_enabled: config
             .features
             .native_publisher_reopen_fallback_enabled,
@@ -202,7 +201,6 @@ pub(super) fn lifecycle_config(
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
-        confirmed_open_close_enabled: config.features.confirmed_open_close_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,

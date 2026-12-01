@@ -1,5 +1,58 @@
 use super::*;
 
+#[derive(Debug, PartialEq)]
+pub(super) struct RetirementSnapshot {
+    pub parent: mongodb::bson::Document,
+    pub quota: Option<mongodb::bson::Document>,
+    pub debts: Vec<mongodb::bson::Document>,
+}
+
+pub(super) async fn retirement_snapshot(
+    database: &mongodb::Database,
+    sandbox: &Sandbox,
+) -> RetirementSnapshot {
+    use mongodb::bson::{doc, Document};
+    use mongodb::options::ReadConcern;
+
+    let mut session = database.client().start_session().await.unwrap();
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+
+    let parent = database
+        .collection::<Document>("sandboxes")
+        .find_one(doc! { "_id": sandbox.id.as_str() })
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let quota = database
+        .collection::<Document>("sandbox_admissions")
+        .find_one(doc! { "_id": sandbox.owner.as_str() })
+        .session(&mut session)
+        .await
+        .unwrap();
+    let mut cursor = database
+        .collection::<Document>("outbox_debts")
+        .find(doc! { "sandbox_id": sandbox.id.as_str() })
+        .sort(doc! { "_id": 1 })
+        .session(&mut session)
+        .await
+        .unwrap();
+    let mut debts = Vec::new();
+    while cursor.advance(&mut session).await.unwrap() {
+        debts.push(cursor.deserialize_current().unwrap());
+    }
+    session.abort_transaction().await.unwrap();
+    RetirementSnapshot {
+        parent,
+        quota,
+        debts,
+    }
+}
+
 pub(super) async fn exercise_retirement_mint_reservation() {
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin, PreparedMintIdentity};
@@ -212,42 +265,52 @@ async fn delete_cleans_snapshots_before_retirement_and_preserves_history_until_g
         .is_empty());
 }
 
-#[tokio::test]
-async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
+pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandboxStore) {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+
+    let store = Arc::new(store);
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let now = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
+    store.create_sandbox(created.clone()).await.unwrap();
+    let outcome = store
+        .seal_retirement(&RetireRequest {
+            sandbox_id: &created.id,
+            owner: &created.owner,
+            op_id: "retire-policy-fixture",
+            member: "live-policy-worker",
+            now_ms,
+        })
         .await
         .unwrap();
-    for _ in 0..3 {
-        harness.run(&active.id, now).await;
-    }
-    assert_eq!(
-        harness.stored(&active.id).await.work.step,
-        SandboxWorkStep::MarkRetired
-    );
+    assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
+    let sealed = store.get_sandbox(&created.id).await.unwrap().unwrap();
+    assert_eq!(sealed.status, SandboxStatus::Retiring);
+    assert!(sealed.purge_after.is_none());
 
     let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
-    let policy_source: Arc<dyn SandboxPolicySource> = source.clone();
-    let credentials: Arc<dyn SandboxCredentialController> = harness.credentials.clone();
     let worker = harness.worker_with_policy_source(
         "live-policy-worker",
-        credentials,
+        harness.credentials.clone(),
         Duration::from_secs(60),
-        policy_source,
+        source.clone(),
     );
+    worker.install_sealed_retirements(store.clone()).unwrap();
     source
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .retention_grace = Duration::from_secs(120);
-    assert!(worker.run_one(&active.id, now).await.unwrap());
-
-    let retired = harness.stored(&active.id).await;
+    assert_eq!(
+        worker
+            .run_due_in(now, &DispatchRouting::fixture())
+            .await
+            .unwrap(),
+        1
+    );
+    let retired = store.get_sandbox(&created.id).await.unwrap().unwrap();
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert_eq!(
         retired.purge_after,

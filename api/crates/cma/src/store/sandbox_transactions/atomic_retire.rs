@@ -11,7 +11,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus}
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::SandboxEventKind;
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
-use mongodb::bson::{doc, Bson, DateTime, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::Serialize;
 
@@ -26,6 +26,8 @@ use crate::store::native_retirement_action::{
     slot_release_origin, validate_expected_debts,
 };
 use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
+pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
+
 const SEAL: &str = "retirement_seal";
 const EXPECTED_DEBTS: &str = "retirement_expected_debt_groups";
 const SLOT_RELEASE_ORIGIN: &str = "owner_slot_release_origin";
@@ -35,15 +37,15 @@ pub(in crate::store) struct Seal {
     debts: ExpectedDebtGroups,
 }
 
-struct Parent {
-    status: SandboxStatus,
+pub(in crate::store) struct Parent {
+    pub(in crate::store) status: SandboxStatus,
     revision: i64,
-    lease: Option<ActiveOpLease>,
-    row: Document,
+    pub(in crate::store) lease: Option<ActiveOpLease>,
+    pub(in crate::store) row: Document,
 }
 
 impl Parent {
-    async fn load(
+    pub(in crate::store) async fn load(
         store: &MongoSandboxStore,
         tx: &mut ClientSession,
         sandbox_id: &SandboxId,
@@ -80,12 +82,43 @@ impl Parent {
         }))
     }
 
-    fn archive_pending(&self) -> Result<bool, ApplyError> {
+    pub(in crate::store) fn archive_pending(&self) -> Result<bool, ApplyError> {
         crate::store::retirement_archive::archive_pending(&self.row).map_err(corrupt)
     }
 }
 
 impl Seal {
+    pub(in crate::store) async fn is_settled(
+        &self,
+        store: &MongoSandboxStore,
+        tx: &mut ClientSession,
+        write_fence: u64,
+    ) -> Result<bool, ApplyError> {
+        Ok(store
+            .outbox_debts()
+            .settled_for_fence(tx, &origin(&self.receipt, write_fence), &self.debts)
+            .await
+            .map_err(debt_writer_error)?
+            .is_closed())
+    }
+
+    pub(in crate::store) fn read_snapshot(
+        row: &Document,
+    ) -> Result<(layer2_core::sandbox::Sandbox, ActiveOpLease, Self), SandboxStoreError> {
+        let invalid = || SandboxStoreError::Corrupt("invalid retirement lease".into());
+        let sandbox = crate::store::sandboxes::read_sandbox(row)?;
+        let lease = mongodb::bson::deserialize_from_document(
+            row.get_document("op_lease").map_err(|_| invalid())?.clone(),
+        )
+        .map_err(|_| invalid())?;
+        let seal =
+            Self::read(row, &sandbox.id, &sandbox.owner, &lease).map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
+            })?;
+        Ok((sandbox, lease, seal))
+    }
+
     pub(in crate::store) fn read(
         row: &Document,
         sandbox_id: &SandboxId,
@@ -149,16 +182,19 @@ pub(in crate::store) async fn seal_in_transaction(
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
+            let sandbox =
+                crate::store::sandboxes::read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
             let receipt =
                 Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
-            return Ok(if parent.status == SandboxStatus::Retired {
-                RetirementOutcome::Retired {
+            if parent.status == SandboxStatus::Retired {
+                return Ok(RetirementOutcome::Retired {
                     receipt,
-                    purge_after: parent.row.get_str("purge_after").map_err(corrupt)?.into(),
-                }
-            } else {
-                RetirementOutcome::Replayed(receipt)
-            });
+                    purge_after: sandbox
+                        .purge_after
+                        .ok_or_else(|| corrupt("retirement deadline is missing"))?,
+                });
+            }
+            return Ok(RetirementOutcome::Replayed(receipt));
         }
     };
 
@@ -226,6 +262,8 @@ pub(in crate::store) async fn seal_in_transaction(
             "record.lifecycle.rollback_image": "",
             "record.lifecycle.operation": "",
             "record.lifecycle.runtime_provision": "",
+            "record.lifecycle.home_recovery": "",
+            "record.lifecycle.paused_notice": "",
             "record.work.lease": "",
             "record.work.retirement_credential_recovery": "",
             "record.failure": "",
@@ -335,17 +373,15 @@ pub(in crate::store) async fn publish_in_transaction(
     }
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
     if parent.status == SandboxStatus::Retired {
+        let sandbox =
+            crate::store::sandboxes::read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
         return Ok(Retired {
-            purge_after: parent.row.get_str("purge_after").map_err(corrupt)?.into(),
+            purge_after: sandbox
+                .purge_after
+                .ok_or_else(|| corrupt("retirement deadline is missing"))?,
         });
     }
-    if !store
-        .outbox_debts()
-        .settled_for_fence(tx, &origin(&seal.receipt, target.write_fence), &seal.debts)
-        .await
-        .map_err(debt_writer_error)?
-        .is_closed()
-    {
+    if !seal.is_settled(store, tx, target.write_fence).await? {
         return Ok(Pending);
     }
     if parent.archive_pending()? {
@@ -404,59 +440,6 @@ pub(in crate::store) async fn publish_in_transaction(
     Ok(Retired { purge_after })
 }
 
-/// Purge and verified account erasure call this inside their deletion session.
-/// Only authorized account erasure omits the normal retention deadline.
-pub(in crate::store) async fn retirement_allows_removal(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    target: &RetireTarget<'_>,
-    retention_now: Option<&str>,
-) -> Result<bool, ApplyError> {
-    let current = check_fence(
-        &store.sandboxes,
-        tx,
-        target.sandbox_id.as_str(),
-        target.write_fence,
-    )
-    .await
-    .map_err(guard_error)?;
-    if current != FenceCheck::Current {
-        return Ok(false);
-    }
-    let Some(parent) = Parent::load(store, tx, target.sandbox_id, target.owner).await? else {
-        return Ok(false);
-    };
-    let Some(lease) = parent
-        .lease
-        .as_ref()
-        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox && lease.op_id == target.op_id)
-    else {
-        return Ok(false);
-    };
-    if parent.status != SandboxStatus::Retired || parent.archive_pending()? {
-        return Ok(false);
-    }
-    let deadline = parent.row.get_str("purge_after").map_err(corrupt)?;
-    let record = parent.row.get_document("record").map_err(corrupt)?;
-    if record.get_str("purge_after").map_err(corrupt)? != deadline {
-        return Err(corrupt("retirement deadline projections disagree"));
-    }
-    let deadline = DateTime::parse_rfc3339_str(deadline).map_err(corrupt)?;
-    if let Some(now) = retention_now {
-        let now = DateTime::parse_rfc3339_str(now).map_err(corrupt)?;
-        if now < deadline {
-            return Ok(false);
-        }
-    }
-    let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
-    Ok(store
-        .outbox_debts()
-        .settled_for_fence(tx, &origin(&seal.receipt, target.write_fence), &seal.debts)
-        .await
-        .map_err(debt_writer_error)?
-        .is_closed())
-}
-
 fn origin(receipt: &RetirementReceipt, write_fence: u64) -> Origin {
     Origin {
         resource: DebtResource::Sandbox(receipt.sandbox_id.clone()),
@@ -487,11 +470,11 @@ pub(super) fn encode(value: &impl Serialize) -> Result<Document, ApplyError> {
     mongodb::bson::serialize_to_document(value).map_err(corrupt)
 }
 
-pub(super) fn corrupt(error: impl std::fmt::Display) -> ApplyError {
+pub(in crate::store) fn corrupt(error: impl std::fmt::Display) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
 }
 
-pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
+pub(in crate::store) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(error) => corrupt(error),

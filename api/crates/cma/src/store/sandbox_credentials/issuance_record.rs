@@ -13,6 +13,8 @@ use mongodb::ClientSession;
 
 use super::{custody_store_error, CredentialMaterial, MongoSandboxCredentialStore};
 
+mod create;
+
 pub(super) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCustodyError> {
     if row.get_i64("document_schema_version").ok() != Some(1) {
         return Err(corrupt());
@@ -191,6 +193,11 @@ impl MongoSandboxCredentialStore {
             .begin_admitted_issuance(sandbox, authority, intent.generation)
             .await?;
         let result = async {
+            if let CredentialIssuanceFence::Create(ctx) = authority {
+                if !self.reserve_create_guard(&mut session, ctx, intent).await? {
+                    return Ok(false);
+                }
+            }
             let existing = self
                 .intents
                 .find_one(doc! { "_id": sandbox.id.as_str() })
@@ -307,6 +314,11 @@ impl MongoSandboxCredentialStore {
         generation: u64,
     ) -> Result<ClientSession, CredentialCustodyError> {
         let (status, write_fence, predicate) = match authority {
+            CredentialIssuanceFence::Create(ctx) => (
+                "provisioning",
+                Some(ctx.lease.op_fence),
+                create::create_credential_condition(sandbox, ctx)?,
+            ),
             CredentialIssuanceFence::Revive(ctx) => {
                 let phase = crate::store::work_schema::sandbox_phase_filter(
                     "reviving",
@@ -406,6 +418,11 @@ fn validate_admitted_issuance(
 ) -> Result<(), CredentialCustodyError> {
     validate(intent)?;
     let (key, fence, member) = match authority {
+        CredentialIssuanceFence::Create(ctx) if create::is_create(sandbox, ctx, intent) => (
+            ctx.keys().credential_issuance_key(),
+            ctx.lease.originating_fence(),
+            ctx.lease.owner_member.as_str(),
+        ),
         CredentialIssuanceFence::Revive(ctx)
             if ctx.lease.op_kind == MajorOpKind::ReviveSandbox
                 && ctx.lease.phase == OpExecPhase::Executing

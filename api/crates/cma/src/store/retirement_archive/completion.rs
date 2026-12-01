@@ -1,6 +1,9 @@
 //! The release admission is guarded by the original exclusion and database time.
 use super::*;
 use crate::retirement_archive::Verification;
+use crate::sandbox::native_retire::RetireTarget;
+use crate::store::sandbox_transactions::ApplyError;
+use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::SandboxHome;
 
 impl ArchiveStore {
@@ -164,6 +167,57 @@ impl ArchiveStore {
         require_exclusion_at_release(self, session, request, &authority, fence).await?;
         Ok(true)
     }
+}
+
+/// Purge and verified account erasure call this inside their deletion session.
+/// Only authorized account erasure omits the normal retention deadline.
+pub(in crate::store) async fn retirement_allows_removal(
+    store: &MongoSandboxStore,
+    tx: &mut ClientSession,
+    target: &RetireTarget<'_>,
+    retention_now: Option<&str>,
+) -> std::result::Result<bool, ApplyError> {
+    use crate::store::sandbox_transactions::atomic_retire::{corrupt, guard_error, Parent, Seal};
+    use mongodb::bson::DateTime;
+
+    let current = check_fence(
+        &store.sandboxes,
+        tx,
+        target.sandbox_id.as_str(),
+        target.write_fence,
+    )
+    .await
+    .map_err(guard_error)?;
+    if current != FenceCheck::Current {
+        return Ok(false);
+    }
+    let Some(parent) = Parent::load(store, tx, target.sandbox_id, target.owner).await? else {
+        return Ok(false);
+    };
+    let Some(lease) = parent
+        .lease
+        .as_ref()
+        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox && lease.op_id == target.op_id)
+    else {
+        return Ok(false);
+    };
+    if parent.status != SandboxStatus::Retired || parent.archive_pending()? {
+        return Ok(false);
+    }
+    let deadline = parent.row.get_str("purge_after").map_err(corrupt)?;
+    let record = parent.row.get_document("record").map_err(corrupt)?;
+    if record.get_str("purge_after").map_err(corrupt)? != deadline {
+        return Err(corrupt("retirement deadline projections disagree"));
+    }
+    let deadline = DateTime::parse_rfc3339_str(deadline).map_err(corrupt)?;
+    if let Some(now) = retention_now {
+        let now = DateTime::parse_rfc3339_str(now).map_err(corrupt)?;
+        if now < deadline {
+            return Ok(false);
+        }
+    }
+    let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
+    seal.is_settled(store, tx, target.write_fence).await
 }
 
 pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {

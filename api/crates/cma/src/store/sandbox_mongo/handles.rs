@@ -14,6 +14,7 @@ impl MongoSandboxStore {
     ) -> Self {
         let database = client.database(name);
         Self {
+            sandbox_admission_routing: Default::default(),
             retirement_stop_wake_enabled: false,
             missing_runtime_stop_enabled: false,
             retirement_wake_subjects: majority_collection(&database, store::auth::SUBJECTS),
@@ -161,5 +162,37 @@ impl MongoSandboxStore {
             store::bindings::BindingCollections::handles(&database, Default::default()),
             Default::default(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sandbox_admission_routing_is_shared_across_store_clones() {
+        let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+        let store = MongoSandboxStore::audit_handles(&client, "sandbox_admission_routing_fixture");
+        let clone = store.clone();
+        assert!(clone.sandbox_admission_routing().is_none());
+
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let original = store.sandbox_admission_routing().unwrap();
+        let view = original.snapshot(tokio::time::Instant::now()).unwrap();
+        let bucket = layer2_core::sandbox_shard_id("sbx_fixture");
+        assert_eq!(view.owner_of(bucket).unwrap().instance_id, "fixture-member");
+        assert!(std::ptr::eq(
+            original,
+            clone.sandbox_admission_routing().unwrap()
+        ));
+
+        let (_router, replacement) = DispatchRouting::standalone("second-fixture-member".into());
+        assert!(clone
+            .install_sandbox_admission_routing(replacement)
+            .is_err());
+        assert!(std::ptr::eq(
+            original,
+            clone.sandbox_admission_routing().unwrap()
+        ));
     }
 }

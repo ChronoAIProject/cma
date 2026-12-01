@@ -81,6 +81,9 @@ impl ControlPlaneComposition {
             &stores.sandbox_model,
         )?;
         let resource_access = bindings::resource_access(&stores, auth.clone(), standing.clone());
+        stores
+            .sandbox_model
+            .install_sandbox_admission_routing(routing.clone())?;
         let agent_page_origin = layer1_public::agent_page::AgentPageOrigin::new(&config.public_url)
             .map_err(|error| error.to_string())?;
         let projections = AgentProjectionServices::new(
@@ -103,7 +106,7 @@ impl ControlPlaneComposition {
         .with_response_logs(stores.sandbox_model.response_log_reader())
         .with_external_approval_review_origin(auth.approval_review_origin())
         .with_history_exporter(Arc::new(AdapterAgentHistoryExporter::new(adapter.clone())));
-        let projections = agent_manager::owner_restart(config, &stores, &adapter, projections);
+        let projections = agent_manager::owner_restart(config, &stores, projections);
         #[cfg(feature = "qualification-hooks")]
         let projections = projections.with_qualification(qualification);
         let (projections, observations) =
@@ -162,7 +165,12 @@ impl ControlPlaneComposition {
         let admin = runtime_inventory::admin_state(
             config.features,
             Arc::clone(&settings),
-            access::sandbox_operators(&stores, &activity, config.features),
+            access::sandbox_operators(
+                &stores,
+                &activity,
+                config.features,
+                agent_manager::local_outbox_wake(&shard_membership, routing.clone()),
+            ),
             Arc::clone(&activity),
             Arc::clone(&adapter),
         )

@@ -88,3 +88,22 @@ pub(in crate::store) fn classify_log_insert(error: mongodb::error::Error) -> App
 #[cfg(test)]
 #[path = "agent_admission_mongo_integration_tests.rs"]
 pub(in crate::store) mod mongo_integration_tests;
+
+pub(super) fn binding_id(admission: &AgentAdmission) -> Result<String, SandboxStoreError> {
+    layer2_core::profiles::content_digest(&(
+        admission.owner.as_str(),
+        admission.creation_key.as_str(),
+    ))
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+pub(super) fn exact_artifact_matches<T: PartialEq>(
+    actual: Option<&T>,
+    expected: &T,
+) -> Result<bool, SandboxStoreError> {
+    match actual {
+        Some(actual) if actual == expected => Ok(true),
+        Some(_) => Err(SandboxStoreError::SequenceConflict),
+        None => Ok(false),
+    }
+}

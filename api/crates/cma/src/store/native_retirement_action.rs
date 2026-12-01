@@ -4,7 +4,7 @@ use crate::sandbox::native_retire::{
 };
 use crate::store::outbox_debts::{Origin, WriterError};
 use crate::store::sandbox_transactions::atomic_retire::{
-    publish_in_transaction, seal_in_transaction,
+    publish_in_transaction, seal_in_transaction, Seal,
 };
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -429,14 +429,6 @@ pub(in crate::store) fn settled_home_fields(
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
-    pub(crate) async fn seal_retirement(
-        &self,
-        request: &RetireRequest<'_>,
-    ) -> Result<RetirementOutcome, SandboxStoreError> {
-        self.seal_retirement_with_wake(request, |_, _| {}).await
-    }
-
     pub(crate) async fn seal_retirement_with_wake(
         &self,
         request: &RetireRequest<'_>,
@@ -469,7 +461,7 @@ impl MongoSandboxStore {
                 let RetirementPublication::Retired { purge_after } = &result else {
                     return Ok(None);
                 };
-                self.retirement_readback(doc! {
+                let row = self.sandboxes.find_one(doc! {
                     "_id": target.sandbox_id.as_str(),
                     "owner": target.owner.as_str(),
                     "status": "retired",
@@ -478,8 +470,23 @@ impl MongoSandboxStore {
                         .map_err(SandboxStoreError::Corrupt)?,
                     "purge_after": purge_after,
                 })
+                .read_concern(ReadConcern::majority())
                 .await
-                .map(|confirmed| confirmed.then_some(result))
+                .map_err(unavailable)?;
+                let Some(row) = row else { return Ok(None) };
+                let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
+                if sandbox.id != *target.sandbox_id
+                    || sandbox.owner != *target.owner
+                    || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
+                    || sandbox.purge_after.as_deref() != Some(purge_after)
+                    || lease.op_id != target.op_id
+                    || lease.op_fence != target.write_fence
+                {
+                    return Err(SandboxStoreError::Corrupt(
+                        "retirement publication disagrees with the committed parent".into(),
+                    ));
+                }
+                Ok(Some(result))
             },
         )
         .await

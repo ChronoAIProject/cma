@@ -11,8 +11,12 @@ use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 use super::{
     agent_scheduler::AgentScheduler,
     agent_skills::AgentSkillResolver,
-    agent_worker::{AgentWorker, AgentWorkerConfig, AgentWorkerDependencies},
+    agent_worker::{
+        support::effects::ScopedAgentOperations, AgentWorker, AgentWorkerConfig,
+        AgentWorkerDependencies,
+    },
     credential::{ManagedSandboxCredentials, SandboxCredentialController},
+    deferred_agent_operations::DeferredAgentOperations,
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
@@ -80,13 +84,11 @@ pub(crate) struct SandboxLifecycleConfig {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
-    pub native_install_fallback_enabled: bool,
     pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
-    pub confirmed_open_close_enabled: bool,
     pub bounded_live_fragments: bool,
     pub quiet_output: Option<layer2_core::sandbox::AgentOutputCoalescePolicy>,
     pub incremental_text: bool,
@@ -271,7 +273,7 @@ impl SandboxLifecycleComposition {
             AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
                 .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
                 .with_command_wake(dependencies.store.agent_turn_terminal.clone())
-                .with_ownership(config.ownership)
+                .with_ownership(config.ownership.clone())
                 .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
                 .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)
                 .with_ownership_retry_hints(dependencies.store.ownership_retry_hints())
@@ -283,8 +285,8 @@ impl SandboxLifecycleComposition {
                 .with_managed_documents(config.managed_documents_enabled)
                 .with_access_transport_migration(config.access_transport_migration);
         agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
-        agent_config.confirmed_open_close_enabled = config.confirmed_open_close_enabled;
         agent_config.inspection_refusal = config.inspection_refusal;
+        let scoped_agent_startup = agent_config.ownership.is_some();
         let agent_worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: dependencies.store.clone(),
@@ -296,6 +298,23 @@ impl SandboxLifecycleComposition {
             },
             agent_config,
         );
+        if scoped_agent_startup {
+            let startup_writes = dependencies
+                .store
+                .scoped_agent_startup_writes()
+                .ok_or("Scoped Agent startup requires the Mongo ownership store")?;
+            let deferred = Arc::new(DeferredAgentOperations);
+            agent_worker
+                .install_scoped_operations(
+                    ScopedAgentOperations {
+                        controls: deferred.clone(),
+                        connections: deferred,
+                    },
+                    startup_writes,
+                    layer3_adapter::codex::CodexConfig::default(),
+                )
+                .map_err(|error| error.to_string())?;
+        }
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
@@ -311,7 +330,6 @@ impl SandboxLifecycleComposition {
         .with_home_policy(config.home_policy);
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
-        sandbox_config.native_install_fallback_enabled = config.native_install_fallback_enabled;
         sandbox_config.native_publisher_reopen_fallback_enabled =
             config.native_publisher_reopen_fallback_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
@@ -333,9 +351,17 @@ impl SandboxLifecycleComposition {
             sandbox_config,
             dependencies.funding,
         );
+        sandbox_worker
+            .install_sealed_retirements(dependencies.store.clone())
+            .map_err(|error| error.to_string())?;
         if let Some(credentials) = dependencies.managed_credentials {
             sandbox_worker
                 .install_managed_credential_maintenance(credentials, dependencies.credential_store)
+                .map_err(|error| error.to_string())?;
+        }
+        if let Some(ownership) = config.ownership {
+            sandbox_worker
+                .install_lifecycle_renewal(ownership)
                 .map_err(|error| error.to_string())?;
         }
 

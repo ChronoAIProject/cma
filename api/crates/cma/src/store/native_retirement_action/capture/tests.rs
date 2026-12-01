@@ -1,5 +1,9 @@
 use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::outbox_debts::DebtResource;
+use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementMember;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{SandboxId, SubjectId};
 
 fn origin() -> Origin {
@@ -495,5 +499,64 @@ impl MongoSandboxStore {
         .unwrap();
         tx.abort_transaction().await.unwrap();
         assert_eq!(result, TransitionOutcome::StaleFence);
+    }
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn seed_native_retirement_fixture(
+        &self,
+        sandbox_id: &str,
+    ) -> ReviewedRetirementMember {
+        use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+        use crate::store::sandbox_operator_mongo_integration_tests::sandbox;
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::SandboxWorkStep;
+
+        let mut sandbox = sandbox(
+            sandbox_id,
+            "fixture-owner",
+            sandbox_id,
+            SandboxStatus::Active,
+            "fixture-original-image",
+        );
+        let home = native_home(&sandbox.id);
+        let runtime = sandbox.runtime.as_mut().unwrap();
+        runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+        runtime.runtime_version = home
+            .native_pool
+            .as_ref()
+            .unwrap()
+            .request
+            .pool
+            .spec
+            .image
+            .uri
+            .clone();
+        sandbox
+            .work
+            .schedule(SandboxWorkStep::None, sandbox.updated_at.clone());
+        let member = ReviewedRetirementMember {
+            batch_sha256: "a".repeat(64),
+            member_sha256: "b".repeat(64),
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            created_at: sandbox.created_at.clone(),
+            revision: sandbox.revision,
+            status: sandbox.status,
+            last_activity_at: sandbox.last_activity_at.clone(),
+            idle_before: "2026-09-17T00:00:00Z".into(),
+            runtime: runtime.clone(),
+            home: Box::new(home),
+        };
+        sandbox.lifecycle.home = Some(member.home.clone());
+        self.create_sandbox(sandbox).await.unwrap();
+        member
+    }
+
+    pub(crate) async fn seal_retirement(
+        &self,
+        request: &RetireRequest<'_>,
+    ) -> Result<RetirementOutcome, SandboxStoreError> {
+        self.seal_retirement_with_wake(request, |_, _| {}).await
     }
 }

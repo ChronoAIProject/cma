@@ -25,7 +25,7 @@ mod census_catalog;
 mod completion;
 mod export;
 mod schema;
-pub(in crate::store) use completion::archive_pending;
+pub(in crate::store) use completion::{archive_pending, retirement_allows_removal};
 #[cfg(test)]
 pub(crate) use export::capture;
 pub(crate) use export::read_census;
