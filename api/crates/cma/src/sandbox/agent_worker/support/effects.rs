@@ -55,6 +55,7 @@ pub(crate) struct AgentPurgePlan {
 #[derive(Debug)]
 pub(crate) enum AgentOpenError {
     Effect(PhaseBError),
+    Write(SandboxStoreError),
     StaleFence,
     Superseded,
 }
@@ -283,8 +284,8 @@ impl AgentOperationClaim {
         if clock() >= incumbent.lease_until_ms {
             return Ok(Outcome::StaleFence);
         }
-        let refusal = OnceLock::new();
-        let may_act = || scope_is_current() && refusal.get().is_none();
+        let stopped = OnceLock::new();
+        let may_act = || scope_is_current() && stopped.get().is_none();
         let persistence = ScopedTimeout {
             writes: &registered.startup_writes,
             claim: startup,
@@ -296,20 +297,19 @@ impl AgentOperationClaim {
         let run = timeout.run(
             context,
             async {
+                let stop = |result| {
+                    let _ = stopped.set(result);
+                    Err(PhaseBError::RetryAfter(Duration::ZERO))
+                };
                 match self
                     .open(worker, &registered.codex_config, &persistence, &may_act)
                     .await
                 {
                     Ok(receipt) => Ok(receipt),
                     Err(AgentOpenError::Effect(error)) => Err(error),
-                    Err(error) => {
-                        let outcome = match error {
-                            AgentOpenError::StaleFence => Outcome::StaleFence,
-                            _ => Outcome::Superseded,
-                        };
-                        let _ = refusal.set(outcome);
-                        Err(PhaseBError::RetryAfter(Duration::ZERO))
-                    }
+                    Err(AgentOpenError::StaleFence) => stop(Ok(Outcome::StaleFence)),
+                    Err(AgentOpenError::Superseded) => stop(Ok(Outcome::Superseded)),
+                    Err(AgentOpenError::Write(error)) => stop(Err(error)),
                 }
             },
             async |rollback| {
@@ -399,8 +399,8 @@ impl AgentOperationClaim {
             result = run => result?,
             result = renew => result?,
         };
-        if let Some(refusal) = refusal.get() {
-            return Ok(*refusal);
+        if let Some(result) = stopped.into_inner() {
+            return result.map_err(ExecError::from);
         }
         if let Some(receipt) = published
             .get()
@@ -504,8 +504,13 @@ impl AgentOperationClaim {
                 )?;
                 match persistence
                     .pin_open_payload(&self.context, &payload)
-                    .await?
-                {
+                    .await
+                    .map_err(|error| match error {
+                        SandboxStoreError::Conflict => error.into(),
+                        // Unknown publication requires a fresh durable read
+                        // before this claim may retry or start rollback.
+                        error => AgentOpenError::Write(error),
+                    })? {
                     Confirmed::Applied(()) | Confirmed::Replayed(()) => payload,
                     Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
                     Confirmed::Superseded => return Err(AgentOpenError::Superseded),
