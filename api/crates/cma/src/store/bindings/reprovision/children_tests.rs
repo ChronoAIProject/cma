@@ -394,3 +394,98 @@ fn deleted_agent_accepts_only_its_parents_retirement_operation() {
     agent.status = AgentStatus::Stopped;
     assert!(!settled_agent(&agent, &document, Some(&lease.op_id)));
 }
+
+#[test]
+fn stopped_agent_requires_its_exact_durable_stop_acknowledgement() {
+    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+    use crate::store::sandbox_mongo::record_bson;
+    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentReceipt};
+    use layer3_adapter::{wire::FencedReceipt, AgentSlot};
+
+    let mut agent = completed_agent();
+    agent.stop_reason = Some(AgentStopReason::Owner);
+    agent.stopped_at = Some(AT.into());
+    agent.conversation.conversation_id = Some("retained-stop-fixture".into());
+    let first = ActiveOpLease::successor(
+        None,
+        "agent-stop-fixture".into(),
+        MajorOpKind::StopAgent,
+        "original-worker".into(),
+        0,
+    )
+    .unwrap();
+    let lease = first.take_over("successor-worker".into(), 5_000).unwrap();
+    assert_ne!(lease.originating_fence(), lease.op_fence);
+    let receipt = DurableAgentControlReceipt::Stop {
+        provenance: MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: agent.sandbox_id.to_string(),
+                generation: 1,
+                boot_id: "fixture-boot".into(),
+                home_identity: "fixture-home".into(),
+            },
+            workspace_id: Some(agent.workspace_id.to_string()),
+        },
+        response: FencedReceipt::new(
+            lease.op_fence,
+            StopAgentReceipt {
+                rt_op_id: lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("stop_agent")
+                    .to_string(),
+                slot: AgentSlot(agent.id.to_string()),
+                live_processes: 0,
+            },
+        ),
+    };
+    let acknowledgement = doc! {
+        "stop": {
+            "agent_id": agent.id.as_str(),
+            "workspace_id": agent.workspace_id.as_str(),
+            "runtime": {
+                "sandbox_id": agent.sandbox_id.as_str(),
+                "generation": 1_i64,
+                "boot_id": "fixture-boot",
+                "home_identity": "fixture-home",
+            },
+            "operation_id": &lease.op_id,
+            "originating_fence": lease.originating_fence() as i64,
+            "completed_at": AT,
+        },
+        "worktree_id": agent.worktree_id.as_str(),
+        "conversation_id": "retained-stop-fixture",
+        "receipt": record_bson(&receipt).unwrap(),
+    };
+    let mut document = agent_document(&agent).unwrap();
+    document.insert("op_lease", record_bson(&lease).unwrap());
+    assert!(!settled_agent(&agent, &document, None));
+
+    document.insert("owner_stop_acknowledgement", acknowledgement);
+    assert!(settled_agent(&agent, &document, None));
+    for (key, value) in [
+        ("operation_id", Bson::String("foreign-stop".into())),
+        ("originating_fence", Bson::Int64(lease.op_fence as i64)),
+    ] {
+        let mut changed = document.clone();
+        changed
+            .get_document_mut("owner_stop_acknowledgement")
+            .unwrap()
+            .get_document_mut("stop")
+            .unwrap()
+            .insert(key, value);
+        assert!(!settled_agent(&agent, &changed, None), "accepted {key}");
+    }
+    let mut changed_runtime = document.clone();
+    changed_runtime
+        .get_document_mut("owner_stop_acknowledgement")
+        .unwrap()
+        .get_document_mut("stop")
+        .unwrap()
+        .get_document_mut("runtime")
+        .unwrap()
+        .insert("boot_id", "foreign-boot");
+    assert!(!settled_agent(&agent, &changed_runtime, None));
+    document.insert("work_pending", true);
+    assert!(!settled_agent(&agent, &document, None));
+}

@@ -240,7 +240,7 @@ fn settled_agent(agent: &Agent, document: &Document, retirement_id: Option<&str>
         });
     // Sandbox retirement retains the child records and binding aliases.
     matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
-        && (retired_with_parent || agent_operation_settled(document))
+        && (retired_with_parent || agent_operation_settled(agent, document))
         && !has_retained_agent_work(document)
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
@@ -254,7 +254,7 @@ fn settled_agent(agent: &Agent, document: &Document, retirement_id: Option<&str>
         && agent.conversation.queued_messages.is_empty()
 }
 
-fn agent_operation_settled(document: &Document) -> bool {
+fn agent_operation_settled(agent: &Agent, document: &Document) -> bool {
     match document.get("op_lease") {
         None | Some(Bson::Null) => true,
         Some(Bson::Document(lease)) if lease.len() == 1 => {
@@ -264,6 +264,13 @@ fn agent_operation_settled(document: &Document) -> bool {
                 Some(Bson::Int32(fence)) => *fence > 0,
                 _ => false,
             }
+        }
+        Some(lease) if agent.status == AgentStatus::Stopped => {
+            mongodb::bson::deserialize_from_bson::<ActiveOpLease>(lease.clone()).is_ok_and(
+                |lease| {
+                    lease.op_kind == MajorOpKind::StopAgent && lease.phase == OpExecPhase::Executing
+                },
+            ) && crate::store::agent_control_receipt::has_owner_stop_receipt(document, agent)
         }
         Some(_) => false,
     }
