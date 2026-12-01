@@ -1,5 +1,93 @@
 use super::*;
 
+pub(super) fn retirement_fixture_lease(
+    sandbox: &Sandbox,
+    kind: MajorOpKind,
+    member: &str,
+    at_ms: i64,
+) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        format!("fixture:{}:{kind:?}", sandbox.id),
+        kind,
+        member.into(),
+        at_ms,
+    )
+    .unwrap()
+}
+
+pub(super) fn seed_retained_retirement_predecessor(
+    sandbox: &mut Sandbox,
+    status: SandboxStatus,
+    member: &str,
+    at_ms: i64,
+) {
+    use layer2_core::sandbox::{
+        RuntimeBinding, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
+    };
+
+    let at = sandbox.created_at.clone();
+    sandbox.status = SandboxStatus::Active;
+    settle_fixture_sandbox_work(at.clone(), sandbox);
+    if sandbox.lifecycle.home.is_none() {
+        sandbox.lifecycle.home = Some(super::retirement_retry_tests::confirmed_home(
+            &sandbox.id,
+            "fixture-retained-home",
+        ));
+    }
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox.runtime = Some(RuntimeBinding {
+        runtime_id: format!("fixture-runtime-{}", sandbox.id),
+        runtime_version: runtime_image(),
+        boot_id: Some("a".repeat(32)),
+        provision_generation: Some(1),
+        bound_at: at.clone(),
+    });
+
+    if status == SandboxStatus::Rotating {
+        let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+        sandbox.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
+            checked_at: at.clone(),
+            observed_version: target.clone(),
+            request: Some(SandboxRuntimeUpdateRequest {
+                target_version: target.clone(),
+                requested_at: at.clone(),
+                automatic: false,
+                started_at: None,
+                completed_at: None,
+                failure: None,
+                retained_transition: None,
+            }),
+        });
+        let lease =
+            retirement_fixture_lease(sandbox, MajorOpKind::UpdateSandboxImage, member, at_ms);
+        sandbox
+            .begin_image_rotation(target.clone(), at, lease)
+            .unwrap();
+        assert_eq!(
+            sandbox.admitted_runtime_update_target(),
+            Some(target.as_str())
+        );
+        return;
+    }
+
+    let pause = retirement_fixture_lease(sandbox, MajorOpKind::PauseSandbox, member, at_ms);
+    sandbox
+        .begin_pause(at.clone(), None, pause.clone())
+        .unwrap();
+    if status != SandboxStatus::Pausing {
+        sandbox
+            .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at.clone())
+            .unwrap();
+    }
+    if status == SandboxStatus::Reviving {
+        let revive = retirement_fixture_lease(sandbox, MajorOpKind::ReviveSandbox, member, at_ms);
+        sandbox
+            .begin_revive(SandboxReviveCause::ExplicitRequest, at, revive)
+            .unwrap();
+    }
+}
+
 pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::Agent, SystemTime) {
     let mut fixture = Fixture::new().await;
     let created = fixture.harness.create().await;
@@ -543,34 +631,18 @@ mod b5_mongo_contracts {
         let (database, store) = mongo().await;
         let mut parent = Fixture::new().await.harness.create().await;
         parent.lifecycle.home = Some(confirmed_home(&parent.id, "fixture-rollback-home"));
-        parent.lifecycle.runtime_generation_high_water = 1;
-        parent.status = layer2_core::sandbox::SandboxStatus::Active;
-        let at = parent.created_at.clone();
-        settle_fixture_sandbox_work(at.clone(), &mut parent);
-        parent
-            .begin_pause(at, Some("fixture pause notice".into()))
-            .unwrap();
+        let at_ms =
+            i64::try_from(seconds_from_rfc3339(&parent.created_at).unwrap()).unwrap() * 1_000;
+        seed_retained_retirement_predecessor(&mut parent, SandboxStatus::Pausing, MEMBER, at_ms);
+        parent.lifecycle.paused_notice = Some("fixture pause notice".into());
         parent.revision = 1;
         assert!(parent.lifecycle.home_recovery.is_some());
+        let predecessor = parent.in_flight_operation().unwrap().clone();
         store.create_sandbox(parent.clone()).await.unwrap();
-        let predecessor = ActiveOpLease::successor(
-            None,
-            "fixture-pause".into(),
-            MajorOpKind::PauseSandbox,
-            MEMBER.into(),
-            NOW - 1,
-        )
-        .unwrap();
-        database
-            .collection::<Document>("sandboxes")
-            .update_one(
-                doc! { "_id": parent.id.as_str() },
-                doc! { "$set": {
-                    "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap(),
-                }},
-            )
-            .await
-            .unwrap();
+        assert_eq!(
+            store.get_sandbox(&parent.id).await.unwrap(),
+            Some(parent.clone())
+        );
         seed_prepared_mint(&database, &parent, "rollback-test-mint").await;
 
         let before = retirement_snapshot(&database, &parent).await;
@@ -646,57 +718,19 @@ mod b5_mongo_contracts {
     }
 
     fn preemption_parent(parent: &mut Sandbox, status: SandboxStatus) {
-        use layer2_core::sandbox::{SandboxCheckpointRef, SandboxRotationIdentity, TypedFailure};
-        use layer3_adapter::{CheckpointReceipt, WriterState};
+        use layer2_core::sandbox::TypedFailure;
         use SandboxStatus::*;
 
         let at = parent.created_at.clone();
-        if status == Provisioning {
-            return;
-        }
-        parent.status = layer2_core::sandbox::SandboxStatus::Active;
-        settle_fixture_sandbox_work(at.clone(), &mut parent);
+        let at_ms = i64::try_from(seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
         match status {
-            Pausing => parent.begin_pause(at, None).unwrap(),
-            Paused | Reviving => {
-                let checkpoint = SandboxCheckpointRef::seal(
-                    &CheckpointReceipt {
-                        epoch: 1,
-                        object_reference: "fixture/preempt-checkpoint".into(),
-                        sha256: "d".repeat(64),
-                        writers: WriterState::Resumed,
-                    },
-                    &[],
-                    at.clone(),
-                )
-                .unwrap();
-                parent.lifecycle.checkpoints.publish(checkpoint).unwrap();
-                parent.begin_pause(at.clone(), None).unwrap();
-                parent
-                    .transition(
-                        layer2_core::sandbox::SandboxStatus::Paused,
-                        at.clone(),
-                        None,
-                    )
-                    .unwrap();
-                parent.lifecycle.operation = None;
-                settle_fixture_sandbox_work(at.clone(), &mut parent);
-                if status == Reviving {
-                    parent
-                        .begin_revive(SandboxReviveCause::ExplicitRequest, at)
-                        .unwrap();
-                }
-            }
-            Rotating => {
-                let identity = SandboxRotationIdentity::capture(parent, &[]).unwrap();
-                parent
-                    .begin_image_rotation(runtime_image(), identity, at)
-                    .unwrap();
+            Pausing | Paused | Reviving | Rotating => {
+                seed_retained_retirement_predecessor(parent, status, MEMBER, at_ms);
             }
             Failed => {
                 parent
                     .transition(
-                        layer2_core::sandbox::SandboxStatus::Failed,
+                        Failed,
                         at,
                         Some(TypedFailure {
                             class: "provisioning_failed".into(),
@@ -708,7 +742,15 @@ mod b5_mongo_contracts {
                     .unwrap();
                 parent.work.next_fence = 2;
             }
-            Active => {}
+            Provisioning | Active => {
+                let lease =
+                    retirement_fixture_lease(parent, MajorOpKind::ProvisionSandbox, MEMBER, at_ms);
+                parent.hydrate_operation_lease(Some(lease));
+                parent.status = status;
+                if status == Active {
+                    settle_fixture_sandbox_work(at, parent);
+                }
+            }
             other => panic!("unexpected predecessor {other:?}"),
         }
         parent.revision = 1;
@@ -741,6 +783,11 @@ mod b5_mongo_contracts {
                 parent.lifecycle.runtime_generation_high_water = 1;
             }
             preemption_parent(&mut parent, status);
+            let predecessor = parent.operation_lease().cloned();
+            let owns_home = parent.lifecycle.home.is_some();
+            if status == SandboxStatus::Failed {
+                parent.hydrate_owner_slot_released(true);
+            }
             store.create_sandbox(parent.clone()).await.unwrap();
             let channel = if payable {
                 seed_prepared_mint(&database, &parent, "preemption-test-mint").await;
@@ -748,37 +795,22 @@ mod b5_mongo_contracts {
             } else {
                 None
             };
-            let predecessor = (status != SandboxStatus::Failed).then(|| {
-                ActiveOpLease::successor(
-                    None,
-                    format!("predecessor-{}", status.as_str()),
-                    match status {
-                        SandboxStatus::Pausing => MajorOpKind::PauseSandbox,
-                        SandboxStatus::Reviving => MajorOpKind::ReviveSandbox,
-                        SandboxStatus::Rotating => MajorOpKind::UpdateSandboxImage,
-                        _ => MajorOpKind::ProvisionSandbox,
-                    },
-                    MEMBER.into(),
-                    NOW - 100,
-                )
-                .unwrap()
-            });
-            let filter = doc! { "_id": parent.id.as_str() };
             let prior_release = (status == SandboxStatus::Failed).then(|| {
                 doc! { "op_id": null, "op_fence": 1_i64 }
             });
-            let seed = if let Some(lease) = &predecessor {
-                doc! { "op_lease": mongodb::bson::serialize_to_document(lease).unwrap() }
-            } else {
-                doc! {
-                    "owner_slot_released": true,
-                    "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
-                }
-            };
-            parents
-                .update_one(filter, doc! { "$set": seed })
-                .await
-                .unwrap();
+            if let Some(origin) = &prior_release {
+                parents
+                    .update_one(
+                        doc! { "_id": parent.id.as_str() },
+                        doc! { "$set": {
+                            "owner_slot_released": true,
+                            "owner_slot_release_origin": origin,
+                            "shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str())),
+                        }},
+                    )
+                    .await
+                    .unwrap();
+            }
             assert_eq!(
                 store.get_sandbox(&parent.id).await.unwrap(),
                 Some(parent.clone())
@@ -878,9 +910,9 @@ mod b5_mongo_contracts {
                     .unwrap()
                     .is_empty());
             } else {
-                assert!(committed.debts.is_empty());
+                assert_eq!(committed.debts.len(), usize::from(owns_home));
                 let proofs = sealed.get_array("retirement_no_effect_proofs").unwrap();
-                assert_eq!(proofs.len(), 3);
+                assert_eq!(proofs.len(), 3 - usize::from(owns_home));
                 let groups = sealed
                     .get_document("retirement_expected_debt_groups")
                     .unwrap();
@@ -889,6 +921,27 @@ mod b5_mongo_contracts {
                     (CompensationDebtKind::ChannelUnbind, "channel"),
                     (CompensationDebtKind::HomeStorageRelease, "home"),
                 ] {
+                    if owns_home && kind == CompensationDebtKind::HomeStorageRelease {
+                        let debt = &committed.debts[0];
+                        assert_eq!(debt.get_str("kind").unwrap(), kind.as_str());
+                        assert_eq!(
+                            debt.get_str("_id").unwrap(),
+                            keys.compensation_debt_key(kind).as_str()
+                        );
+                        assert_eq!(
+                            debt.get_i64("op_fence").unwrap(),
+                            i64::try_from(receipt.op_fence).unwrap()
+                        );
+                        assert_eq!(
+                            groups
+                                .get_document(group)
+                                .unwrap()
+                                .get_str("disposition")
+                                .unwrap(),
+                            "debts"
+                        );
+                        continue;
+                    }
                     let expected =
                         keys.compensation_effect_key(kind, "no_effect", parent.owner.as_str());
                     let saved = groups.get_document(group).unwrap();

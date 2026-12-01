@@ -164,7 +164,7 @@ impl AgentTitleWorker {
             || agent.owner != sandbox.owner
             || agent.status == AgentStatus::Deleted
             || sandbox.status != SandboxStatus::Active
-            || sandbox.lifecycle.operation.is_some()
+            || sandbox.in_flight_operation().is_some()
             || sandbox.runtime.as_ref().is_none_or(|binding| {
                 binding.provision_generation.is_none()
                     || binding.provision_generation != agent.conversation.runtime_generation

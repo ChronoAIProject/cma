@@ -103,7 +103,6 @@ impl RetainedReviveRollback {
                 home.source_generation = self.suspended_generation;
             }
         }
-        next.lifecycle.operation = None;
         next.lifecycle.runtime_provision = None;
         next.hydrate_pending_followup_update(None)
             .map_err(model_error)?;
@@ -444,18 +443,17 @@ impl VerifiedReviveBatch {
             self.runtime.generation,
             at,
         )?;
-        let mut next = current.clone();
-        next.runtime = Some(RuntimeBinding {
+        let lease = current
+            .in_flight_operation()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let binding = RuntimeBinding {
             boot_id: Some(self.runtime.boot_id.clone()),
             runtime_id: self.handle.0.clone(),
             runtime_version: source.runtime_version.clone(),
             provision_generation: Some(self.runtime.generation),
             bound_at: at.to_owned(),
-        });
-        next.lifecycle.suspended_runtime = None;
-        next.lifecycle.home_recovery = None;
-        next.lifecycle.operation = None;
-        next.lifecycle.paused_notice = None;
+        };
+        let mut next = current.clone();
         next.lifecycle.interruption = None;
         if let Some(authority) = &self.renewed_credential {
             if let Some(previous) = next.credential.current.take() {
@@ -469,9 +467,8 @@ impl VerifiedReviveBatch {
             next.credential.current = Some(authority.clone());
         }
         next.credential.delivered = true;
-        next.transition(SandboxStatus::Active, at.to_owned(), None)
+        next.publish_same_image_revival(lease, binding, at.to_owned())
             .map_err(model_error)?;
-        next.validate().map_err(model_error)?;
         let mut events = vec![
             SandboxEventKind::StatusChanged {
                 from: SandboxStatus::Reviving,
