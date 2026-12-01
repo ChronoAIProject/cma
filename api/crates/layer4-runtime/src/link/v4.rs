@@ -33,6 +33,7 @@ pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>>
             OPEN_AGENT_COMPLETE_PATH,
             post(open).layer(DefaultBodyLimit::max(super::CONTROL_BODY_BYTES)),
         )
+        .route(OPEN_AGENT_NOTICE_PATH, post(read_open_notice))
         .route(PURGE_AGENT_SLOT_PATH, post(purge))
         .route(RESTORE_AND_REOPEN_BATCH_PATH, post(reopen_batch))
 }
@@ -193,6 +194,42 @@ async fn open(
     );
     action.checks = Some(Supervisor::open_agent_checks());
     direct(supervisor, headers, request, target, fingerprint, action).await
+}
+
+async fn read_open_notice(
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(request): Json<ReadOpenAgentNoticeRequest>,
+) -> Response {
+    use super::ownership::{invalid_target, MutationOwner};
+    let result = async {
+        let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
+        supervisor.verify_mutation_runtime(&provenance.runtime)?;
+        let target =
+            Target::Slot(request.request.slot.0.clone(), None).resolve(&supervisor, provenance)?;
+        let session = MutationOwner::from_headers(&headers, provenance, target.slot)?
+            .session(&supervisor)
+            .await?;
+        if session.owner().is_none() {
+            return Err(invalid_target());
+        }
+        let _owner = session.permit().await?;
+        let fence = request.authority_fence;
+        let receipt = supervisor
+            .read_open_agent_notice(&request, &target.scope)
+            .await?;
+        Ok(receipt.map(|notice| {
+            layer3_adapter::wire::FencedReceipt::new(
+                fence,
+                ReadOpenAgentNoticeReceipt {
+                    rt_op_id: request.request.rt_op_id,
+                    notice,
+                },
+            )
+        }))
+    }
+    .await;
+    respond(result, std::convert::identity)
 }
 
 async fn purge(
