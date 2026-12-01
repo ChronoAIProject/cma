@@ -290,9 +290,10 @@ fn parked_runtime_update_can_retire_without_retrying_or_releasing_home() {
     value.validate().unwrap();
     assert_eq!(value.status, SandboxStatus::Retiring);
     assert_eq!(value.in_flight_operation(), Some(&retirement));
+    assert_ne!(retirement.op_id, old.op_id);
     assert!(retirement.op_fence > old.op_fence);
     assert!(value.work.lease.is_none());
-    assert!(value.lifecycle.operation.is_none());
+    assert!(value.admitted_runtime_update_target().is_none());
     assert!(!value.retirement_released_owner_slot());
     assert_eq!(value.lifecycle.home, parked.lifecycle.home);
     assert_eq!(value.runtime, parked.runtime);
