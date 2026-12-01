@@ -179,33 +179,36 @@ impl Dispatcher {
             let current = self.current(plan, target).await?;
             self.journal.renew(lease).await?;
             self.journal.guard(lease).await?;
-            let inspect = tokio::time::timeout(BUDGET, async {
-                use super::generation_provenance::GenerationProvenance;
-                match self
-                    .journal
-                    .inherited_binding_generation(&self.plans, plan, target)
-                    .await?
-                {
-                    GenerationProvenance::Fresh => {
-                        self.port.inspect_binding(plan, target, &current).await
+            let inspect = async {
+                tokio::time::timeout(BUDGET, async {
+                    use super::generation_provenance::GenerationProvenance;
+                    match self
+                        .journal
+                        .inherited_binding_generation(&self.plans, plan, target)
+                        .await?
+                    {
+                        GenerationProvenance::Fresh => {
+                            self.port.inspect_binding(plan, target, &current).await
+                        }
+                        GenerationProvenance::Inherited {
+                            original_admission_id,
+                            original_target_id,
+                            generation,
+                        } => Ok(BindingPreparation::Inherited {
+                            version: 1,
+                            binding_id: target.launch.provider.binding_id.to_string(),
+                            original_admission_id,
+                            original_target_id,
+                            generation,
+                        }),
                     }
-                    GenerationProvenance::Inherited {
-                        original_admission_id,
-                        original_target_id,
-                        generation,
-                    } => Ok(BindingPreparation::Inherited {
-                        version: 1,
-                        binding_id: target.launch.provider.binding_id.to_string(),
-                        original_admission_id,
-                        original_target_id,
-                        generation,
-                    }),
-                }
-            });
+                })
+                .await
+                .map_err(|_| ExecutionError::Unavailable)?
+            };
             let observed = self
                 .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, inspect)
-                .await
-                .map_err(|_| ExecutionError::Unavailable)??;
+                .await?;
             self.journal
                 .pin_binding_preparation(lease, plan, target, observed)
                 .await?;
@@ -221,12 +224,14 @@ impl Dispatcher {
             if lease.state.event_expires_at <= (self.journal.clock)() {
                 return Err(ExecutionError::Expired);
             }
-            let reserve =
-                tokio::time::timeout(BUDGET, self.port.reserve_binding(target, &current, &intent));
+            let reserve = async {
+                tokio::time::timeout(BUDGET, self.port.reserve_binding(target, &current, &intent))
+                    .await
+                    .map_err(|_| ExecutionError::Unavailable)?
+            };
             let receipt = self
                 .wait_for_preparation(plan, target, lease, &current, acknowledgement_at, reserve)
-                .await
-                .map_err(|_| ExecutionError::Unavailable)??;
+                .await?;
             self.journal
                 .record_binding_preparation(lease, plan, target, receipt)
                 .await?;

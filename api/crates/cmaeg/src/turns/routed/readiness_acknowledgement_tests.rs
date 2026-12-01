@@ -1,6 +1,9 @@
 use super::*;
 use crate::delivery::intents::ReplySource;
 
+#[path = "readiness_acknowledgement_busy_tests.rs"]
+mod busy;
+
 const ACK_WINDOW_MS: u32 = 1500;
 
 fn cold_provider(http: &HttpServer) {
@@ -241,30 +244,7 @@ async fn slow_conversation_preparation_acknowledges_before_first_provider_post()
         memory.config.replay_frames = Some(frames());
         memory.config.mirror_replay_metadata = true;
     }
-    let providers = http.client(true, Duration::from_secs(10));
-    let builder = Arc::new(ProductionFrozenTurnBuilder::new(
-        providers.clone(),
-        Arc::new(fixture::keys()),
-    ));
-    let port = Arc::new(HttpExecutionPort::new(
-        providers,
-        builder,
-        setup.server.store(),
-        setup.journal().clone(),
-        setup.current.clone(),
-    ));
-    let (delivery, mut sends) = lane(&setup);
-    let runner = RoutedTargetExecutor::new(
-        port,
-        delivery,
-        TurnTracker::new(Readiness::initialized()),
-        &DeliveryConfig::default(),
-    )
-    .with_preparation_acknowledgement(true);
-    let work = WorkItem {
-        identity: setup.plan.identity.clone(),
-        target_id: setup.target().id.clone(),
-    };
+    let (runner, mut sends, work) = preparation_executor(&setup, &http);
     let (result, ()) = tokio::join!(runner.execute(&work), async {
         let reply = tokio::time::timeout(Duration::from_millis(1200), command(&mut sends))
             .await
@@ -311,6 +291,41 @@ async fn slow_conversation_preparation_acknowledges_before_first_provider_post()
             .count(),
         1
     );
+}
+
+fn preparation_executor(
+    setup: &Setup,
+    http: &HttpServer,
+) -> (
+    RoutedTargetExecutor,
+    mpsc::Receiver<DeliveryCommand>,
+    WorkItem,
+) {
+    let providers = http.client(true, Duration::from_secs(10));
+    let builder = Arc::new(ProductionFrozenTurnBuilder::new(
+        providers.clone(),
+        Arc::new(fixture::keys()),
+    ));
+    let port = Arc::new(HttpExecutionPort::new(
+        providers,
+        builder,
+        setup.server.store(),
+        setup.journal().clone(),
+        setup.current.clone(),
+    ));
+    let (delivery, sends) = lane(setup);
+    let runner = RoutedTargetExecutor::new(
+        port,
+        delivery,
+        TurnTracker::new(Readiness::initialized()),
+        &DeliveryConfig::default(),
+    )
+    .with_preparation_acknowledgement(true);
+    let work = WorkItem {
+        identity: setup.plan.identity.clone(),
+        target_id: setup.target().id.clone(),
+    };
+    (runner, sends, work)
 }
 
 #[tokio::test]

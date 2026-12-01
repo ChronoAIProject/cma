@@ -4,7 +4,7 @@ use super::super::{
     model::delivery_event,
     storage, Lease,
 };
-use super::Dispatcher;
+use super::{Dispatcher, ExecutionError};
 use crate::{
     channels::resolver::ResolvedChannel,
     delivery::{durable::DeliveryCoordinator, intents::ReplySource},
@@ -70,22 +70,28 @@ impl Dispatcher {
         lease: &Lease,
         channel: &Arc<ResolvedChannel>,
         due: Option<Instant>,
-        work: impl Future<Output = T> + Send,
-    ) -> T {
+        work: impl Future<Output = Result<T, ExecutionError>> + Send,
+    ) -> Result<T, ExecutionError> {
         let Some(due) = due else {
             return work.await;
         };
-        tokio::pin!(work);
+        let notice = async {
+            tokio::time::sleep_until(due).await;
+            self.acknowledge_readiness_wait(plan, target, lease, channel.clone())
+                .await;
+        };
+        tokio::pin!(work, notice);
         tokio::select! {
             biased;
-            ready = &mut work => return ready,
-            () = tokio::time::sleep_until(due) => {}
-        }
-        let notice = self.acknowledge_readiness_wait(plan, target, lease, channel.clone());
-        tokio::select! {
-            biased;
-            ready = &mut work => ready,
-            () = notice => work.await,
+            ready = &mut work => {
+                // Busy leaves the same message waiting. Once due, let the
+                // bounded notice finish under this lease before retrying.
+                if matches!(ready, Err(ExecutionError::Busy)) && Instant::now() >= due {
+                    notice.await;
+                }
+                ready
+            }
+            () = &mut notice => work.await,
         }
     }
 
