@@ -56,6 +56,8 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
         assert_eq!(publication.expected_agent_revision, current.revision);
         assert_eq!(publication.holder, "worker");
         assert_eq!(publication.fence, fence);
+        assert!(failed.operation_lease().is_none());
+        assert_eq!(failed.operation_fence(), fence);
         assert_eq!(failed.work.receipts, current.work.receipts);
         assert_eq!(failed.work.cleanup_debt, current.work.cleanup_debt);
         assert_eq!(failed.work.next_fence, current.work.next_fence);
@@ -67,10 +69,12 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
         assert!(failed.deleted_at.is_none());
         assert!(publication.worktree.is_none());
         failed.validate_conversation().unwrap();
-        assert_eq!(
-            serde_json::from_value::<Agent>(serde_json::to_value(failed).unwrap()).unwrap(),
-            *failed
-        );
+        let mut decoded: Agent =
+            serde_json::from_value(serde_json::to_value(failed).unwrap()).unwrap();
+        assert!(decoded.operation_lease().is_none());
+        assert_eq!(decoded.operation_fence(), 0);
+        decoded.hydrate_operation_fence(fence);
+        assert_eq!(decoded, *failed);
         assert!(matches!(&publication.agent_logs[..],
             [AgentLogKind::StatusChanged { from, to: AgentStatus::Failed }] if *from == status));
     }
