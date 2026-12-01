@@ -12,35 +12,84 @@ pub(super) enum Policy {
     Empty,
 }
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
-use cma_service_migrations::lifecycle_v2::{LEDGER, OUTBOX_DEBTS};
+use cma_service_migrations::lifecycle_v2 as migration;
+use mongodb::bson::{doc, Document};
+use std::sync::LazyLock;
 use Policy::*;
 
-// Deployment authority is independent of any Sandbox and stays out of archive custody.
+// Operational recovery authority is checked in the census snapshot and has
+// no archive payload. Leaving it out of the descriptor preserves old receipts.
+pub(super) const OPERATIONAL_ONLY: &[&str] = &[migration::OUTBOX_DEBTS, migration::LEDGER];
+
+pub(super) async fn require_settled_debt(
+    db: &mongodb::Database,
+    sandbox: &str,
+    session: &mut mongodb::ClientSession,
+) -> super::Result<()> {
+    let unsettled = db
+        .collection::<Document>(migration::OUTBOX_DEBTS)
+        .find_one(blocking_debt(sandbox))
+        .projection(doc! {"_id": 1})
+        .max_time(std::time::Duration::from_secs(5))
+        .session(session)
+        .await
+        .map_err(|_| super::REFUSED)?;
+    if unsettled.is_some() {
+        return Err(super::REFUSED);
+    }
+    Ok(())
+}
+
+fn blocking_debt(sandbox: &str) -> Document {
+    // Aggregation expressions check the BSON value itself. Query equality
+    // and query type checks can accept one element of a malformed array.
+    doc! {"$expr": {"$or": [
+        {"$ne": [{"$type": "$sandbox_id"}, "string"]},
+        {"$eq": ["$sandbox_id", ""]},
+        {"$and": [
+            {"$eq": ["$sandbox_id", {"$literal": sandbox}]},
+            {"$or": [
+                {"$ne": [{"$type": "$status"}, "string"]},
+                {"$ne": ["$status", "settled"]},
+            ]},
+        ]},
+    ]}}
+}
+
+// Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
+// of the persisted census so the preceding build can read these archives.
 pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
     crate::store::released_runtimes::COLLECTION,
     crate::store::released_runtimes::TRANSITIONS_COLLECTION,
     COLD_POOL_RETIREMENTS,
-    LEDGER,
 ];
 
-// Detached custody and disposable report projections have no Sandbox archive entry.
-pub(super) const OUTSIDE_MANIFEST: &[&str] = &[
-    super::super::retained_consents::COLLECTION,
-    crate::store::migrations::measured_custody::COLLECTION,
-    crate::store::migrations::usage_projections::COLLECTION,
-    crate::store::migrations::measured_batches::COLLECTION,
-    crate::store::migrations::measured_index::PROJECTIONS,
-    crate::store::migrations::measured_index::MANIFESTS,
-    crate::store::migrations::measured_index::BATCHES,
-    // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
-    crate::store::agent_log_segments::active_proof::COLLECTION,
-];
+// Detached custody, report projections, and declared operational recovery
+// collections have no Sandbox archive entry.
+pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    [
+        super::super::retained_consents::COLLECTION,
+        crate::store::migrations::measured_custody::COLLECTION,
+        crate::store::migrations::usage_projections::COLLECTION,
+        crate::store::migrations::measured_batches::COLLECTION,
+        crate::store::migrations::measured_index::PROJECTIONS,
+        crate::store::migrations::measured_index::MANIFESTS,
+        crate::store::migrations::measured_index::BATCHES,
+        // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
+        crate::store::agent_log_segments::active_proof::COLLECTION,
+    ]
+    .into_iter()
+    .chain(
+        OPERATIONAL_ONLY
+            .iter()
+            .copied()
+            .filter(|namespace| super::super::isolation::COLLECTIONS.contains(namespace)),
+    )
+    .collect()
+});
 pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("account_deletions", Independent),
     ("account_deletion_events", Independent),
-    (LEDGER, Independent),
-    // The legacy closure cannot verify debt settlement or restore recovery authority.
-    (OUTBOX_DEBTS, Empty),
     ("model_budget_reservations", Budget),
     ("sandbox_metric_bindings", Sandbox(&["sandbox_id"])),
     ("sandbox_metric_rollups", Sandbox(&["sandbox_id"])),

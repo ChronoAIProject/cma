@@ -17,6 +17,10 @@ mod counters;
 #[test]
 fn every_declared_namespace_has_exactly_one_explicit_policy() {
     census::validate_catalog().unwrap();
+    let names = super::super::manifest_collections();
+    for namespace in super::super::census_catalog::OPERATIONAL_ONLY {
+        assert!(!names.contains(namespace));
+    }
 }
 
 #[tokio::test]
@@ -196,13 +200,6 @@ async fn every_unsupported_nonempty_namespace_refuses_and_never_copies_unrelated
                 .is_err(),
             "{name}"
         );
-        if *name == cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS {
-            assert!(
-                export::build(&store, &request, &bytes, &Custody::default(), None)
-                    .await
-                    .is_err()
-            );
-        }
         store
             .database
             .collection::<Document>(name)

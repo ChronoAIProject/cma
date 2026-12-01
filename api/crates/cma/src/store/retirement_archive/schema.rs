@@ -4,7 +4,6 @@ use super::{
     *,
 };
 use crate::retirement_archive::Manifest;
-use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
 use std::{collections::BTreeSet, sync::LazyLock};
 
 #[path = "legacy_census.rs"]
@@ -50,19 +49,16 @@ pub(super) const LEGACY_SHA256: &str = legacy::SHA256;
 // Creation evidence follows its owner across Sandbox retirement.
 const CREATION_PROOFS: &str = super::super::creation_outcomes::COLLECTION;
 
-fn is_manifest_namespace(name: &str) -> bool {
-    name != CREATION_PROOFS
-        && name != OUTBOX_DEBTS
-        && !OUTSIDE_MANIFEST.contains(&name)
-        && !DEPLOYMENT_ONLY.contains(&name)
-}
-
 pub(crate) fn manifest_collections() -> &'static [&'static str] {
     static NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
         super::super::isolation::COLLECTIONS
             .iter()
             .copied()
-            .filter(|name| is_manifest_namespace(name))
+            .filter(|name| {
+                *name != CREATION_PROOFS
+                    && !OUTSIDE_MANIFEST.contains(name)
+                    && !DEPLOYMENT_ONLY.contains(name)
+            })
             .collect()
     });
     &NAMES
@@ -72,7 +68,7 @@ pub(crate) fn schema_sha256() -> String {
     let audit: Vec<_> = AUDIT
         .iter()
         .copied()
-        .filter(|(name, _)| is_manifest_namespace(name))
+        .filter(|(name, _)| *name != CREATION_PROOFS && !DEPLOYMENT_ONLY.contains(name))
         .collect();
     digest(
         format!(
@@ -123,7 +119,7 @@ pub(crate) fn validate_manifest_census(manifest: &Manifest) -> Result<()> {
 
 /// Reconcile a pending old archive with a fresh CURRENT census. A new namespace
 /// may be removed from this comparison only when its complete owned inventory is
-/// canonically empty. New captures always publish the current schema and census.
+/// canonically empty. Operational debt remains outside archive custody.
 pub(crate) fn matches_current(manifest: &Manifest, mut current: Manifest) -> Result<bool> {
     validate_manifest_census(manifest)?;
     validate_manifest_census(&current)?;
