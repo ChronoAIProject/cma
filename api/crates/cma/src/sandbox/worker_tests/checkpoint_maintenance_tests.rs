@@ -4,8 +4,12 @@ use crate::sandbox::offline_snapshot_export::{
     ExportDependencies, OfflineSnapshotExport, SnapshotExportArchiveFactory,
 };
 use crate::store::{MongoCheckpointObjectStore, MongoSandboxStore};
-use layer2_core::sandbox::{store::AgentStore, HierarchyReadStore, SandboxCheckpointRef};
-use layer3_adapter::{hosted::CheckpointArchiveStore, HomeSnapshotStore as _};
+use layer2_core::sandbox::{
+    store::AgentStore, HierarchyReadStore, RuntimeBinding, SandboxCheckpointRef,
+};
+use layer3_adapter::{
+    hosted::CheckpointArchiveStore, HomeSnapshotStore as _, RuntimeProvisionRequest, SandboxSpec,
+};
 use mongodb::{
     bson::{doc, Document},
     Client,
@@ -105,10 +109,13 @@ async fn first_offline_export_waits_for_the_policy_interval_across_restart() {
 #[tokio::test]
 async fn offline_export_leaves_homeless_records_and_their_runtime_untouched() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let original = harness.drive_active(&created.id, now).await;
+    let (original, now) = active_export_source(&harness).await;
     assert!(original.lifecycle.home.is_none());
+    harness
+        .store
+        .create_sandbox(original.clone())
+        .await
+        .unwrap();
     let runtime_calls = harness.backend.requests().await.len();
     let homes = Arc::new(background_checkpoint_tests::SnapshotProvider::default());
     let worker = OfflineSnapshotExport::new(
@@ -121,8 +128,34 @@ async fn offline_export_leaves_homeless_records_and_their_runtime_untouched() {
         worker.run_once(now + Duration::from_secs(86_401)).await,
         Ok(0)
     );
-    assert_eq!(harness.stored(&created.id).await, original);
+    assert_eq!(harness.stored(&original.id).await, original);
     assert_eq!(harness.backend.requests().await.len(), runtime_calls);
+}
+
+pub(super) async fn active_export_source(harness: &Harness) -> (Sandbox, SystemTime) {
+    let mut active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    active.lifecycle.home = None;
+    let now = start_time(&active);
+    let runtime = harness
+        .adapter
+        .provision_runtime(&RuntimeProvisionRequest::new(
+            1,
+            SandboxSpec {
+                sandbox_id: active.id.to_string(),
+                ..SandboxSpec::default()
+            },
+        ))
+        .await
+        .unwrap();
+    active.runtime = Some(RuntimeBinding {
+        boot_id: None,
+        runtime_id: runtime.0,
+        runtime_version: runtime_image(),
+        provision_generation: Some(1),
+        bound_at: rfc3339_at(now),
+    });
+    active.validate().unwrap();
+    (active, now)
 }
 
 pub(super) async fn transfer_snapshot_fixture(

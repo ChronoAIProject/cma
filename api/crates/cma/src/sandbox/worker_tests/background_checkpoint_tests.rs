@@ -1,4 +1,4 @@
-use super::checkpoint_maintenance_tests::UnusedArchiveFactory;
+use super::checkpoint_maintenance_tests::{active_export_source, UnusedArchiveFactory};
 use super::*;
 use crate::sandbox::offline_snapshot_export::{
     ExportDependencies, OfflineSnapshotExport, SnapshotExportStore,
@@ -276,9 +276,7 @@ pub(super) fn export_dependencies(homes: &Arc<SnapshotProvider>) -> ExportDepend
 
 pub(super) async fn fixture() -> (Harness, Sandbox, SystemTime, Arc<SnapshotProvider>) {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let mut active = harness.drive_active(&created.id, now).await;
+    let (mut active, now) = active_export_source(&harness).await;
     let mut home = SandboxHome::reserve(
         &active.id,
         HomeVolumePolicy {
@@ -299,12 +297,8 @@ pub(super) async fn fixture() -> (Harness, Sandbox, SystemTime, Arc<SnapshotProv
     })
     .unwrap();
     active.lifecycle.home = Some(Box::new(home));
-    active.revision += 1;
-    harness
-        .store
-        .save_sandbox(active.revision - 1, active.clone())
-        .await
-        .unwrap();
+    active.validate().unwrap();
+    harness.store.create_sandbox(active.clone()).await.unwrap();
     let mut agent = lifecycle_queue_tests::ready_agent(&active, now);
     agent.conversation.active_turn = Some(3);
     harness.store.create_agent(agent).await.unwrap();
