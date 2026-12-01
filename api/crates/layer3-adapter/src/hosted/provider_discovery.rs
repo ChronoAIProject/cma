@@ -169,7 +169,11 @@ impl ProviderHostedControlTransport {
                     return;
                 }
                 let stream = previous
-                    .filter(|entry| &entry.identity.conversation_id == conversation)
+                    .filter(|entry| {
+                        entry.identity.boot_id == provenance.runtime.boot_id
+                            && entry.identity.rt_op_id == rt_op_id
+                            && &entry.identity.conversation_id == conversation
+                    })
                     .map_or_else(Default::default, |entry| entry.stream.clone());
                 state.attachment_receipts.insert(
                     key,
@@ -228,16 +232,23 @@ impl ProviderHostedControlTransport {
     )> {
         use super::super::hosted_control_transport::current_attachment_identity;
 
+        let supplied_identity = current_attachment_identity();
         let (cached_identity, pinned_stream) = self
             .state
             .lock()
             .await
             .attachment_receipts
             .get(key)
-            .filter(|cached| cached.identity.conversation_id.0.as_ref() == conversation_id)
+            .filter(|cached| {
+                cached.identity.conversation_id.0.as_ref() == conversation_id
+                    && supplied_identity.as_ref().is_none_or(|supplied| {
+                        supplied.boot_id == cached.identity.boot_id
+                            && supplied.rt_op_id == cached.identity.rt_op_id
+                    })
+            })
             .map(|cached| (Some(cached.identity.clone()), Some(cached.stream.clone())))
             .unwrap_or_default();
-        let mut identity = current_attachment_identity().or(cached_identity);
+        let mut identity = supplied_identity.or(cached_identity);
         if let Some(identity) = &mut identity {
             if let Some(stream) = pinned_stream
                 .as_ref()
@@ -274,5 +285,51 @@ impl ProviderHostedControlTransport {
             }
         }
         Ok((identity, pinned_stream))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn replacement_open_gets_its_own_stream_pin() {
+        let transport = ProviderHostedControlTransport::for_retained_opensandbox(
+            SandboxClient::new("http://localhost", "fixture"),
+        )
+        .unwrap();
+        let handle = RuntimeHandle::new("runtime-1");
+        let (request, mut receipt) = super::super::open::open_fixture();
+        let key = (handle.clone(), receipt.receipt.resources.agent_id.clone());
+        let conversation = receipt.receipt.conversation_id.clone();
+        let mut provenance = request.provenance.unwrap();
+        let original_fence = provenance.originating_fence;
+        for (fence, rt_op_id) in [
+            (original_fence, receipt.receipt.rt_op_id.clone()),
+            (original_fence + 1, "f".repeat(64)),
+        ] {
+            provenance.originating_fence = fence;
+            receipt.authority_fence = fence;
+            receipt.receipt.rt_op_id = rt_op_id;
+            let open = crate::hosted::HostedMutationReceipt::OpenComplete(receipt.clone());
+            transport
+                .remember_attachment_receipts(&handle, &provenance, None, &open)
+                .await;
+            let (identity, stream) = transport
+                .attachment_identity(&key, receipt.authority_fence, conversation.0.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(identity.unwrap().stream_id, None);
+            let stream_id = uuid::Uuid::from_u128(1);
+            stream.unwrap().set(stream_id).unwrap();
+            transport
+                .remember_attachment_receipts(&handle, &provenance, None, &open)
+                .await;
+            let (identity, _) = transport
+                .attachment_identity(&key, receipt.authority_fence, conversation.0.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(identity.unwrap().stream_id, Some(stream_id));
+        }
     }
 }
