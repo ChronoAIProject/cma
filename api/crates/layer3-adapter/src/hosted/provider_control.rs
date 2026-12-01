@@ -196,9 +196,11 @@ impl ProviderHostedControlTransport {
                     "admitted runtime startup policy is not observable".into(),
                 )
             })?;
-        if observed.legacy_journal_recovery_enabled != readback.journal_recovery
-            || client.receiver_incarnation(handle, &pod).await? != incarnation
-        {
+        let policy_matches = readback.expectation.matches(
+            incarnation.runtime_contract.as_deref().unwrap_or_default(),
+            observed.legacy_journal_recovery_enabled,
+        );
+        if !policy_matches || client.receiver_incarnation(handle, &pod).await? != incarnation {
             return Err(AdapterError::Unavailable(
                 "admitted runtime startup policy evidence changed".into(),
             ));
