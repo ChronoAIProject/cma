@@ -292,11 +292,34 @@ impl AgentWorker {
             })
             || request.resume_conversation != agent.conversation.conversation_id
             || request.options != runtime_options(agent, &context.sandbox, &context.worktree)
-            || request.restart_runtime.as_ref().is_none_or(|pin| {
-                context.sandbox.runtime.as_ref().is_none_or(|binding| {
-                    binding.boot_id.as_ref() != Some(&pin.boot_id)
-                        || binding.provision_generation != Some(pin.runtime.generation)
-                })
+        {
+            return Err(invalid());
+        }
+        // Restart can publish a new conversation only on the bound receiver.
+        // The attach request carries conversation and slot, while status
+        // authenticates the current boot and home independently.
+        let receiver = self
+            .dependencies
+            .adapter
+            .runtime_status(&context.runtime)
+            .await
+            .and_then(|status| status.ready_process_identity())
+            .map_err(adapter_failure)?;
+        let home_identity = context
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or_else(invalid)?
+            .identity()
+            .map_err(|_| invalid())?;
+        if receiver.sandbox_id != agent.sandbox_id.as_str()
+            || receiver.home_identity != home_identity
+            || context.sandbox.runtime.as_ref().is_none_or(|binding| {
+                binding.runtime_id != context.runtime.as_str()
+                    || binding.provision_generation != Some(receiver.generation)
+                    || binding.boot_id.as_ref() != Some(&receiver.boot_id)
             })
         {
             return Err(invalid());
