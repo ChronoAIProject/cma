@@ -53,13 +53,11 @@ async fn checkpoint_capture_waits_for_missing_pinned_agents_in_the_same_transact
         store.get_workspace(&workspace.id).await.unwrap(),
         Some(workspace)
     );
-    assert!(
-        store
-            .sandbox_events(&parent.id, 0, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
     insert_agent(&store, &agent, QUIET_AT).await;
     store
         .commit_sandbox_lifecycle(request.clone())
@@ -142,13 +140,11 @@ async fn checkpoint_capture_begin_requires_every_agent_log_to_match_its_head() {
             Some(parent.clone())
         );
         assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
-        assert!(
-            store
-                .sandbox_events(&parent.id, 0, 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store
+            .sandbox_events(&parent.id, 0, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
     client.database(&name).drop().await.unwrap();
 }
@@ -310,27 +306,21 @@ async fn checkpoint_capture_holds_every_writer_until_exact_resume_acknowledgemen
         .unwrap();
     advance_capture(&store, &mut current, complete).await;
     assert!(current.lifecycle.checkpoint_capture.is_none());
-    assert!(
-        store
-            .claim_sandbox_work(&current.id, "normal", NOW.into(), work_lease_deadline())
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        store
-            .claim_workspace_work(&workspace.id, "normal", NOW.into(), work_lease_deadline())
-            .await
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        store
-            .claim_agent_work(&agent.id, "normal", NOW.into(), MINUTE.into())
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(store
+        .claim_sandbox_work(&current.id, "normal", NOW.into(), work_lease_deadline())
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .claim_workspace_work(&workspace.id, "normal", NOW.into(), work_lease_deadline())
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .claim_agent_work(&agent.id, "normal", NOW.into(), MINUTE.into())
+        .await
+        .unwrap()
+        .is_some());
     client.database(&name).drop().await.unwrap();
 }
 
@@ -340,42 +330,36 @@ async fn assert_no_writer_claims(
     workspace: &Workspace,
     agent: &Agent,
 ) {
-    assert!(
-        store
-            .claim_sandbox_work(
-                &parent.id,
-                "writer",
-                TWO_MINUTES.into(),
-                work_lease_deadline()
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        store
-            .claim_workspace_work(
-                &workspace.id,
-                "writer",
-                TWO_MINUTES.into(),
-                work_lease_deadline()
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        store
-            .claim_agent_work(
-                &agent.id,
-                "writer",
-                TWO_MINUTES.into(),
-                "2026-09-05T00:03:00Z".into()
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(store
+        .claim_sandbox_work(
+            &parent.id,
+            "writer",
+            TWO_MINUTES.into(),
+            work_lease_deadline()
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .claim_workspace_work(
+            &workspace.id,
+            "writer",
+            TWO_MINUTES.into(),
+            work_lease_deadline()
+        )
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .claim_agent_work(
+            &agent.id,
+            "writer",
+            TWO_MINUTES.into(),
+            "2026-09-05T00:03:00Z".into()
+        )
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]
@@ -424,13 +408,11 @@ async fn checkpoint_capture_begin_refuses_pending_and_expired_child_writer_work(
             store.get_sandbox(&parent.id).await.unwrap(),
             Some(parent.clone())
         );
-        assert!(
-            store
-                .sandbox_events(&parent.id, 0, 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store
+            .sandbox_events(&parent.id, 0, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
     client.database(&name).drop().await.unwrap();
 }

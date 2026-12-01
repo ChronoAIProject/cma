@@ -6,7 +6,7 @@ use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 async fn agent_writer_claims_preserve_concurrent_log_and_title_updates() {
     use layer2_core::sandbox::{AgentTitle, AgentTitleStore};
 
-    use crate::store::child_writer_claims::{ChildWriterClaim, persist};
+    use crate::store::child_writer_claims::{persist, ChildWriterClaim};
 
     let (client, name) = database("capture_claim_agent_cas").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -113,13 +113,11 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
             agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
             agent.revision += 1;
             store.save_agent(revision, agent.clone()).await.unwrap();
-            assert!(
-                store
-                    .claim_agent_work(&agent.id, "writer", NOW.into(), MINUTE.into())
-                    .await
-                    .unwrap()
-                    .is_some()
-            );
+            assert!(store
+                .claim_agent_work(&agent.id, "writer", NOW.into(), MINUTE.into())
+                .await
+                .unwrap()
+                .is_some());
         } else {
             let revision = workspace.revision;
             workspace.status = WorkspaceStatus::Removing;
@@ -129,18 +127,11 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
                 .save_workspace(revision, workspace.clone())
                 .await
                 .unwrap();
-            assert!(
-                store
-                    .claim_workspace_work(
-                        &workspace.id,
-                        "writer",
-                        NOW.into(),
-                        work_lease_deadline()
-                    )
-                    .await
-                    .unwrap()
-                    .is_some()
-            );
+            assert!(store
+                .claim_workspace_work(&workspace.id, "writer", NOW.into(), work_lease_deadline())
+                .await
+                .unwrap()
+                .is_some());
         }
         assert_eq!(
             store.get_sandbox(&parent.id).await.unwrap(),
@@ -158,16 +149,14 @@ async fn child_writer_claims_fence_a_capture_started_from_an_older_parent_snapsh
             .unwrap_err();
         assert!(is_transient(&error));
         let _ = session.abort_transaction().await;
-        assert!(
-            store
-                .get_sandbox(&parent.id)
-                .await
-                .unwrap()
-                .unwrap()
-                .lifecycle
-                .checkpoint_capture
-                .is_none()
-        );
+        assert!(store
+            .get_sandbox(&parent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .lifecycle
+            .checkpoint_capture
+            .is_none());
     }
     client.database(&name).drop().await.unwrap();
 }
@@ -194,13 +183,11 @@ async fn capture_and_child_writer_claims_reconcile_ambiguous_commits_once() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(request.sandbox)
     );
-    assert!(
-        store
-            .sandbox_events(&parent.id, 0, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
 
     for kind in ["agent", "workspace"] {
         let (parent, mut workspace, mut agent) =
