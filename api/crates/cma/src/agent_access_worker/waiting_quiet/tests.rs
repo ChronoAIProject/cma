@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::SandboxWorkState;
+use mongodb::bson::{doc, serialize_to_document, Document};
 
 use super::*;
 use crate::store::agent_access_requests::tests::approved_fixture;
@@ -45,13 +47,31 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
         .unwrap()
         .unwrap();
     let mut pausing = active.clone();
-    pausing
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
+    let at = layer2_core::now_rfc3339();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        format!("pause:{}", active.id),
+        MajorOpKind::PauseSandbox,
+        "fixture-worker".into(),
+        now_ms,
+    )
+    .unwrap();
+    pausing.begin_pause(at, None, lease.clone()).unwrap();
     store
         .save_sandbox(active.revision, pausing.clone())
         .await
         .unwrap();
+    let admitted = client
+        .database(&database)
+        .collection::<Document>("sandboxes")
+        .update_one(
+            doc! {"_id": pausing.id.as_str(), "status": "pausing"},
+            doc! {"$set": {"op_lease": serialize_to_document(&lease).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(admitted.matched_count, 1);
     observe_waiting(&store, &approved, &pausing).await;
 
     let mut paused = pausing.clone();
@@ -79,6 +99,7 @@ async fn approved_access_waits_for_owner_resume_then_updates_the_live_runtime() 
     let mut resumed = active.clone();
     resumed.revision = paused.revision + 1;
     resumed.lifecycle.next_authority = paused.lifecycle.next_authority + 1;
+    resumed.hydrate_operation_lease(Some(lease));
     restarted
         .save_sandbox(paused.revision, resumed.clone())
         .await

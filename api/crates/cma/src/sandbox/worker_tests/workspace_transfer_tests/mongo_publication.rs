@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::MongoSandboxStore;
 use futures_util::FutureExt as _;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     ClaimedWork, SandboxTransaction, SandboxTransactionStore, WorkAuthority, WorkspaceAdmission,
     WorkspaceAdmissionKind, WorkspaceAdmissionResult, WorkspaceAdmissionStore, WORK_LEASE_SECONDS,
@@ -296,7 +296,15 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
         PublicationRace::ParentRetires => {
             let mut retired = parent.clone();
             let at = rfc3339_at(SystemTime::now());
-            retired.begin_retirement(at.clone()).unwrap();
+            let lease = ActiveOpLease::successor(
+                parent.operation_lease(),
+                format!("retire:{}", parent.id),
+                MajorOpKind::RetireSandbox,
+                "fixture-worker".into(),
+                mongodb::bson::DateTime::now().timestamp_millis(),
+            )
+            .unwrap();
+            retired.begin_retirement(at.clone(), lease.clone()).unwrap();
             peer.commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
                 released_runtime: None,
@@ -310,6 +318,15 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
             })
             .await
             .unwrap();
+            let admitted = database
+                .collection::<Document>("sandboxes")
+                .update_one(
+                    doc! {"_id": parent.id.as_str(), "status": "retiring"},
+                    doc! {"$set": {"op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(admitted.matched_count, 1);
             expected_parent = SandboxStatus::Retiring;
         }
         PublicationRace::LeaseExpires | PublicationRace::SuccessorClaims => {
