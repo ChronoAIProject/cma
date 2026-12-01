@@ -140,42 +140,26 @@ async fn renew_workspace_operation(
         ]},
         "timezone": "UTC",
     }};
-    let row = store.workspaces.find_one_and_update(doc! {"$and": [identity, {
-        "document_schema_version": crate::store::work_schema::versions(),
-        "$expr": {"$and": [
-            {"$eq": [{"$type": "$op_lease"}, "object"]},
-            {"$eq": [{"$type": "$workspace_operation_claim"}, "object"]},
-            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
-            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
-            {"$in": [{"$type": "$workspace_operation_claim.deadline_at_ms"}, ["int", "long"]]},
-            {"$in": [{"$type": "$workspace_operation_claim.work_fence"}, ["int", "long"]]},
-            {"$eq": ["$workspace_operation_claim.work_fence", "$record.work.lease.fence"]},
-            {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
-            {"$ne": ["$op_lease.op_id", ""]},
-            {"$eq": ["$op_lease.op_id", "$workspace_operation_claim.op_id"]},
-            {"$eq": ["$op_lease.op_kind", "$workspace_operation_claim.op_kind"]},
-            {"$or": [
-                {"$and": [{"$eq": ["$status", "preparing"]}, {"$eq": ["$op_lease.op_kind", "create_workspace"]}]},
-                {"$and": [{"$eq": ["$status", "removing"]}, {"$eq": ["$op_lease.op_kind", "remove_workspace"]}]},
-            ]},
-            operation_fence_matches_claim(),
-            {"$eq": ["$op_lease.owner_member", "$record.work.lease.holder"]},
-            {"$eq": ["$op_lease.owner_member", "$workspace_operation_claim.owner_member"]},
-            {"$eq": ["$op_lease.phase", "$workspace_operation_claim.phase"]},
-            {"$in": ["$op_lease.phase", ["executing", "fencing_rollback"]]},
-            {"$eq": ["$op_lease.deadline_at_ms", "$workspace_operation_claim.deadline_at_ms"]},
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$lte": ["$op_lease.lease_until_ms", next.clone()]},
-            {"$gt": [requested, "$$NOW"]},
-            {"$gt": [until.clone(), {"$dateToString": {
-                "date": "$$NOW", "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
-            }}]},
-        ]},
-    }]}, vec![doc! {"$set": {
-        "op_lease.lease_until_ms": next,
-        "work_lease_expires_at": until.clone(),
-        "record.work.lease.expires_at": until,
-    }}])
+    let row = store
+        .workspaces
+        .find_one_and_update(
+            doc! {"$and": [identity, {
+                "document_schema_version": crate::store::work_schema::versions(),
+                "$expr": {"$and": [
+                    live_workspace_operation_claim(),
+                    {"$lte": ["$op_lease.lease_until_ms", next.clone()]},
+                    {"$gt": [requested, "$$NOW"]},
+                    {"$gt": [until.clone(), {"$dateToString": {
+                        "date": "$$NOW", "format": "%Y-%m-%dT%H:%M:%SZ", "timezone": "UTC",
+                    }}]},
+                ]},
+            }]},
+            vec![doc! {"$set": {
+                "op_lease.lease_until_ms": next,
+                "work_lease_expires_at": until.clone(),
+                "record.work.lease.expires_at": until,
+            }}],
+        )
         .return_document(ReturnDocument::After)
         .projection(doc! {
             "work_lease_expires_at": 1,
@@ -222,5 +206,41 @@ pub(super) fn operation_fence_matches_claim() -> mongodb::bson::Document {
             ]},
             {"$and": [valid_origin(active), valid_origin(bound), {"$eq": [active, bound]}]},
         ]},
+    ]}
+}
+
+/// The persisted operation must still match the identity captured at acquisition.
+/// Ordinary custody can already be restaged inside the takeover transaction.
+pub(in crate::store) fn operation_binding_matches() -> mongodb::bson::Document {
+    doc! {"$and": [
+        {"$eq": [{"$type": "$op_lease"}, "object"]},
+        {"$eq": [{"$type": "$workspace_operation_claim"}, "object"]},
+        {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
+        {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
+        {"$in": [{"$type": "$workspace_operation_claim.deadline_at_ms"}, ["int", "long"]]},
+        {"$in": [{"$type": "$workspace_operation_claim.work_fence"}, ["int", "long"]]},
+        {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+        {"$ne": ["$op_lease.op_id", ""]},
+        {"$eq": ["$op_lease.op_id", "$workspace_operation_claim.op_id"]},
+        {"$eq": ["$op_lease.op_kind", "$workspace_operation_claim.op_kind"]},
+        {"$or": [
+            {"$and": [{"$eq": ["$status", "preparing"]}, {"$eq": ["$op_lease.op_kind", "create_workspace"]}]},
+            {"$and": [{"$eq": ["$status", "removing"]}, {"$eq": ["$op_lease.op_kind", "remove_workspace"]}]},
+        ]},
+        operation_fence_matches_claim(),
+        {"$eq": ["$op_lease.owner_member", "$workspace_operation_claim.owner_member"]},
+        {"$eq": ["$op_lease.phase", "$workspace_operation_claim.phase"]},
+        {"$in": ["$op_lease.phase", ["executing", "fencing_rollback"]]},
+        {"$eq": ["$op_lease.deadline_at_ms", "$workspace_operation_claim.deadline_at_ms"]},
+        {"$gt": ["$workspace_operation_claim.work_fence", 0_i64]},
+    ]}
+}
+
+pub(in crate::store) fn live_workspace_operation_claim() -> mongodb::bson::Document {
+    doc! {"$and": [
+        operation_binding_matches(),
+        {"$eq": ["$workspace_operation_claim.work_fence", "$record.work.lease.fence"]},
+        {"$eq": ["$op_lease.owner_member", "$record.work.lease.holder"]},
+        {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
     ]}
 }

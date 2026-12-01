@@ -427,7 +427,7 @@ pub(super) async fn apply_removal(
         id.as_str(),
         mongodb::bson::serialize_to_document(&lease)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
-        doc! {"$set": fields, "$unset": {"workspace_effect_target": ""}},
+        doc! {"$set": fields, "$unset": {"workspace_effect_target": "", "workspace_operation_claim": ""}},
     )
     .await
     .map_err(tombstone_guard_error)?

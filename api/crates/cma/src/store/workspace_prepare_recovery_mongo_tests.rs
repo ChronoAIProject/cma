@@ -18,6 +18,8 @@ fn failed(parent: &Sandbox) -> Workspace {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes() {
+    use mongodb::bson::doc;
+
     let (client, name, store) = database("prepare_recovery").await;
     let parent = sandbox(
         "sbx_recover",
@@ -167,8 +169,11 @@ fn retain_test_home(parent: &mut Sandbox) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_removal_preempts_the_admitted_create_fence_once() {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-    use layer2_core::sandbox::store::{WorkspaceAdmission, WorkspaceAdmissionKind};
+    use layer2_core::sandbox::store::{
+        WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceWorkerStore,
+    };
     use mongodb::bson::doc;
+    use std::time::{Duration, SystemTime};
     let (client, name, store) = database("workspace_preempt").await;
     let parent = sandbox(
         "sbx_preempt",
@@ -178,6 +183,15 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
         "fixture-image",
     );
     store.create_sandbox(parent.clone()).await.unwrap();
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(shard)}},
+        )
+        .await
+        .unwrap();
     let mut proposed = workspace(&parent);
     proposed.status = WorkspaceStatus::Preparing;
     proposed
@@ -212,15 +226,34 @@ async fn workspace_removal_preempts_the_admitted_create_fence_once() {
     assert_eq!(original.op_fence, 1);
     assert_eq!(original.deadline_at_ms, now + 180_000);
 
+    let claim = || async {
+        let now = SystemTime::now();
+        store
+            .claim_workspace_work(
+                &proposed.id,
+                "fixture-member",
+                layer2_core::rfc3339_at(now),
+                layer2_core::rfc3339_at(now + Duration::from_secs(15)),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let creating = claim().await;
+    let (create_lease, _) = store.workspace_operation(&creating).await.unwrap();
     let remove = || store.begin_workspace_removal(&proposed.id, &proposed.owner, NOW.into());
     let first = remove().await.unwrap();
     let successor = read_lease().await;
     assert_eq!(first.status, WorkspaceStatus::Removing);
     assert_eq!(successor.op_kind, MajorOpKind::RemoveWorkspace);
-    assert_eq!(successor.op_fence, original.op_fence + 1);
+    assert_eq!(successor.op_fence, create_lease.op_fence + 1);
     assert_ne!(successor.op_id, original.op_id);
     assert_eq!(remove().await.unwrap(), first);
     assert_eq!(read_lease().await, successor);
+    let removing = claim().await;
+    let (removal_lease, originating_fence) = store.workspace_operation(&removing).await.unwrap();
+    assert_eq!(removal_lease.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(originating_fence, successor.op_fence);
     client.database(&name).drop().await.unwrap();
 }
 
@@ -648,7 +681,7 @@ async fn expired_workspace_removal_can_reuse_only_a_timely_runtime_pin() {
             .workspaces
             .update_one(
                 doc! {"_id": target.id.as_str()},
-                doc! {"$set": {"op_lease.deadline_at_ms": 1_i64}},
+                doc! {"$set": {"op_lease.deadline_at_ms": 1_i64, "workspace_operation_claim.deadline_at_ms": 1_i64}},
             )
             .await
             .unwrap();
@@ -947,7 +980,6 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
             .claim_workspace_work_in(&scope, candidate, at(0), at(15))
             .await
             .unwrap()
-            .unwrap()
     };
     let renew = async |claimed: &Workspace| {
         store
@@ -981,7 +1013,7 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
 
     let admitted = read_lease(&read().await);
     let origin = admitted.originating_fence();
-    let first = claim("departed", &proposed.id).await;
+    let first = claim("departed", &proposed.id).await.unwrap();
     let first_row = read().await;
     let first_lease = read_lease(&first_row);
     assert!(first_lease.op_fence > admitted.op_fence);
@@ -995,7 +1027,7 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
     // The first holder disappears before its first heartbeat. Discovery and
     // takeover use the production claim writes and elapsed time alone.
     wait_for_expiry(&first_lease).await;
-    let successor = claim("successor", &proposed.id).await;
+    let successor = claim("successor", &proposed.id).await.unwrap();
     let successor_row = read().await;
     let successor_lease = read_lease(&successor_row);
     assert!(successor_lease.op_fence > first_lease.op_fence);
@@ -1110,16 +1142,48 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
     store
         .workspaces
         .update_one(
-            id,
+            id.clone(),
             doc! {"$set": {
-                "op_lease": active, "workspace_operation_claim": binding,
+                "op_lease": &active, "workspace_operation_claim": &binding,
             }},
         )
         .await
         .unwrap();
 
     wait_for_expiry(&renewed_lease).await;
-    let reacquired = claim("successor", &proposed.id).await;
+    for malformed in [
+        doc! {"$set": {"op_lease.admitted_fence": fence}},
+        doc! {"$unset": {"op_lease.admitted_fence": ""}},
+        doc! {"$set": {"op_lease.admitted_fence": "1"}},
+        doc! {"$unset": {"workspace_operation_claim": ""}},
+        doc! {"$set": {"workspace_operation_claim.originating_fence": fence}},
+        doc! {"$set": {"workspace_operation_claim.originating_fence": 1.0}},
+    ] {
+        store
+            .workspaces
+            .update_one(id.clone(), malformed.clone())
+            .await
+            .unwrap();
+        let before = read().await;
+        for holder in ["successor", "third-member"] {
+            assert!(
+                claim(holder, &proposed.id).await.is_none(),
+                "{holder}: {malformed:?}"
+            );
+            assert_eq!(read().await, before, "{holder}: {malformed:?}");
+        }
+        store
+            .workspaces
+            .update_one(
+                id.clone(),
+                doc! {"$set": {
+                    "op_lease": &active, "workspace_operation_claim": &binding,
+                }},
+            )
+            .await
+            .unwrap();
+    }
+    let reacquired = claim("successor", &proposed.id).await.unwrap();
     let reacquired_row = read().await;
     let reacquired_lease = read_lease(&reacquired_row);
     assert!(reacquired_lease.op_fence > successor_lease.op_fence);
@@ -1139,7 +1203,7 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
     historical.name = "historical-claim".into();
     historical.path = "/home/cma/historical-claim".into();
     store.create_workspace(historical.clone()).await.unwrap();
-    let initial = claim("historical", &historical.id).await;
+    let initial = claim("historical", &historical.id).await.unwrap();
     let row = store
         .workspaces
         .find_one(doc! {"_id": historical.id.as_str()})
@@ -1153,5 +1217,147 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
             .contains_key("admitted_fence"));
     }
     assert!(renew(&initial).await.is_some());
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn workspace_effect_custody_refuses_changed_create_and_remove_bindings() {
+    use layer2_core::sandbox::store::{
+        WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceWorkerStore,
+    };
+    use layer2_core::sandbox::SandboxCredentialAuthority;
+    use mongodb::bson::doc;
+    use std::time::{Duration, SystemTime};
+
+    let (client, name, store) = database("workspace_effect_binding").await;
+    for removing in [false, true] {
+        let id = format!("sbx_effect_binding_{removing}");
+        let mut parent = sandbox(&id, "owner", &id, SandboxStatus::Active, "fixture-image");
+        retain_test_home(&mut parent);
+        parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+        parent.credential.key_generation = 1;
+        parent.credential.delivered = true;
+        parent.credential.current = Some(SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: "fixture-id".into(),
+            provider_state_version: 1,
+            issued_at: NOW.into(),
+            expires_at: "2027-01-01T00:00:00Z".into(),
+            grant_fingerprint: "a".repeat(64),
+        });
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": {"shard_id": i32::from(shard)}},
+            )
+            .await
+            .unwrap();
+        let mut target = workspace(&parent);
+        target.id = WorkspaceId(format!("wks_effect_binding_{removing}"));
+        let now = SystemTime::now();
+        let at = layer2_core::rfc3339_at(now);
+        if removing {
+            store.create_workspace(target.clone()).await.unwrap();
+            store
+                .begin_workspace_removal(&target.id, &target.owner, at.clone())
+                .await
+                .unwrap();
+        } else {
+            target.status = WorkspaceStatus::Preparing;
+            target.ready_at = None;
+            target.resolved_commit = None;
+            target.work.schedule(WorkspaceWorkStep::Prepare, at.clone());
+            store
+                .admit_workspace(WorkspaceAdmission {
+                    binding: None,
+                    workspace: target.clone(),
+                    kind: WorkspaceAdmissionKind::Manual,
+                    event_at: at.clone(),
+                })
+                .await
+                .unwrap();
+        }
+        let held = store
+            .claim_workspace_work(
+                &target.id,
+                "holder",
+                at,
+                layer2_core::rfc3339_at(now + Duration::from_secs(15)),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let (lease, _) = store.workspace_operation(&held).await.unwrap();
+        let key = doc! {"_id": held.id.as_str()};
+        let row = store
+            .workspaces
+            .find_one(key.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let active = row.get_document("op_lease").unwrap();
+        let binding = row.get_document("workspace_operation_claim").unwrap();
+        let opposite = if removing {
+            "create_workspace"
+        } else {
+            "remove_workspace"
+        };
+        for mutation in [
+            doc! {"$set": {"op_lease.op_id": "replacement"}},
+            doc! {"$set": {"workspace_operation_claim.op_id": "replacement"}},
+            doc! {"$set": {"op_lease.op_kind": opposite}},
+            doc! {"$set": {"op_lease.phase": "fencing_rollback"}},
+            doc! {"$set": {"op_lease.deadline_at_ms": lease.deadline_at_ms + 1}},
+            doc! {"$set": {"workspace_operation_claim.work_fence": 200_i64}},
+        ] {
+            store
+                .workspaces
+                .update_one(key.clone(), mutation.clone())
+                .await
+                .unwrap();
+            assert!(
+                matches!(
+                    store.workspace_operation(&held).await,
+                    Err(SandboxStoreError::Conflict)
+                ),
+                "{removing}: {mutation:?}"
+            );
+            assert!(
+                matches!(
+                    store
+                        .pin_workspace_effect_target(&held, &lease, &parent, &[])
+                        .await,
+                    Err(SandboxStoreError::Conflict)
+                ),
+                "{removing}: {mutation:?}"
+            );
+            let refused = store
+                .workspaces
+                .find_one(key.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!refused.contains_key("workspace_effect_target"));
+            store
+                .workspaces
+                .update_one(
+                    key.clone(),
+                    doc! {"$set": {
+                        "op_lease": active, "workspace_operation_claim": binding,
+                    }},
+                )
+                .await
+                .unwrap();
+        }
+        store
+            .pin_workspace_effect_target(&held, &lease, &parent, &[])
+            .await
+            .unwrap();
+    }
     client.database(&name).drop().await.unwrap();
 }

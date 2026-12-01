@@ -96,7 +96,8 @@ pub(in crate::store) async fn pin_effect_target(
         "op_lease.phase": phase,
         "op_lease.owner_member": &lease.owner_member,
         "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        "workspace_operation_claim.originating_fence": signed(lease.originating_fence(), "Workspace originating fence").map_err(SandboxStoreError::Corrupt)?,
+        "$expr": live_workspace_operation_claim(),
     };
     let unavailable =
         |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());

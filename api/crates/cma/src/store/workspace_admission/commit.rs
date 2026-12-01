@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 mod effect_target;
 mod renewal;
 pub(in crate::store) use effect_target::{effect_runtime_target, pin_effect_target};
-pub(in crate::store) use renewal::renew_workspace_claim;
+pub(in crate::store) use renewal::{
+    live_workspace_operation_claim, operation_binding_matches, renew_workspace_claim,
+};
 
 pub(in crate::store) struct RemovalChildren {
     pub agents: Vec<Agent>,
@@ -145,11 +147,7 @@ pub(in crate::store) async fn operation(
         work,
         {
             "revision": signed(workspace.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
-            "$expr": { "$and": [
-                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                {"$eq": ["$op_lease.owner_member", "$record.work.lease.holder"]},
-                renewal::operation_fence_matches_claim(),
-            ]},
+            "$expr": live_workspace_operation_claim(),
         },
     ]})
         .projection(doc! {"op_lease": 1})
@@ -161,19 +159,7 @@ pub(in crate::store) async fn operation(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let active: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let originating_fence = match lease.get("admitted_fence") {
-        None => active.op_fence,
-        Some(Bson::Int32(value)) => {
-            u64::try_from(*value).map_err(|_| SandboxStoreError::Conflict)?
-        }
-        Some(Bson::Int64(value)) => {
-            u64::try_from(*value).map_err(|_| SandboxStoreError::Conflict)?
-        }
-        _ => return Err(SandboxStoreError::Conflict),
-    };
-    if originating_fence == 0 || originating_fence > active.op_fence {
-        return Err(SandboxStoreError::Conflict);
-    }
+    let originating_fence = active.originating_fence();
     Ok((active, originating_fence))
 }
 
