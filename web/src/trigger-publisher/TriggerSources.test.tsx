@@ -1,0 +1,161 @@
+import { useState } from 'react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { ApiError, type TriggerDocument } from '@cma/client';
+import type { AppRoute } from '../routing/routes';
+import { draft, publisherFixture } from './fixtures';
+import { blankContent } from './model';
+import { TriggerPublisherPage } from './TriggerPublisherPage';
+import { TriggerWizard } from './TriggerWizard';
+
+const initial = { ...draft, draft: { ...draft.draft, target: blankContent().target } };
+const source = { label: 'Release  notes', source_url: 'https://example.org/release?view=1#intro' };
+
+function SourceWizard({ fixture }: { readonly fixture: ReturnType<typeof publisherFixture> }) {
+  const [document, setDocument] = useState<TriggerDocument>(initial);
+  return (
+    <TriggerWizard
+      client={fixture.client}
+      document={document}
+      initialStep={3}
+      onChange={setDocument}
+      onSaved={noOp}
+      onPublished={noOp}
+      onLock={noOp}
+    />
+  );
+}
+
+const noOp = () => undefined;
+const label = () => screen.getByRole('textbox', { name: 'Source label' });
+const url = () => screen.getByRole('textbox', { name: 'Source URL' });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+async function next(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(button('Next'));
+}
+
+async function confirm(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('checkbox', { name: /Publish revision 1 of/ }));
+  await user.click(button('Publish revision 1'));
+}
+
+it('reviews and retains the exact source through Back, then submits it once before publishing', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture(initial);
+  render(<SourceWizard fixture={fixture} />);
+  await user.type(label(), source.label);
+  await user.type(url(), source.source_url);
+  await next(user);
+  expect(screen.getByRole('heading', { name: 'Publish' })).toHaveFocus();
+  const review = screen.getByRole('region', { name: 'Source URLs' });
+  expect(within(review).getByText('Release notes')).toBeVisible();
+  expect(within(review).getByText(source.source_url)).toBeVisible();
+  await user.click(button('Back'));
+  expect(screen.getByRole('heading', { name: 'Where it lives' })).toHaveFocus();
+  expect(label()).toHaveValue(source.label);
+  expect(url()).toHaveValue(source.source_url);
+  expect(fixture.triggers.createPlacement).not.toHaveBeenCalled();
+
+  await next(user);
+  await confirm(user);
+  await waitFor(() => expect(fixture.triggers.publish).toHaveBeenCalledOnce());
+  expect(fixture.triggers.createPlacement).toHaveBeenCalledExactlyOnceWith(
+    initial.id,
+    source,
+    expect.objectContaining({ idempotencyKey: expect.stringMatching(/:placement$/) }),
+  );
+  expect(fixture.triggers.createPlacement.mock.invocationCallOrder[0]).toBeLessThan(
+    fixture.triggers.publish.mock.invocationCallOrder[0]!,
+  );
+});
+
+it('blocks partial and invalid sources and focuses the field with the announced error', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture(initial);
+  render(<SourceWizard fixture={fixture} />);
+  await user.type(label(), 'é'.repeat(41));
+  await next(user);
+  expect(label()).toHaveFocus();
+  expect(label()).toHaveAttribute('aria-invalid', 'true');
+  expect(label()).toHaveAccessibleDescription('Keep the placement label within 80 bytes.');
+
+  await user.clear(label());
+  await user.type(label(), source.label);
+  await next(user);
+  expect(url()).toHaveFocus();
+  expect(url()).toHaveAttribute('aria-invalid', 'true');
+  expect(url()).toHaveAccessibleDescription('Enter a public HTTPS source URL.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter a public HTTPS source URL.');
+  expect(label()).toHaveValue(source.label);
+  expect(fixture.triggers.createPlacement).not.toHaveBeenCalled();
+  expect(fixture.triggers.publish).not.toHaveBeenCalled();
+});
+
+it('returns to the source field with its submitted value when the service refuses it', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture(initial);
+  render(<SourceWizard fixture={fixture} />);
+  await user.type(label(), source.label);
+  await user.type(url(), source.source_url);
+  await next(user);
+  fixture.triggers.createPlacement.mockRejectedValueOnce(
+    new ApiError(422, 'Check the source URL.', 'invalid_placement_url', undefined, undefined, {
+      field: 'placements.source_url',
+    }),
+  );
+  await confirm(user);
+  const rejectedUrl = await screen.findByRole('textbox', { name: 'Source URL' });
+  expect(rejectedUrl).toHaveAccessibleDescription('Check the source URL.');
+  expect(rejectedUrl).toHaveFocus();
+  expect(rejectedUrl).toHaveValue(source.source_url);
+  expect(label()).toHaveValue(source.label);
+  expect(fixture.triggers.publish).not.toHaveBeenCalled();
+});
+
+it('retries an uncertain source with the original key and skips the saved source on publish retry', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture(initial);
+  render(<SourceWizard fixture={fixture} />);
+  await user.type(url(), source.source_url);
+  await next(user);
+  fixture.triggers.createPlacement.mockRejectedValueOnce(new ApiError(503, 'Uncertain'));
+  fixture.triggers.publish.mockRejectedValueOnce(new ApiError(503, 'Uncertain'));
+  await confirm(user);
+  await screen.findByRole('button', { name: 'Retry original request' });
+  expect(fixture.triggers.publish).not.toHaveBeenCalled();
+  await user.click(button('Retry original request'));
+  await waitFor(() => expect(fixture.triggers.publish).toHaveBeenCalledOnce());
+  const calls = vi.mocked(fixture.client.triggers.createPlacement).mock.calls;
+  expect(calls).toHaveLength(2);
+  expect(calls[0]?.[1]).toEqual({ label: '', source_url: source.source_url });
+  expect(calls[1]?.[1]).toEqual(calls[0]?.[1]);
+  expect(calls[1]?.[2].idempotencyKey).toBe(calls[0]?.[2].idempotencyKey);
+  await user.click(await screen.findByRole('button', { name: 'Retry original request' }));
+  await screen.findByRole('status');
+  expect(fixture.triggers.publish).toHaveBeenCalledTimes(2);
+  expect(fixture.triggers.createPlacement).toHaveBeenCalledTimes(2);
+});
+
+it('stores the pending source before the first Save draft changes route', async () => {
+  const user = userEvent.setup();
+  const fixture = publisherFixture();
+  const navigate = vi.fn<(route: AppRoute) => void>();
+  render(<TriggerPublisherPage client={fixture.client} onNavigate={navigate} />);
+  await next(user);
+  await next(user);
+  await user.type(screen.getByRole('textbox', { name: 'title' }), 'Draft with source');
+  await next(user);
+  await user.type(label(), source.label);
+  await user.type(url(), source.source_url);
+  await user.click(button('Save draft'));
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith({ kind: 'trigger', triggerId: draft.id }),
+  );
+  expect(fixture.triggers.create).toHaveBeenCalledOnce();
+  expect(fixture.triggers.createPlacement.mock.calls).toEqual([
+    [draft.id, source, expect.anything()],
+  ]);
+  expect(fixture.triggers.publish).not.toHaveBeenCalled();
+});
