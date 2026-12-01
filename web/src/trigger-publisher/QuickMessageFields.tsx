@@ -1,8 +1,10 @@
-import { Presence } from '../ui/Presence';
-import { useLayoutEffect, useRef } from 'react';
+import { Presence, usePresenceExiting } from '../ui/Presence';
+import { useRef } from 'react';
 import type { TriggerQuickMessage } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
+import { useEditableList } from '../ui/focus/useEditableList';
+import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { IconPlusOutline16, IconTrashOutline16 } from '../ui/icons';
 
 export function QuickMessageFields({
@@ -16,69 +18,74 @@ export function QuickMessageFields({
   readonly error?: string;
   readonly onChange: (value: readonly TriggerQuickMessage[]) => void;
 }) {
-  const nameInputs = useRef<(HTMLInputElement | null)[]>([]);
+  const rootRef = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const removedIndex = useRef<number>(undefined);
-  useLayoutEffect(() => {
-    const index = removedIndex.current;
-    if (index === undefined) return;
-    removedIndex.current = undefined;
-    const neighbour = nameInputs.current[Math.min(index, value.length - 1)];
-    (neighbour ?? addButton.current)?.focus();
-  }, [value.length]);
-
-  const change = (index: number, field: keyof TriggerQuickMessage, text: string) =>
-    onChange(
-      value.map((message, position) =>
-        position === index ? { ...message, [field]: text } : message,
-      ),
-    );
+  const exiting = usePresenceExiting();
+  const list = useEditableList(value, onChange);
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: list.keys,
+    fallbackRef: addButton,
+    active: !exiting && !disabled,
+  });
+  const change = (index: number, field: keyof TriggerQuickMessage, text: string) => {
+    const message = value[index];
+    if (message) list.update(index, { ...message, [field]: text });
+  };
   return (
-    <section className="trigger-quick-messages" aria-label="Quick messages">
+    <section
+      ref={rootRef}
+      tabIndex={-1}
+      className="trigger-quick-messages"
+      aria-label="Quick messages"
+    >
       <h3>Quick messages</h3>
-      {value.map((message, index) => (
-        <fieldset key={index} className="trigger-quick-message" disabled={disabled}>
-          <legend>Quick message {index + 1}</legend>
-          {(['name', 'description', 'text'] as const).map((field) => (
-            <div className="trigger-field" key={field}>
-              <label htmlFor={`quick-message-${index}-${field}`}>
-                {field === 'name'
-                  ? 'Name'
-                  : field === 'description'
-                    ? 'Description'
-                    : 'Message text'}
-              </label>
-              {field === 'name' ? (
-                <Input
-                  id={`quick-message-${index}-${field}`}
-                  ref={(input) => {
-                    nameInputs.current[index] = input;
-                  }}
-                  value={message[field]}
-                  onChange={(event) => change(index, field, event.target.value)}
-                />
-              ) : (
-                <textarea
-                  id={`quick-message-${index}-${field}`}
-                  rows={field === 'text' ? 5 : 2}
-                  value={message[field]}
-                  onChange={(event) => change(index, field, event.target.value)}
-                />
-              )}
-            </div>
-          ))}
-          <Button
-            size="sm"
-            icon={<IconTrashOutline16 />}
-            aria-label={`Remove quick message ${index + 1}`}
-            title={`Remove quick message ${index + 1}`}
-            onClick={() => {
-              removedIndex.current = index;
-              onChange(value.filter((_, position) => position !== index));
-            }}
-          />
-        </fieldset>
-      ))}
+      {list.keys.map((key, index) => {
+        const message = value[index];
+        if (!message) return null;
+        return (
+          <fieldset
+            key={key}
+            ref={itemRef(key)}
+            className="trigger-quick-message"
+            disabled={disabled}
+          >
+            <legend>Quick message {index + 1}</legend>
+            {(['name', 'description', 'text'] as const).map((field) => (
+              <div className="trigger-field" key={field}>
+                <label htmlFor={`quick-message-${index}-${field}`}>
+                  {field === 'name'
+                    ? 'Name'
+                    : field === 'description'
+                      ? 'Description'
+                      : 'Message text'}
+                </label>
+                {field === 'name' ? (
+                  <Input
+                    id={`quick-message-${index}-${field}`}
+                    value={message[field]}
+                    onChange={(event) => change(index, field, event.target.value)}
+                  />
+                ) : (
+                  <textarea
+                    id={`quick-message-${index}-${field}`}
+                    rows={field === 'text' ? 5 : 2}
+                    value={message[field]}
+                    onChange={(event) => change(index, field, event.target.value)}
+                  />
+                )}
+              </div>
+            ))}
+            <Button
+              size="sm"
+              icon={<IconTrashOutline16 />}
+              aria-label={`Remove quick message ${index + 1}`}
+              title={`Remove quick message ${index + 1}`}
+              onClick={() => list.remove(index)}
+            />
+          </fieldset>
+        );
+      })}
       <Presence>
         {error === undefined ? null : (
           <p className="trigger-error" role="alert">
@@ -91,7 +98,7 @@ export function QuickMessageFields({
         variant="outline"
         icon={<IconPlusOutline16 />}
         disabled={disabled || value.length >= 8}
-        onClick={() => onChange([...value, { name: '', description: '', text: '' }])}
+        onClick={() => list.add({ name: '', description: '', text: '' })}
       >
         Add quick message
       </Button>

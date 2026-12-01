@@ -3,6 +3,43 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
+const focusRecovery = {
+  rules: {
+    'no-local-focus-recovery': {
+      meta: {
+        type: 'problem',
+        schema: [],
+        messages: { usePrimitive: 'Use useFocusRecovery for focus handoffs in this surface.' },
+      },
+      create(context) {
+        return {
+          CallExpression(node) {
+            const callee = node.callee;
+            if (callee.type !== 'MemberExpression') return;
+            const member =
+              !callee.computed && callee.property.type === 'Identifier'
+                ? callee.property.name
+                : callee.property.type === 'Literal'
+                  ? callee.property.value
+                  : undefined;
+            const event = node.arguments[0];
+            if (
+              member === 'focus' ||
+              (member === 'addEventListener' &&
+                callee.object.type === 'Identifier' &&
+                callee.object.name === 'document' &&
+                event?.type === 'Literal' &&
+                ['keydown', 'keypress', 'keyup'].includes(event.value))
+            ) {
+              context.report({ node, messageId: 'usePrimitive' });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'coverage'] },
   js.configs.recommended,
@@ -33,5 +70,15 @@ export default tseslint.config(
     rules: {
       ...reactHooks.configs.recommended.rules,
     },
+  },
+  {
+    files: [
+      'src/trigger-publisher/QuickMessageFields.tsx',
+      'src/services/channelForm/Fields.tsx',
+      'src/agent/files/FileExplorerControls.tsx',
+      'src/agent/files/FileToolbar.tsx',
+    ],
+    plugins: { 'ui-contracts': focusRecovery },
+    rules: { 'ui-contracts/no-local-focus-recovery': 'error' },
   },
 );
