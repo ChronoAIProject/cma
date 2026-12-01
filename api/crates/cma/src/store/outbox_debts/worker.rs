@@ -317,12 +317,9 @@ pub(super) fn decode_payload(
     if let Some(origin) = origin {
         let intent = match kind {
             CREDENTIAL if payload.contains_key("mint_op_id") => {
-                let mint = string(payload, "mint_op_id")?;
-                if payload.len() != 1
-                    || mint != origin.key_tree().credential_issuance_key().as_str()
-                {
-                    return Err(WriterError::Invalid("guard mint identity"));
-                }
+                let mint = origin
+                    .mint_guard_key(payload)
+                    .ok_or(WriterError::Invalid("guard mint identity"))?;
                 let prepared = super::settlement::prepared(row)?
                     .ok_or(WriterError::Invalid("payable mint reservation"))?;
                 PendingIntent::CredentialRevoke(vec![prepared.target(mint)])

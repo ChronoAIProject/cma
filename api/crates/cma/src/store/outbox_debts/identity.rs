@@ -115,6 +115,14 @@ impl Origin {
             origin_fence: self.op_fence,
         }
     }
+
+    pub(super) fn mint_guard_key<'a>(&self, payload: &'a Document) -> Option<&'a str> {
+        if !matches!(self.resource, DebtResource::Sandbox(_)) || payload.len() != 1 {
+            return None;
+        }
+        let key = payload.get_str("mint_op_id").ok()?;
+        (key == self.key_tree().credential_issuance_key().as_str()).then_some(key)
+    }
 }
 
 impl GuardRef {

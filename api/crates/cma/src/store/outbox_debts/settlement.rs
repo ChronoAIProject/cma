@@ -249,21 +249,22 @@ impl OutboxDebtStore {
                 .await
             }
             Some(GuardResolution::DispatchNeverReserved { retirement: link }) => {
-                if prepared(row)?.is_some() {
+                let payload = read_payload(row)?;
+                if kind(row)? != CREDENTIAL
+                    || native_origin(row)?
+                        .is_none_or(|origin| origin.mint_guard_key(payload).is_none())
+                    || prepared(row)?.is_some()
+                {
                     return Ok(false);
                 }
-                if let Some(link) = link {
-                    if link.fence <= fence(row)?
-                        || !digest(string(row, "_id")?)
-                        || nonempty(&link.op_id).is_err()
-                    {
-                        return Ok(false);
+                Ok(match link {
+                    None => true,
+                    Some(link) => {
+                        link.fence > fence(row)?
+                            && nonempty(&link.op_id).is_ok()
+                            && retirement.is_none_or(|retire| link == RetireLink::from(retire))
                     }
-                    if let Some(retire) = retirement {
-                        return Ok(link == RetireLink::from(retire));
-                    }
-                }
-                Ok(true)
+                })
             }
             Some(GuardResolution::TransferredTo {
                 retirement: link,
