@@ -40,7 +40,7 @@ mod recovery;
 async fn retirement_seal_wakes_after_commit_and_replays_only_for_the_owner() {
     let gate = Arc::new(CommitGate::default());
     let client = gate.client().await;
-    let (_, name) = database("retirement_seal_wake").await;
+    let (reader_client, name) = database("retirement_seal_wake").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut original = sandbox("sbx_retirement_seal_wake");
     original.credential.current = None;
@@ -55,34 +55,42 @@ async fn retirement_seal_wakes_after_commit_and_replays_only_for_the_owner() {
         store.create_sandbox(row.clone()).await.unwrap();
     }
     let events_before = store.sandbox_events(&original.id, 0, 20).await.unwrap();
-    let id = original.id.clone();
-    let owner = original.owner.clone();
-    let writer = store.clone();
     let wake = store.sandbox_admitted.clone();
-    gate.arm();
-    let task = tokio::spawn(async move {
-        let request = RetireRequest {
-            sandbox_id: &id,
-            owner: &owner,
-            op_id: "fixture-seal-wake",
-            member: "fixture-sealer",
-            now_ms: RETIRE_AT_MS,
-        };
-        writer
-            .seal_retirement_with_wake(&request, |target, result| {
-                assert_eq!(target, &id);
-                assert!(matches!(result, RetirementOutcome::Sealed(_)));
-                writer.sandbox_admitted.notify_one();
-            })
-            .await
-    });
-    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+    let reader = MongoSandboxStore::open(&reader_client, &name)
         .await
         .unwrap();
-    let early_wake = wake.notified().now_or_never().is_some();
-    let before = store.get_sandbox(&original.id).await.unwrap();
-    gate.release();
-    let RetirementOutcome::Sealed(receipt) = task.await.unwrap().unwrap() else {
+    let observer = {
+        let gate = gate.clone();
+        let wake = wake.clone();
+        let id = original.id.clone();
+        tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+                .await
+                .unwrap();
+            let early_wake = wake.notified().now_or_never().is_some();
+            let before = reader.get_sandbox(&id).await;
+            gate.release();
+            (early_wake, before.unwrap())
+        })
+    };
+    let request = RetireRequest {
+        sandbox_id: &original.id,
+        owner: &original.owner,
+        op_id: "fixture-seal-wake",
+        member: "fixture-sealer",
+        now_ms: RETIRE_AT_MS,
+    };
+    gate.arm();
+    let result = store
+        .seal_retirement_with_wake(&request, |target, result| {
+            assert_eq!(target, &original.id);
+            assert!(matches!(result, RetirementOutcome::Sealed(_)));
+            wake.notify_one();
+        })
+        .await
+        .unwrap();
+    let (early_wake, before) = observer.await.unwrap();
+    let RetirementOutcome::Sealed(receipt) = result else {
         panic!("first retirement must seal");
     };
     assert!(!early_wake);
@@ -90,7 +98,9 @@ async fn retirement_seal_wakes_after_commit_and_replays_only_for_the_owner() {
     assert!(wake.notified().now_or_never().is_some());
     assert!(wake.notified().now_or_never().is_none());
 
-    let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let replacement = MongoSandboxStore::open(&reader_client, &name)
+        .await
+        .unwrap();
     let sealed = replacement
         .get_sandbox(&original.id)
         .await
