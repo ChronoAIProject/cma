@@ -29,6 +29,14 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub async fn new(history: u64) -> Self {
+        Self::with_history(history, true).await
+    }
+
+    pub(super) async fn without_retained_failure(history: u64) -> Self {
+        Self::with_history(history, false).await
+    }
+
+    async fn with_history(history: u64, retain_failure: bool) -> Self {
         let name = format!("cma_close_retry_{}", uuid::Uuid::new_v4().simple());
         let app = name.clone();
         let checkouts = Arc::new(AtomicU64::new(0));
@@ -125,13 +133,15 @@ impl Fixture {
             },
         ];
         kinds.resize(
-            history as usize - 2,
+            history as usize - 1 - usize::from(retain_failure),
             AgentLogKind::AgentMessage {
                 content: "x".repeat(4096),
             },
         );
         kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
-        kinds.push(retained_failure("close_process", "runtime_unavailable"));
+        if retain_failure {
+            kinds.push(retained_failure("close_process", "runtime_unavailable"));
+        }
         for (batch, kinds) in kinds.chunks(200).enumerate() {
             let rows = kinds.iter().enumerate().map(|(offset, kind)| {
                 log_document(&AgentLogEntry {
