@@ -103,8 +103,9 @@ jobs:
         name: "Fail-closed fixtures and cleanup mechanics"
         working-directory: "web"
         run: "npm run test -- e2e/environment.test.ts e2e/owner-mechanics.test.ts"
-      -
+      - &web_install_browser
         name: "Install pinned local browser"
+        id: browser_install
         timeout-minutes: 10
         working-directory: "web"
         env:
@@ -230,6 +231,7 @@ jobs:
         run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
       -
         name: "Install pinned local browser"
+        id: browser_install
         timeout-minutes: 10
         working-directory: "web"
         env:
@@ -320,17 +322,7 @@ jobs:
           CHRONO_BUILD_SHA: "${{ github.sha }}"
           CHRONO_BUILD_ARTIFACT: "promotable"
         run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
-      -
-        name: "Install pinned local browser"
-        timeout-minutes: 10
-        working-directory: "web"
-        env:
-          DEBUG: "pw:install"
-        run: |
-          node --test ../.github/scripts/install-contract-browser.test.mjs
-          node ../.github/scripts/install-contract-browser.mjs
-          node --test ../.github/scripts/install-contract-video.test.mjs
-          node ../.github/scripts/install-contract-video.mjs
+      - *web_install_browser
       -
         name: "Local identity refresh recovery contracts"
         id: auth_refresh
@@ -423,44 +415,50 @@ jobs:
           CHRONO_BUILD_SHA: "${{ github.sha }}"
           CHRONO_BUILD_ARTIFACT: "promotable"
         run: "CHRONO_BUILD=\"git-${GITHUB_SHA:0:12}\" npm run build"
+      - *web_install_browser
       -
-        name: "Install pinned local browser"
-        timeout-minutes: 10
-        working-directory: "web"
-        env:
-          DEBUG: "pw:install"
-        run: |
-          node --test ../.github/scripts/install-contract-browser.test.mjs
-          node ../.github/scripts/install-contract-browser.mjs
-          node --test ../.github/scripts/install-contract-video.test.mjs
-          node ../.github/scripts/install-contract-video.mjs
-      -
-        name: "Local Agent v2 contracts"
+        name: "Local Agent v2 contracts (1/2)"
         id: agent_v2
         timeout-minutes: 8
         env:
-          CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2"
+          CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2/first"
         run: |
           node -e 'console.log("Agent v2 browser:", process.env.CMA_E2E_BROWSER_PATH)'
           "$CMA_E2E_BROWSER_PATH" --version
-          node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts
+          node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts --shard=1/2
+      -
+        name: "Local Agent v2 contracts (2/2)"
+        id: agent_v2_second
+        # Once setup succeeds, each suite runs even if an earlier suite fails.
+        if: &web_browser_ready "!cancelled() && steps.browser_install.outcome == 'success'"
+        timeout-minutes: 8
+        env:
+          CMA_AGENT_V2_OUTPUT_DIR: "${{ runner.temp }}/cma-agent-v2/second"
+        run: "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts --shard=2/2"
       -
         name: "Agent v2 failure evidence"
-        if: "failure() && steps.agent_v2.outcome == 'failure'"
+        if: "failure() && (steps.agent_v2.outcome == 'failure' || steps.agent_v2_second.outcome == 'failure')"
         uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
         with:
           name: "agent-v2-failure"
           path: "${{ runner.temp }}/cma-agent-v2"
           retention-days: 1
       -
-        name: "Usage browser layouts and states"
-        # This serial suite can take over five minutes on hosted runners.
+        name: "Usage browser layouts and states (1/2)"
+        if: *web_browser_ready
         timeout-minutes: 8
-        env:
+        env: &web_system_chrome
           CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
-        run: "npx playwright test --config e2e/usage.config.ts"
+        run: "npx playwright test --config e2e/usage.config.ts --shard=1/2"
+      -
+        name: "Usage browser layouts and states (2/2)"
+        if: *web_browser_ready
+        timeout-minutes: 8
+        env: *web_system_chrome
+        run: "npx playwright test --config e2e/usage.config.ts --shard=2/2"
       -
         name: "Measured Usage browser layouts and states"
+        if: *web_browser_ready
         timeout-minutes: 5
         env:
           CMA_E2E_BROWSER_PATH: "/usr/bin/google-chrome"
