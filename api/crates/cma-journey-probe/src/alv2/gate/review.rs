@@ -100,7 +100,7 @@ pub(super) fn verify(
             .and_then(|path| crate::config::bounded_read(&path, 1024 * 1024).map_err(Into::into));
         let bytes = match verified {
             Ok(bytes) => bytes,
-            Err(Error::Invalid(_)) => return Verdict::Fail,
+            Err(Error::Invalid(_) | Error::JsonLine { .. }) => return Verdict::Fail,
             Err(Error::Io(_)) => {
                 verdicts.push(Verdict::Blocked);
                 continue;
