@@ -140,9 +140,9 @@ pub(super) async fn exercise_destructive_settlement() {
     let (client, name, store) = database().await;
     let parent = active_sandbox("sbx_command_settlement");
     let mut agent = ready_agent(&parent, "agt_command_settlement");
-    use layer2_core::{RuntimeCapabilities, RuntimeCapability};
-    agent.capabilities =
-        RuntimeCapabilities::new([RuntimeCapability::Conversation, RuntimeCapability::Usage]);
+    use layer2_core::RuntimeCapabilities;
+    use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
+    agent.capabilities = RuntimeCapabilities::new([Conversation, Usage, Interrupt]);
     let at = agent.updated_at.as_str();
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, at).await;

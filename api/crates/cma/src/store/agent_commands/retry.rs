@@ -176,14 +176,14 @@ pub(super) async fn exercise_replay_race() {
     use layer2_core::budget::OwnerBudget;
     use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore};
     use layer2_core::sandbox::store::SandboxStore as _;
-    use layer2_core::{RuntimeCapabilities, RuntimeCapability};
+    use layer2_core::RuntimeCapabilities;
+    use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
     use mongodb::bson::doc;
 
     let (client, name, store) = database().await;
     let parent = active_sandbox("sbx_command_replay");
     let mut agent = ready_agent(&parent, "agt_command_replay");
-    agent.capabilities =
-        RuntimeCapabilities::new([RuntimeCapability::Conversation, RuntimeCapability::Usage]);
+    agent.capabilities = RuntimeCapabilities::new([Conversation, Usage, Interrupt]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
     super::lane_records::configure_test_budget(&store, &agent.owner, 100).await;
