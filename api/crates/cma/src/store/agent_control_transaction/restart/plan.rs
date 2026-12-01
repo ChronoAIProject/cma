@@ -225,7 +225,10 @@ pub(super) fn plan(
     let agent = &current.agent;
     let sandbox = &current.sandbox;
     let stored = read_owner_stop_acknowledgement(&current.row, agent)
-        .map_err(store_error)?
+        .map_err(|error| match error {
+            SandboxStoreError::Conflict => AgentControlStoreError::Conflict,
+            other => store_error(other),
+        })?
         .ok_or(AgentControlStoreError::RestartEvidenceRequired)?;
     if request.target.expected_status != AgentStatus::Stopped
         || agent.revision != request.target.expected_revision

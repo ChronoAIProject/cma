@@ -82,3 +82,200 @@ pub(super) async fn retain_unfinished_turn(database: &mongodb::Database, stopped
     );
     turn
 }
+
+pub(super) async fn exercise_receipt_transactions() {
+    for segmented in [false, true] {
+        Box::pin(exercise_receipt_transaction(segmented)).await;
+    }
+}
+
+async fn exercise_receipt_transaction(segmented: bool) {
+    use crate::sandbox::agent_process_proof::RestartObservation;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+    use crate::store::{
+        budget_test_fixture::OwnerStopBudgetFixture, skill_result_test_support::assert_format,
+    };
+    use layer2_core::sandbox::store::{
+        AgentControlStore, AgentControlStoreError, AgentControlTarget, AgentRestartRequest,
+        AgentStopRequest, SandboxStore, WorkspaceStore, WorktreeStore,
+    };
+    use layer2_core::sandbox::{
+        AgentRestartControl, AgentRestartObservation, AgentRestartService, AgentServiceError,
+        AgentStatus, AgentStopReason,
+    };
+    use layer2_core::{Authorization, Caller, Capability, OperationClaim};
+    use sha2::{Digest, Sha256};
+    use std::time::{Duration, SystemTime};
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    let store = harness.store.clone();
+    let agent = harness.admit("historical-stop-turn", Vec::new()).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = harness.stored(&agent.id).await;
+    store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let stopped = harness.stored(&agent.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+
+    let turn = retain_unfinished_turn(&fixture.database, &stopped).await;
+    let agents = fixture.database.collection::<Document>("agents");
+    let filter = doc! {"_id": agent.id.as_str()};
+    if segmented {
+        let adoption_store = store.as_ref().clone().with_segment_adoption_enabled(true);
+        let historical = harness.stored(&agent.id).await;
+        adopt(&adoption_store, &historical, &fixture.coordinator).await;
+    }
+    let historical = harness.stored(&agent.id).await;
+    assert_eq!(historical.conversation.active_turn, Some(turn));
+    assert_format(&store, &agent.id, segmented).await;
+    let budget = OwnerStopBudgetFixture::reserve(&store, &historical, turn).await;
+    let service = AgentRestartService::new(
+        store.clone(),
+        Arc::new(RestartObservation {
+            store: store.clone(),
+        }),
+    );
+    let caller = Caller {
+        subject: agent.owner.clone(),
+        authorization: Authorization::new([Capability::UseOwnSandboxes]),
+    };
+    let parent = store
+        .get_sandbox(&historical.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let workspace = store
+        .get_workspace(&historical.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let worktree = store
+        .get_worktree(&historical.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let observed_process = RestartObservation {
+        store: store.clone(),
+    }
+    .prove_closed(&historical, &parent, &workspace, &worktree)
+    .await
+    .unwrap();
+    let key = "historical-restart";
+    let operation = format!("agent:owner-restart:{}", agent.id);
+    let request = AgentRestartRequest {
+        target: AgentControlTarget::from(&historical),
+        caller: caller.clone(),
+        claim: OperationClaim::new(
+            caller.subject.clone(),
+            operation.clone(),
+            format!("{:x}", Sha256::digest(key.as_bytes())),
+            Sha256::digest(operation.as_bytes()).into(),
+            SystemTime::UNIX_EPOCH,
+            Duration::ZERO,
+        ),
+        observed_process: Some(observed_process),
+        requested_at: layer2_core::now_rfc3339(),
+    };
+    let original = fixture.row(&agent.id).await;
+    let proof = original.get_document("owner_stop_acknowledgement").unwrap();
+    let mut mismatched = proof.clone();
+    mismatched
+        .get_document_mut("stop")
+        .unwrap()
+        .insert("operation_id", "unrelated-stop");
+    let requests_before = harness.backend.requests().await.len();
+    for (change, expected, transaction_error) in [
+        (
+            doc! {"$unset": {"owner_stop_acknowledgement": ""}},
+            AgentServiceError::RestartTurnUnsettled,
+            AgentControlStoreError::RestartEvidenceRequired,
+        ),
+        (
+            doc! {"$set": {"owner_stop_acknowledgement": mismatched}},
+            AgentServiceError::ControlConflict,
+            AgentControlStoreError::Conflict,
+        ),
+    ] {
+        assert_eq!(
+            agents
+                .update_one(filter.clone(), change)
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+        let before = fixture.row(&agent.id).await;
+        // The supplied observation preceded the receipt change. The transaction
+        // must still qualify the current persisted receipt before any writes.
+        assert_eq!(
+            store.schedule_agent_restart(request.clone()).await,
+            Err(transaction_error)
+        );
+        assert_eq!(
+            service.restart(&caller, &agent.id, key).await,
+            Err(expected)
+        );
+        assert_eq!(fixture.row(&agent.id).await, before);
+        assert_eq!(harness.backend.requests().await.len(), requests_before);
+        budget.assert_held(&store).await;
+    }
+    assert_eq!(
+        agents
+            .update_one(filter, doc! {"$set": {"owner_stop_acknowledgement": proof}})
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let accepted = store.schedule_agent_restart(request).await.unwrap();
+    let restarting = harness.stored(&agent.id).await;
+    assert_eq!(restarting.status, AgentStatus::Restarting);
+    assert_eq!(restarting.conversation.active_turn, None);
+    assert_eq!(
+        restarting.conversation.last_seq,
+        historical.conversation.last_seq + 1
+    );
+    assert_eq!(
+        restarting.conversation.conversation_id,
+        historical.conversation.conversation_id
+    );
+    budget.assert_settled_once(&store).await;
+    assert_eq!(
+        service.restart(&caller, &agent.id, key).await.unwrap(),
+        accepted
+    );
+    assert_eq!(harness.stored(&agent.id).await, restarting);
+    assert_eq!(harness.backend.requests().await.len(), requests_before);
+    budget.assert_settled_once(&store).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
+    let entries = store
+        .agent_log(&agent.id, historical.conversation.last_seq, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        entries[0].kind,
+        AgentLogKind::TurnInterrupted {
+            turn_sequence: turn
+        }
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::TurnInterrupted { .. }))
+            .count(),
+        1
+    );
+    budget.assert_settled_once(&store).await;
+    fixture.database.drop().await.unwrap();
+}

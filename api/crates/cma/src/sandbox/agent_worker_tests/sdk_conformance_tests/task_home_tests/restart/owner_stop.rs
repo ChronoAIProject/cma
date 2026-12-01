@@ -21,6 +21,11 @@ async fn owner_stop_without_capability_then_restart_with_retained_history() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
+async fn historical_owner_stop_restart_settles_turn_and_budget_once() {
+    history::exercise_receipt_transactions().await;
+}
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn historical_owner_stop_requires_close_proof_then_restarts_with_one_terminal_event() {
     for segmented in [false, true] {
         Box::pin(exercise_owner_stop_restart(true, segmented, false, None)).await;
