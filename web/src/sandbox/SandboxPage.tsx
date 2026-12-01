@@ -8,7 +8,6 @@ import { createPagePollDelay, sandboxPollKey } from './pollDelay';
 import type { SandboxDetail } from '../api/types';
 import { routePath, type AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
-import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
@@ -27,7 +26,7 @@ import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
 import { SandboxAdvanced } from './SandboxAdvanced';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
-import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
+import { useSandboxPageNavigation } from './useSandboxPageNavigation';
 import './SandboxPage.css';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { SharingDialog, useSharingAllowed } from '../resources/SharingDialog';
@@ -121,10 +120,6 @@ export function SandboxPage({
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
   // Opened for one client, so a changed or withdrawn client closes the dialog.
   const [sharingFor, setSharingFor] = useState<ResourceViewsClient>();
-  // Read once: the URL names the tab a refresh or a link asked for.
-  const [chosenTab, setChosenTab] = useState(() => readSandboxTab(window.location.search));
-  // Without one, a Sandbox still being prepared opens where its progress is.
-  const [firstTab, setFirstTab] = useState<SandboxTab>();
   const [connectionScope, setConnectionScope] = useState<{
     client: CmaWebClient;
     sandboxId: string;
@@ -136,8 +131,11 @@ export function SandboxPage({
     connectionScope?.viewerId === viewerId;
   const lifecycleReasonId = useId();
   const createReasonId = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  const documentTitle = state.status === 'ready' ? state.sandbox.name : 'Sandbox';
+  const { heading, activityTab, tab, selectTab, viewProgress } = useSandboxPageNavigation(
+    sandboxId,
+    state.status,
+    state.status === 'ready' ? state.sandbox : undefined,
+  );
   useEffect(() => {
     const abort = new AbortController();
     // A revision refresh restarts the effect while the same Sandbox still owes the wait.
@@ -254,10 +252,6 @@ export function SandboxPage({
       document.removeEventListener('visibilitychange', visible);
     };
   }, [client, sandboxId, request, views, viewerId, pollScope]);
-  useDocumentTitle(documentTitle);
-  useEffect(() => {
-    heading.current?.focus();
-  }, [sandboxId, state.status]);
   if (state.status === 'loading')
     return (
       <section className="sandbox-page" aria-busy="true">
@@ -291,13 +285,6 @@ export function SandboxPage({
   const actionContext = { busy: submitting, lifecycleBusy, stale, needsConnections };
   const childReason = sandboxCreateReason(sandbox, actionContext);
   const createReason = permissions.createAgent ? childReason : undefined;
-  if (firstTab === undefined)
-    setFirstTab(['provisioning', 'installing'].includes(sandbox.status) ? 'activity' : 'overview');
-  const tab = chosenTab ?? firstTab ?? 'overview';
-  const selectTab = (next: SandboxTab) => {
-    setChosenTab(next);
-    rememberSandboxTab(sandboxId, next);
-  };
   const runtime =
     sandbox.runtimeUpdate !== undefined && viewerId !== undefined && sandbox.owner === viewerId ? (
       <div ref={runtimePanel} tabIndex={-1}>
@@ -430,7 +417,8 @@ export function SandboxPage({
         sandbox={sandbox}
         pollError={pollError}
         stale={stale}
-        onViewProgress={tab === 'activity' ? undefined : () => selectTab('activity')}
+        heading={heading}
+        onViewProgress={tab === 'activity' ? undefined : viewProgress}
       />
       {viewerId !== undefined && sandbox.owner === viewerId && client.inspectSandboxRecovery ? (
         <SandboxRetainedRecovery
@@ -459,6 +447,7 @@ export function SandboxPage({
         createReason={childReason}
         runtime={runtime}
         selected={tab}
+        activityTab={activityTab}
         onSelect={selectTab}
         onAction={onAction}
         onNavigate={onNavigate}
