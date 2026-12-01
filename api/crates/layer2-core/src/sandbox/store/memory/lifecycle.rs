@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[async_trait]
 impl SandboxAdmissionStore for InMemorySandboxStore {
@@ -88,6 +89,23 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             }
             SandboxAdmissionName::Allocate(base) => allocated_name(&state, &sandbox.owner, base),
         };
+        if sandbox.runtime.is_none() && sandbox.operation_lease().is_none() {
+            let admitted_at_ms = crate::seconds_from_rfc3339(&admission.event_at)
+                .and_then(|seconds| i64::try_from(seconds).ok())
+                .and_then(|seconds| seconds.checked_mul(1_000))
+                .ok_or(SandboxStoreError::InvalidTransaction(
+                    "invalid sandbox admission clock",
+                ))?;
+            let lease = ActiveOpLease::successor(
+                None,
+                format!("create:{}", sandbox.id),
+                MajorOpKind::ProvisionSandbox,
+                "in-memory".into(),
+                admitted_at_ms,
+            )
+            .ok_or(SandboxStoreError::Conflict)?;
+            sandbox.hydrate_operation_lease(Some(lease));
+        }
         let mut candidate = state.clone();
         let id = sandbox.id.clone();
         create_record!(candidate, sandboxes, id.clone(), sandbox.clone())?;
@@ -314,6 +332,54 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         }
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn catalogue_admission_persists_the_initial_sandbox_operation() {
+    use crate::sandbox::lifecycle::OpExecPhase;
+    use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
+
+    let store = InMemorySandboxStore::default();
+    let mut fresh = sandbox();
+    fresh.status = SandboxStatus::Provisioning;
+    fresh.runtime = None;
+    fresh.credential.key_generation = 0;
+    fresh.credential.delivered = false;
+    fresh.credential.current = None;
+    fresh.revision = 1;
+    fresh.origin = SandboxOrigin::Trigger {
+        launch_id: "catalogue-admission".into(),
+    };
+    let name = SandboxAdmissionName::Exact(fresh.name.clone());
+    let admission = SandboxAdmission::new(fresh, name, 1, NOW.into()).unwrap();
+    let SandboxAdmissionResult::Created(created) = store
+        .admit_catalogue_sandbox(admission.clone())
+        .await
+        .unwrap()
+    else {
+        panic!("expected the first admission to create a Sandbox");
+    };
+    let lease = created.in_flight_operation().unwrap();
+    let admitted_at_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    assert_eq!(lease.op_id, format!("create:{}", created.id));
+    assert_eq!(lease.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(lease.originating_fence(), 1);
+    assert_eq!(lease.lease_until_ms, admitted_at_ms + 5_000);
+    assert_eq!(lease.deadline_at_ms, admitted_at_ms + 120_000);
+    assert_eq!(
+        store.admit_catalogue_sandbox(admission).await.unwrap(),
+        SandboxAdmissionResult::Existing(created.clone()),
+    );
+    assert_eq!(
+        store.due_sandbox_work(NOW, 10).await.unwrap(),
+        [created.id.clone()],
+    );
+    let events = store.sandbox_events(&created.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, SandboxEventKind::Created);
+    assert_eq!(store.get_sandbox(&created.id).await.unwrap(), Some(created));
 }
 
 fn name_in_use(state: &State, owner: &SubjectId, name: &str) -> bool {
