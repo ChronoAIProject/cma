@@ -27,8 +27,8 @@ fn evidence(stamp: &str) -> (HomeSnapshotExportRequest, HomeSnapshotExportReceip
             native_authority: None,
             volume_id: home.volume_id.clone(),
             request_sha256: home.computed_sha256(),
-            storage_reference: "home-pvc".into(),
-            storage_generation: "home-pvc-uid".into(),
+            storage_reference: "home-storage".into(),
+            storage_generation: "home-storage-generation".into(),
         },
         request: home,
     };
