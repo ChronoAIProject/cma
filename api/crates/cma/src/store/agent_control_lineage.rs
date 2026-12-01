@@ -3,13 +3,13 @@
 use layer2_core::sandbox::store::{
     AgentControlStoreError, AgentControlTarget, AgentRuntimeLineage, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, Sandbox, Workspace, Worktree};
-use mongodb::bson::doc;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent, Sandbox, Workspace, Worktree};
+use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 
 use super::agent_control_receipt::{read_control_receipts, StoredControlReceipts};
 use super::agents::read_agent;
-use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
 use super::work_claim_authority::without_ledger_maintenance;
 use super::workspaces::read_workspace;
@@ -32,6 +32,39 @@ pub(super) fn matches_retained_runtime(sandbox: &Sandbox, retained: &AgentRuntim
             .and_then(|home| home.attachment())
             .and_then(|home| home.identity().ok())
             .is_some_and(|identity| identity == retained.home_identity)
+}
+
+/// Confirm an ambiguous terminal commit using the exact lease and successor row.
+pub(super) async fn read_settled_agent_delete(
+    store: &MongoSandboxStore,
+    previous: &Agent,
+    lease: &ActiveOpLease,
+    finality: Document,
+) -> Result<bool, SandboxStoreError> {
+    let revision = previous
+        .revision
+        .checked_add(1)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let filter = doc! {"$and": [doc! {
+        "_id": previous.id.as_str(),
+        "owner": previous.owner.as_str(),
+        "sandbox_id": previous.sandbox_id.as_str(),
+        "workspace_id": previous.workspace_id.as_str(),
+        "worktree_id": previous.worktree_id.as_str(),
+        "status": "deleted",
+        "revision": signed(revision, "Agent Delete revision").map_err(SandboxStoreError::Corrupt)?,
+        "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
+    }, finality]};
+    let row = store
+        .agents
+        .find_one(filter)
+        .read_concern(ReadConcern::majority())
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    Ok(has_settled_agent_delete(&row, &read_agent(&row)?))
 }
 
 /// Validate standalone Delete finality from the same snapshot as the Agent.

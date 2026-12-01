@@ -251,7 +251,7 @@ impl MongoSandboxStore {
         layer2_core::sandbox::store::SandboxStoreError,
     > {
         use super::agent_control_lineage::{
-            fence_control_lineage, load_control_snapshot, LineageError,
+            fence_control_lineage, load_control_snapshot, read_settled_agent_delete, LineageError,
         };
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
         use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -432,6 +432,20 @@ impl MongoSandboxStore {
                 owner.epoch,
             ))),
             CommitOutcome::Retry(_) => Ok(None),
+            CommitOutcome::Unknown(error) if offline => {
+                let settled = read_settled_agent_delete(
+                    self,
+                    &snapshot.agent,
+                    &lease,
+                    doc! {"agent_delete_finality.kind": "offline"},
+                )
+                .await?;
+                if settled {
+                    Ok(None)
+                } else {
+                    Err(scoped_unavailable(error))
+                }
+            }
             CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
                 Err(scoped_unavailable(error))
             }

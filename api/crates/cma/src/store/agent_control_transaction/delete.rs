@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::store::{
-    agent_control_lineage::{load_control_snapshot, ControlSnapshot},
+    agent_control_lineage::{load_control_snapshot, read_settled_agent_delete, ControlSnapshot},
     outbox_debts::{DebtResource, DebtWriter, Origin, PendingIntent},
     sandbox_mongo::record_bson,
     workspace_removal::{IncarnationPath, TombstoneParent},
@@ -134,21 +134,15 @@ impl MongoSandboxStore {
         match commit_transaction(&mut tx).await {
             CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
             CommitOutcome::Unknown(_) => {
-                let recorded = self.agents.find_one(doc! {
-                    "_id": agent.id.as_str(),
-                    "sandbox_id": agent.sandbox_id.as_str(),
-                    "owner": agent.owner.as_str(),
-                    "status": "deleted",
-                    "op_lease.op_id": &lease.op_id,
-                    "op_lease.op_fence": number(lease.op_fence, "Delete fence")?,
-                    "agent_delete_finality": record_bson(response).map_err(SandboxStoreError::Corrupt)?,
-                }).read_concern(mongodb::options::ReadConcern::majority())
-                    .await.map_err(unavailable_store)?;
-                let valid = recorded.as_ref().is_some_and(|row| {
-                    super::super::agents::read_agent(row)
-                        .is_ok_and(|agent| has_settled_agent_delete(row, &agent))
-                });
-                if valid {
+                let finality = record_bson(response).map_err(SandboxStoreError::Corrupt)?;
+                if read_settled_agent_delete(
+                    self,
+                    agent,
+                    lease,
+                    doc! {"agent_delete_finality": finality},
+                )
+                .await?
+                {
                     Ok(TransitionOutcome::Applied)
                 } else {
                     Err(SandboxStoreError::Unavailable(
