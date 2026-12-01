@@ -335,7 +335,9 @@ describe('AG-UI transport safety', () => {
           'data: {"type":"RUN_STARTED"',
       ),
     );
-    await h.client.replay(agent, { follow: false, onEvent: h.onEvent });
+    await expect(
+      h.client.replay(agent, { follow: false, onEvent: h.onEvent }),
+    ).rejects.toBeInstanceOf(TransportError);
     expect(h.events).toHaveLength(1);
     expect(h.events[0]?.cursor).toBeUndefined();
   });
