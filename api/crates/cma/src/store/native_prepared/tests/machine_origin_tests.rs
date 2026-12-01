@@ -102,13 +102,8 @@ async fn managed_machine_origin_uses_the_exact_creation_and_native_home() {
         sandbox.owner = owner.clone();
         sandbox.runtime = native.payload.runtime.clone();
         sandbox.lifecycle.home = native.payload.home.clone();
-        if prepared {
-            sandbox.work.step = SandboxWorkStep::None;
-        } else {
-            sandbox.work.schedule(
-                SandboxWorkStep::WaitForCredentialRotation,
-                "2026-09-05T01:00:00Z".into(),
-            );
+        if !prepared {
+            sandbox.work.settle("2026-09-05T01:00:00Z".into());
         }
         if key == "cold-managed" {
             sandbox.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
