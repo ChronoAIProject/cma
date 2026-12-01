@@ -34,6 +34,45 @@ pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 
 impl MongoSandboxStore {
+    async fn put_launch_repair_mint_guard(
+        &self,
+        session: &mut mongodb::ClientSession,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<(), ApplyError> {
+        use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin, WriterError};
+        use layer2_core::sandbox::lifecycle::ActiveOpLease;
+        if !sandbox.credential.source.is_managed() {
+            return Ok(());
+        }
+        let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+        let lease = sandbox.operation_lease().ok_or_else(conflict)?;
+        let origin = Origin {
+            resource: DebtResource::Sandbox(sandbox.id.clone()),
+            sandbox_id: sandbox.id.clone(),
+            owner_id: sandbox.owner.clone(),
+            op_id: lease.op_id.clone(),
+            op_fence: lease.originating_fence(),
+            write_fence: lease.op_fence,
+        };
+        let mint = lease
+            .effect_keys(sandbox.id.as_str())
+            .credential_issuance_key();
+        let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+            .expect("the fixed lease duration fits in i64");
+        let admitted_at = lease.lease_until_ms - duration;
+        match self
+            .outbox_debts()
+            .put_guard(session, &origin, &mint, admitted_at)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(WriterError::Mongo(error)) => Err(ApplyError::Driver(error)),
+            Err(error) => Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                error.to_string(),
+            ))),
+        }
+    }
+
     pub(crate) async fn confirm_unbound_cold_create(
         &self,
         operation: &crate::sandbox::worker::fenced_timeout::OperationContext,
