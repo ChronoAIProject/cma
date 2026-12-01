@@ -1,13 +1,12 @@
 use super::*;
+use crate::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::checkpoint;
 use crate::sandbox::store::{
     SandboxEventStore, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
     WorkspaceAdmissionStore,
 };
-use crate::sandbox::{
-    AgentCleanupDebt, AgentWorkReceipt, AgentWorkStep, SandboxEventKind, SandboxLifecycleOperation,
-    SandboxReviveCause,
-};
+use crate::sandbox::{AgentCleanupDebt, SandboxEventKind};
 
 fn pause(store: &InMemorySandboxStore) -> Sandbox {
     let mut state = store.lock();
@@ -56,17 +55,15 @@ async fn paused_agent_admission_revives_once_and_replay_keeps_the_reservation() 
     assert_eq!(results[0].creation(), results[1].creation());
     let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(reviving.status, SandboxStatus::Reviving);
+    let lease = reviving.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     assert_eq!(
-        reviving.lifecycle.next_authority,
-        parent.lifecycle.next_authority + 1
+        lease.op_fence,
+        parent
+            .operation_lease()
+            .map_or(1, |previous| previous.op_fence + 1)
     );
-    assert!(matches!(
-        reviving.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::AgentCreation,
-            ..
-        })
-    ));
     assert!(!reviving.restores_agent(&results[0].creation().agent));
     assert_eq!(
         store.sandbox_events(&parent.id, 0, 20).await.unwrap().len(),
@@ -74,10 +71,10 @@ async fn paused_agent_admission_revives_once_and_replay_keeps_the_reservation() 
     );
 
     let mut claimed = reviving.clone();
-    claimed
-        .work
-        .claim("restore-worker".into(), NOW, "2026-09-05T00:15:00Z".into())
+    let claimed_lease = lease
+        .take_over("restore-worker".into(), lease.lease_until_ms)
         .unwrap();
+    claimed.hydrate_operation_lease(Some(claimed_lease));
     store
         .lock()
         .sandboxes
@@ -132,13 +129,11 @@ async fn paused_workspace_admission_is_atomic_and_conflicts_leave_it_paused() {
     let admitted = store.admit_workspace(request).await.unwrap();
     assert!(matches!(admitted, WorkspaceAdmissionResult::Created(_)));
     let reviving = store.get_sandbox(&paused.id).await.unwrap().unwrap();
-    assert!(matches!(
-        reviving.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::WorkspaceCreation,
-            ..
-        })
-    ));
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    let lease = reviving.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_fence, 1);
     let events = store.sandbox_events(&paused.id, 0, 20).await.unwrap();
     assert_eq!(events.len(), 2);
     assert!(matches!(
@@ -158,19 +153,17 @@ async fn restore_exclusion_requires_no_checkpoint_membership_or_runtime_effect_h
     let reviving = store.get_sandbox(&paused.id).await.unwrap().unwrap();
     assert!(!reviving.restores_agent(&creation.agent));
     let mut changed = creation.agent.clone();
-    changed.work.cleanup_debt.push(AgentCleanupDebt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: "add".into(),
-        request_sha256: "a".repeat(64),
-    });
+    changed.work.cleanup_debt.push(AgentCleanupDebt::open(
+        format!("agent:{}:open:v1", changed.id),
+        "a".repeat(64),
+    ));
     assert!(reviving.restores_agent(&changed));
     changed.work.cleanup_debt.clear();
-    changed.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: "add".into(),
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    });
+    changed.work.original_open = Some(OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", changed.id),
+        "a".repeat(64),
+        NOW.into(),
+    ));
     assert!(reviving.restores_agent(&changed));
     let mut checkpoint_member = creation.agent;
     checkpoint_member

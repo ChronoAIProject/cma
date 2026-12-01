@@ -1,5 +1,6 @@
 use crate::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
     Agent, AgentCleanupDebt, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason,
     AgentWorkReceipt, AgentWorkState, AgentWorkStep, ConversationState, FirstMessageRecord,
@@ -884,6 +885,44 @@ fn claimed(
     status: AgentStatus,
     worktree_status: WorktreeStatus,
 ) -> (Agent, Worktree) {
+    let (mut agent, worktree) = fixture_agent(status, worktree_status);
+    agent.work = AgentWorkState::new(step, NOW.into());
+    if matches!(
+        step,
+        AgentWorkStep::FenceInteraction
+            | AgentWorkStep::CloseProcess
+            | AgentWorkStep::PublishStopped
+    ) {
+        agent.requested_stop_reason = Some(AgentStopReason::Owner);
+    }
+    agent
+        .work
+        .claim("worker".into(), NOW, LEASE_END.into())
+        .unwrap();
+    (agent, worktree)
+}
+
+fn claimed_operation(
+    kind: MajorOpKind,
+    status: AgentStatus,
+    worktree_status: WorktreeStatus,
+) -> (Agent, Worktree) {
+    let (mut agent, worktree) = fixture_agent(status, worktree_status);
+    let admitted_at =
+        i64::try_from(crate::seconds_from_rfc3339(AT).unwrap()).unwrap() * 1_000 - 1_000;
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-operation".into(),
+        kind,
+        "worker".into(),
+        admitted_at,
+    )
+    .unwrap();
+    agent.hydrate_operation_lease(Some(lease));
+    (agent, worktree)
+}
+
+fn fixture_agent(status: AgentStatus, worktree_status: WorktreeStatus) -> (Agent, Worktree) {
     let id = AgentId("agt_validator".into());
     let worktree_id = WorktreeId("wkt_validator".into());
     let mut agent = Agent {
@@ -923,7 +962,7 @@ fn claimed(
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(step, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -955,18 +994,6 @@ fn claimed(
         AgentStatus::Failed => agent.failure = Some(typed("startup_failed")),
         _ => {}
     }
-    if matches!(
-        step,
-        AgentWorkStep::FenceInteraction
-            | AgentWorkStep::CloseProcess
-            | AgentWorkStep::PublishStopped
-    ) {
-        agent.requested_stop_reason = Some(AgentStopReason::Owner);
-    }
-    agent
-        .work
-        .claim("worker".into(), NOW, LEASE_END.into())
-        .unwrap();
     let worktree = Worktree {
         id: worktree_id,
         workspace_id: agent.workspace_id.clone(),
