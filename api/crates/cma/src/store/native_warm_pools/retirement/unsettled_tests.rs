@@ -7,8 +7,8 @@ use super::{
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use layer2_core::sandbox::{
     SandboxHome, SandboxHomeRestore, SandboxHomeRestoreEvidence, SandboxHomeRestoreEvidenceKind,
-    SandboxLifecycleOperation, SandboxReviveFailureClass, SandboxRuntimeUpdateRequest,
-    SandboxRuntimeUpdateState, SandboxSupersededHome, TypedFailure,
+    SandboxReviveFailureClass, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
+    SandboxSupersededHome, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::NativePoolCleanup, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
@@ -165,17 +165,6 @@ fn settled_non_native_and_ephemeral_sandboxes_never_block_native_pool_retirement
     let mut reviving = active_sandbox("reviving-ephemeral");
     reviving.status = SandboxStatus::Reviving;
     reviving.runtime.as_mut().unwrap().runtime_version = old_image.clone();
-    reviving.lifecycle.operation = Some(SandboxLifecycleOperation::Pause {
-        authority: layer2_core::sandbox::SandboxLifecycleAuthority {
-            operation_id: "op-1".into(),
-            generation: 1,
-            requested_at: "2026-11-29T00:00:00Z".into(),
-            writer_resume_token: None,
-            writer_resume_generation: 0,
-        },
-        phase: layer2_core::sandbox::SandboxPausePhase::TeardownRuntime,
-        checkpoint_epoch: None,
-    });
     assert!(matches!(
         owned_home(&reviving, &target, &image).unwrap(),
         Owned::Blocked
@@ -238,7 +227,6 @@ fn retiring_sandbox_exempted_only_when_native_cleaned_and_runtime_absent() {
     sandbox.status = SandboxStatus::Retiring;
     sandbox.runtime = None;
     sandbox.lifecycle.suspended_runtime = None;
-    sandbox.lifecycle.operation = None;
     {
         let native = sandbox
             .lifecycle
