@@ -245,6 +245,14 @@ pub(super) fn publish(
         .map_err(corrupt)?;
     next.work.settle(at.to_owned());
     next.hydrate_operation_fence(lease.op_fence);
+    let open = crate::sandbox::OriginalOpenReceipt::from_startup(
+        lease.op_id.clone(),
+        lease.originating_fence(),
+        proof,
+        at.to_owned(),
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    next.work.original_open = Some(open);
     next.conversation.last_seq = next
         .conversation
         .last_seq

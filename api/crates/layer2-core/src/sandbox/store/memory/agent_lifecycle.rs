@@ -171,6 +171,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         lease_duration: std::time::Duration,
     ) -> Result<Option<Agent>, SandboxStoreError> {
         if !scope.accepts(candidate)
+            || crate::sandbox_shard_id(candidate.sandbox_id.as_str()) != candidate.shard_id
             || scope.protocol != crate::agent_ownership::PROTOCOL_VERSION
             || scope.member_instance_id.trim().is_empty()
             || lease_duration.as_secs() == 0
