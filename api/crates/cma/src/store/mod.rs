@@ -234,6 +234,10 @@ mod sandbox_quarantine;
 mod sandbox_reconciliation;
 mod sandbox_sessions;
 mod sandbox_transactions;
+pub(crate) use sandbox_transactions::atomic_update::{
+    ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
+    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
+};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
