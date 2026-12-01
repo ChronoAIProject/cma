@@ -188,12 +188,12 @@ async fn unknown_common_commit_recovers_without_a_second_reservation() {
     test.commands.unknown.store(true, Ordering::SeqCst);
     let body = Some(json!({"text":"one"}));
     assert_eq!(
-        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
-            .await
-            .0,
-        StatusCode::SERVICE_UNAVAILABLE
+        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
+            .await,
+        (StatusCode::ACCEPTED, json!({"queued":true}))
     );
     let original = records(&test).await;
+    assert_eq!(original.len(), 1);
     assert_eq!(
         agents_tests::json_response(&test.router, request("admin", "input", "one", body)).await,
         (StatusCode::ACCEPTED, json!({"queued":true}))
