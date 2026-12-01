@@ -16,6 +16,7 @@ use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTI
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
 
+pub(super) mod cascade;
 pub(super) mod orphan;
 mod scoped;
 use orphan::OrphanDeferral;
@@ -95,6 +96,16 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(agents)
+    }
+
+    async fn advance_workspace_removal_children(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        at: &str,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        cascade::advance(self, claimed, parent, lease, at).await
     }
 
     async fn fence_expired_workspace_effect(

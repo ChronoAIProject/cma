@@ -284,17 +284,33 @@ impl WorkspaceWorker {
         {
             return self.fence_expired_removal(workspace, &lease, now).await;
         }
-        let children = self
-            .dependencies
-            .store
-            .workspace_removal_agents(&workspace)
-            .await?;
-        if children
-            .iter()
-            .any(|child| child.status != layer2_core::sandbox::AgentStatus::Deleted)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
+        let children = if lease.phase == OpExecPhase::FencingRollback {
+            let children = self
+                .dependencies
+                .store
+                .workspace_removal_agents(&workspace)
+                .await?;
+            children
+                .iter()
+                .all(|child| child.status == layer2_core::sandbox::AgentStatus::Deleted)
+                .then_some(children)
+        } else if parent.status == SandboxStatus::Active {
+            self.dependencies
+                .store
+                .advance_workspace_removal_children(&workspace, &parent, &lease, &rfc3339_at(now))
+                .await?
+        } else {
+            None
+        };
+        let Some(children) = children else {
+            return self
+                .handle_failure(
+                    workspace,
+                    WorkerFailure::retryable("Workspace removal is waiting for child settlement"),
+                    now,
+                )
+                .await;
+        };
         let (observed, runtime) = match self.runtime(&workspace).await {
             Ok(value) => value,
             Err(error) => return self.handle_failure(workspace, error, now).await,

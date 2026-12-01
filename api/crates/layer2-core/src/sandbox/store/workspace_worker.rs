@@ -5,7 +5,9 @@ use crate::ids::WorkspaceId;
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
-use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
+use crate::sandbox::{
+    AgentStatus, SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree,
+};
 
 use super::{
     Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
@@ -134,6 +136,37 @@ impl Workspace {
         Ok(paths)
     }
 
+    /// Select the next Agent operation while a Workspace removal holds its admitted victim set.
+    pub fn removal_agent_action(parent: SandboxStatus, child: AgentStatus) -> Option<MajorOpKind> {
+        use crate::sandbox::lifecycle::{
+            admit, AdmissionDecision, AdmissionRequest, AdmissionState,
+        };
+
+        let (kind, requested) = match (parent, child) {
+            (
+                SandboxStatus::Active,
+                AgentStatus::Starting
+                | AgentStatus::Ready
+                | AgentStatus::Working
+                | AgentStatus::WaitingApproval,
+            ) => (MajorOpKind::StopAgent, AdmissionRequest::StopAgent(child)),
+            (SandboxStatus::Active, AgentStatus::Stopped | AgentStatus::Failed)
+            | (
+                SandboxStatus::Paused,
+                AgentStatus::Paused | AgentStatus::Stopped | AgentStatus::Failed,
+            ) => (
+                MajorOpKind::DeleteAgent,
+                AdmissionRequest::DeleteAgent(child),
+            ),
+            _ => return None,
+        };
+        matches!(
+            admit(AdmissionState::new(parent), requested),
+            AdmissionDecision::Admit | AdmissionDecision::Preempt
+        )
+        .then_some(kind)
+    }
+
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {
@@ -203,6 +236,20 @@ pub trait WorkspaceWorkerStore: Send + Sync {
     ) -> Result<Vec<Agent>, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction(
             "Workspace removal victim inventory is unavailable",
+        ))
+    }
+
+    /// Under the exact removal custody, stage the next child control or return final Agents.
+    /// A pending child leaves the Workspace scheduled for another pass.
+    async fn advance_workspace_removal_children(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace removal child control is unavailable",
         ))
     }
 
