@@ -6,6 +6,7 @@ mod catalog;
 mod checksums;
 mod coverage;
 mod execute;
+mod human_report;
 mod redlines;
 mod report;
 mod review;
@@ -62,7 +63,7 @@ fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
     let verified = (|| {
         let bundle = EvidenceBundle::read(directory)?;
         let report = report::compute(directory, &bundle)?;
-        report::write(directory, &report)?;
+        report::write(directory, &report, &bundle.manifest)?;
         let review = review::verify(directory, &report, |decision, _| {
             tracing::debug!(
                 role = ?decision.role,

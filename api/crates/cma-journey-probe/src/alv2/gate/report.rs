@@ -6,8 +6,9 @@ use crate::alv2::{
     reconcile::combine,
     sandbox,
     types::{
-        CaseClass, Check, CheckOperator, Execution, FactValue, Id, OperationResult, PlanCase,
-        PreflightStatus, Purpose, Report, ReportCoverage, Row, RowReport, Sample, Verdict,
+        CaseClass, Check, CheckOperator, Execution, FactValue, Id, Manifest, OperationResult,
+        PlanCase, PreflightStatus, Purpose, Report, ReportCoverage, Row, RowReport, Sample,
+        Verdict,
     },
     workspace_agent,
 };
@@ -374,12 +375,13 @@ pub(super) fn missing(check_id: &str) -> Check {
     }
 }
 
-pub(super) fn write(directory: &Path, report: &Report) -> Result<()> {
+pub(super) fn write(directory: &Path, report: &Report, manifest: &Manifest) -> Result<()> {
     let mut json =
         serde_json::to_vec_pretty(report).map_err(|_| Error::Invalid("qualification report"))?;
     json.push(b'\n');
     write_if_new(&directory.join("summary.json"), &json)?;
-    write_if_new(&directory.join("summary.md"), markdown(report).as_bytes())?;
+    let markdown = super::human_report::render(report, manifest);
+    write_if_new(&directory.join("summary.md"), markdown.as_bytes())?;
     super::checksums::write(directory).map_err(|_| Error::Invalid("qualification checksum index"))
 }
 
@@ -415,72 +417,6 @@ fn write_if_new(path: &Path, bytes: &[u8]) -> Result<()> {
     })();
     let _ = std::fs::remove_file(pending);
     result
-}
-
-fn markdown(report: &Report) -> String {
-    use std::fmt::Write;
-    let mut text =
-        format!(
-        "# Qualification report\n\nRun `{}` for candidate `{}` has evidence verdict **{:?}**.\n\n",
-        report.run_id.as_str(), report.candidate_commit.as_str(), report.global_verdict,
-    );
-    writeln!(
-        text,
-        "Review payload SHA-256 `{}`\n",
-        report.review_payload_sha256.as_str()
-    )
-    .unwrap();
-    writeln!(
-        text,
-        "| Row | Planned | Completed | Failed | Blocked | Realism | Verdict |"
-    )
-    .unwrap();
-    writeln!(text, "| --- | ---: | ---: | ---: | ---: | ---: | --- |").unwrap();
-    for row in &report.rows {
-        writeln!(
-            text,
-            "| {} | {} | {} | {} | {} | {} | {:?} |",
-            coverage::requirement(row.row_id).id,
-            row.planned_cases.get(),
-            row.completed_cases.get(),
-            row.failed_cases.get(),
-            row.blocked_cases.get(),
-            row.realism_pass_count.get(),
-            row.verdict,
-        )
-        .unwrap();
-    }
-    for row in &report.rows {
-        if row.populations.is_empty() {
-            continue;
-        }
-        writeln!(
-            text,
-            "\n## {} populations\n\n| Population | Metric | Measured | P50 ns | P95 ns | Max ns |",
-            coverage::requirement(row.row_id).id
-        )
-        .unwrap();
-        writeln!(text, "| --- | --- | ---: | ---: | ---: | ---: |").unwrap();
-        for stats in &row.populations {
-            let display = |v: Option<crate::alv2::types::Ns>| {
-                v.map(|value| value.get().to_string())
-                    .unwrap_or_else(|| "—".into())
-            };
-            writeln!(
-                text,
-                "| {} | {} | {} / {} | {} | {} | {} |",
-                stats.population.as_str(),
-                stats.metric.as_str(),
-                stats.n.get(),
-                stats.n_planned.get(),
-                display(stats.p50_ns),
-                display(stats.p95_ns),
-                display(stats.max_ns)
-            )
-            .unwrap();
-        }
-    }
-    text
 }
 
 fn review_digest(report: &Report) -> Result<crate::alv2::types::Sha> {
