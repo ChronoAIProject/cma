@@ -17,9 +17,6 @@ use super::support::{
 use super::SandboxWorker;
 use crate::sandbox::runtime_mapping::sandbox_spec;
 
-#[path = "../native_create.rs"]
-mod native_create;
-
 impl SandboxWorker {
     pub(super) fn provision(
         &self,

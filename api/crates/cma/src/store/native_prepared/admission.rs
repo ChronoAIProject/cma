@@ -4,12 +4,146 @@ use super::{
     model::{Ownership, Record},
     read, NativePreparedPlan,
 };
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_admission::AdmissionError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
-use layer2_core::profiles::WorkspaceProfileSnapshot;
+use layer2_core::profiles::{
+    WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
+};
+use layer2_core::sandbox::binding::ProviderBinding;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::SandboxAdmission;
 use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStoreError};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::WorkspaceId;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    ClientSession,
+};
+
+const COLD_WORKSPACE: &str = "op_create_workspace";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct AdmittedColdWorkspace {
+    id: WorkspaceId,
+    profile: WorkspaceProfileContent,
+}
+
+impl MongoSandboxStore {
+    /// Capture the initial Workspace while the caller still owns admission, its
+    /// protected settings snapshot and any binding admission fence.
+    pub(in crate::store) async fn pin_cold_create_workspace(
+        &self,
+        tx: &mut ClientSession,
+        admission: &SandboxAdmission,
+        ctx: &OperationContext,
+        default_profile: &WorkspaceProfileRef,
+        parent: &mut Document,
+    ) -> Result<(), AdmissionError> {
+        let missing = || domain(SandboxStoreError::Conflict);
+        let seed = if let Some(fence) = &admission.binding {
+            // The binding admission CAS already serialized this read with
+            // environment replacement and retirement in the same session.
+            let row = self
+                .bindings
+                .records
+                .find_one(doc! {"_id": &fence.binding_id})
+                .session(&mut *tx)
+                .await
+                .map_err(AdmissionError::Driver)?
+                .ok_or_else(missing)?;
+            let binding: ProviderBinding = crate::store::sandbox_mongo::read_record(&row)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
+            fence
+                .require_sandbox(&binding, &admission.sandbox)
+                .map_err(domain)?;
+            let environment = binding.profile.environment.ok_or_else(missing)?;
+            AdmittedColdWorkspace {
+                id: binding.workspace_id,
+                profile: environment.workspace,
+            }
+        } else {
+            let reference = admission
+                .sandbox
+                .profile
+                .content
+                .workspace_profiles
+                .first()
+                .unwrap_or(default_profile);
+            let database = self.client.database(&self.sandboxes.namespace().db);
+            let row = database.collection::<Document>(crate::store::sandbox_mongo::WORKSPACE_PROFILE_REVISIONS)
+                .find_one(doc! {"profile_id": reference.id.as_str(), "revision": i64::from(reference.revision)})
+                .session(&mut *tx).await.map_err(AdmissionError::Driver)?.ok_or_else(missing)?;
+            let profile = crate::store::workspace_profiles::read_revision(&row)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?
+                .content;
+            let key = ctx.keys().supervisor_operation_key("default-workspace");
+            AdmittedColdWorkspace {
+                id: WorkspaceId(format!("wks_{key}")),
+                profile,
+            }
+        };
+        seed.profile
+            .validate()
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        parent.insert(
+            COLD_WORKSPACE,
+            mongodb::bson::serialize_to_document(&seed)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn read_executing_create(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.executing_create_row(ctx)
+            .await?
+            .as_ref()
+            .map(crate::store::sandboxes::read_sandbox)
+            .transpose()
+    }
+
+    pub(crate) async fn read_cold_create_workspace(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(Sandbox, WorkspaceId, WorkspaceProfileContent)>, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let Some(row) = self.executing_create_row(ctx).await? else {
+            return Ok(None);
+        };
+        let parent = crate::store::sandboxes::read_sandbox(&row)?;
+        let seed: AdmittedColdWorkspace = row
+            .get_document(COLD_WORKSPACE)
+            .cloned()
+            .and_then(mongodb::bson::deserialize_from_document)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(Some((parent, seed.id, seed.profile)))
+    }
+
+    async fn executing_create_row(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Document>, SandboxStoreError> {
+        let phase = crate::store::work_schema::sandbox_phase_filter(
+            "provisioning",
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )?;
+        self.sandboxes
+            .find_one(doc! {"$and": [phase,
+                {"$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]}}
+            ]})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::store) enum ClaimOutcome {

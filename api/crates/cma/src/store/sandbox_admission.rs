@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
-use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
     SandboxLimitClass, SandboxStoreError,
@@ -19,9 +18,7 @@ use super::sandbox_transactions::{
     atomic_create::{create_admission_context, insert_create_with_guard},
     ApplyError as CreateApplyError,
 };
-use super::sandboxes::{admitted_sandbox_document, read_sandbox, read_sandbox_admission_replay};
-use super::work_schema::sandbox_phase_filter;
-use crate::sandbox::worker::fenced_timeout::OperationContext;
+use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
 
 mod canary;
 mod catalogue;
@@ -33,23 +30,6 @@ mod runtime_image_origin;
 
 const REPLAY_CANDIDATE_LIMIT: i64 = 2;
 
-impl MongoSandboxStore {
-    pub(crate) async fn read_executing_create(
-        &self,
-        ctx: &OperationContext,
-    ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        let phase = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
-        let row = self
-            .sandboxes
-            .find_one(doc! {"$and": [phase,
-                {"$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]}}
-            ]})
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        row.as_ref().map(read_sandbox).transpose()
-    }
-}
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
@@ -310,7 +290,7 @@ where
         appended_at: admission.event_at.clone(),
         kind: SandboxEventKind::Created,
     };
-    let parent = admitted_sandbox_document(
+    let mut parent = admitted_sandbox_document(
         &sandbox,
         1,
         &admission.name,
@@ -320,6 +300,17 @@ where
     let admitted_at = DateTime::now();
     let ctx = create_admission_context(store, &sandbox, prepared_outcome == "hit", admitted_at)
         .map_err(AdmissionError::Domain)?;
+    if prepared_outcome != "hit" {
+        store
+            .pin_cold_create_workspace(
+                session,
+                admission,
+                &ctx,
+                &protected.settings().defaults.workspace_profile,
+                &mut parent,
+            )
+            .await?;
+    }
     insert_create_with_guard(
         store,
         session,
