@@ -13,10 +13,7 @@ use layer3_adapter::wire::v4::{
     BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::{
-    CredentialFrame, RuntimeCredential, RuntimeStatus, RuntimeStatusRequest, WorkspaceRequest,
-    WorkspaceSource,
-};
+use layer3_adapter::{RuntimeStatus, RuntimeStatusRequest};
 
 use super::indexed_tests::fixture::{
     commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
@@ -80,25 +77,6 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.root).unwrap();
     }
-}
-
-// Child fixtures still use these builders until their lifecycle scenarios move to v4.
-fn credential() -> RequestFrame {
-    RequestFrame::Credential(CredentialFrame {
-        operation_id: "persistent-credential".into(),
-        value: RuntimeCredential::new("opaque-test-credential"),
-        custody_generation: Some(1),
-        github_route: None,
-    })
-}
-
-fn workspace() -> RequestFrame {
-    RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-        "workspace:workspace:prepare:v1",
-        "workspace",
-        "project",
-        WorkspaceSource::Init,
-    ))
 }
 
 fn status(response: ResponseFrame) -> RuntimeStatus {
