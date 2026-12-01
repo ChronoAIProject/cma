@@ -1,6 +1,5 @@
 use super::*;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest};
-use crate::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use crate::RuntimeObservation;
 use std::sync::Mutex;
 
 pub(in crate::hosted) struct Files {
@@ -48,16 +47,6 @@ impl HostedBackend for Files {
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
         unreachable!()
     }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: super::super::HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        unreachable!()
-    }
     async fn exchange(
         &self,
         handle: &RuntimeHandle,
@@ -77,8 +66,6 @@ impl HostedBackend for Files {
                     agent_skill_upgrade: false,
                     agent_model_catalog: false,
                     agent_browser: false,
-                    agent_resource_preparation: false,
-                    agent_process_restart: false,
                     exact_github_credential_route: false,
                     github_repository_scope: false,
                     sandbox_id: identity.sandbox_id,
