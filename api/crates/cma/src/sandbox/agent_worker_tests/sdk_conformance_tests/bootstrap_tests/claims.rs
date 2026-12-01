@@ -2,52 +2,60 @@ use super::*;
 
 #[tokio::test(start_paused = true)]
 async fn bootstrap_stop_preempts_the_workspace_readiness_lease() {
+    use super::super::super::startup_scheduling_tests::try_claim_memory_startup;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+
     for reason in [AgentStopReason::Owner, AgentStopReason::SandboxRetired] {
         let fixture = BootstrapHarness::new().await;
         let h = &fixture.harness;
+        h.backend.record_receiver_observations();
         let agent = fixture.admit(None).await;
-        let lease_end = h.now + Duration::from_secs(18 * 60);
-        let claimed = h
-            .store
-            .claim_agent_work(
-                &agent.id,
-                "workspace-waiter",
-                rfc3339_at(h.now),
-                rfc3339_at(lease_end),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let stop_at = h.now + Duration::from_secs(1);
+        assert!(try_claim_memory_startup(h, &agent).await.is_none());
+        assert_eq!(h.stored(&agent.id).await, agent);
+        fixture.ready().await;
+        let claim = try_claim_memory_startup(h, &agent).await.unwrap();
+        assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+        assert_eq!(
+            h.store.startup_custody(&claim, None).await.unwrap(),
+            Some(claim.lease.clone())
+        );
+        let stop_at = SystemTime::now();
+        let requests_before = h.backend.requests().await.len();
         h.store
             .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&claimed),
+                target: AgentControlTarget::from(&claim.agent),
                 reason: reason.clone(),
                 requested_at: rfc3339_at(stop_at),
             })
             .await
             .unwrap();
-        assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
         let closing = h.stored(&agent.id).await;
-        assert_eq!(closing.work.step, AgentWorkStep::CloseProcess);
-        assert_eq!(closing.work.ready_at, rfc3339_at(stop_at));
+        assert_eq!(closing.status, AgentStatus::Stopping);
+        assert_eq!(closing.requested_stop_reason, Some(reason.clone()));
 
-        // A waiter that resumes after fencing cannot advance startup, even if
-        // the parents become ready within its original lease.
-        fixture.ready().await;
-        let requests_before = h.backend.requests().await.len();
-        h.worker
-            .execute_claimed_for_test(claimed, stop_at)
+        // Even a live StartAgent lease loses custody when Stop wins the row.
+        assert!(h
+            .store
+            .startup_custody(&claim, None)
             .await
-            .unwrap();
+            .unwrap()
+            .is_none());
+        assert!(try_claim_memory_startup(h, &agent).await.is_none());
         assert_eq!(h.stored(&agent.id).await, closing);
-        assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
-        assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
+        assert!(closing.has_no_runtime_effects());
+
+        for _ in 0..3 {
+            if h.stored(&agent.id).await.status == AgentStatus::Stopped {
+                break;
+            }
+            assert!(h.worker.run_one(&agent.id, stop_at).await.unwrap());
+        }
         let stopped = h.stored(&agent.id).await;
         assert_eq!(stopped.status, AgentStatus::Stopped);
         assert_eq!(stopped.stop_reason, Some(reason));
         assert_eq!(stopped.stopped_at, Some(rfc3339_at(stop_at)));
         assert_eq!(h.backend.requests().await.len(), requests_before);
+        assert!(h.backend.open_agent_complete_observations().is_empty());
     }
 }
 
