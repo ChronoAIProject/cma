@@ -14,7 +14,7 @@ use layer2_core::sandbox::{
 };
 use layer2_core::{rfc3339_at, WorkspaceId};
 use layer3_adapter::{
-    RuntimeHandle, SandboxAdapter, WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest,
+    RuntimeHandle, SandboxAdapter, WorkspaceRequest, WorkspaceSetupRequest,
     WorkspaceSource as RuntimeWorkspaceSource,
 };
 
@@ -197,89 +197,6 @@ impl WorkspaceWorker {
                 )
                 .await
             }
-        }
-    }
-
-    async fn remove(&self, workspace: Workspace, now: SystemTime) -> Result<(), SandboxStoreError> {
-        let parent = self
-            .dependencies
-            .store
-            .get_sandbox(&workspace.sandbox_id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
-        if let Some(failure) = removal::removal_parent_blocker(&parent, &workspace) {
-            return self.handle_failure(workspace, failure, now).await;
-        }
-        match self.remove_child_agents(&workspace, now).await {
-            Ok(true) => {}
-            Ok(false) => {
-                return self
-                    .advance(
-                        workspace,
-                        WorkspaceWorkStep::Remove,
-                        now + Duration::from_secs(1),
-                    )
-                    .await
-            }
-            Err(failure) => return self.handle_failure(workspace, failure, now).await,
-        }
-        let parent = self
-            .dependencies
-            .store
-            .get_sandbox(&workspace.sandbox_id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
-        if let Some(failure) = removal::removal_parent_blocker(&parent, &workspace) {
-            return self.handle_failure(workspace, failure, now).await;
-        }
-        // Retirement already removed the entire home. Never revive it merely to delete a directory.
-        if parent.owner == workspace.owner
-            && parent.status == SandboxStatus::Retired
-            && parent.retired_at.is_some()
-            && parent.runtime.is_none()
-            && parent.lifecycle.checkpoint_capture.is_none()
-            && parent.lifecycle.operation.is_none()
-            && parent.lifecycle.runtime_provision.is_none()
-            && parent.validate().is_ok()
-        {
-            match self.dependencies.adapter.runtime_inventory().await {
-                Ok(inventory)
-                    if inventory
-                        .iter()
-                        .all(|runtime| runtime.sandbox_id != parent.id.as_str()) =>
-                {
-                    return self.mark_removed(workspace, now).await
-                }
-                Ok(_) => {
-                    return self
-                        .handle_failure(
-                            workspace,
-                            WorkerFailure::retryable("retired sandbox runtime is still present"),
-                            now,
-                        )
-                        .await
-                }
-                Err(error) => return self.handle_failure(workspace, failure(error), now).await,
-            }
-        }
-        let (_, runtime) = match self.runtime(&workspace).await {
-            Ok(value) => value,
-            Err(failure) => return self.handle_failure(workspace, failure, now).await,
-        };
-        let request = WorkspaceRemoveRequest::new(
-            workspace.operation_id(WorkspaceWorkStep::Remove),
-            workspace.id.to_string(),
-            workspace.name.clone(),
-        );
-        layer2_core::sandbox::store::WorkAuthority::current()?;
-        match self
-            .dependencies
-            .adapter
-            .remove_workspace(&runtime, &request)
-            .await
-        {
-            Ok(()) => self.mark_removed(workspace, now).await,
-            Err(error) => self.handle_failure(workspace, failure(error), now).await,
         }
     }
 
