@@ -1,10 +1,11 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { ManagerNavigation } from './ManagerNavigation';
 import { navigationFixture } from '../test/hierarchy';
-import { chooseOption, expandNavigationFilters } from '../test/select';
+import { chooseOption, expandNavigationFilters, openedOptions } from '../test/select';
 
 const items = ['provisioning', 'installing', 'retiring', 'retired'].map((status) => {
   const item = navigationFixture()[0]!;
@@ -47,6 +48,92 @@ async function environments(user: ReturnType<typeof userEvent.setup>) {
   await expandNavigationFilters(user);
 }
 afterEach(() => vi.restoreAllMocks());
+
+it.each([
+  ['shared', 'Shared', 'true', null],
+  ['organization:org_research', 'Research (Organization)', 'false', 'org_research'],
+] as const)(
+  'keeps Personal pause filters local and recovers a saved Pausing filter in %s',
+  async (scope, scopeLabel, shared, organization) => {
+    const queries: URLSearchParams[] = [];
+    const client = createClient({
+      baseUrl: 'https://fixture.invalid',
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/organizations')
+          return Response.json({
+            items: [{ id: 'org_research', role: 'viewer', display_name: 'Research' }],
+          });
+        expect(url.pathname).toBe('/api/v1/agents/provenance');
+        queries.push(url.searchParams);
+        return Response.json({ items: [] });
+      },
+    });
+    sessionStorage.setItem(
+      `cma:navigation-filters:v1:${JSON.stringify([location.origin, props.viewerId, scope])}`,
+      JSON.stringify({ agent: 'pausing', sandbox: 'all' }),
+    );
+    const pauseItems = [...navigationFixture('pausing'), ...navigationFixture('paused')];
+    const navigation = { ...props.navigation, items: [pauseItems[0]!] };
+    function Host({ paused = false }: { readonly paused?: boolean }) {
+      const [activeScope, setActiveScope] = useState('');
+      return (
+        <ManagerNavigation
+          {...props}
+          client={client}
+          scope={activeScope}
+          onScope={setActiveScope}
+          navigation={paused ? { ...navigation, items: [pauseItems[1]!] } : navigation}
+        />
+      );
+    }
+
+    const view = render(<Host />);
+    const user = userEvent.setup();
+    await expandNavigationFilters(user);
+    const filter = 'Agent status filter';
+    await chooseOption(user, filter, /^Pausing$/);
+    expect(screen.getByRole('treeitem', { name: /Pausing/ })).toBeVisible();
+    await chooseOption(user, filter, /^Paused$/);
+    expect(screen.queryByRole('treeitem', { name: /Pausing/ })).not.toBeInTheDocument();
+    view.rerender(<Host paused />);
+    expect(screen.getByRole('treeitem', { name: /Paused/ })).toBeVisible();
+    await chooseOption(user, filter, /^Pausing$/);
+
+    await chooseOption(user, 'Navigation scope', scopeLabel);
+    expect(screen.getByRole('button', { name: filter })).toHaveTextContent('All statuses');
+    await screen.findByText('No Agents match this scope and status on this page.');
+    expect(queries).toHaveLength(1);
+    expect(queries[0]?.get('task_status')).toBeNull();
+    expect(queries[0]?.get('shared')).toBe(shared);
+    expect(queries[0]?.get('organization')).toBe(organization);
+    expect(await openedOptions(user, filter)).toEqual([
+      'All statuses',
+      'Ready to start',
+      'Turn ended',
+      'Working',
+      'Waiting for approval',
+      'Preparing',
+      'Paused',
+      'Stopped',
+      'Failed',
+      'Status unavailable',
+    ]);
+    await user.click(screen.getByRole('menuitemradio', { name: /^Paused$/ }));
+    await waitFor(() => expect(queries.at(-1)?.get('task_status')).toBe('paused'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    await chooseOption(user, 'Navigation scope', 'Personal');
+    expect(screen.getByRole('button', { name: filter })).toHaveTextContent('Pausing');
+    view.rerender(<Host />);
+    expect(screen.getByRole('treeitem', { name: /Pausing/ })).toBeVisible();
+    await chooseOption(user, 'Navigation scope', scopeLabel);
+    expect(screen.getByRole('button', { name: filter })).toHaveTextContent('Paused');
+    await waitFor(() => expect(queries).toHaveLength(3));
+    expect(queries.at(-1)?.get('task_status')).toBe('paused');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  },
+);
 
 it.each(['Provisioning', 'Installing'])(
   'aligns %s rows, count and empty state without changing deletion progress',

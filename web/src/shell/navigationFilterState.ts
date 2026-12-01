@@ -15,11 +15,11 @@ function storageKey(viewerId: string, scope: string) {
   return `cma:navigation-filters:v1:${JSON.stringify([location.origin, viewerId, scope])}`;
 }
 
-function valid(view: NavigationView, value: unknown): value is string {
-  return navigationStatuses(view).some((option) => option.value === value);
+function valid(view: NavigationView, value: unknown, scope = ''): value is string {
+  return navigationStatuses(view, scope !== '').some((option) => option.value === value);
 }
 
-function read(key: string): SavedFilters {
+function read(key: string, scope: string): SavedFilters {
   let raw: string | null;
   try {
     raw = sessionStorage.getItem(key);
@@ -37,7 +37,13 @@ function read(key: string): SavedFilters {
       valid('agent', value.agent) &&
       valid('sandbox', value.sandbox)
     )
-      return { statuses: { agent: value.agent, sandbox: value.sandbox }, unavailable: false };
+      return {
+        statuses: {
+          agent: valid('agent', value.agent, scope) ? value.agent : defaults.agent,
+          sandbox: value.sandbox,
+        },
+        unavailable: false,
+      };
   } catch {
     /* Invalid stored preferences fall back to the default filters. */
   }
@@ -56,15 +62,17 @@ function save(key: string, statuses: Statuses): SavedFilters {
 
 export function useNavigationFilterState(viewerId: string, scope: string) {
   const key = storageKey(viewerId, scope);
-  const [stored, setStored] = useState<Record<string, SavedFilters>>(() => ({ [key]: read(key) }));
-  const current = stored[key] ?? read(key);
+  const [stored, setStored] = useState<Record<string, SavedFilters>>(() => ({
+    [key]: read(key, scope),
+  }));
+  const current = stored[key] ?? read(key, scope);
   if (!stored[key]) setStored({ ...stored, [key]: current });
   return {
     ...current,
     select(view: NavigationView, value: string, targetScope = scope) {
-      if (!valid(view, value)) return;
+      if (!valid(view, value, targetScope)) return;
       const targetKey = storageKey(viewerId, targetScope);
-      const target = stored[targetKey] ?? read(targetKey);
+      const target = stored[targetKey] ?? read(targetKey, targetScope);
       const next = save(targetKey, { ...target.statuses, [view]: value });
       setStored((previous) => ({ ...previous, [targetKey]: next }));
     },

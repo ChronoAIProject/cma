@@ -39,6 +39,7 @@ export function NavigationFilters({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const statusFieldRef = useRef<HTMLDivElement>(null);
   const restoreFocusAfterClear = useRef(false);
+  const options = navigationStatuses(view, scopeActive);
   const filtered = scopeActive || status !== 'all';
   useLayoutEffect(() => {
     if (!restoreFocusAfterClear.current || filtered) return;
@@ -51,9 +52,7 @@ export function NavigationFilters({
   }, [filtered, open]);
   const summary = [
     scopeActive ? scopeSummary : undefined,
-    status === 'all'
-      ? undefined
-      : navigationStatuses(view).find((option) => option.value === status)?.label,
+    status === 'all' ? undefined : options.find((option) => option.value === status)?.label,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -120,7 +119,7 @@ export function NavigationFilters({
             label={view === 'agent' ? 'Agent status filter' : 'Sandbox status filter'}
             placement="navigation-filters__picker"
             value={status}
-            options={navigationStatuses(view)}
+            options={options}
             onChange={(next) => {
               restoreFocusAfterClear.current = false;
               onStatus(next);
