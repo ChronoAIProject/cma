@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox::agent_worker_tests::startup_scheduling_tests::install_memory_startup;
 use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
@@ -64,32 +63,6 @@ async fn start_agent_for_skill_retry(
     (harness, ready, coordinator)
 }
 
-fn restarted_skill_worker(
-    harness: &Harness,
-    skills: Arc<dyn AgentSkillResolver>,
-    coordinator: Arc<OwnershipCoordinator>,
-) -> Arc<AgentWorker> {
-    let registry = Arc::new(LiveAgentRegistry::default());
-    registry.install_ownership(coordinator.clone());
-    let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
-        .with_ownership(Some(coordinator));
-    config.lease_duration = Duration::from_secs(30);
-    config.retry_delay = Duration::from_secs(1);
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
-            skills,
-            registry: registry.clone(),
-            updates: harness.updates.clone(),
-            operations: AgentOperationService::new(harness.store.clone(), registry),
-        },
-        config,
-    );
-    install_memory_startup(&worker, harness.store.clone());
-    worker
-}
-
 #[tokio::test]
 async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_input() {
     let skills = ScriptedSkills::new(
@@ -115,7 +88,7 @@ async fn unavailable_upgrade_resolution_settles_after_five_attempts_and_accepts_
     for attempt in 0..5 {
         // Recreate the worker each time: the budget lives in retained work state.
         assert!(
-            restarted_skill_worker(&harness, skills.clone(), coordinator.clone())
+            restart_scoped_skill_worker(&harness, skills.clone(), coordinator.clone())
                 .run_one(&ready.id, now + Duration::from_secs(2 * attempt))
                 .await
                 .unwrap()
@@ -202,15 +175,20 @@ async fn confirmed_upgrade_after_a_lost_reply_becomes_idle_and_accepts_input() {
             sandbox.lifecycle.home.as_deref().unwrap(),
         ),
     );
-    let worker = restarted_skill_worker(&harness, versions, coordinator.clone());
-    assert!(worker.run_one(&ready.id, SystemTime::now()).await.unwrap());
+    let store = harness.store.clone();
+    install_scoped_skill_worker(&mut harness, versions, coordinator.clone(), store);
+    assert!(harness
+        .worker
+        .run_one(&ready.id, SystemTime::now())
+        .await
+        .unwrap());
     assert_eq!(
         harness.stored(&ready.id).await.work.live_skills[0].status,
         AgentSkillInstallStatus::Pending
     );
     assert_eq!(harness.backend.install_skill_requests().len(), 1);
     assert!(
-        restarted_skill_worker(&harness, Versions::new(vec![]), coordinator.clone())
+        restart_scoped_skill_worker(&harness, Versions::new(vec![]), coordinator.clone())
             .run_one(&ready.id, SystemTime::now() + Duration::from_secs(2))
             .await
             .unwrap()
