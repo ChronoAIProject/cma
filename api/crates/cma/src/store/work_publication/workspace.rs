@@ -102,13 +102,14 @@ pub(in crate::store) async fn commit_initialization(
     match commit_transaction(&mut tx).await {
         CommitOutcome::Committed => Ok(initialized),
         CommitOutcome::Unknown(error) => {
-            let authority = mongodb::bson::serialize_to_bson(lease)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             let row = store
                 .workspaces
                 .find_one(doc! {
                     "_id": initialized.id.as_str(),
-                    "op_lease": authority,
+                    "op_lease.op_id": &lease.op_id,
+                    "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
+                        .map_err(SandboxStoreError::Corrupt)?,
+                    "op_lease.owner_member": &lease.owner_member,
                     "status": "ready",
                 })
                 .read_concern(ReadConcern::majority())
@@ -146,7 +147,6 @@ async fn publish_initialized(
     if lease.op_kind != MajorOpKind::CreateWorkspace
         || lease.phase != OpExecPhase::Executing
         || now >= lease.deadline_at_ms
-        || now >= lease.lease_until_ms
         || claimed.id != initialized.id
         || claimed.sandbox_id != initialized.sandbox_id
         || claimed.owner != initialized.owner
@@ -185,22 +185,30 @@ async fn publish_initialized(
     {
         return Err(domain(SandboxStoreError::Conflict));
     }
-    let custody = mongodb::bson::serialize_to_bson(lease)
-        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let row = store
         .workspaces
         .find_one(doc! {
             "_id": id,
-            "op_lease": custody,
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": "create_workspace",
+            "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.phase": "executing",
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
             "channel_reuse_cleanup_execution": {"$exists": false},
             "owned_workspace_cleanup_admission_v1": {"$exists": false},
-            "$expr": {"$lt": [{"$toLong": "$$NOW"}, lease.deadline_at_ms.min(lease.lease_until_ms)]},
+            "$expr": {"$and": [
+                {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.lease_until_ms"]},
+                {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+            ]},
         })
         .session(&mut *tx)
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-    if crate::store::workspaces::read_workspace(&row).map_err(domain)? != *claimed {
+    let current = crate::store::workspaces::read_workspace(&row).map_err(domain)?;
+    if !crate::store::work_lease_update::workspace_matches(Some(&current), claimed) {
         return Err(domain(SandboxStoreError::Conflict));
     }
     initialized
