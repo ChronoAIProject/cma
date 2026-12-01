@@ -260,21 +260,7 @@ impl layer3_adapter::HomeVolumeStore for WarmHome {
     }
 }
 
-async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSandbox) {
-    let candidate = harness.create().await;
-    let mut reaches = candidate.credential.reaches.clone();
-    reaches.sort();
-    let mut record = WarmSandbox::new(
-        WarmSandboxPlan {
-            profile: candidate.profile.clone(),
-            workspaces: Vec::new(),
-            reaches,
-            runtime_version: runtime_image(),
-            execution: ProvisioningExecution::default(),
-        },
-        layer2_core::now_rfc3339(),
-    )
-    .unwrap();
+pub(super) fn bind_warm_home(record: &mut WarmSandbox) -> Arc<dyn layer3_adapter::HomeVolumeStore> {
     let mut home = layer2_core::sandbox::SandboxHome::reserve(
         &record.id,
         layer3_adapter::HomeVolumePolicy {
@@ -296,6 +282,25 @@ async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSan
     .unwrap();
     let homes = Arc::new(WarmHome(home.attachment().unwrap()));
     record.home = Some(Box::new(home));
+    homes
+}
+
+async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSandbox) {
+    let candidate = harness.create().await;
+    let mut reaches = candidate.credential.reaches.clone();
+    reaches.sort();
+    let mut record = WarmSandbox::new(
+        WarmSandboxPlan {
+            profile: candidate.profile.clone(),
+            workspaces: Vec::new(),
+            reaches,
+            runtime_version: runtime_image(),
+            execution: ProvisioningExecution::default(),
+        },
+        layer2_core::now_rfc3339(),
+    )
+    .unwrap();
+    let homes = bind_warm_home(&mut record);
     let adapter: Arc<dyn SandboxAdapter> = Arc::new(
         CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())
             .with_home_volumes(homes),
