@@ -9,7 +9,8 @@ use super::{
     SandboxTransactionStore,
 };
 use crate::sandbox::agent_io::CommandRevivalAuthorization;
-use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
 
 /// Scheduling performs no runtime IO. Once the transaction commits, cancellation
 /// of the requesting worker cannot cancel or repeat the accepted lifecycle work.
@@ -38,15 +39,9 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             let at = crate::now_rfc3339();
             let release = self.capture_released_runtime();
-            let command = revival(
-                &current,
-                &at,
-                release.as_ref().and_then(|release| {
-                    self.managed_runtime_for_release(&current, release)
-                        .map(|(_, target)| target)
-                }),
-            );
-            let application = apply_sandbox_lifecycle_command(current, &command)?;
+            let command = revival(&current, &at);
+            let lease = revival_lease(&current, &at)?;
+            let application = apply_sandbox_lifecycle_command(current, &command, lease)?;
             let SandboxLifecycleCommandApplication::Commit {
                 expected_revision,
                 sandbox,
@@ -97,7 +92,7 @@ pub fn validate_command_revival_transition(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
-    managed_runtime_version: Option<&str>,
+    _managed_runtime_version: Option<&str>,
 ) -> Result<(), SandboxStoreError> {
     current
         .validate()
@@ -108,7 +103,8 @@ pub fn validate_command_revival_transition(
         event: expected_event,
     } = apply_sandbox_lifecycle_command(
         current.clone(),
-        &revival(current, at, managed_runtime_version),
+        &revival(current, at),
+        revival_lease(current, at)?,
     )?
     else {
         return Err(SandboxStoreError::Conflict);
@@ -119,17 +115,34 @@ pub fn validate_command_revival_transition(
     Ok(())
 }
 
-fn revival(
-    current: &Sandbox,
-    at: &str,
-    managed_runtime_version: Option<&str>,
-) -> SandboxLifecycleCommand {
-    let mut command = SandboxLifecycleCommand::revive(
+fn revival(current: &Sandbox, at: &str) -> SandboxLifecycleCommand {
+    SandboxLifecycleCommand::revive(
         current.id.clone(),
         current.owner.clone(),
         at.into(),
         SandboxReviveCause::AgentMessage,
-    );
-    command.managed_runtime_version = managed_runtime_version.map(str::to_owned);
-    command
+    )
+}
+
+fn revival_lease(current: &Sandbox, at: &str) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+    if current.status != SandboxStatus::Paused {
+        return Ok(None);
+    }
+    let at_ms = crate::seconds_from_rfc3339(at)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid revival time",
+        ))?;
+    // The dispatcher claims the committed operation. The transaction and its
+    // validator derive exactly the same successor from the authorized preimage.
+    ActiveOpLease::successor(
+        current.operation_lease(),
+        format!("{}:command-revival:{}", current.id, current.revision),
+        MajorOpKind::ReviveSandbox,
+        "unclaimed".into(),
+        at_ms,
+    )
+    .map(Some)
+    .ok_or(SandboxStoreError::Conflict)
 }
