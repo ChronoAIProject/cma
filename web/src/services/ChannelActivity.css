@@ -33,6 +33,10 @@
   order: 1;
   margin: 0;
 }
+.channel-activity__connection .button[aria-disabled='true']:focus-visible {
+  /* Pending refresh stays focusable, so the ring needs its full contrast. */
+  opacity: 1;
+}
 .channel-activity__events {
   margin: 20px 0;
   padding: 0;

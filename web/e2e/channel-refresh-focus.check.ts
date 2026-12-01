@@ -21,6 +21,41 @@ async function repeatActivation(page: Page) {
   await page.keyboard.press('Space');
 }
 
+async function outerRingContrast(page: Page, button: Locator) {
+  const box = await button.boundingBox();
+  if (!box) throw new Error('The focused button must have a visible box.');
+  // Sample the top edge away from the rounded corners. The outer band of the
+  // shared ring extends from two to four pixels beyond the button.
+  const strip = await page.screenshot({
+    animations: 'disabled',
+    scale: 'css',
+    clip: { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y) - 7, width: 1, height: 5 },
+  });
+  return page.evaluate(async (encoded) => {
+    const png = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    if (!context) throw new Error('A canvas is required to read the ring colors.');
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixel = (y: number) => Array.from(context.getImageData(0, y, 1, 1).data.slice(0, 3));
+    const luminance = (color: number[]) =>
+      color.reduce((total, channel, index) => {
+        const srgb = channel / 255;
+        const linear = srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+        return total + linear * [0.2126, 0.7152, 0.0722][index]!;
+      }, 0);
+    const ring = pixel(4);
+    const surface = pixel(0);
+    const colors = [luminance(ring), luminance(surface)];
+    return {
+      ring,
+      surface,
+      ratio: (Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05),
+    };
+  }, strip.toString('base64'));
+}
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL channel refresh retains keyboard focus at ${width}px in ${theme}`, async ({
@@ -107,7 +142,6 @@ for (const width of [390, 1600]) {
       await expect(next).toBeFocused();
       await page.keyboard.press('Shift+Tab');
       await expectFocusRing(refresh, name);
-
       const startingReads = state.reads.length;
       for (const [index, outcome] of ['success', 'failure', 'retry'].entries()) {
         const hold = holdRead();
@@ -125,8 +159,16 @@ for (const width of [390, 1600]) {
           await expect(refresh).toBeDisabled();
           await expectFocusRing(refresh, name);
           await repeatActivation(page);
-          if (outcome === 'failure')
+          if (outcome === 'failure') {
             await page.screenshot({ path: info.outputPath('activity-refresh-pending.png') });
+            const pendingRing = await outerRingContrast(page, refresh);
+            await info.attach('activity-ring-contrast', {
+              body: JSON.stringify(pendingRing),
+              contentType: 'application/json',
+            });
+            expect(pendingRing.ratio).toBeGreaterThanOrEqual(3);
+            await expect(refresh).toHaveCSS('opacity', '1');
+          }
           expect(state.reads).toHaveLength(startingReads + index + 1);
         } finally {
           hold.release();
