@@ -36,6 +36,7 @@ impl MongoSandboxStore {
                 assert!(current.agents.is_empty());
                 assert_eq!(current.runtime, *runtime);
                 assert_eq!(current.receiver.boot_id, observed.boot_id);
+                assert_eq!(current.sandbox.in_flight_operation(), Some(&current.lease));
                 let mut next = current.sandbox.clone();
                 let original_image = next
                     .retained_runtime_binding()
@@ -54,6 +55,8 @@ impl MongoSandboxStore {
                     at.clone(),
                 )
                 .unwrap();
+                assert!(next.in_flight_operation().is_none());
+                assert_eq!(next.operation_lease(), Some(&current.lease));
                 Ok((
                     SandboxLifecycleMutation {
                         guard: SandboxMutationGuard::capture(&current.sandbox),
