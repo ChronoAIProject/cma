@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
+use crate::sandbox::WorkspaceWorkStep;
 use crate::sandbox::{
     AgentOperationIntent, AgentOperationRecord, AgentWorkReceipt, AgentWorkStep,
     SandboxRotationIdentity, SandboxUnpublishedRecoveryQuiescence, TypedFailure,
@@ -467,7 +468,7 @@ fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+        work: WorkspaceWorkState::pending(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
