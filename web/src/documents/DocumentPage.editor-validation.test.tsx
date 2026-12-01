@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { DocumentView } from '../api/documents';
 import { client, id, page, view } from './DocumentPage.testFixture';
@@ -60,4 +60,40 @@ it('describes a blank title and keeps the body draft until the title is correcte
     expect(save).toBeEnabled();
     expect(content).toHaveValue('# Unsaved body');
   }
+});
+
+it('retains the full comment draft and blocks submission only above the service byte limit', async () => {
+  const comment = vi.fn().mockResolvedValue({ document: { ...view, revision: 4 } });
+  page(client({ comment }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Comments' }));
+  const panel = screen.getByRole('complementary', { name: 'Document comments' });
+  const field = within(panel).getByRole('textbox', { name: 'Add a comment' });
+  const submit = within(panel).getByRole('button', { name: 'Comment' });
+  const withinLimit = 'a'.repeat(4000) + 'END';
+  expect(field).not.toHaveAttribute('maxlength');
+  fireEvent.change(field, { target: { value: withinLimit } });
+  expect(field).toHaveValue(withinLimit);
+  expect(submit).toBeEnabled();
+
+  const atLimit = 'é'.repeat(4096);
+  const overLimit = atLimit + 'TAIL';
+  field.focus();
+  fireEvent.change(field, { target: { value: overLimit } });
+  expect(field).toHaveValue(overLimit);
+  expect(field).toHaveFocus();
+  expect(field).toHaveAccessibleDescription('Shorten your comment to 8 KiB or less.');
+  expect(field).toHaveAttribute('aria-invalid', 'true');
+  expect(submit).toBeDisabled();
+  fireEvent.submit(field.closest('form')!);
+  expect(comment).not.toHaveBeenCalled();
+
+  fireEvent.change(field, { target: { value: atLimit } });
+  expect(field).not.toHaveAttribute('aria-invalid');
+  expect(within(panel).queryByRole('alert')).toBeNull();
+  await act(async () => fireEvent.click(submit));
+  expect(comment).toHaveBeenCalledExactlyOnceWith(
+    id,
+    { body: atLimit, document_revision: 1 },
+    expect.objectContaining({ idempotencyKey: expect.any(String) }),
+  );
 });

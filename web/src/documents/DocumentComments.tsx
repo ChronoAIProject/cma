@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes } from '../ui/Presence';
+
+const MAX_COMMENT_BYTES = 8192;
 
 export function DocumentComments({
   client,
@@ -25,6 +27,9 @@ export function DocumentComments({
 }) {
   const [comments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
+  const lengthErrorId = useId();
+  const body = text.trim();
+  const exceedsLimit = new TextEncoder().encode(body).length > MAX_COMMENT_BYTES;
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -63,16 +68,10 @@ export function DocumentComments({
     return () => read.abort();
   }, [client, document.id, shareToken, cursor, reload]);
   const post = async () => {
-    if (
-      request.current ||
-      document.access === 'read' ||
-      !text.trim() ||
-      new TextEncoder().encode(text.trim()).length > 8192
-    )
-      return;
+    if (request.current || document.access === 'read' || !body || exceedsLimit) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
-      text: text.trim(),
+      text: body,
       revision: document.source_revision,
     };
     const mutation = new AbortController();
@@ -173,18 +172,21 @@ export function DocumentComments({
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
-            maxLength={4000}
+            aria-invalid={exceedsLimit || undefined}
+            aria-describedby={exceedsLimit ? lengthErrorId : undefined}
             disabled={busy || intent !== undefined}
             onChange={(event) => setText(event.target.value)}
           />
-          {new TextEncoder().encode(text.trim()).length > 8192 ? (
-            <p role="alert">Keep your comment within 8 KiB.</p>
+          {exceedsLimit ? (
+            <p id={lengthErrorId} role="alert">
+              Shorten your comment to 8 KiB or less.
+            </p>
           ) : null}
           <Button
             type="submit"
             size="sm"
             variant="primary"
-            disabled={busy || !text.trim() || new TextEncoder().encode(text.trim()).length > 8192}
+            disabled={busy || !body || exceedsLimit}
           >
             {busy ? 'Posting…' : intent ? 'Retry comment' : 'Comment'}
           </Button>
