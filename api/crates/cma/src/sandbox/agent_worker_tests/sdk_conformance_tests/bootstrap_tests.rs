@@ -1,6 +1,7 @@
 use super::cross_interface_tests::{admitted, authenticated, Route};
 use super::*;
 use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentStopRequest, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
 };
@@ -37,6 +38,7 @@ impl BootstrapHarness {
 
 impl<S: FixtureStore> BootstrapHarness<S> {
     async fn with_store(store: Arc<S>, readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
+        let now = SystemTime::now();
         let original = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         let mut ready_parent = original
             .store
@@ -53,12 +55,27 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         )];
         ready_parent.profile.digest =
             layer2_core::profiles::content_digest(&ready_parent.profile.content).unwrap();
+        let admitted_at_ms = i64::try_from(
+            now.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        let create = ActiveOpLease::successor(
+            None,
+            format!("create:{}", ready_parent.id),
+            MajorOpKind::ProvisionSandbox,
+            "bootstrap-fixture".into(),
+            admitted_at_ms,
+        )
+        .unwrap();
+        // A numbered Create already owns the bound home even while its runtime is unpublished.
+        ready_parent.hydrate_operation_lease(Some(create));
         let mut ready_workspace = original.workspace.clone();
         ready_workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
         let mut parent = ready_parent.clone();
         parent.status = SandboxStatus::Provisioning;
         parent.runtime = None;
-        parent.lifecycle.home = None;
         parent.credential.current = None;
         parent.credential.delivered = false;
         parent.lifecycle.runtime_generation_high_water = 0;
@@ -111,7 +128,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
                 adapter: original.adapter,
                 runtime: original.runtime,
                 workspace,
-                now: SystemTime::now(),
+                now,
                 updates,
             },
             ready_parent,

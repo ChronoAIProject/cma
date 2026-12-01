@@ -16,8 +16,12 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
     let pending = harness.stored(&agent.id).await;
     assert_eq!(pending.status, AgentStatus::Starting);
     assert_eq!(
-        pending.operation_lease().map(|lease| lease.op_kind),
-        Some(layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent)
+        claim.lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent
+    );
+    assert_eq!(
+        harness.store.startup_custody(&claim, None).await.unwrap(),
+        Some(claim.lease.clone())
     );
     assert!(pending.conversation.conversation_id.is_none());
     let resources = harness.backend.snapshot(&harness.runtime).await.unwrap();
@@ -55,6 +59,10 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(harness.stored(&agent.id).await, pending);
+    assert_eq!(
+        harness.store.startup_custody(&claim, None).await.unwrap(),
+        Some(claim.lease.clone())
+    );
     assert_eq!(
         harness
             .store
