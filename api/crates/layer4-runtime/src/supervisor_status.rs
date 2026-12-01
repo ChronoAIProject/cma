@@ -108,8 +108,8 @@ impl Supervisor {
             home_identity: request.home_identity.clone(),
             boot_id: self.boot_id.clone(),
             installation_ready,
-            credential_ready: matches!(*phase, Phase::Credentialed | Phase::RestoreCredentialed),
-            restore_pending: matches!(*phase, Phase::RestorePending | Phase::RestoreCredentialed),
+            credential_ready: *phase == Phase::Credentialed,
+            restore_pending: false,
             agent_processes: self
                 .agents
                 .read()
