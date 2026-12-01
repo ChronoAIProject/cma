@@ -181,15 +181,18 @@ async fn commit_failure(
         session.abort_transaction().await.unwrap();
         return result;
     }
-    crate::store::sandbox_events::append_in_transaction(
+    let appended = crate::store::sandbox_events::append_in_transaction(
         store,
         &mut session,
         &ctx.sandbox_id,
         failed.updated_at.clone(),
         event,
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(
+        appended.is_ok(),
+        "terminal publication must append its event"
+    );
 
     if abort_before_commit {
         session.abort_transaction().await.unwrap();

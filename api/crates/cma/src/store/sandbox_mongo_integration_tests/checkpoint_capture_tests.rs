@@ -17,6 +17,8 @@ mod quiet_tests;
 mod renewal_tests;
 mod writer_retry_tests;
 
+use concurrency_tests::assert_generic_save_rejected;
+
 const QUIET_AT: &str = "2026-09-04T23:58:00Z";
 
 #[tokio::test]

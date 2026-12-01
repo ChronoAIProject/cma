@@ -296,7 +296,11 @@ async fn generic_sandbox_saves_cannot_create_or_erase_offline_export_custody() {
     client.database(&name).drop().await.unwrap();
 }
 
-async fn assert_generic_save_rejected(store: &MongoSandboxStore, current: &Sandbox, next: Sandbox) {
+pub(super) async fn assert_generic_save_rejected(
+    store: &MongoSandboxStore,
+    current: &Sandbox,
+    next: Sandbox,
+) {
     let events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
     assert_eq!(
         store.save_sandbox(current.revision, next.clone()).await,
