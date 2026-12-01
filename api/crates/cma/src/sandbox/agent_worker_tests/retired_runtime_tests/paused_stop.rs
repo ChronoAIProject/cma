@@ -4,10 +4,12 @@ use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
 };
+use crate::sandbox::worker::fenced_timeout::{Confirmed, Outcome};
 use crate::store::{
     outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition},
     MongoSandboxStore,
 };
+use layer2_core::agent_ownership::{AgentPlacementTarget, WorkScope};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentControlResult, AgentControlStoreError, AgentStopRequest};
 use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
@@ -240,7 +242,57 @@ async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_orig
     assert_eq!(harness.backend.requests().await, before);
 
     let candidate = fixture.candidate(&ready.id).await;
-    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let authority = fixture
+        .coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: candidate.id.clone(),
+            sandbox_id: candidate.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let replacement = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), registry),
+        },
+        AgentWorkerConfig::new(&authority.token.instance_id, DEPLOYMENT_ID),
+    );
+    let controls = replacement.mongo_controls(harness.store.clone());
+    let scope = WorkScope {
+        member_instance_id: &authority.token.instance_id,
+        protocol: authority.token.protocol,
+        buckets: std::slice::from_ref(&candidate.shard_id),
+        placement_revision: candidate.placement_revision,
+    };
+    authority
+        .run(async {
+            let claim = controls
+                .claim_control_in(&scope, &candidate, SystemTime::now(), None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(claim.context.lease.op_id, original_lease.op_id);
+            assert_eq!(
+                claim.context.lease.originating_fence(),
+                original_lease.originating_fence()
+            );
+            assert_eq!(
+                controls.confirm_claim(&claim).await.unwrap(),
+                Confirmed::Applied(())
+            );
+            assert_eq!(
+                controls.run_control(&claim).await.unwrap(),
+                Outcome::Published
+            );
+        })
+        .await
+        .unwrap();
     let stopped = harness.stored(&ready.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
