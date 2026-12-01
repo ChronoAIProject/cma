@@ -180,18 +180,15 @@ async fn assert_reviewed_retirement_wakes(
     committed: bool,
 ) {
     use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
-    use crate::store::outbox_debts::{
-        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality,
-    };
+    use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
     use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementOutcome;
-    use layer2_core::sandbox_shard_id;
     use mongodb::bson::{doc, DateTime};
     use std::sync::{Arc, Mutex};
 
     const NOW: &str = "2026-09-19T00:00:00Z";
     let store = Arc::new(store);
     let mut member = store
-        .seed_reviewed_retirement_wake_fixture("sbx_reviewed_uncertain")
+        .seed_native_retirement_fixture("sbx_reviewed_uncertain")
         .await;
     assert!(member.validate(NOW));
     let wakes = Arc::new(Mutex::new(Vec::new()));
@@ -222,7 +219,7 @@ async fn assert_reviewed_retirement_wakes(
             None
         );
         member = store
-            .seed_reviewed_retirement_wake_fixture("sbx_reviewed_fresh")
+            .seed_native_retirement_fixture("sbx_reviewed_fresh")
             .await;
         reviewed
             .admit_reviewed_retirement(&member, NOW)
@@ -258,42 +255,8 @@ async fn assert_reviewed_retirement_wakes(
         ]
     );
 
-    let writer = store.outbox_debts();
     let now_ms = DateTime::now().timestamp_millis();
-    let candidates = writer
-        .due_in(&[sandbox_shard_id(member.sandbox_id.as_str())], now_ms, 10)
-        .await
-        .unwrap();
-    let [home] = candidates.as_slice() else {
-        panic!("expected the reviewed Sandbox's original home debt");
-    };
-    let DebtPayload::HomeGroup(targets) = &home.payload else {
-        panic!("expected a home release group");
-    };
-    let [target] = targets.as_slice() else {
-        panic!("expected one original home target");
-    };
-    let ClaimOutcome::Claimed(claim) = writer
-        .claim_in(home, "fixture-review-worker", now_ms, now_ms + 60_000)
-        .await
-        .unwrap()
-    else {
-        panic!("expected the home debt claim");
-    };
-    writer
-        .finish_claim(
-            &claim,
-            AttemptResult::HomeGroupSettled {
-                finality: vec![HomeReleaseFinality {
-                    target: target.clone(),
-                    evidence_id: "fixture-reviewed-home-absence".into(),
-                    observed: None,
-                }],
-            },
-            now_ms,
-        )
-        .await
-        .unwrap();
+    settle_single_retirement_home(&store, &member.sandbox_id, now_ms).await;
     let target = RetireTarget {
         sandbox_id: &member.sandbox_id,
         owner: &member.owner,

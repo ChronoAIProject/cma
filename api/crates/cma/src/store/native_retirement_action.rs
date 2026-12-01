@@ -429,14 +429,6 @@ pub(in crate::store) fn settled_home_fields(
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
-    pub(crate) async fn seal_retirement(
-        &self,
-        request: &RetireRequest<'_>,
-    ) -> Result<RetirementOutcome, SandboxStoreError> {
-        self.seal_retirement_with_wake(request, |_, _| {}).await
-    }
-
     pub(crate) async fn seal_retirement_with_wake(
         &self,
         request: &RetireRequest<'_>,

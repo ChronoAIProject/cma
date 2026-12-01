@@ -91,6 +91,13 @@ mod b5_mongo_contracts {
     }
 
     #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retirement_across_restart_preserves_history_without_snapshot_cleanup() {
+        let (database, store) = mongo().await;
+        crate::sandbox::worker_tests::retirement_checkpoint_tests::retirement_across_restart_preserves_history_without_snapshot_cleanup(database, store).await;
+    }
+
+    #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
     async fn retirement_wake_requires_an_exact_seal_after_an_unknown_commit() {
         super::super::retirement_retry_tests::exercise_retirement_commit_uncertainty().await;
