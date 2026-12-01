@@ -116,6 +116,59 @@ fn retirement_inventory_neither_duplicates_old_debt_nor_creates_a_no_effect_proo
 }
 
 #[test]
+fn independent_debt_references_can_cross_the_parent_fence() {
+    let accepted = origin();
+    let mut original = plan(&accepted);
+    let mut debts = empty_inventory(&mut original);
+    let kind = CompensationDebtKind::ChannelUnbind;
+    let mut independent = plan(&accepted);
+    debts.channel = independent.group(
+        kind,
+        None,
+        ['a', 'b', 'c']
+            .into_iter()
+            .zip([4, 5, 6])
+            .map(|(key, origin_fence)| DebtRef {
+                key: key.to_string().repeat(64),
+                kind,
+                origin_fence,
+            })
+            .collect(),
+    );
+    assert!(validate_expected_debts(&accepted, &debts).is_ok());
+    assert!(independent.no_effect.is_empty());
+    debts.channel = ExpectedDebtGroup::Debts {
+        debts: vec![DebtRef {
+            key: accepted.debt_key(kind),
+            kind,
+            origin_fence: accepted.op_fence + 1,
+        }],
+    };
+    assert!(validate_expected_debts(&accepted, &debts).is_err());
+}
+
+#[test]
+fn only_the_outbox_identity_duplicate_can_replay_a_retirement_body() {
+    use mongodb::error::{ErrorKind, WriteError, WriteFailure};
+    for (collection, index, retry) in [
+        ("outbox_debts", "_id_", true),
+        ("outbox_debts", "unrelated_unique", false),
+        ("sandbox_events", "_id_", false),
+    ] {
+        let original: WriteError = bson::deserialize_from_document(doc! {
+            "code": 11000,
+            "errmsg": format!("E11000 duplicate key error collection: fixture.{collection} index: {index} dup key: {{ _id: fixture }}"),
+        }).unwrap();
+        let RetirementApplyError::Driver(error) = debt_writer_error(WriterError::Mongo(
+            ErrorKind::Write(WriteFailure::WriteError(original)).into(),
+        )) else {
+            panic!("expected the duplicate driver error");
+        };
+        assert_eq!(super::super::retryable_body_error(&error), retry);
+    }
+}
+
+#[test]
 fn retirement_inventory_round_trips_exact_expected_groups_and_refuses_extra_fields() {
     let accepted = origin();
     let mut original = plan(&accepted);
@@ -166,6 +219,23 @@ fn migrated_slot_release_remains_anchored_to_the_original_counter() {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn check_retirement_removal(
+        &self,
+        target: &crate::sandbox::native_retire::RetireTarget<'_>,
+        now: Option<&str>,
+    ) -> Result<bool, SandboxStoreError> {
+        self.retirement_transaction(
+            async |tx| {
+                crate::store::sandbox_transactions::atomic_retire::retirement_allows_removal(
+                    self, tx, target, now,
+                )
+                .await
+            },
+            async |_| Ok(false),
+        )
+        .await
+    }
+
     pub(crate) async fn assert_b5_startup_interrupted(
         &self,
         agent: &layer2_core::AgentId,

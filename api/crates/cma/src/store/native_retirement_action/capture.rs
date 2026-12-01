@@ -1,8 +1,9 @@
 //! Inventory captured in the same session as the retirement seal.
+use super::transaction::child_error as invalid;
 use super::{MongoSandboxStore, SandboxStoreError};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
-use layer2_core::sandbox::{Sandbox, SandboxHome};
+use layer2_core::sandbox::Sandbox;
 use layer2_core::CompensationDebtKind;
 use mongodb::{
     bson::{self, doc, Bson, Document},
@@ -160,8 +161,19 @@ impl RetirementInventory {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct OutboxIdentityCollision(pub mongodb::error::Error);
+
 pub(in crate::store) fn debt_writer_error(error: WriterError) -> RetirementApplyError {
+    use mongodb::error::{Error, ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
     match error {
+        WriterError::Mongo(error)
+            if !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
+                && matches!(error.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(write))
+                if write.code == 11000 && write.message.contains(".outbox_debts index: _id_ dup key:")) =>
+        {
+            RetirementApplyError::Driver(Error::custom(OutboxIdentityCollision(error)))
+        }
         WriterError::Mongo(error) => RetirementApplyError::Driver(error),
         WriterError::StaleFence | WriterError::Superseded => {
             RetirementApplyError::Domain(SandboxStoreError::Conflict)
@@ -193,7 +205,6 @@ pub(super) async fn retirement_inventory(
         .session(&mut *tx)
         .await
         .map_err(RetirementApplyError::Driver)?;
-    let mut provider_identity = None;
     while let Some(row) = earlier
         .next(&mut *tx)
         .await
@@ -249,11 +260,6 @@ pub(super) async fn retirement_inventory(
             {
                 return Err(invalid("retirement predecessor mint authority conflicts"));
             }
-            provider_identity = row
-                .get_document("prepared")
-                .ok()
-                .and_then(|prepared| prepared.get_str("provider_identity").ok())
-                .map(str::to_owned);
             inventory.mint_guard = Some(GuardRef {
                 origin,
                 debt_key: key.to_owned(),
@@ -269,6 +275,7 @@ pub(super) async fn retirement_inventory(
         }
     }
 
+    let mut issuance_authority = None;
     if let Some(row) = database
         .collection::<Document>("sandbox_credential_issuance")
         .find_one(doc! { "_id": retire.sandbox_id.as_str() })
@@ -290,13 +297,7 @@ pub(super) async fn retirement_inventory(
                 provider_identity: issuer,
                 request_digest,
             } => {
-                if provider_identity
-                    .as_ref()
-                    .is_some_and(|known| known != &issuer)
-                {
-                    return Err(invalid("retirement issuer authority conflicts"));
-                }
-                provider_identity = Some(issuer.clone());
+                issuance_authority = Some((issuance.generation, issuer.clone()));
                 let mint = CredentialTarget::Mint {
                     mint_op_id: issuance.operation_id,
                     provider_identity: issuer,
@@ -312,28 +313,73 @@ pub(super) async fn retirement_inventory(
             IssuanceIdentity::LegacyUnobserved => {}
         }
     }
-    for key in sandbox
+    let mut keys: std::collections::BTreeSet<_> = sandbox
         .credential
         .current
         .iter()
         .chain(&sandbox.credential.pending)
-        .map(|authority| &authority.provider_key_id)
+        .map(|authority| {
+            (
+                authority.provider_key_id.clone(),
+                Some(authority.generation),
+            )
+        })
         .chain(
             sandbox
                 .credential
                 .revoke_debt
                 .iter()
-                .map(|debt| &debt.provider_key_id),
+                .map(|debt| (debt.provider_key_id.clone(), None)),
         )
         .filter(|_| sandbox.credential.source.is_managed())
-        .filter(|key| !historical.keys.contains(key.as_str()))
-    {
-        let issuer = provider_identity
-            .clone()
-            .ok_or_else(|| invalid("managed key has no exact issuer authority"))?;
+        .collect();
+    if sandbox.credential.source.is_managed() {
+        for name in [
+            crate::store::sandbox_credentials::SANDBOX_CREDENTIALS,
+            crate::store::sandbox_credentials::SANDBOX_CREDENTIAL_REVOCATIONS,
+        ] {
+            let mut rows = database
+                .collection::<Document>(name)
+                .find(doc! { "sandbox_id": retire.sandbox_id.as_str() })
+                .projection(doc! { "owner": 1, "provider_key_id": 1, "generation": 1 })
+                .session(&mut *tx)
+                .await
+                .map_err(RetirementApplyError::Driver)?;
+            while let Some(row) = rows
+                .next(&mut *tx)
+                .await
+                .transpose()
+                .map_err(RetirementApplyError::Driver)?
+            {
+                if row.get_str("owner").ok() != Some(retire.owner_id.as_str()) {
+                    return Err(invalid("retirement credential custody crosses owner"));
+                }
+                let generation = row
+                    .contains_key("generation")
+                    .then(|| super::transaction::positive_integer(&row, "generation"))
+                    .transpose()?;
+                keys.insert((
+                    row.get_str("provider_key_id").map_err(invalid)?.into(),
+                    generation,
+                ));
+            }
+        }
+    }
+    for (key, generation) in keys {
+        let Some((_, issuer)) = issuance_authority
+            .as_ref()
+            .filter(|(issued, _)| generation == Some(*issued))
+        else {
+            if historical.keys.contains(&key) {
+                continue;
+            }
+            return Err(invalid(
+                "managed key has no exact original issuer authority",
+            ));
+        };
         let target = CredentialTarget::Key {
-            provider_identity: issuer,
-            provider_key_id: key.clone(),
+            provider_identity: issuer.clone(),
+            provider_key_id: key,
         };
         if !historical.credential.contains(&target) {
             inventory.credential.push(target);
@@ -341,28 +387,6 @@ pub(super) async fn retirement_inventory(
     }
     inventory.home = historical.unpaid_home(&sandbox)?;
     Ok(inventory)
-}
-
-pub(super) fn original_home_target(
-    home: &SandboxHome,
-) -> Result<Option<HomeTarget>, RetirementApplyError> {
-    let Some(receipt) = &home.receipt else {
-        return Ok(None);
-    };
-    let Some(native) = &receipt.native_authority else {
-        return Ok(None);
-    };
-    let name = native
-        .claim
-        .sandbox_name
-        .as_ref()
-        .ok_or_else(|| invalid("native allocation has no admitted member name"))?;
-    Ok(Some(HomeTarget {
-        allocation_id: name.clone(),
-        allocation_uid: native.sandbox_uid.clone(),
-        home: home.request.clone(),
-        receipt: home.receipt.clone(),
-    }))
 }
 
 fn decode<T: serde::de::DeserializeOwned>(
@@ -375,10 +399,6 @@ fn decode<T: serde::de::DeserializeOwned>(
             .ok_or_else(|| invalid(format!("missing retirement field {field}")))?,
     )
     .map_err(invalid)
-}
-
-fn invalid(error: impl std::fmt::Display) -> RetirementApplyError {
-    RetirementApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
 }
 
 pub(super) async fn close_agents(

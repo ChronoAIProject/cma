@@ -100,6 +100,7 @@
   {"operation":"GET /api/v1/workspaces/{id}","positive":"workspace-read","negative":"shared-hierarchy-2-revoked","proof":"probe"},
   {"operation":"GET /api/v1/workspaces/{id}/worktrees","positive":"worktree-list","negative":"shared-hierarchy-3-revoked","proof":"probe"},
   {"operation":"GET /api/v1/worktrees/{id}","positive":"worktree-read","negative":"shared-hierarchy-4-revoked","proof":"probe"},
+  {"operation":"GET /api/v2/agents/{agent_id}/command-reviews","positive":"command-reviews-v2-owner","negative":"command-reviews-v2-foreign","proof":"contract"},
   {"operation":"GET /api/v2/agents/{agent_id}/events","positive":"agent-events-v2-tail-rich","negative":"agent-events-v2-events-foreign","proof":"contract"},
   {"operation":"GET /api/v2/agents/{agent_id}/events/head","positive":"agent-events-v2-head-rich","negative":"agent-events-v2-head-foreign","proof":"contract"},
   {"operation":"GET /api/v2/agents/{agent_id}/events/snapshot","positive":"agent-events-v2-snapshot-rich","negative":"agent-events-v2-snapshot-foreign","proof":"contract"},
