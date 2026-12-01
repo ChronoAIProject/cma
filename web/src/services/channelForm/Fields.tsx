@@ -301,6 +301,7 @@ export function StringList({
   const addButton = useRef<HTMLButtonElement>(null);
   const exiting = usePresenceExiting();
   const list = useEditableList(value, onChange);
+  const atLimit = value.length >= max;
   const { itemRef } = useFocusRecovery({
     rootRef,
     keys: list.keys,
@@ -333,8 +334,10 @@ export function StringList({
       <Button
         ref={addButton}
         aria-describedby={error ? errorId : undefined}
-        disabled={value.length >= max}
-        onClick={() => list.add('')}
+        aria-disabled={atLimit}
+        onClick={() => {
+          if (!atLimit) list.add('');
+        }}
       >
         Add {label}
       </Button>

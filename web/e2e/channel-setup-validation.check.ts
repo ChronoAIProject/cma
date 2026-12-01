@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setup } from './channel-setup.fixture';
+import { installChannelSetupFixture, setup } from './channel-setup.fixture';
 import { registerRedesignChannelCases } from './redesign-channel.cases';
 import { registerChannelActivityAccessibilityCases } from './channel-activity-accessibility.cases';
 import { registerChannelAdmissionCases } from './channel-admission.cases';
@@ -356,4 +356,92 @@ for (const width of [390, 1440]) {
     await expect(page.getByLabel('Channel name', { exact: true })).toHaveValue('Validation draft');
     expect(requests).toBe(1);
   });
+}
+
+async function exerciseListDeletion(page: Page, label: string) {
+  const add = page.getByRole('button', { name: `Add ${label}`, exact: true });
+  const value = (n: number) => page.getByLabel(`${label} ${n}`, { exact: true });
+  const remove = (n: number) =>
+    page.getByRole('button', { name: `Remove ${label} ${n}`, exact: true });
+
+  for (const [index, entry] of ['alpha', 'beta', 'gamma', 'delta'].entries()) {
+    const field = value(index + 1);
+    if (!(await field.count())) await add.click();
+    await field.fill(entry);
+  }
+
+  for (const [row, focus, remaining] of [
+    [1, 1, ['beta', 'gamma', 'delta']],
+    [2, 2, ['beta', 'delta']],
+    [2, 1, ['beta']],
+    [1, 0, []],
+  ] as const) {
+    await remove(row).focus();
+    await page.keyboard.press('Enter');
+    await expect(focus === 0 ? add : value(focus)).toBeFocused();
+    for (const [index, entry] of remaining.entries()) {
+      await expect(value(index + 1)).toHaveValue(entry);
+    }
+    await expect(value(remaining.length + 1)).toHaveCount(0);
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL channel draft row removal retains focus at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const writes = await setup(page, baseURL!);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await exerciseListDeletion(page, 'Route IDs');
+      await exerciseListDeletion(page, 'Service scope');
+      expect(writes).toEqual([]);
+    });
+
+    test(`LOCAL welcome illustration has text semantics at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const writes = await installChannelSetupFixture(page, baseURL!);
+      await page.goto('/event-gateway');
+      const workspace = page.getByRole('region', { name: 'Channel workspace', exact: true });
+      const figure = workspace.getByRole('figure', { name: 'Illustrative event journey' });
+      for (const load of ['initial', 'reload']) {
+        if (load === 'reload') await page.reload();
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(figure).toBeVisible();
+        await expect(figure).toMatchAriaSnapshot(`
+          - figure "Illustrative event journey":
+            - strong: Your application
+            - strong: Your conversations
+            - strong: Event channel
+            - strong: Chrono Agent
+        `);
+        await expect(figure).toHaveAccessibleDescription(
+          'Custom events and conversations flow through an event channel to a Chrono Agent.',
+        );
+        await expect(workspace.getByRole('application')).toHaveCount(0);
+        await expect(
+          figure.locator('a[href], button, input, select, textarea, [contenteditable], [tabindex]'),
+        ).toHaveCount(0);
+        await workspace.getByRole('button', { name: 'New channel', exact: true }).focus();
+        await page.keyboard.press('Tab');
+        expect(await figure.evaluate((element) => element.contains(document.activeElement))).toBe(
+          false,
+        );
+      }
+      expect(await figure.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      await figure.screenshot({ path: info.outputPath('welcome-illustration.png') });
+      expect(writes).toEqual([]);
+    });
+  }
 }

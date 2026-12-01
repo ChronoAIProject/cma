@@ -26,8 +26,9 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
         darkAttribute: document.body.hasAttribute('data-ds-dark-theme'),
         colorScheme: getComputedStyle(document.documentElement).colorScheme,
         pageBackground: getComputedStyle(document.querySelector('.service-page')!).backgroundColor,
-        canvasBackground: getComputedStyle(document.querySelector('.delivery-flow')!)
-          .backgroundColor,
+        canvasBackground: getComputedStyle(
+          document.querySelector('.delivery-flow, .gateway-welcome__flow')!,
+        ).backgroundColor,
       }));
     await expect.poll(rendered).toEqual(expected);
     themeEvidence.push({ file, theme, ...(await rendered()) });
@@ -63,7 +64,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.goto('/event-gateway');
   await expect(page.getByRole('region', { name: 'Channel workspace' })).toBeVisible();
   await expect(
-    page.getByLabel('Illustrative event journey').locator('.channel-map__node'),
+    page.getByRole('figure', { name: 'Illustrative event journey' }).locator('.channel-map__node'),
   ).toHaveCount(4);
   await expect(
     page.getByRole('group', { name: 'Navigation view' }).getByRole('button', { name: 'Consumers' }),
