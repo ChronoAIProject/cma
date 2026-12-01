@@ -20,11 +20,12 @@ use super::{
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
+    scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
     title_scheduler::AgentTitleScheduler,
     title_worker::{AgentTitleWorker, TitleRuntimeEndpoint},
     worker::{
-        LiveAgentStopper, SandboxDependencyError, SandboxWorker, SandboxWorkerConfig,
-        SandboxWorkerDependencies,
+        LiveAgentStopper, SandboxDependencyError, SandboxReceiverCustody, SandboxWorker,
+        SandboxWorkerConfig, SandboxWorkerDependencies,
     },
     workspace_worker::{
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
@@ -61,6 +62,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub credentials: Arc<dyn SandboxCredentialController>,
     pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
     pub credential_store: Arc<MongoSandboxCredentialStore>,
+    pub sandbox_receiver: Option<Arc<dyn SandboxReceiverCustody>>,
     pub registry: Arc<LiveAgentRegistry>,
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
@@ -353,6 +355,20 @@ impl SandboxLifecycleComposition {
         );
         sandbox_worker
             .install_sealed_retirements(dependencies.store.clone())
+            .map_err(|error| error.to_string())?;
+        let receiver = SandboxReceiver(dependencies.sandbox_receiver);
+        sandbox_worker
+            .install_scoped_operations(
+                dependencies.store.clone(),
+                receiver.clone(),
+                RetainedSandboxEffects {
+                    worker: Arc::downgrade(&sandbox_worker),
+                    store: dependencies.store.clone(),
+                    managed_credentials: dependencies.managed_credentials.clone(),
+                    credential_store: dependencies.credential_store.clone(),
+                    receiver,
+                },
+            )
             .map_err(|error| error.to_string())?;
         if let Some(credentials) = dependencies.managed_credentials {
             sandbox_worker
