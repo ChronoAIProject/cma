@@ -98,14 +98,19 @@ fn selection_requires_the_exact_marker_and_an_exhausted_entry_head() {
             4 => agent.work.step = AgentWorkStep::PublishConnection,
             5 => agent.requested_stop_reason = None,
             6 => {
-                if let AgentLogKind::WorkStepFailed { step, .. } = &mut last.kind {
-                    *step = AgentWorkStep::RemoveHome;
-                }
+                let AgentLogKind::LifecycleCapacityExhausted { failure } = &last.kind else {
+                    panic!("expected the capacity diagnostic");
+                };
+                last.kind = AgentLogKind::InitialPreparationFailed {
+                    stage: layer2_core::sandbox::AgentPreparationStage::MaterializeHome,
+                    failure: failure.clone(),
+                };
             }
             _ => {
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut last.kind {
-                    failure.detail.push('!');
-                }
+                let AgentLogKind::LifecycleCapacityExhausted { failure } = &mut last.kind else {
+                    panic!("expected the capacity diagnostic");
+                };
+                failure.detail.push('!');
             }
         }
         assert!(
