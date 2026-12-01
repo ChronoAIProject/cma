@@ -38,6 +38,8 @@ mod initial_runtime;
 mod install_failure;
 mod installing_publication;
 pub(super) mod lifecycle;
+#[path = "native_create.rs"]
+pub(crate) mod native_create;
 mod provision_timing;
 mod provisioning;
 pub(crate) mod retirement;

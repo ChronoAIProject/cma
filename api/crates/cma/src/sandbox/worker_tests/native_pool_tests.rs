@@ -8,6 +8,7 @@ use layer3_adapter::{
 
 #[path = "native_prepared_tests.rs"]
 mod native_prepared_tests;
+pub(super) use native_prepared_tests::assert_prepared_terminal_transactions;
 
 pub(super) struct Pools {
     store: Arc<InMemorySandboxStore>,
