@@ -1,51 +1,20 @@
 use super::*;
-use layer2_core::sandbox::store::{
-    SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxAdmissionStore,
-    SandboxImageRotationRequest, SandboxMaintenanceStore,
-};
+use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive;
+use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 
 #[path = "runtime_update_reopen_refusal_tests.rs"]
 mod reopen_refusal;
 pub(crate) use reopen_refusal::exercise_runtime_update_reopen_http;
 
-async fn active() -> (Fixture, Sandbox, SystemTime) {
-    active_with_image_origin(false).await
-}
+const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-async fn active_with_image_origin(managed_desktop: bool) -> (Fixture, Sandbox, SystemTime) {
-    let mut f = Fixture::native().await;
-    let created = if managed_desktop {
-        let seed = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let mut created = seed.create().await;
-        created.origin = layer2_core::sandbox::SandboxOrigin::Lifecycle {
-            operation_id: "desktop-fixture".into(),
-        };
-        created.profile.content.runtime_image = Some(format!(
-            "registry.example/runtime@sha256:{}",
-            "a".repeat(64)
-        ));
-        created.profile.digest =
-            layer2_core::profiles::content_digest(&created.profile.content).unwrap();
-        created.lifecycle.runtime_image_origin =
-            Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedDesktop);
-        let admission = SandboxAdmission::new(
-            created.clone(),
-            SandboxAdmissionName::Allocate(created.name),
-            10,
-            created.created_at,
-        )
-        .unwrap();
-        let SandboxAdmissionResult::Created(created) =
-            f.harness.store.admit_sandbox(admission).await.unwrap()
-        else {
-            panic!("expected a newly admitted Desktop Sandbox");
-        };
-        created
-    } else {
-        f.harness.create().await
-    };
+async fn active() -> (Fixture, Sandbox, SystemTime) {
+    let mut fixture = Fixture::native().await;
+    let created = fixture.harness.create().await;
     let mut now = start_time(&created);
-    let value = f
+    let active = fixture
         .drive(
             &created.id,
             &mut now,
@@ -53,38 +22,15 @@ async fn active_with_image_origin(managed_desktop: bool) -> (Fixture, Sandbox, S
             &runtime_image(),
         )
         .await;
-    f.harness.adapter = f.adapter(&runtime_image());
+    fixture.harness.adapter = fixture.adapter(&runtime_image());
     crate::sandbox::runtime_attachment::adopt_bound_runtime(
-        f.harness.adapter.as_ref(),
-        &value,
+        fixture.harness.adapter.as_ref(),
+        &active,
         "test",
     )
     .await
     .unwrap();
-    (f, value, now)
-}
-async fn update(f: &Fixture, sandbox: &Sandbox, target: &str, now: SystemTime) {
-    let mut requested = sandbox.clone();
-    requested
-        .request_runtime_update(target.into(), false, rfc3339_at(now))
-        .unwrap();
-    f.harness
-        .store
-        .save_sandbox(sandbox.revision, requested)
-        .await
-        .unwrap();
-    assert_eq!(
-        f.harness
-            .store
-            .schedule_image_rotation(SandboxImageRotationRequest {
-                sandbox_id: sandbox.id.clone(),
-                requested_at: rfc3339_at(now),
-                expected_runtime_version: target.into()
-            })
-            .await
-            .unwrap(),
-        layer2_core::sandbox::store::SandboxMaintenanceOutcome::Scheduled
-    );
+    (fixture, active, now)
 }
 
 #[tokio::test]
@@ -105,6 +51,19 @@ async fn retained_transition_worker_never_suspends_a_restarted_predecessor() {
         .await
         .unwrap();
     let mut admitted = paused.clone();
+    let lease = ActiveOpLease::successor(
+        paused.operation_lease(),
+        "retained-restarted-predecessor".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        i64::try_from(
+            now.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let receipt = admitted
         .begin_retained_runtime_transition(
             layer2_core::sandbox::RetainedRuntimeTransitionRequest {
@@ -120,6 +79,7 @@ async fn retained_transition_worker_never_suspends_a_restarted_predecessor() {
             },
             &[],
             rfc3339_at(now),
+            lease.clone(),
         )
         .unwrap();
     f.harness
@@ -150,6 +110,8 @@ async fn retained_transition_worker_never_suspends_a_restarted_predecessor() {
         pending.admitted_retained_runtime_transition(),
         Some(&receipt)
     );
+    assert_eq!(pending.in_flight_operation(), Some(&lease));
+    assert!(pending.runtime.is_none());
     assert!(pending.lifecycle.runtime_provision.is_none());
     assert_eq!(pending.lifecycle.home, paused.lifecycle.home);
     assert_eq!(
@@ -159,226 +121,113 @@ async fn retained_transition_worker_never_suspends_a_restarted_predecessor() {
 }
 
 #[tokio::test]
-async fn runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack() {
-    exercise_retained_update(false).await;
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn explicit_update_from_paused_revives_the_original_image_before_admitting_the_target() {
+    let (client, name, store) = database().await;
+    let store = Arc::new(store);
+    let (paused, reviving, revive) = store.seed_paused_image_update_fixture(TARGET).await;
+    let original = paused.retained_runtime_binding().unwrap();
+    assert_eq!(revive.lease.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(revive.lease.phase, OpExecPhase::Executing);
+    assert_eq!(reviving.pending_followup_update(), Some(TARGET));
+    assert_eq!(reviving.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(reviving.retained_runtime_binding(), Some(original));
+    assert!(reviving.runtime.is_none());
+
+    let active = complete_c1b_retained_revive(store.clone(), &revive, &reviving).await;
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(active.pending_followup_update(), Some(TARGET));
+    assert_eq!(active.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(active.profile, paused.profile);
+    let revived = active.runtime.as_ref().unwrap();
+    assert_eq!(revived.runtime_version, original.runtime_version);
+    assert_eq!(revived.runtime_id, original.runtime_id);
+    assert_ne!(revived.boot_id, original.boot_id);
+    assert_eq!(
+        revived.provision_generation,
+        Some(revive.runtime_generation)
+    );
+
+    let update = store
+        .admit_image_update_followup_fixture(&active, &revive)
+        .await;
+    assert_eq!(update.lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(update.lease.phase, OpExecPhase::Executing);
+    assert_ne!(update.lease.op_id, revive.lease.op_id);
+    assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
+    let (rotating, target) = store
+        .read_image_update_target(&update)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotating.status, SandboxStatus::Rotating);
+    assert_eq!(rotating.in_flight_operation(), Some(&update.lease));
+    assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(rotating.pending_followup_update(), None);
+    assert_eq!(target.target_image, TARGET);
+    assert_eq!(&target.original, revived);
+    assert_eq!(target.generation, revive.runtime_generation + 1);
+    assert_eq!(
+        rotating.lifecycle.rollback_image.as_deref(),
+        Some(original.runtime_version.as_str())
+    );
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
-async fn managed_desktop_update_reopens_original_conversation_on_same_pvc_after_lost_ack() {
-    exercise_retained_update(true).await;
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn explicit_update_refusal_fences_target_before_restoring_original_image_authority() {
+    MongoSandboxStore::exercise_image_update_late_target_callback().await;
 }
 
-async fn exercise_retained_update(managed_desktop: bool) {
-    let (f, active, mut now) = active_with_image_origin(managed_desktop).await;
-    let agent = lifecycle_recovery_tests::prepare_agent(&f.harness, &active, now, 1).await;
-    let original = f.backend.snapshot().await;
-    let target = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    update(&f, &active, target, now).await;
-    f.backend.lose_suspend.store(true, Ordering::SeqCst);
-    f.backend.lose_resume.store(true, Ordering::SeqCst);
-    let updated = f
-        .drive(&active.id, &mut now, SandboxStatus::Active, target)
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn explicit_update_takeover_preserves_target_and_original_home() {
+    let (client, name, store) = database().await;
+    let (active, admitted) = store.seed_active_image_update_fixture(TARGET).await;
+    let (before, target) = store
+        .read_image_update_target(&admitted)
+        .await
+        .unwrap()
+        .unwrap();
+    let agent = store
+        .seed_parked_image_update_agent(&before, &admitted)
         .await;
-    assert_eq!(updated.id, active.id);
-    assert_eq!(updated.profile, active.profile);
+    let successor = store.take_over_image_update_fixture(&admitted).await;
+    assert_eq!(successor.keys(), admitted.keys());
+    assert_eq!(successor.lease.op_id, admitted.lease.op_id);
+    assert_eq!(successor.lease.phase, OpExecPhase::Executing);
     assert_eq!(
-        updated.lifecycle.runtime_image_origin,
+        successor.lease.deadline_at_ms,
+        admitted.lease.deadline_at_ms
+    );
+    assert_eq!(successor.runtime_generation, admitted.runtime_generation);
+    assert!(store
+        .read_image_update_target(&admitted)
+        .await
+        .unwrap()
+        .is_none());
+    let (after, pinned) = store
+        .read_image_update_target(&successor)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pinned, target);
+    assert_eq!(pinned.target_image, TARGET);
+    assert_eq!(Some(&pinned.original), active.runtime.as_ref());
+    assert_eq!(after.status, SandboxStatus::Rotating);
+    assert_eq!(after.runtime, before.runtime);
+    assert_eq!(after.lifecycle.home, active.lifecycle.home);
+    assert_eq!(after.profile, active.profile);
+    assert_eq!(
+        after.lifecycle.runtime_image_origin,
         active.lifecycle.runtime_image_origin
     );
-    assert_eq!(updated.lifecycle.home, active.lifecycle.home);
-    assert_eq!(
-        updated.runtime.as_ref().unwrap().runtime_id,
-        active.runtime.as_ref().unwrap().runtime_id
-    );
-    assert_eq!(updated.runtime.as_ref().unwrap().runtime_version, target);
-    assert!(
-        updated.runtime.as_ref().unwrap().provision_generation
-            > active.runtime.as_ref().unwrap().provision_generation
-    );
-    assert_ne!(
-        updated.runtime.as_ref().unwrap().boot_id,
-        active.runtime.as_ref().unwrap().boot_id
-    );
-    let restored = f.harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(
-        restored.conversation.conversation_id,
-        agent.conversation.conversation_id
-    );
-    assert_eq!(restored.worktree_id, agent.worktree_id);
-    assert_eq!(restored.status, AgentStatus::Ready);
-    assert_eq!(f.backend.snapshot().await.homes, original.homes);
-    assert_eq!(f.backend.snapshot().await.workspaces, original.workspaces);
-    assert_eq!(f.backend.snapshot().await.worktrees, original.worktrees);
-    assert!(f.backend.calls.snapshot().contains(&"upgrade".into()));
-    assert!(!f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"delete-retained".into()));
-    let paused = f.pause(&updated, &mut now).await;
-    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
-    f.harness
-        .store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            paused.id.clone(),
-            paused.owner.clone(),
-            rfc3339_at(now),
-            SandboxReviveCause::ExplicitRequest,
-        ))
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert!(store
+        .read_settled_image_update(&after)
         .await
-        .unwrap();
-    let resumed = f
-        .drive(&paused.id, &mut now, SandboxStatus::Active, target)
-        .await;
-    assert_eq!(resumed.runtime.as_ref().unwrap().runtime_version, target);
-    assert_eq!(resumed.lifecycle.home, active.lifecycle.home);
-}
-
-#[tokio::test]
-async fn runtime_update_worker_retains_paused_intent_and_allows_exact_failed_retry() {
-    let (f, active, mut now) = active().await;
-    let paused = f.pause(&active, &mut now).await;
-    let target="registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    update(&f, &paused, target, now).await;
-    f.backend.reject_credential.store(true, Ordering::SeqCst);
-    let mut failed = None;
-    for _ in 0..12 {
-        now += Duration::from_secs(6);
-        f.step(&paused.id, now, target).await;
-        let current = f.harness.stored(&paused.id).await;
-        if current
-            .runtime_update_request()
-            .is_some_and(|request| request.failure.is_some())
-        {
-            failed = Some(current);
-            break;
-        }
-    }
-    let mut failed = failed.expect("terminal failure must park precise update phase");
-    let previous = failed.clone();
-    assert_eq!(failed.status, SandboxStatus::Rotating);
-    assert!(layer2_core::sandbox::runtime_update_parked(&failed));
-    assert!(failed.failure.is_none());
-    let events = f
-        .harness
-        .store
-        .sandbox_events(&failed.id, 0, 200)
-        .await
-        .unwrap();
-    let request = failed.runtime_update_request().unwrap();
-    assert_eq!(request.target_version, target);
-    let failure = request.failure.as_ref().unwrap();
-    assert!(failure
-        .detail
-        .contains("fixture credential delivery rejected"));
-    assert!(request.completed_at.is_none());
-    assert!(!events
-        .iter()
-        .any(|event| matches!(event.kind, SandboxEventKind::Failed { .. })));
-    assert_eq!(failed.lifecycle.home, active.lifecycle.home);
-    f.backend.reject_credential.store(false, Ordering::SeqCst);
-    failed
-        .request_runtime_update(target.into(), false, rfc3339_at(now))
-        .unwrap();
-    f.harness
-        .store
-        .save_sandbox(previous.revision, failed)
-        .await
-        .unwrap();
-    let updated = f
-        .drive(&paused.id, &mut now, SandboxStatus::Paused, target)
-        .await;
-    assert_eq!(
-        updated.retained_runtime_binding().unwrap().runtime_version,
-        target
-    );
-    assert_eq!(updated.lifecycle.home, active.lifecycle.home);
-    assert!(updated
-        .runtime_update_request()
         .unwrap()
-        .completed_at
-        .is_some());
-}
-
-#[tokio::test]
-async fn runtime_update_worker_resume_uses_admitted_target_on_original_home() {
-    let (f, active, mut now) = active().await;
-    let agent = lifecycle_recovery_tests::prepare_agent(&f.harness, &active, now, 1).await;
-    let paused = f.pause(&active, &mut now).await;
-    let target = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    update(&f, &paused, target, now).await;
-    let admitted = f.harness.stored(&paused.id).await;
-    assert_eq!(
-        admitted.runtime_update_request().unwrap().target_version,
-        target
-    );
-    // A newer deployment cannot replace the exact target already admitted.
-    let updated = f.drive(&paused.id, &mut now, SandboxStatus::Active, "registry.example/runtime@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc").await;
-    assert_eq!(updated.runtime.as_ref().unwrap().runtime_version, target);
-    assert_eq!(
-        updated.runtime.as_ref().unwrap().runtime_id,
-        active.runtime.unwrap().runtime_id
-    );
-    assert_eq!(updated.lifecycle.home, active.lifecycle.home);
-    assert!(updated
-        .runtime_update_request()
-        .unwrap()
-        .completed_at
-        .is_some());
-    assert_eq!(
-        f.harness
-            .store
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .conversation
-            .conversation_id,
-        agent.conversation.conversation_id
-    );
-    assert!(f.backend.calls.snapshot().contains(&"upgrade".into()));
-}
-
-#[tokio::test]
-async fn rotation_recovery_parks_exhausted_credential_delivery() {
-    use layer2_core::sandbox::work_retry::WORK_RETRY_BUDGET;
-    const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    let (fixture, active, mut now) = active().await;
-    update(&fixture, &active, TARGET, now).await;
-    fixture
-        .backend
-        .fail_credential_transiently
-        .store(true, Ordering::SeqCst);
-    let mut before = None;
-    for _ in 0..16 {
-        now += Duration::from_secs(6);
-        let current = fixture.harness.stored(&active.id).await;
-        if matches!(
-            current.lifecycle.operation,
-            Some(SandboxLifecycleOperation::ImageRotation {
-                phase: layer2_core::sandbox::SandboxImageRotationPhase::CredentialDelivery,
-                ..
-            })
-        ) {
-            before = Some(current);
-            break;
-        }
-        fixture.step(&active.id, now, TARGET).await;
-    }
-    let before = before.expect("rotation must reach credential delivery");
-    for attempt in 0..=WORK_RETRY_BUDGET {
-        fixture.step(&active.id, now, TARGET).await;
-        let row = fixture.harness.stored(&active.id).await;
-        assert_eq!(row.lifecycle.operation, before.lifecycle.operation);
-        assert_eq!(row.lifecycle.home, before.lifecycle.home);
-        assert!(row.work.lease.is_none());
-        if attempt == WORK_RETRY_BUDGET {
-            assert!(layer2_core::sandbox::runtime_update_parked(&row));
-            assert!(row.runtime_update_request().unwrap().failure.is_some());
-        } else {
-            assert!(row.work.is_due(&row.work.ready_at));
-            assert!(row.runtime_update_request().unwrap().failure.is_none());
-        }
-        now = stamp_time(&row.work.ready_at);
-    }
+        .is_none());
+    client.database(&name).drop().await.unwrap();
 }
