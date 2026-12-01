@@ -25,6 +25,7 @@ export default defineConfig({
     'task-draft-ownership.check.ts',
     'task-templates.check.ts',
     'public-journeys.check.ts',
+    'trigger-source-review.check.ts',
     'home-simplification.check.ts',
     'preparation-simplification.check.ts',
     'preparation-route-transition.check.ts',
