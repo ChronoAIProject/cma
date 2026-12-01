@@ -348,6 +348,7 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
     }
 
     pub(in crate::sandbox::reconciliation::startup) async fn exercise_startup_page(stopping: bool) {
+        let page_size = usize::from(PAGE_SIZE);
         let (client, name, store) = database().await;
         let db = client.database(&name);
         let sandboxes = db.collection::<Document>("sandboxes");
@@ -381,11 +382,7 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
         let control = Control {
             store: store.clone(),
             entered: Semaphore::new(0),
-            release: Semaphore::new(if stopping {
-                0
-            } else {
-                usize::from(PAGE_SIZE) + 2
-            }),
+            release: Semaphore::new(if stopping { 0 } else { page_size + 2 }),
             attempts: AtomicUsize::new(0),
         };
         assert_eq!(control.attempts.load(SeqCst), 0);
@@ -446,23 +443,13 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
             let StartupPage::Settled { next: Some(cursor) } = result else {
                 panic!("expected bounded discovery to return its next cursor");
             };
-            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE));
+            assert_eq!(control.attempts.load(SeqCst), page_size);
             let StartupCheckpoint::After(resumed) =
                 StartupCheckpoint::load(&checkpoints, &scope).await.unwrap()
             else {
                 panic!("expected Mongo to retain the settled page cursor");
             };
             assert_eq!(cursor, resumed);
-            let tail = reconciler
-                .advance_startup_recovery(&routing, &control, &checkpoints, &signal)
-                .await
-                .unwrap();
-            assert!(matches!(tail, StartupPage::Settled { next: None }));
-            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE) + 2);
-            assert!(matches!(
-                StartupCheckpoint::load(&checkpoints, &scope).await.unwrap(),
-                StartupCheckpoint::Complete
-            ));
             members.heartbeat(instance_id, false).await.unwrap();
             publish(&router, &members, 2).await;
             let view = routing.snapshot(Instant::now()).unwrap();
@@ -481,7 +468,30 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                     .unwrap(),
                 StartupPage::AuthorityLost
             ));
-            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE) + 2);
+            assert_eq!(control.attempts.load(SeqCst), page_size);
+
+            control.release.add_permits(page_size);
+            let restarted = reconciler
+                .advance_startup_recovery(&routing, &control, &checkpoints, &signal)
+                .await
+                .unwrap();
+            assert!(
+                matches!(restarted, StartupPage::Settled { next: Some(next) }
+                if next.placement_revision == replacement.placement_revision && next.after == cursor.after)
+            );
+            assert_eq!(control.attempts.load(SeqCst), 2 * page_size);
+            let tail = reconciler
+                .advance_startup_recovery(&routing, &control, &checkpoints, &signal)
+                .await
+                .unwrap();
+            assert!(matches!(tail, StartupPage::Settled { next: None }));
+            assert_eq!(control.attempts.load(SeqCst), 2 * page_size + 2);
+            assert!(matches!(
+                StartupCheckpoint::load(&checkpoints, &replacement)
+                    .await
+                    .unwrap(),
+                StartupCheckpoint::Complete
+            ));
         }
         db.drop().await.unwrap();
     }
