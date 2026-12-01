@@ -145,6 +145,56 @@ async fn changed_or_unreadable_final_authority_preserves_hold_and_committed_repl
     assert!(!read_sandbox(&committed)
         .unwrap()
         .retirement_archive_pending());
+    assert_eq!(
+        crate::store::retirement_archive::archive_pending(&committed),
+        Ok(false)
+    );
+    let mut malformed = committed.clone();
+    malformed
+        .get_document_mut("record")
+        .unwrap()
+        .get_document_mut("lifecycle")
+        .unwrap()
+        .get_document_mut("retirement_archive")
+        .unwrap()
+        .insert("verified", doc! {});
+    assert!(crate::store::retirement_archive::archive_pending(&malformed).is_err());
+    let mut foreign = committed.clone();
+    foreign
+        .get_document_mut("op_lease")
+        .unwrap()
+        .insert("op_id", "different-retirement");
+    assert!(crate::store::retirement_archive::archive_pending(&foreign).is_err());
+    let mut missing_hold = committed.clone();
+    missing_hold
+        .get_document_mut("record")
+        .unwrap()
+        .get_document_mut("lifecycle")
+        .unwrap()
+        .remove("retirement_archive");
+    assert!(crate::store::retirement_archive::archive_pending(&missing_hold).is_err());
+    let field = "retirement_archive_restore_evidence_v1";
+    let verified_bytes = committed.get_binary_generic(field).unwrap();
+    store
+        .parents()
+        .update_one(
+            doc! { "_id": &request.sandbox_id },
+            doc! { "$unset": { field: "" } },
+        )
+        .await
+        .unwrap();
+    let historical = store.inspect(&request.sandbox_id).await.unwrap();
+    assert!(crate::store::retirement_archive::archive_pending(&historical).is_err());
+    let wrong_bytes = b"changed verification";
+    assert!(store
+        .retain_verification_evidence(&request, &bytes, wrong_bytes)
+        .await
+        .is_err());
+    store
+        .retain_verification_evidence(&request, &bytes, verified_bytes)
+        .await
+        .unwrap();
+    assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), committed);
     // Reconciliation acknowledges the existing release, even with no local
     // authority file. It must not reacquire a lease or write a second usage event.
     std::fs::remove_file(&request.exclusion_receipt).unwrap();

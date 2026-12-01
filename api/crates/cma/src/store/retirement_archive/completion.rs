@@ -1,6 +1,7 @@
 //! The release admission is guarded by the original exclusion and database time.
 use super::*;
 use crate::retirement_archive::Verification;
+use layer2_core::sandbox::SandboxHome;
 
 impl ArchiveStore {
     /// Retain the exact verification bytes that the custody reader authenticated.
@@ -13,25 +14,41 @@ impl ArchiveStore {
     ) -> Result<()> {
         let current = self.inspect(&request.sandbox_id).await?;
         let parent = accepted(&current, request, bytes)?;
-        read_verification(&current, request, verification)?;
+        verify_original_seal(&current, request)?;
+        let checked = read_verification(&current, request, verification)?;
+        if let Some(receipt) = parent
+            .lifecycle
+            .retirement_archive
+            .as_ref()
+            .and_then(|gate| gate.verified.as_ref())
+        {
+            check_receipt(&checked, verification, receipt)?;
+        }
         let evidence = binary(verification);
         if let Some(stored) = current.get(RESTORE_EVIDENCE) {
             return (stored == &evidence).then_some(()).ok_or(REFUSED);
         }
-        let status = parent
-            .retirement_archive_pending()
-            .then_some("retiring")
-            .ok_or(REFUSED)?;
-        let changed = self.parents().update_one(
-            doc! {
-                "_id": &request.sandbox_id, "status": status,
-                "op_lease.op_fence": signed(retirement_fence(&current)?, "archive fence").map_err(|_| REFUSED)?,
-                "revision": signed(parent.revision, "archive revision").map_err(|_| REFUSED)?,
-                RESTORE: current.get(RESTORE).ok_or(REFUSED)?.clone(),
-                RESTORE_EVIDENCE: { "$exists": false },
-            },
-            doc! { "$set": { RESTORE_EVIDENCE: &evidence } },
-        ).await;
+        let status = current.get_str("status").map_err(|_| REFUSED)?;
+        let lease = current.get("op_lease").cloned().unwrap_or(Bson::Null);
+        if lease != Bson::Null {
+            retirement_fence(&current)?;
+        }
+        let changed = self
+            .parents()
+            .update_one(
+                doc! {
+                    "_id": &request.sandbox_id, "status": status,
+                "owner": parent.owner.as_str(),
+                    "op_lease": lease,
+                    "revision": signed(parent.revision, "archive revision").map_err(|_| REFUSED)?,
+                "record.lifecycle.retirement_archive.operation_id": &request.operation_id,
+                    ORIGINAL: current.get(ORIGINAL).ok_or(REFUSED)?.clone(),
+                    RESTORE: current.get(RESTORE).ok_or(REFUSED)?.clone(),
+                    RESTORE_EVIDENCE: { "$exists": false },
+                },
+                doc! { "$set": { RESTORE_EVIDENCE: &evidence } },
+            )
+            .await;
         if changed.is_ok_and(|result| result.matched_count == 1) {
             return Ok(());
         }
@@ -106,6 +123,10 @@ impl ArchiveStore {
             .ok_or(REFUSED)?;
         if let Some(existing) = &gate.verified {
             return if existing == receipt {
+                if current.contains_key(RESTORE_EVIDENCE) {
+                    verify_original_seal(&current, request)?;
+                    verify_receipt(&current, request, receipt)?;
+                }
                 Ok(false)
             } else {
                 Err(REFUSED)
@@ -139,7 +160,14 @@ pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {
         .get("retirement_archive")
         .filter(|value| **value != Bson::Null)
     else {
-        return Ok(false);
+        return if [ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE]
+            .iter()
+            .any(|field| row.contains_key(*field))
+        {
+            Err(REFUSED)
+        } else {
+            Ok(false)
+        };
     };
     let gate: RetirementArchiveRequirement =
         mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| REFUSED)?;
@@ -167,6 +195,14 @@ fn verify_receipt(
         .get_binary_generic(RESTORE_EVIDENCE)
         .map_err(|_| REFUSED)?;
     let verification = read_verification(row, request, bytes)?;
+    check_receipt(&verification, bytes, receipt)
+}
+
+fn check_receipt(
+    verification: &Verification,
+    bytes: &[u8],
+    receipt: &RetirementArchiveReceipt,
+) -> Result<()> {
     if verification.manifest.sha256 != receipt.manifest_sha256
         || verification.custody_sha256 != receipt.custody_sha256
         || digest(bytes) != receipt.verification_sha256
@@ -197,15 +233,49 @@ fn read_verification(row: &Document, request: &Request, bytes: &[u8]) -> Result<
 }
 
 fn verify_original_seal(row: &Document, request: &Request) -> Result<()> {
-    let source = row
-        .get_document(ORIGINAL)
-        .map_err(|_| REFUSED)?
-        .get_binary_generic("source")
-        .map_err(|_| REFUSED)?;
+    let evidence = row.get_document(ORIGINAL).map_err(|_| REFUSED)?;
+    let source = evidence.get_binary_generic("source").map_err(|_| REFUSED)?;
     if digest(source) != request.source_sha256 {
         return Err(REFUSED);
     }
     let original: Document = mongodb::bson::deserialize_from_slice(source).map_err(|_| REFUSED)?;
+    if original.get_str("_id").ok() != Some(request.sandbox_id.as_str())
+        || original.get("owner") != row.get("owner")
+    {
+        return Err(REFUSED);
+    }
+    if original
+        .get("op_lease")
+        .is_none_or(|lease| *lease == Bson::Null)
+    {
+        let intent = evidence.get_binary_generic("intent").map_err(|_| REFUSED)?;
+        let source_parent = read_sandbox(&original).map_err(|_| REFUSED)?;
+        let intent_row: Document =
+            mongodb::bson::deserialize_from_slice(intent).map_err(|_| REFUSED)?;
+        let event = crate::store::sandbox_events::read_event(&intent_row).map_err(|_| REFUSED)?;
+        let home = source_parent
+            .lifecycle
+            .home
+            .as_deref()
+            .and_then(SandboxHome::attachment)
+            .ok_or(REFUSED)?;
+        if source_parent.status != SandboxStatus::Retiring
+            || source_parent.revision != request.expected_revision
+            || home.identity().map_err(|_| REFUSED)? != request.home_identity
+            || digest(intent) != request.retirement_intent_sha256
+            || event.sandbox_id != source_parent.id
+            || !matches!(
+                event.kind,
+                layer2_core::sandbox::SandboxEventKind::StatusChanged {
+                    to: SandboxStatus::Retiring,
+                    ..
+                }
+            )
+        {
+            return Err(REFUSED);
+        }
+        return Ok(());
+    }
     let decode_lease = |document: &Document| {
         mongodb::bson::deserialize_from_bson::<ActiveOpLease>(
             document.get("op_lease").ok_or(REFUSED)?.clone(),
@@ -218,9 +288,7 @@ fn verify_original_seal(row: &Document, request: &Request) -> Result<()> {
         crate::store::native_retirement_action::retirement_origin_fence(document, lease)
             .map_err(|_| REFUSED)
     };
-    if original.get_str("_id").ok() != Some(request.sandbox_id.as_str())
-        || original.get("owner") != row.get("owner")
-        || retirement_fence(&original).is_err()
+    if retirement_fence(&original).is_err()
         || admitted.op_id != current.op_id
         || originating_fence(&original, &admitted)? != originating_fence(row, &current)?
     {
