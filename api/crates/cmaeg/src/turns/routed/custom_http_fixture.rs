@@ -6,7 +6,9 @@ use crate::{
     delivery::{
         custom::CustomDelivery,
         durable::DeliveryCoordinator,
+        engine::DeliveryEngine,
         intents::DeliveryCommand,
+        relay_client::RelayClient,
         router::ShardedScheduler,
         sync::SyncRegistry,
         webhook_client::{WebhookClient, WebhookTransport},
@@ -59,7 +61,8 @@ pub(super) struct App {
     stop: watch::Sender<bool>,
     worker: Option<JoinHandle<ScheduleReport>>,
     server: JoinHandle<()>,
-    _legacy_delivery: mpsc::Receiver<DeliveryCommand>,
+    _legacy_delivery: Option<mpsc::Receiver<DeliveryCommand>>,
+    engine: Option<DeliveryEngine>,
 }
 impl Drop for App {
     fn drop(&mut self) {
@@ -86,6 +89,23 @@ impl App {
         edit: impl FnOnce(&mut Value),
         media: Option<Arc<MediaService>>,
         webhook: Option<Arc<dyn WebhookTransport>>,
+    ) -> Self {
+        Self::with_transports(auto_final, edit, media, webhook, None).await
+    }
+
+    pub async fn with_telegram(
+        edit: impl FnOnce(&mut Value),
+        telegram: crate::telegram::TelegramClient,
+    ) -> Self {
+        Self::with_transports(true, edit, None, None, Some(telegram)).await
+    }
+
+    async fn with_transports(
+        auto_final: bool,
+        edit: impl FnOnce(&mut Value),
+        media: Option<Arc<MediaService>>,
+        webhook: Option<Arc<dyn WebhookTransport>>,
+        telegram: Option<crate::telegram::TelegramClient>,
     ) -> Self {
         let records = Server::start_realtime().await;
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -171,13 +191,32 @@ impl App {
         }
         let (tx, rx) = mpsc::channel(1);
         let delivery_sink = Arc::new(ShardedScheduler::new(tx));
+        let tracker = TurnTracker::new(Readiness::initialized());
+        let telegram_member_joins = telegram.is_some();
+        let (engine, legacy_delivery) = match telegram {
+            Some(client) => {
+                let relay = RelayClient::new("https://nyx.example", Duration::from_secs(2))
+                    .unwrap()
+                    .with_telegram(client);
+                let engine = DeliveryEngine::start_observed(
+                    rx,
+                    keys.clone(),
+                    relay,
+                    DeliveryConfig::default(),
+                    tracker.clone(),
+                    custom.clone(),
+                    observer.clone(),
+                );
+                (Some(engine), None)
+            }
+            None => (None, Some(rx)),
+        };
         let delivery = RoutedDelivery::new(
             store.clone(),
             journal.clone(),
             authority,
             DeliveryCoordinator::new(delivery_sink.clone()).with_custom_stream(custom),
         );
-        let tracker = TurnTracker::new(Readiness::initialized());
         let tools = ToolsState {
             discord_thread_history: None,
             telegram_topics: None,
@@ -269,11 +308,12 @@ impl App {
             BTreeSet::from(["cma_codex".into()]),
         )
         .with_sync_delivery(true);
-        let ingress = IngressState::new(resolver, keys, Default::default(), Arc::new(NoLegacy))
+        let mut ingress = IngressState::new(resolver, keys, Default::default(), Arc::new(NoLegacy))
             .unwrap()
             .with_activity_observer(observer)
             .with_media_enabled(media.is_some())
             .with_routed(Some(Arc::new(routed)));
+        ingress.native_telegram_member_joins_enabled = telegram_member_joins;
         let router = if native_telegram {
             crate::http::telegram::router(ingress)
         } else {
@@ -306,7 +346,8 @@ impl App {
             stop,
             worker,
             server,
-            _legacy_delivery: rx,
+            _legacy_delivery: legacy_delivery,
+            engine,
         }
     }
     pub fn event(&self, id: &str) -> Value {
@@ -345,5 +386,12 @@ impl App {
             .unwrap();
         assert_eq!(report.aborted, 0);
         assert!(!report.recovery_failed);
+        if let Some(engine) = self.engine.take() {
+            assert!(
+                engine
+                    .drain(std::time::Instant::now() + Duration::from_secs(5))
+                    .await
+            );
+        }
     }
 }
