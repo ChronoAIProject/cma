@@ -22,14 +22,15 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     let relay = "http://127.0.0.1:1";
     let (first, retiring_manager) =
         open_manager(&fixture.database, "fixture-retiring-manager", relay.into()).await;
-    let (next, successor) =
-        open_manager(&fixture.database, "fixture-successor-manager", relay.into()).await;
+    // Establish the incumbent before another member can receive this shard.
     let authority = retiring_manager
         .coordinator
         .acquire(&fixture.child.id)
         .await
         .unwrap()
-        .unwrap();
+        .expect("the original Manager must hold the Agent before failover");
+    let (next, successor) =
+        open_manager(&fixture.database, "fixture-successor-manager", relay.into()).await;
     let request = fixture.request("fixture-retiring-manager");
     let RetirementOutcome::Sealed(receipt) = first.seal_retirement(&request).await.unwrap() else {
         panic!("first Manager must seal");
