@@ -223,6 +223,7 @@ impl MongoSandboxStore {
         &self,
         at: &str,
         followup_image: &str,
+        credential_expires_at: Option<&str>,
     ) -> (
         layer2_core::sandbox::Sandbox,
         [layer2_core::sandbox::Agent; 3],
@@ -233,9 +234,14 @@ impl MongoSandboxStore {
         };
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::store::SandboxStore;
         use layer2_core::sandbox::{AgentStatus, SandboxReviveCause};
 
-        let paused = self.seed_retained_paused_sandbox("sbx_reopen_slots").await;
+        let mut paused = paused_retained_sandbox("sbx_reopen_slots");
+        if let Some(expires_at) = credential_expires_at {
+            paused.credential.current.as_mut().unwrap().expires_at = expires_at.to_owned();
+        }
+        self.create_sandbox(paused.clone()).await.unwrap();
         let mut agents = ["agt_reopen_first", "agt_reopen_invalid", "agt_reopen_last"]
             .map(|id| ready_agent(&paused, id));
         for agent in &mut agents {

@@ -503,6 +503,7 @@ mod b3_mongo_contracts {
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, RollbackCause, TimeoutPersistence,
         };
+        use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
         use layer2_core::sandbox::agent_io::{
             AgentCommandStore, AgentResponseStatus, CommandFailureCode,
         };
@@ -521,7 +522,7 @@ mod b3_mongo_contracts {
         let at = layer2_core::now_rfc3339();
         let followup_image = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
         let (reviving, agents) = store
-            .admit_retained_reopen_slots(&at, &followup_image)
+            .admit_retained_reopen_slots(&at, &followup_image, Some(&at))
             .await;
         let agent = &agents[0];
         let command = store
@@ -536,6 +537,33 @@ mod b3_mongo_contracts {
             .await
             .unwrap()
             .unwrap();
+        let mint = CredentialIssuance {
+            operation_id: operation.keys().credential_issuance_key().to_string(),
+            sandbox_id: reviving.id.clone(),
+            owner: reviving.owner.clone(),
+            generation: reviving.credential.next_generation().unwrap(),
+            identity: IssuanceIdentity::Prepared {
+                provider_identity: "a".repeat(64),
+                request_digest: "b".repeat(64),
+            },
+            owner_authority: None,
+            original_holder: operation.lease.owner_member.clone(),
+            original_fence: operation.lease.originating_fence(),
+            created_at: at.clone(),
+            next_check_at: at.clone(),
+            state: IssuanceState::Unknown,
+        };
+        assert!(custody
+            .reserve_revive_issuance(&reviving, &operation, &mint)
+            .await
+            .unwrap());
+        let debts = client
+            .database(&database)
+            .collection::<Document>("outbox_debts");
+        let debt_key = operation
+            .keys()
+            .compensation_debt_key(layer2_core::CompensationDebtKind::CredentialRevoke);
+        let debt_filter = doc! {"_id": &debt_key};
         let adapter = Arc::new(RetainedRuntimeObservation::default());
         let source = crate::sandbox::runtime_attachment::retained_runtime_request(
             &reviving,
@@ -619,6 +647,7 @@ mod b3_mongo_contracts {
             assert_eq!(waiting.status, SandboxStatus::Reviving);
             assert_eq!(waiting.pending_followup_update(), Some(followup_image.as_str()));
             assert_eq!(peer.get_command(command_id).await.unwrap().as_ref(), Some(&command));
+            assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
             adapter.compute_absent.notify_one();
             assert_eq!(publication.await.unwrap(), Confirmed::Applied(()));
         })
@@ -634,6 +663,22 @@ mod b3_mongo_contracts {
             reviving.retained_runtime_binding()
         );
         assert_eq!(paused.lifecycle.home, reviving.lifecycle.home);
+        assert_eq!(paused.credential.key_generation, mint.generation);
+        assert_eq!(paused.credential.current, reviving.credential.current);
+        let debt = debts.find_one(debt_filter).await.unwrap().unwrap();
+        assert_eq!(debt.get_str("status").unwrap(), "pending");
+        let targets = debt
+            .get_document("payload")
+            .unwrap()
+            .get_array("targets")
+            .unwrap();
+        let [mongodb::bson::Bson::Document(target)] = targets.as_slice() else {
+            panic!("expected the original mint as the sole compensation target");
+        };
+        assert_eq!(target.get_str("kind").unwrap(), "mint");
+        assert_eq!(target.get_str("mint_op_id").unwrap(), mint.operation_id);
+        assert_eq!(target.get_str("provider_identity").unwrap(), "a".repeat(64));
+        assert_eq!(target.get_str("request_digest").unwrap(), "b".repeat(64));
         let persisted = peer.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(persisted.status, AgentStatus::Paused);
         assert_eq!(persisted.conversation, agent.conversation);
@@ -986,7 +1031,7 @@ mod b3_mongo_contracts {
         let at = layer2_core::now_rfc3339();
         let followup_image = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
         let (reviving, agents) = store
-            .admit_retained_reopen_slots(&at, &followup_image)
+            .admit_retained_reopen_slots(&at, &followup_image, None)
             .await;
         assert_eq!(
             reviving.pending_followup_update(),
