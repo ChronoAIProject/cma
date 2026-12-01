@@ -272,11 +272,10 @@ impl Stage {
         if let Some(stage) = open_entry(&self.parent, path_name(&self.path)?)? {
             if self.identity.matches(&stage.metadata().map_err(io_error)?)
                 && observed(&stage, entry)?.is_some()
+                && isolate(&stage, entry, private, &isolated_name, expected)?
             {
-                if isolate(&stage, entry, private, &isolated_name, expected)? {
-                    let isolated = observed(private, &isolated_name)?.ok_or_else(blocked)?;
-                    remove_tree(private, &isolated_name, &isolated, 0)?;
-                }
+                let isolated = observed(private, &isolated_name)?.ok_or_else(blocked)?;
+                remove_tree(private, &isolated_name, &isolated, 0)?;
             }
         }
         Ok(())
