@@ -282,6 +282,41 @@ impl Fixture {
         inventory: &str,
         authority: &str,
     ) -> tokio::process::Command {
+        let mut command = self.configured_command(
+            std::env::current_exe().unwrap().into_os_string(),
+            bind,
+            inventory,
+            authority,
+        );
+        command
+            .args(["--exact", NAME, "--ignored", "--nocapture"])
+            .env("RUST_MIN_STACK", "33554432")
+            .env("CMA_E1_PROCESS_CHILD", "1");
+        command
+    }
+
+    pub(super) fn launch_readiness_sample(
+        &self,
+        bind: &str,
+        inventory: &str,
+        authority: &str,
+    ) -> tokio::process::Child {
+        let Some(binary) = std::env::var_os("CMA_E1_PRODUCTION_BIN") else {
+            return self.launch(bind, inventory, authority);
+        };
+        self.configured_command(binary, bind, inventory, authority)
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap()
+    }
+
+    fn configured_command(
+        &self,
+        binary: std::ffi::OsString,
+        bind: &str,
+        inventory: &str,
+        authority: &str,
+    ) -> tokio::process::Command {
         let kubeconfig = self.files.join("kubeconfig");
         let body = serde_json::json!({
             "apiVersion": "v1",
@@ -292,13 +327,10 @@ impl Fixture {
             "users": [{"name": "fixture", "user": {}}],
         });
         std::fs::write(&kubeconfig, serde_json::to_vec(&body).unwrap()).unwrap();
-        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        let mut command = tokio::process::Command::new(binary);
         command
-            .args(["--exact", NAME, "--ignored", "--nocapture"])
             .env_clear()
-            .env("RUST_MIN_STACK", "33554432")
             .env("KUBECONFIG", kubeconfig)
-            .env("CMA_E1_PROCESS_CHILD", "1")
             .env("CHRONO_SERVER_BIND", bind)
             .env("CHRONO_METRICS_BIND", "127.0.0.1:0")
             .env("CHRONO_SERVER_PUBLIC_URL", "https://fixture.example")
