@@ -373,6 +373,18 @@ impl From<SandboxTransactionError> for SandboxStoreError {
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
 
+    /// Admit operator retirement at the supplied Sandbox revision and incumbent
+    /// fence. The store allocates the lease and commits the transition and event.
+    async fn admit_operator_retirement(
+        &self,
+        _sandbox: &Sandbox,
+        _requested_at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "operator retirement admission is unavailable".into(),
+        ))
+    }
+
     /// Select the ProvisionSandbox successor under the store's current custody.
     /// The launch repair transaction must recheck custody and the predecessor.
     async fn launch_grant_repair_lease(
@@ -405,6 +417,14 @@ pub trait SandboxTransactionStore: Send + Sync {
         self.commit(transaction).await?;
         Ok(SandboxTransactionOutcome::Applied)
     }
+}
+
+pub fn operator_retirement_operation_id(sandbox: &Sandbox) -> String {
+    crate::DeterministicKeyTree::ingress_scope_key(
+        sandbox.owner.as_str(),
+        "operator-retire-sandbox",
+        &format!("{}:{}", sandbox.revision, sandbox.id.as_str()),
+    )
 }
 
 #[derive(Clone, Default)]
