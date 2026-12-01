@@ -73,11 +73,21 @@ fn agent_control_receipts_bind_the_exact_invocation_and_request() {
     let stored = read_control_receipts(&receipt, &scheduled).unwrap();
     assert!(operation.was_recorded(&stored, &scheduled));
 
-    let later = ControlOperation::new(ControlRequest::Stop(request));
-    let later_receipt = later.receipt_update(&scheduled).unwrap();
-    let stored_later = read_control_receipts(&later_receipt, &scheduled).unwrap();
-    assert!(!operation.was_recorded(&stored_later, &scheduled));
-    assert!(later.was_recorded(&stored_later, &scheduled));
+    let replay = ControlOperation::new(ControlRequest::Stop(request.clone()));
+    assert_eq!(replay.id(), operation.id());
+    assert_eq!(replay.receipt_update(&scheduled).unwrap(), receipt);
+    assert!(replay.was_recorded(&stored, &scheduled));
+
+    // A retained receipt from a different invocation must not prove this admission.
+    let historical = ControlOperation::restore(
+        ControlRequest::Stop(request),
+        format!("ctl_{}", "a".repeat(32)),
+    )
+    .unwrap();
+    let historical_receipt = historical.receipt_update(&scheduled).unwrap();
+    let stored_historical = read_control_receipts(&historical_receipt, &scheduled).unwrap();
+    assert!(!operation.was_recorded(&stored_historical, &scheduled));
+    assert!(historical.was_recorded(&stored_historical, &scheduled));
 
     let no_receipt = read_control_receipts(&Document::new(), &scheduled).unwrap();
     assert!(!operation.was_recorded(&no_receipt, &scheduled));
@@ -94,6 +104,7 @@ fn agent_control_receipts_bind_the_exact_invocation_and_request() {
     };
     future_request.target.expected_revision = scheduled.revision + 5;
     let future = ControlOperation::new(ControlRequest::Stop(future_request.clone()));
+    assert_ne!(operation.id(), future.id());
     let mut future_scheduled = scheduled.clone();
     future_scheduled.revision = future_request.target.expected_revision + 1;
     let future_receipt = future.receipt_update(&future_scheduled).unwrap();
@@ -237,14 +248,31 @@ fn agent_control_receipts_reject_impossible_histories() {
     let deleting = delete.request.plan(stopped).unwrap().into_agent();
     let delete_receipt = delete.receipt_update(&deleting).unwrap();
 
+    // A Paused parent permits removal from live and preemptible child states.
+    // Their receipts are valid history but cannot prove the original Stopped request.
     for status in [
-        "starting",
-        "ready",
-        "working",
-        "waiting_approval",
-        "paused",
-        "deleted",
+        AgentStatus::Starting,
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Paused,
+        AgentStatus::Stopping,
+        AgentStatus::Restarting,
+        AgentStatus::Failed,
     ] {
+        let mut alternate_request = match delete.request.clone() {
+            ControlRequest::Delete(request) => request,
+            ControlRequest::Stop(_) => unreachable!("the fixture is a delete request"),
+        };
+        alternate_request.target.expected_status = status;
+        let alternate = ControlOperation::new(ControlRequest::Delete(alternate_request));
+        let alternate_receipt = alternate.receipt_update(&deleting).unwrap();
+        let decoded = read_control_receipts(&alternate_receipt, &deleting).unwrap();
+        assert!(alternate.was_recorded(&decoded, &deleting));
+        assert!(!delete.was_recorded(&decoded, &deleting));
+    }
+
+    for status in ["deleting", "deleted", "unknown"] {
         let mut malformed = delete_receipt.clone();
         malformed
             .get_document_mut(DELETE_RECEIPT_FIELD)
@@ -445,97 +473,4 @@ fn agent_control_reconciliation_errors_fail_closed() {
     );
 }
 
-#[test]
-fn historical_owner_stop_is_separate_from_the_replacement_stop() {
-    use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
-
-    let mut original = agent_for_worker("agt_restart_stop_predecessor", NOW);
-    original.conversation.conversation_id = Some("retained-conversation".into());
-    original.conversation.runtime_generation = Some(1);
-    let first_stop = ControlOperation::new(ControlRequest::Stop(AgentStopRequest {
-        target: AgentControlTarget::from(&original),
-        reason: AgentStopReason::Owner,
-        requested_at: NOW.into(),
-    }));
-    let old_scheduled = first_stop
-        .request
-        .plan(original.clone())
-        .unwrap()
-        .into_agent();
-    let old_receipt = first_stop.receipt_update(&old_scheduled).unwrap();
-    let mut replacement = original;
-    replacement.revision = old_scheduled.revision + 4;
-    replacement.work.settle(MINUTE.into());
-    replacement.status = AgentStatus::Starting;
-    let close = AgentCloseRequest::new(
-        AgentProcessAction::Close.operation_id(replacement.id.as_str(), 1),
-        AgentSlot::new(replacement.id.as_str()),
-    );
-    let field = "control_restart_predecessor_v1";
-    let mut document = doc! {
-        (field): {
-            "restart_revision": replacement.revision as i64,
-            "conversation_id": "retained-conversation",
-            "provision_generation": 1_i64,
-            "closed_incarnation": 1_i64,
-            "restart_incarnation": 2_i64,
-            "close_operation_id": &close.operation_id,
-            "close_request_sha256": &close.request_sha256,
-            "stop": old_receipt.get_document(STOP_RECEIPT_FIELD).unwrap(),
-        },
-    };
-    let decoded = read_control_receipts(&document, &replacement).unwrap();
-    assert!(!first_stop.was_recorded(&decoded, &old_scheduled));
-
-    replacement.status = AgentStatus::Ready;
-    replacement.revision += 1;
-    replacement.conversation.runtime_generation = Some(2);
-    let second_stop = ControlOperation::new(ControlRequest::Stop(AgentStopRequest {
-        target: AgentControlTarget::from(&replacement),
-        reason: AgentStopReason::Owner,
-        requested_at: MINUTE.into(),
-    }));
-    let new_scheduled = second_stop
-        .request
-        .plan(replacement.clone())
-        .unwrap()
-        .into_agent();
-    document.extend(second_stop.receipt_update(&new_scheduled).unwrap());
-    let decoded = read_control_receipts(&document, &new_scheduled).unwrap();
-    assert!(second_stop.was_recorded(&decoded, &new_scheduled));
-    assert!(!first_stop.was_recorded(&decoded, &old_scheduled));
-
-    let mut stale = document.clone();
-    stale.extend(old_receipt.clone());
-    assert!(matches!(
-        read_control_receipts(&stale, &new_scheduled),
-        Err(AgentControlStoreError::Corrupt(_))
-    ));
-    let mut wrong_close = document.clone();
-    wrong_close
-        .get_document_mut(field)
-        .unwrap()
-        .insert("close_request_sha256", "0".repeat(64));
-    assert!(matches!(
-        read_control_receipts(&wrong_close, &new_scheduled),
-        Err(AgentControlStoreError::Corrupt(_))
-    ));
-    let mut wrong_owner = document.clone();
-    let request = wrong_owner
-        .get_document_mut(field)
-        .unwrap()
-        .get_document_mut("stop")
-        .unwrap()
-        .get_document_mut("request")
-        .unwrap()
-        .get_document_mut("request")
-        .unwrap();
-    request
-        .get_document_mut("target")
-        .unwrap()
-        .insert("owner", "other-owner");
-    assert!(matches!(
-        read_control_receipts(&wrong_owner, &new_scheduled),
-        Err(AgentControlStoreError::Corrupt(_))
-    ));
-}
+mod historical_receipts;
