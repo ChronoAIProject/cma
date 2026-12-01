@@ -103,7 +103,14 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
 
 #[tokio::test]
 async fn all_384_observers_can_coexist_with_84_controls() {
-    let (store, instances) = cluster(1).await;
+    let (store, instances) = cluster_with_capacity(
+        1,
+        crate::config::RelayCapacityConfig {
+            ordinary_limit: 2,
+            ..Default::default()
+        },
+    )
+    .await;
     let id = AgentId("agt-quota-observers".into());
     let (owner, authority) = acquire(&store, &instances, &id).await;
     let instance = &instances[owner];
@@ -130,24 +137,36 @@ async fn all_384_observers_can_coexist_with_84_controls() {
         instance.updates.admit_live(&id).await,
         Err(AgentLiveError::Capacity)
     ));
-    let controls: Vec<_> = (0..84)
-        .map(|_| {
-            let permit = instance.relay.acquire(capacity::Class::Control).unwrap();
-            http::retain(
-                axum::response::Response::new(axum::body::Body::from_stream(
-                    futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>(),
-                )),
-                permit,
-            )
-        })
+    let ordinary: Vec<_> = (0..2)
+        .map(|_| instance.relay.acquire(capacity::Class::Ordinary).unwrap())
         .collect();
+    let body_pressure = instance
+        .relay
+        .body_budget
+        .clone()
+        .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+        .unwrap();
+    let api = client();
+    let request = || {
+        api.post(format!("{}/api/v1/agents/{id}/stop", instance.address))
+            .bearer_auth("synthetic-authorized")
+    };
+    let mut controls = Vec::new();
+    for _ in 0..84 {
+        let mut response = request().send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.chunk().await.unwrap().unwrap().as_ref(),
+            b"control entered"
+        );
+        controls.push(response);
+    }
     assert_eq!(instance.relay.available_slots(capacity::Class::Control), 0);
     assert_eq!(instance.relay.available_slots(capacity::Class::Observer), 0);
-    assert_eq!(
-        instance.relay.available_slots(capacity::Class::Ordinary),
-        256
-    );
-    assert!(instance.relay.acquire(capacity::Class::Control).is_err());
+    assert_eq!(instance.relay.available_slots(capacity::Class::Ordinary), 0);
+    let refused = request().send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.headers()["retry-after"], "1");
     authority
         .run(async {
             instance
@@ -163,8 +182,16 @@ async fn all_384_observers_can_coexist_with_84_controls() {
         );
     }
     drop(controls);
-    assert_eq!(instance.relay.available_slots(capacity::Class::Control), 84);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while instance.relay.available_slots(capacity::Class::Control) != 84 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(instance.relay.available_test_slots(), 0);
+    assert_eq!(instance.relay.available_test_ordinary_slots(), 0);
+    drop((ordinary, body_pressure));
     drop(observers);
     tokio::time::timeout(Duration::from_secs(2), async {
         while instance.relay.available_test_slots() != 384 {
@@ -398,4 +425,67 @@ async fn expired_read_custody_cannot_spend_a_second_slot_or_fall_back_to_native_
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn queued_cancel_reaches_the_owner_with_both_ordinary_pools_full() {
+    let config = crate::config::RelayCapacityConfig {
+        ordinary_limit: 1,
+        control_limit: 1,
+        ..Default::default()
+    };
+    let (store, instances) = cluster_with_capacity(2, config).await;
+    let id = AgentId("agt-cancel-isolated".into());
+    let (owner, _authority) = acquire(&store, &instances, &id).await;
+    let _pressure: Vec<_> = instances
+        .iter()
+        .map(|instance| {
+            (
+                instance.relay.acquire(capacity::Class::Ordinary).unwrap(),
+                instance
+                    .relay
+                    .body_budget
+                    .clone()
+                    .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+                    .unwrap(),
+            )
+        })
+        .collect();
+    let peer = &instances[1 - owner];
+    let api = client();
+    let request = || {
+        api.post(format!(
+            "{}/api/v2/agents/{id}/responses/resp_fixture/queued-cancellation",
+            peer.address
+        ))
+        .bearer_auth("synthetic-authorized")
+        .body("{}")
+    };
+    let mut response = request().send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.chunk().await.unwrap().unwrap().as_ref(),
+        b"control entered"
+    );
+    assert!(instances
+        .iter()
+        .all(|instance| instance.relay.available_slots(capacity::Class::Control) == 0));
+    assert_eq!(
+        request().send().await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    drop(response);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while instances
+            .iter()
+            .any(|instance| instance.relay.available_slots(capacity::Class::Control) != 1)
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(instances
+        .iter()
+        .all(|instance| instance.relay.available_test_ordinary_slots() == 0));
 }

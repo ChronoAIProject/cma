@@ -1,11 +1,11 @@
 use super::*;
 use layer2_core::agent_ownership::{observed_transport, transport_observation_scope};
 use layer3_adapter::{
-    hosted::{HostedAgentOpenSettings, HostedControlTransport},
+    hosted::HostedControlTransport,
     owner_control::{OwnerControlRoute, OwnerControlRouter},
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
-    AgentLaunch, BrowserObservation, BrowserOperation, BrowserReceipt, BrowserRequest,
-    BrowserState, ConversationChannel, ConversationUpdate, RuntimeHandle,
+    wire::{RequestFrame, ResponseFrame},
+    BrowserObservation, BrowserOperation, BrowserReceipt, BrowserRequest, BrowserState,
+    RuntimeHandle,
 };
 use std::sync::Mutex;
 
@@ -45,16 +45,6 @@ impl HostedControlTransport for BrowserStatusTransport {
             boot_id: request.boot_id,
             observation: BrowserObservation::idle(BrowserState::Ready),
         }))
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        unreachable!()
     }
     async fn retire(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         unreachable!()
@@ -167,56 +157,66 @@ mod file_read_retry;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn local_commit_wakes_before_next_tick() {
+    use crate::sandbox::native_retire::{
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    };
     use futures_util::FutureExt as _;
-    use mongodb::bson::{doc, Document};
-    use mongodb::options::WriteConcern;
-    let (mongo, name, _) =
+    use layer2_core::sandbox::store::SandboxStore;
+    use mongodb::bson::DateTime;
+
+    let (mongo, name, store) =
         crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
-    let receipts = mongo
-        .database(&name)
-        .collection::<Document>("poke_receipts");
+    let parent = crate::auth::test_resources::sandbox("sbx-poke-commit", "poke-owner");
+    store.create_sandbox(parent.clone()).await.unwrap();
     let (_, instances) = cluster(1).await;
-    let (wake, lanes) = poke::tests::configure(&instances[0]).await;
-    let sandbox = layer2_core::SandboxId("sbx-poke-commit".into());
-    let mut session = mongo.start_session().await.unwrap();
-    session
-        .start_transaction()
-        .write_concern(WriteConcern::majority())
+    let (wake, lanes) = poke_contracts::configure(&instances[0]).await;
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-poke-retire",
+        member: &instances[0].coordinator.instance_id,
+        now_ms: DateTime::now().timestamp_millis(),
+    };
+    let emit =
+        |id: &layer2_core::SandboxId, outcome: &RetirementOutcome| wake.retirement(id, outcome);
+    let RetirementOutcome::Sealed(receipt) = store
+        .seal_retirement_with_wake(&request, emit)
         .await
-        .unwrap();
-    receipts
-        .insert_one(doc! {"_id": "operation", "phase": "in_flight"})
-        .session(&mut session)
-        .await
-        .unwrap();
-    assert!(lanes[0].notified().now_or_never().is_none());
-    session.commit_transaction().await.unwrap();
-    wake.committed(&sandbox, WorkKind::Sandbox);
-    assert!(lanes[0].notified().now_or_never().is_some());
-    assert!(lanes[1..]
+        .unwrap()
+    else {
+        panic!("expected a confirmed seal");
+    };
+    assert!(lanes[3].notified().now_or_never().is_some());
+    assert!(lanes[..3]
         .iter()
         .all(|lane| lane.notified().now_or_never().is_none()));
-    let receipt = receipts
-        .find_one(doc! {"_id": "operation"})
+    assert_eq!(
+        store
+            .seal_retirement_with_wake(&request, emit)
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt.clone())
+    );
+    assert!(lanes[3].notified().now_or_never().is_some());
+
+    let target = RetireTarget {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert!(matches!(
+        store
+            .publish_retirement(&target, request.now_ms, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Retired { .. }
+    ));
+    let terminal = store
+        .seal_retirement_with_wake(&request, emit)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(receipt.get_str("phase").unwrap(), "in_flight");
-    wake.in_flight(&sandbox, WorkKind::Sandbox);
-    assert!(lanes[0].notified().now_or_never().is_some());
-    receipts
-        .update_one(
-            doc! {"_id": "operation"},
-            doc! {"$set": {"phase": "terminal"}},
-        )
-        .await
-        .unwrap();
-    let receipt = receipts
-        .find_one(doc! {"_id": "operation"})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.get_str("phase").unwrap(), "terminal");
+    assert!(matches!(terminal, RetirementOutcome::Retired { .. }));
     assert!(lanes
         .iter()
         .all(|lane| lane.notified().now_or_never().is_none()));
@@ -226,32 +226,47 @@ async fn local_commit_wakes_before_next_tick() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn uncommitted_write_never_wakes() {
+    use crate::sandbox::native_retire::RetireRequest;
     use futures_util::FutureExt as _;
-    use mongodb::bson::{doc, Document};
-    let (mongo, name, _) =
+    use layer2_core::sandbox::store::SandboxStore;
+    use mongodb::bson::{doc, DateTime, Document};
+
+    let (mongo, name, store) =
         crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
-    let receipts = mongo
-        .database(&name)
-        .collection::<Document>("poke_receipts");
+    let db = mongo.database(&name);
+    let parent = crate::auth::test_resources::sandbox("sbx-poke-abort", "poke-owner");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let rows = db.collection::<Document>("sandboxes");
+    let key = doc! {"_id": parent.id.as_str()};
+    let before = rows.find_one(key.clone()).await.unwrap().unwrap();
+    db.run_command(
+        doc! {"collMod": "sandboxes", "validator": {"retirement_seal": {"$exists": false}}},
+    )
+    .await
+    .unwrap();
+
     let (_, instances) = cluster(1).await;
-    let (_, lanes) = poke::tests::configure(&instances[0]).await;
-    let mut session = mongo.start_session().await.unwrap();
-    session.start_transaction().await.unwrap();
-    receipts
-        .insert_one(doc! {"_id": "aborted-operation"})
-        .session(&mut session)
+    let (wake, lanes) = poke_contracts::configure(&instances[0]).await;
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-aborted-retire",
+        member: &instances[0].coordinator.instance_id,
+        now_ms: DateTime::now().timestamp_millis(),
+    };
+    let error = store
+        .seal_retirement_with_wake(&request, |id, outcome| wake.retirement(id, outcome))
         .await
-        .unwrap();
-    session.abort_transaction().await.unwrap();
-    assert!(receipts
-        .find_one(doc! {"_id": "aborted-operation"})
-        .await
-        .unwrap()
-        .is_none());
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("Document failed validation"),
+        "{error}"
+    );
+    assert_eq!(rows.find_one(key).await.unwrap(), Some(before));
     assert!(lanes
         .iter()
         .all(|lane| lane.notified().now_or_never().is_none()));
-    mongo.database(&name).drop().await.unwrap();
+    db.drop().await.unwrap();
 }
 
 #[tokio::test]

@@ -18,7 +18,16 @@ pub(super) async fn durable(next: Next, request: Request) -> Response {
     layer2_core::sandbox::agent_observation::durable_read_scope(next.run(request)).await
 }
 
-pub(super) async fn remote_fallback(response: Response, next: Next, request: Request) -> Response {
+pub(super) async fn remote_fallback(
+    response: Response,
+    next: Next,
+    request: Request,
+    permit: capacity::Permit,
+) -> Response {
+    http::retain(select_response(response, next, request).await, permit)
+}
+
+async fn select_response(response: Response, next: Next, request: Request) -> Response {
     if response.status() != StatusCode::TOO_MANY_REQUESTS {
         return response;
     }
@@ -67,7 +76,7 @@ mod tests {
                         response
                             .headers_mut()
                             .insert("x-cma-command-id", "original-receipt".parse().unwrap());
-                        remote_fallback(response, next, request).await
+                        select_response(response, next, request).await
                     },
                 ));
             let response = app
@@ -89,5 +98,53 @@ mod tests {
                 assert_eq!(body["code"], code);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn approval_fallback_keeps_its_control_permit_until_body_disconnect() {
+        use futures_util::StreamExt as _;
+
+        let (_, replicas) = crate::agent_manager::relay::tests::cluster(1).await;
+        let relay = replicas[0].relay.clone();
+        let app = axum::Router::new()
+            .route(
+                "/api/v1/agui/run",
+                axum::routing::post(|| async {
+                    Body::from_stream(
+                        futures_util::stream::once(async {
+                            Ok::<_, std::io::Error>("approval entered")
+                        })
+                        .chain(futures_util::stream::pending()),
+                    )
+                }),
+            )
+            .layer(axum::middleware::from_fn({
+                let relay = relay.clone();
+                move |request: Request, next: Next| {
+                    let relay = relay.clone();
+                    async move {
+                        let permit = relay.acquire(capacity::Class::Control).unwrap();
+                        remote_fallback(capacity::refused(true), next, request, permit).await
+                    }
+                }
+            }));
+        let mut response = app
+            .oneshot(
+                Request::post("/api/v1/agui/run")
+                    .body(Body::from(r#"{"resume":[{"interruptId":"fixture"}]}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let frame = http_body_util::BodyExt::frame(response.body_mut())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.into_data().unwrap(), "approval entered");
+        assert_eq!(relay.available_slots(capacity::Class::Control), 83);
+        assert_eq!(relay.available_test_slots(), 384);
+        drop(response);
+        assert_eq!(relay.available_slots(capacity::Class::Control), 84);
     }
 }

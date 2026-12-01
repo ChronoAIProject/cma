@@ -188,11 +188,13 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     } else {
         crate::REQUEST_BODY_LIMIT_BYTES
     };
-    let Ok(_budget) = relay
-        .body_budget
-        .clone()
-        .try_acquire_many_owned(limit as u32)
-    else {
+    // The run route can contain an Approval, which is classified after decoding.
+    let intake = if request.method() == Method::POST && path == "/api/v1/agui/run" {
+        &relay.control_body_budget
+    } else {
+        &relay.body_budget
+    };
+    let Ok(_budget) = intake.clone().try_acquire_many_owned(limit as u32) else {
         return trace::refuse(trace.as_ref(), Decision::BodyBudget, None, None);
     };
     let (parts, body) = request.into_parts();
@@ -391,8 +393,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
                 permit,
             );
         }
-        let response = http::retain(response, permit);
-        return control::remote_fallback(response, next, fallback).await;
+        return control::remote_fallback(response, next, fallback, permit).await;
     }
     http::retain(
         forward(

@@ -14,6 +14,8 @@ pub(super) fn class(path: &str, method: &axum::http::Method) -> Class {
     if path.starts_with("/internal/agent-manager/v1/live/") {
         Class::Observer
     } else if path.starts_with("/internal/agent-manager/v1/control/")
+        || queued_cancellation::path_agent(path, method).is_some()
+        || local_stop(path, method)
         || (*method == axum::http::Method::POST
             && (path.ends_with("/recover-worktree") || path.ends_with("/skills")))
     {
@@ -22,8 +24,16 @@ pub(super) fn class(path: &str, method: &axum::http::Method) -> Class {
         Class::Ordinary
     }
 }
+pub(super) fn local_stop(path: &str, method: &axum::http::Method) -> bool {
+    *method == axum::http::Method::POST
+        && path
+            .strip_prefix("/api/v1/agents/")
+            .and_then(|path| path.split_once('/'))
+            .is_some_and(|(id, suffix)| !id.is_empty() && suffix == "stop")
+}
+
 impl Class {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Observer => "observer",
             Self::Ordinary => "ordinary",
@@ -94,6 +104,13 @@ pub(super) fn refused(observer: bool) -> axum::response::Response {
 impl Relay {
     pub(crate) fn available_test_slots(&self) -> usize {
         self.available_slots(Class::Observer)
+    }
+
+    pub(crate) fn hold_fixture_ordinary_body_budget(&self) -> OwnedSemaphorePermit {
+        self.body_budget
+            .clone()
+            .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
+            .unwrap()
     }
 
     pub(crate) fn available_test_ordinary_slots(&self) -> usize {

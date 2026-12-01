@@ -12,7 +12,7 @@ use layer2_core::{
     sandbox_shard_id, AgentId, SandboxId, SHARD_BUCKET_COUNT,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
@@ -24,6 +24,8 @@ use tokio::{
 pub(super) const PATH: &str = "/internal/relay/v1/poke";
 const PURPOSE: &str = "relay-poke-v1";
 const NETWORK_BUDGET: Duration = Duration::from_millis(50);
+const REPEAT_INTERVAL: Duration = Duration::from_millis(100);
+const MAX_RECENT: usize = 512;
 const MAX_BODY: usize = 32;
 const MAX_PENDING: usize = 128;
 const MAX_PER_PEER: usize = 16;
@@ -55,26 +57,42 @@ struct Peer {
     authentication: Authentication,
     client: reqwest::Client,
     tasks: LifecycleDrain,
-    pending: Mutex<BTreeSet<(String, u16)>>,
+    queue: Mutex<Queue>,
     outbound: Semaphore,
     inbound: Semaphore,
 }
 
+type Target = (String, u16);
+
+#[derive(Default)]
+struct Queue {
+    pending: BTreeSet<Target>,
+    recent: BTreeMap<Target, Instant>,
+}
+
 struct Queued {
     peer: Arc<Peer>,
-    key: (String, u16),
+    key: Target,
+    enqueued_at: Instant,
+    attempted: bool,
 }
 
 impl Drop for Queued {
     fn drop(&mut self) {
-        self.peer.pending.lock().unwrap().remove(&self.key);
+        let mut queue = self.peer.queue.lock().unwrap();
+        queue.pending.remove(&self.key);
+        if self.attempted {
+            queue
+                .recent
+                .insert(self.key.clone(), Instant::now() + REPEAT_INTERVAL);
+        }
     }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Hint {
-    shard_id: u16,
+pub(super) struct Hint {
+    pub(super) shard_id: u16,
 }
 
 impl WakeAfterCommit {
@@ -97,6 +115,19 @@ impl WakeAfterCommit {
 
     pub(crate) fn in_flight(&self, sandbox: &SandboxId, kind: WorkKind) {
         self.committed(sandbox, kind);
+    }
+
+    pub(crate) fn retirement(
+        &self,
+        sandbox: &SandboxId,
+        outcome: &crate::sandbox::native_retire::RetirementOutcome,
+    ) {
+        use crate::sandbox::native_retire::RetirementOutcome;
+        match outcome {
+            RetirementOutcome::Sealed(_) => self.committed(sandbox, WorkKind::Outbox),
+            RetirementOutcome::Replayed(_) => self.in_flight(sandbox, WorkKind::Outbox),
+            RetirementOutcome::Retired { .. } => {}
+        }
     }
 
     pub(crate) fn committed_bucket(&self, bucket: u16, kind: WorkKind) {
@@ -149,7 +180,7 @@ impl Relay {
                 .build()
                 .map_err(|_| "peer Poke client is unavailable")?,
             tasks: LifecycleDrain::new(MAX_PENDING),
-            pending: Mutex::default(),
+            queue: Mutex::default(),
             outbound: Semaphore::new(MAX_CONCURRENT),
             inbound: Semaphore::new(INBOUND_LIMIT),
         }));
@@ -163,37 +194,53 @@ impl Relay {
 impl Peer {
     fn enqueue(self: &Arc<Self>, wake: WakeAfterCommit, target: String, bucket: u16) {
         let key = (target, bucket);
+        let now = Instant::now();
         {
-            let mut pending = self.pending.lock().unwrap();
-            if pending.contains(&key) {
+            let mut queue = self.queue.lock().unwrap();
+            queue.recent.retain(|_, until| *until > now);
+            if queue.pending.contains(&key) {
                 record("coalesced");
                 return;
             }
-            if pending.len() == MAX_PENDING
-                || pending.iter().filter(|(peer, _)| peer == &key.0).count() == MAX_PER_PEER
+            if queue.recent.contains_key(&key) {
+                record("rate_limited");
+                return;
+            }
+            if queue.pending.len() == MAX_PENDING
+                || queue.pending.len() + queue.recent.len() >= MAX_RECENT
+                || queue
+                    .pending
+                    .iter()
+                    .filter(|(peer, _)| peer == &key.0)
+                    .count()
+                    == MAX_PER_PEER
             {
                 record("queue_full");
                 return;
             }
-            pending.insert(key.clone());
+            queue.pending.insert(key.clone());
         }
-        let request = Queued {
+        let mut request = Queued {
             peer: self.clone(),
             key,
+            enqueued_at: now,
+            attempted: false,
         };
         if !self.tasks.spawn(async move {
-            let (target, bucket) = &request.key;
-            let result = request.peer.deliver(&wake, target, *bucket).await;
-            record(result);
+            let peer = request.peer.clone();
+            record(peer.deliver(&wake, &mut request).await);
         }) {
             record("queue_closed");
         }
     }
 
-    async fn deliver(&self, wake: &WakeAfterCommit, target: &str, bucket: u16) -> &'static str {
+    async fn deliver(&self, wake: &WakeAfterCommit, request: &mut Queued) -> &'static str {
         let Ok(_permit) = self.outbound.acquire().await else {
             return "closed";
         };
+        metrics::histogram!("cma_relay_poke_queue_seconds")
+            .record(request.enqueued_at.elapsed().as_secs_f64());
+        let (target, bucket) = (&request.key.0, request.key.1);
         if self
             .relay
             .upgrade()
@@ -206,7 +253,7 @@ impl Peer {
         };
         let Some(owner) = view
             .owner_of(bucket)
-            .filter(|owner| owner.instance_id == target)
+            .filter(|owner| owner.instance_id.as_str() == target.as_str())
         else {
             return "owner_changed";
         };
@@ -226,6 +273,7 @@ impl Peer {
             return "signing_failed";
         };
 
+        request.attempted = true;
         metrics::counter!("cma_relay_poke_attempts_total").increment(1);
         let started = Instant::now();
         let result = self
@@ -338,7 +386,7 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
     StatusCode::NO_CONTENT
 }
 
-fn recipient(member: &Member) -> OwnershipToken {
+pub(super) fn recipient(member: &Member) -> OwnershipToken {
     OwnershipToken {
         agent_id: AgentId(PURPOSE.into()),
         instance_id: member.instance_id.clone(),
@@ -352,108 +400,35 @@ fn record(result: &'static str) {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-    use crate::agent_manager::{
-        relay::tests::{cluster, Instance},
-        shard_router::ShardRouter,
-    };
-    use futures_util::FutureExt as _;
-
-    pub(in crate::agent_manager::relay) type Lanes = [Arc<Notify>; 4];
-
-    pub(in crate::agent_manager::relay) async fn configure(
-        instance: &Instance,
-    ) -> (WakeAfterCommit, Lanes) {
-        let coordinator = instance.coordinator.clone();
-        coordinator.maintain().await.unwrap();
-        let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
-        let updates = coordinator.subscribe_membership();
-        router
-            .replace_membership(&updates.borrow(), Instant::now())
-            .unwrap();
-        let lanes = std::array::from_fn(|_| Arc::new(Notify::new()));
-        let wake = instance
-            .relay
-            .install_wake_after_commit(DispatchRouting::new(coordinator, router), lanes.clone())
-            .unwrap();
-        (wake, lanes)
+impl WakeAfterCommit {
+    pub(in crate::agent_manager::relay) fn fixture_view(
+        &self,
+    ) -> Option<Arc<crate::agent_manager::shard_router::ShardView>> {
+        self.routing.snapshot(Instant::now())
     }
 
-    #[tokio::test]
-    async fn signed_poke_wakes_remote_lanes() {
-        let (_, replicas) = cluster(2).await;
-        let (sender, sender_lanes) = configure(&replicas[0]).await;
-        let (receiver, receiver_lanes) = configure(&replicas[1]).await;
-        let target = receiver.routing.snapshot(Instant::now()).unwrap();
-        let bucket = target.my_assigned_buckets()[0];
-        let owner = target.owner_of(bucket).unwrap();
-        sender.committed_bucket(bucket, WorkKind::Sandbox);
-        for lane in &receiver_lanes {
-            timeout(Duration::from_secs(1), lane.notified())
-                .await
-                .unwrap();
-        }
-        assert!(sender_lanes
-            .iter()
-            .all(|lane| lane.notified().now_or_never().is_none()));
+    pub(in crate::agent_manager::relay) async fn hold_fixture_outbound(
+        &self,
+    ) -> tokio::sync::SemaphorePermit<'_> {
+        self.peer
+            .as_ref()
+            .unwrap()
+            .outbound
+            .acquire_many(MAX_CONCURRENT as u32)
+            .await
+            .unwrap()
+    }
 
-        let probe = |body: &[u8], proof: OwnershipToken| {
-            let headers = replicas[0]
-                .relay
-                .authentication
-                .signed_headers(
-                    &sender.local,
-                    &proof,
-                    &Method::POST,
-                    &Uri::from_static(PATH),
-                    HeaderMap::new(),
-                    body,
-                )
-                .unwrap();
-            (
-                peer_client()
-                    .build()
-                    .unwrap()
-                    .post(format!("{}{PATH}", replicas[1].address))
-                    .headers(headers),
-                body.to_vec(),
-            )
-        };
-        let body = serde_json::to_vec(&Hint { shard_id: bucket }).unwrap();
-        let mut wrong = recipient(owner);
-        wrong.instance_id = sender.local.clone();
-        let bad_bucket = serde_json::to_vec(&Hint {
-            shard_id: SHARD_BUCKET_COUNT,
-        })
-        .unwrap();
-        for (body, proof, expected) in [
-            (body.as_slice(), wrong, StatusCode::FORBIDDEN),
-            (
-                bad_bucket.as_slice(),
-                recipient(owner),
-                StatusCode::BAD_REQUEST,
-            ),
-            (b"{}", recipient(owner), StatusCode::BAD_REQUEST),
-        ] {
-            let (request, payload) = probe(body, proof);
-            let response = request.body(payload).send().await.unwrap();
-            assert_eq!(response.status(), expected);
-            assert!(receiver_lanes
-                .iter()
-                .all(|lane| lane.notified().now_or_never().is_none()));
-        }
-        let (request, payload) = probe(&body, recipient(owner));
-        let request = request.body(payload);
-        let replay = request.try_clone().unwrap();
-        assert_eq!(
-            request.send().await.unwrap().status(),
-            StatusCode::NO_CONTENT
-        );
-        assert_eq!(replay.send().await.unwrap().status(), StatusCode::FORBIDDEN);
-        for lane in &receiver_lanes {
-            assert!(lane.notified().now_or_never().is_some());
-            assert!(lane.notified().now_or_never().is_none());
-        }
+    pub(in crate::agent_manager::relay) fn fixture_poke_state(
+        &self,
+        target: &str,
+        bucket: u16,
+    ) -> (bool, Option<Instant>) {
+        let queue = self.peer.as_ref().unwrap().queue.lock().unwrap();
+        let key = (target.into(), bucket);
+        (
+            queue.pending.contains(&key),
+            queue.recent.get(&key).copied(),
+        )
     }
 }

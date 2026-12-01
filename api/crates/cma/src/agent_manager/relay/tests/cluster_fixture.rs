@@ -105,6 +105,23 @@ async fn spawn_cluster(
                     }),
                 )
                 .route(
+                    "/api/v1/agents/{agent}/stop",
+                    axum::routing::post(|| async { fixture_control_body() }),
+                )
+                .route(
+                    "/api/v2/agents/{agent}/responses/{response}/queued-cancellation",
+                    axum::routing::post(|charged: Option<axum::Extension<ChargedQueuedCancellation>>, body: axum::body::Bytes| async move {
+                        if charged.is_some() {
+                            assert_eq!(body.as_ref(), b"{}");
+                            fixture_control_body()
+                        } else {
+                            let mut response = StatusCode::CONFLICT.into_response();
+                            response.extensions_mut().insert(layer1_public::responses::v2::QueuedCancellationNeedsOwner);
+                            response
+                        }
+                    }),
+                )
+                .route(
                     "/api/v1/agents/{agent}/files/slow",
                     get(|| async {
                         use futures_util::StreamExt;
@@ -174,4 +191,17 @@ pub(in crate::agent_manager::relay) async fn preferred_member(
         .unwrap()
         .instance_id
         .clone()
+}
+
+pub(crate) fn public_routes(relay: &Arc<Relay>, router: Router) -> Router {
+    relay.routes(router)
+}
+
+fn fixture_control_body() -> axum::response::Response {
+    use futures_util::StreamExt as _;
+    axum::body::Body::from_stream(
+        futures_util::stream::once(async { Ok::<_, std::io::Error>("control entered") })
+            .chain(futures_util::stream::pending()),
+    )
+    .into_response()
 }

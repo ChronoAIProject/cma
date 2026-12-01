@@ -106,6 +106,10 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
     available(&replicas, &expected).await;
     // Invalid control input must reach the unchanged validator even when all
     // observer capacity is occupied; observer pressure cannot refuse approval.
+    let body_pressure: Vec<_> = replicas
+        .iter()
+        .map(|replica| replica.relay.hold_fixture_ordinary_body_budget())
+        .collect();
     for index in [owner, peer] {
         let control = client
         .post(format!("{}/api/v1/agui/run", replicas[index].address))
@@ -119,6 +123,7 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
             .unwrap()
             .contains("invalid_run_request"));
     }
+    drop(body_pressure);
     assert!(replicas
         .iter()
         .all(|replica| replica.relay.available_test_ordinary_slots() == 0));

@@ -65,7 +65,8 @@ pub(crate) struct Relay {
     pools: capacity::Pools,
     poke_wake: std::sync::OnceLock<WakeAfterCommit>,
     body_budget: Arc<Semaphore>,
-    generation_tasks: Option<crate::agent_lifecycle::LifecycleDrain>,
+    control_body_budget: Arc<Semaphore>,
+    generation_tasks: crate::agent_lifecycle::LifecycleDrain,
 }
 
 #[derive(Clone)]
@@ -106,9 +107,9 @@ impl Relay {
                 .map_err(|_| "peer relay client is unavailable")?,
             pools: capacity::Pools::new(capacity),
             poke_wake: std::sync::OnceLock::new(),
-            generation_tasks: crate::startup::Dependency::current()
-                .map(|_| crate::agent_lifecycle::LifecycleDrain::new(capacity.ordinary_limit)),
+            generation_tasks: crate::agent_lifecycle::LifecycleDrain::new(capacity.observer_limit),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
+            control_body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
         }))
     }
 
@@ -119,13 +120,10 @@ impl Relay {
         if let Some(wake) = self.poke_wake.get() {
             wake.drain(until).await?;
         }
-        if let Some(tasks) = &self.generation_tasks {
-            tasks
-                .drain(until.saturating_duration_since(tokio::time::Instant::now()))
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        self.generation_tasks
+            .drain(until.saturating_duration_since(tokio::time::Instant::now()))
+            .await
+            .map_err(|error| error.to_string())
     }
 
     pub(crate) fn install_public_access(&self, access: Arc<PublicAccess>) -> Result<(), String> {

@@ -61,6 +61,20 @@ async fn route_request(
         // An enabled ingress can reach a replica with this rollout still disabled.
         return StatusCode::FORBIDDEN.into_response();
     }
+    // Stop admits durable work locally and keeps its control permit through the reply.
+    if !private && proof.is_none() && capacity::local_stop(request.uri().path(), request.method()) {
+        if request
+            .extensions()
+            .get::<layer1_public::AuthenticatedSubject>()
+            .is_none()
+        {
+            return next.run(request).await;
+        }
+        let Ok(permit) = relay.acquire(capacity::Class::Control) else {
+            return capacity::refused(false);
+        };
+        return retain(next.run(request).await, permit);
+    }
     // Route operations whose publication or runtime effects require execution-owner authority.
     if !private
         && proof.is_none()
@@ -98,12 +112,13 @@ async fn route_request(
             body_limit = exact.min(body_limit as u64) as usize;
         }
     }
-    let Ok(_body_budget) = relay
-        .body_budget
-        .clone()
-        .try_acquire_many_owned(body_limit as u32)
-    else {
-        metrics::counter!("cma_relay_refusals_total", "class" => "ordinary", "reason" => "body_budget").increment(1);
+    let budget = if class == capacity::Class::Control {
+        &relay.control_body_budget
+    } else {
+        &relay.body_budget
+    };
+    let Ok(_body_budget) = budget.clone().try_acquire_many_owned(body_limit as u32) else {
+        metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "body_budget").increment(1);
         return peer_live_refusal(
             diagnostic.as_ref(),
             Refusal::BodyBudgetExhausted,

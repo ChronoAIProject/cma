@@ -59,3 +59,279 @@ pub(crate) fn install_fixture_policy(relay: &Relay, subject: layer2_core::Subjec
         .set(Arc::new(TransportPolicy(subject)))
         .is_ok());
 }
+
+pub(in crate::agent_manager::relay) mod poke_contracts {
+    use super::*;
+    use crate::agent_manager::relay::poke::{recipient, Hint, PATH};
+    use crate::agent_manager::{
+        relay::tests::{cluster, Instance},
+        shard_router::ShardRouter,
+    };
+    use futures_util::FutureExt as _;
+    use layer2_core::SHARD_BUCKET_COUNT;
+    use tokio::{
+        sync::Notify,
+        time::{timeout, Instant},
+    };
+
+    pub(in crate::agent_manager::relay) type Lanes = [Arc<Notify>; 4];
+
+    pub(in crate::agent_manager::relay) async fn configure(
+        instance: &Instance,
+    ) -> (WakeAfterCommit, Lanes) {
+        let (wake, lanes, _) = configure_router(instance).await;
+        (wake, lanes)
+    }
+
+    async fn configure_router(instance: &Instance) -> (WakeAfterCommit, Lanes, Arc<ShardRouter>) {
+        let coordinator = instance.coordinator.clone();
+        coordinator.maintain().await.unwrap();
+        let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
+        let updates = coordinator.subscribe_membership();
+        router
+            .replace_membership(&updates.borrow(), Instant::now())
+            .unwrap();
+        let lanes = std::array::from_fn(|_| Arc::new(Notify::new()));
+        let wake = instance
+            .relay
+            .install_wake_after_commit(
+                DispatchRouting::new(coordinator, router.clone()),
+                lanes.clone(),
+            )
+            .unwrap();
+        (wake, lanes, router)
+    }
+
+    #[tokio::test]
+    async fn signed_poke_wakes_remote_lanes() {
+        let (_, replicas) = cluster(2).await;
+        let (sender, sender_lanes) = configure(&replicas[0]).await;
+        let (receiver, receiver_lanes) = configure(&replicas[1]).await;
+        let target = receiver.fixture_view().unwrap();
+        let bucket = target.my_assigned_buckets()[0];
+        let owner = target.owner_of(bucket).unwrap();
+        sender.committed_bucket(bucket, WorkKind::Sandbox);
+        for lane in &receiver_lanes {
+            timeout(Duration::from_secs(1), lane.notified())
+                .await
+                .unwrap();
+        }
+        assert!(sender_lanes
+            .iter()
+            .all(|lane| lane.notified().now_or_never().is_none()));
+
+        let probe = |body: &[u8], proof: OwnershipToken| {
+            let headers = replicas[0]
+                .relay
+                .authentication
+                .signed_headers(
+                    &replicas[0].coordinator.instance_id,
+                    &proof,
+                    &Method::POST,
+                    &Uri::from_static(PATH),
+                    HeaderMap::new(),
+                    body,
+                )
+                .unwrap();
+            (
+                peer_client()
+                    .build()
+                    .unwrap()
+                    .post(format!("{}{PATH}", replicas[1].address))
+                    .headers(headers),
+                body.to_vec(),
+            )
+        };
+        let body = serde_json::to_vec(&Hint { shard_id: bucket }).unwrap();
+        let mut wrong = recipient(owner);
+        wrong.instance_id = replicas[0].coordinator.instance_id.clone();
+        let bad_bucket = serde_json::to_vec(&Hint {
+            shard_id: SHARD_BUCKET_COUNT,
+        })
+        .unwrap();
+        for (body, proof, expected) in [
+            (body.as_slice(), wrong, StatusCode::FORBIDDEN),
+            (
+                bad_bucket.as_slice(),
+                recipient(owner),
+                StatusCode::BAD_REQUEST,
+            ),
+            (b"{}", recipient(owner), StatusCode::BAD_REQUEST),
+        ] {
+            let (request, payload) = probe(body, proof);
+            let response = request.body(payload).send().await.unwrap();
+            assert_eq!(response.status(), expected);
+            assert!(receiver_lanes
+                .iter()
+                .all(|lane| lane.notified().now_or_never().is_none()));
+        }
+        let (request, payload) = probe(&body, recipient(owner));
+        let request = request.body(payload);
+        let replay = request.try_clone().unwrap();
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(replay.send().await.unwrap().status(), StatusCode::FORBIDDEN);
+        for lane in &receiver_lanes {
+            assert!(lane.notified().now_or_never().is_some());
+            assert!(lane.notified().now_or_never().is_none());
+        }
+    }
+
+    async fn wait_for_attempt(wake: &WakeAfterCommit, recipient: &str, bucket: u16) -> Instant {
+        timeout(Duration::from_secs(1), async {
+            loop {
+                if let (false, Some(until)) = wake.fixture_poke_state(recipient, bucket) {
+                    return until;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn completed_pokes_are_rate_limited_and_queued_pokes_keep_their_network_budget() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let stalled = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(Notify::new());
+        let (_, replicas) = cluster_with_middleware(2, Default::default(), |router| {
+            let stalled = stalled.clone();
+            let entered = entered.clone();
+            router.layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    let stalled = stalled.clone();
+                    let entered = entered.clone();
+                    async move {
+                        if request.uri().path() == PATH && stalled.load(Ordering::Acquire) {
+                            entered.notify_one();
+                            std::future::pending::<()>().await;
+                        }
+                        next.run(request).await
+                    }
+                },
+            ))
+        })
+        .await;
+        let (sender, _) = configure(&replicas[0]).await;
+        let (receiver, lanes) = configure(&replicas[1]).await;
+        let target = &replicas[1].coordinator.instance_id;
+        let bucket = receiver.fixture_view().unwrap().my_assigned_buckets()[0];
+        sender.committed_bucket(bucket, WorkKind::Sandbox);
+        timeout(Duration::from_secs(1), lanes[0].notified())
+            .await
+            .unwrap();
+        let first_until = wait_for_attempt(&sender, target, bucket).await;
+        for _ in 0..16 {
+            sender.committed_bucket(bucket, WorkKind::Sandbox);
+        }
+        assert_eq!(
+            sender.fixture_poke_state(target, bucket),
+            (false, Some(first_until))
+        );
+        tokio::time::sleep_until(first_until).await;
+
+        let outbound = sender.hold_fixture_outbound().await;
+        stalled.store(true, Ordering::Release);
+        for _ in 0..16 {
+            sender.committed_bucket(bucket, WorkKind::Sandbox);
+        }
+        assert_eq!(sender.fixture_poke_state(target, bucket), (true, None));
+        assert!(timeout(Duration::from_millis(70), entered.notified())
+            .await
+            .is_err());
+        assert_eq!(sender.fixture_poke_state(target, bucket), (true, None));
+        let send_started = Instant::now();
+        drop(outbound);
+        timeout(Duration::from_millis(100), entered.notified())
+            .await
+            .unwrap();
+        let next_until = wait_for_attempt(&sender, target, bucket).await;
+        let measured = next_until - Duration::from_millis(100);
+        assert!(measured.duration_since(send_started) >= Duration::from_millis(50));
+        assert!(measured.duration_since(send_started) < Duration::from_millis(150));
+        assert!(lanes[0].notified().now_or_never().is_none());
+    }
+
+    async fn send_hint(
+        sender: &Instance,
+        receiver: &Instance,
+        token: &OwnershipToken,
+        bucket: u16,
+    ) -> StatusCode {
+        let body = serde_json::to_vec(&Hint { shard_id: bucket }).unwrap();
+        let headers = sender
+            .relay
+            .authentication
+            .signed_headers(
+                &sender.coordinator.instance_id,
+                token,
+                &Method::POST,
+                &Uri::from_static(PATH),
+                HeaderMap::new(),
+                &body,
+            )
+            .unwrap();
+        client()
+            .post(format!("{}{PATH}", receiver.address))
+            .headers(headers)
+            .body(body)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn moved_bucket_and_expired_sender_cannot_wake_the_receiver() {
+        let (_, replicas) = cluster(3).await;
+        let (receiver, lanes, router) = configure_router(&replicas[1]).await;
+        let before = receiver.fixture_view().unwrap();
+        replicas[0].coordinator.begin_drain().await;
+        replicas[1].coordinator.maintain().await.unwrap();
+        let updates = replicas[1].coordinator.subscribe_membership();
+        router
+            .replace_membership(&updates.borrow(), Instant::now())
+            .unwrap();
+        let after = receiver.fixture_view().unwrap();
+        let moved = before
+            .my_assigned_buckets()
+            .iter()
+            .copied()
+            .find(|bucket| {
+                after.owner_of(*bucket).unwrap().instance_id != replicas[1].coordinator.instance_id
+            })
+            .expect("at least one bucket moves when the lowest-ranked member leaves");
+        let token = recipient(before.owner_of(moved).unwrap());
+        assert_eq!(
+            send_hint(&replicas[2], &replicas[1], &token, moved).await,
+            StatusCode::CONFLICT
+        );
+        assert!(lanes
+            .iter()
+            .all(|lane| lane.notified().now_or_never().is_none()));
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        replicas[1].coordinator.maintain().await.unwrap();
+        tokio::time::advance(Duration::from_secs(6)).await;
+        replicas[1].coordinator.maintain().await.unwrap();
+        router
+            .replace_membership(&updates.borrow(), Instant::now())
+            .unwrap();
+        tokio::time::resume();
+        let current = receiver.fixture_view().unwrap();
+        let bucket = current.my_assigned_buckets()[0];
+        let token = recipient(current.owner_of(bucket).unwrap());
+        assert_eq!(
+            send_hint(&replicas[2], &replicas[1], &token, bucket).await,
+            StatusCode::FORBIDDEN
+        );
+        assert!(lanes
+            .iter()
+            .all(|lane| lane.notified().now_or_never().is_none()));
+    }
+}
