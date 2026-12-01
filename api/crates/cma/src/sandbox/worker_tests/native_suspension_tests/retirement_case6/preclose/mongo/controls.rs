@@ -14,6 +14,10 @@ use std::time::{Duration, SystemTime};
 
 pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_agent_only_process_finality(
 ) {
+    exercise_agent_stop(false).await;
+}
+
+async fn exercise_agent_stop(hold_debt: bool) {
     use crate::sandbox::live_agent_stopper::DurableAgentControlReceipt;
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
     use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
@@ -26,7 +30,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     use mongodb::bson::{serialize_to_bson, serialize_to_document};
 
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
-    if hold_debt {
+    let held_retirement = if hold_debt {
         let seed = store
             .seed_native_retirement_fixture("sbx_b5b_held_debt")
             .await;
@@ -61,7 +65,13 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
                 .unwrap(),
             ClaimOutcome::Claimed(_)
         ));
-    }
+        let parent = store.get_sandbox(&seed.sandbox_id).await.unwrap().unwrap();
+        let debts = retirement_snapshot(&database, &parent).await.debts;
+        assert_eq!(debts.len(), 1);
+        Some((parent, debts))
+    } else {
+        None
+    };
     let member = store
         .seed_native_retirement_fixture("sbx_b5b_agent_only")
         .await;
@@ -233,6 +243,12 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         .unwrap()
         .retain(filter_target);
     assert_eq!(after, expected);
+    if let Some((parent, held_debts)) = held_retirement {
+        assert_eq!(
+            retirement_snapshot(&database, &parent).await.debts,
+            held_debts
+        );
+    }
     assert_eq!(
         agents
             .find_one(filter)
