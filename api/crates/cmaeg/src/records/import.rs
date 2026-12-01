@@ -1,5 +1,5 @@
 //! Explicit offline transfer; the gateway never receives legacy DB credentials.
-use super::{ImportGate, RecordError, RecordKind};
+use super::{RecordError, RecordKind};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, DateTime, Document},
@@ -49,17 +49,8 @@ fn decode(line: &str) -> Result<(RecordKind, Document), RecordError> {
     }
     Ok((record.kind, document))
 }
-/// Import with the deployed channel write policy (`CMAEG_GITHUB_ENABLED`).
+/// Import legacy records without replacing existing rows.
 pub async fn import(db: &Database, path: &std::path::Path) -> Result<u64, RecordError> {
-    import_with(db, path, &ImportGate::from_environment()?).await
-}
-
-/// Import under an explicit channel write policy.
-pub async fn import_with(
-    db: &Database,
-    path: &std::path::Path,
-    gate: &ImportGate,
-) -> Result<u64, RecordError> {
     let file = std::fs::File::open(path)
         .map_err(|_| RecordError::Rejected("record export is unreadable".into()))?;
     let mut reader = BufReader::new(file);
@@ -96,7 +87,7 @@ pub async fn import_with(
             .get_str("_id")
             .map_err(|_| RecordError::Rejected("invalid record ID".into()))?;
         let query = doc! {"_id":id};
-        if kind == RecordKind::Channel {
+        if let (RecordKind::Channel, Some(tracking)) = (kind, &tracking) {
             let version = desired
                 .get_i64("version")
                 .ok()
@@ -105,21 +96,9 @@ pub async fn import_with(
             let blob = desired
                 .get_binary_generic("blob")
                 .map_err(|_| RecordError::Rejected("invalid imported channel blob".into()))?;
-            // A row already stored unchanged is retained; any other row is a
-            // create and must pass the channel write gate before any write.
-            let retained = records
-                .find_one(query.clone())
-                .await
-                .map_err(|_| RecordError::Unavailable("cannot read existing record".into()))?
-                .is_some_and(|stored| stored == desired);
-            if !retained {
-                gate.check_new_channel(id, version, blob)?;
-            }
-            if let Some(tracking) = &tracking {
-                // Imported consumers can execute without a provider bind: record
-                // every admitted worker hash before the Channel becomes visible.
-                tracking.record_blob(id, version, blob).await?;
-            }
+            // Imported consumers can execute without a provider bind: record
+            // every admitted worker hash before the Channel becomes visible.
+            tracking.record_blob(id, version, blob).await?;
         }
         if desired
             .get_datetime("expires_at")

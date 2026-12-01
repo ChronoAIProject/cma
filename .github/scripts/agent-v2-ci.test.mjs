@@ -97,6 +97,7 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "agent-computer-close-focus.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
@@ -121,6 +122,18 @@ test("Web runs every local Agent v2 and Usage shard with independent deadlines",
     /node --test \.\.\/\.github\/scripts\/agent-v2-ci\.test\.mjs/,
   );
 });
+
+test("Usage shards include the Activity and inventory sort accessibility matrices", () => {
+  const usageConfig = readFileSync(
+    new URL("../../web/e2e/usage.config.ts", import.meta.url),
+    "utf8",
+  );
+  const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
+  assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
+  assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
+  assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
+});
+
 test("omitting, duplicating or filtering a shard fails the contract", () => {
   for (const [from, to] of [
     [agentInvocation + " --shard=2/2", "true"],
@@ -153,6 +166,7 @@ test("a failed first shard cannot skip coverage, hide failure or overwrite evide
 test("omitting a test family, retrying or reusing another preview fails the contract", () => {
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
+    ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])

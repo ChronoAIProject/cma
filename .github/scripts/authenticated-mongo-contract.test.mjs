@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const standingPermission = 'auth::account_standing::mongo_tests::replicas::fresh_snapshot_cannot_mask_real_database_permission_failure';
 const activeProofOperator = 'package(=cma) and test(=store::agent_log_segments::active_proof::prepare::tests::active_proof_operator_cli_uses_generated_isolated_role)';
@@ -96,6 +97,7 @@ else if (args[0] === 'rm' && scenario === 'cleanup-error') process.exit(10);
   const env = {...process.env, CI: reuse ? 'true' : 'false', PATH: `${directory}:${process.env.PATH}`,
     CMA_TEST_LOG: log, CMA_TEST_SCENARIO: scenario, CMA_AUTHENTICATED_TEST_MONGODB_URI: 'caller-uri',
     CHRONO_TEST_MONGODB_URI: 'caller-uri', CHRONO_TEST_MONGODB_FAILPOINT_URI: 'caller-uri'};
+  delete env.CMA_EG_MONGO_SHARD;
   if (reuse) env.CMA_NEXTEST_REUSE = '1'; else delete env.CMA_NEXTEST_REUSE;
   return {
     metadata, env, log,
@@ -179,6 +181,8 @@ for (const track of ['am', 'eg']) {
   test(`${track}: authenticated fixture executes only the owning product selections`, () => {
     const f = fixture(true);
     try {
+      // Keep the unsharded EG entry point available for local runs.
+      if (track === 'eg') f.env.CI = 'false';
       f.run(track);
       const calls = f.calls().filter(row => row.command === 'cargo');
       const expected = selections.filter(([selection]) => selection.includes('package(=cmaeg)') === (track === 'eg'));
@@ -187,6 +191,83 @@ for (const track of ['am', 'eg']) {
     } finally { f.close(); }
   });
 }
+
+test('the two EG shards preserve every serial nextest invocation exactly once', () => {
+  const baseline = fixture(true);
+  try {
+    baseline.env.CI = 'false';
+    baseline.run('eg');
+    const cargoArgs = f => f.calls().filter(row => row.command === 'cargo').map(row =>
+      row.args.map(arg => arg.startsWith(f.metadata) ? arg.slice(f.metadata.length) : arg));
+    const full = cargoArgs(baseline);
+    const isRouted = args => /test\([~=]turns::routed::/.test(args[args.indexOf('-E') + 1]);
+    assert.equal(full.length, 34);
+    for (const shard of ['storage-and-ingress', 'routed-turns']) {
+      const f = fixture(true);
+      try {
+        f.env.CMA_EG_MONGO_SHARD = shard;
+        f.run('eg');
+        const expected = full.filter(args => isRouted(args) === (shard === 'routed-turns'));
+        assert.ok(expected.length > 0);
+        assert.deepEqual(cargoArgs(f), expected);
+        assert.equal(f.calls().filter(row => row.command === 'docker' && row.args[0] === 'run').length, 1);
+        assert.equal(f.calls().at(-1).args[0], 'rm');
+      } finally { f.close(); }
+    }
+  } finally { baseline.close(); }
+});
+
+test('missing or invalid CI shard selections fail before allocating Mongo', () => {
+  for (const [track, shard] of [['eg', undefined], ['eg', ''], ['eg', 'other'], ['am', 'routed-turns']]) {
+    const f = fixture(true);
+    try {
+      if (shard === undefined) delete f.env.CMA_EG_MONGO_SHARD;
+      else f.env.CMA_EG_MONGO_SHARD = shard;
+      assert.throws(() => f.run(track), error => error.status === 2);
+      assert.deepEqual(f.calls(), []);
+    } finally { f.close(); }
+  }
+});
+
+test('a failed invocation still fails its EG shard and cleans up its fixture', () => {
+  for (const shard of ['storage-and-ingress', 'routed-turns']) {
+    const f = fixture(true, 'test-error');
+    try {
+      f.env.CMA_EG_MONGO_SHARD = shard;
+      assert.throws(() => f.run('eg'), error => error.status === 8);
+      assert.equal(f.calls().filter(row => row.command === 'cargo').length, 1);
+      assert.equal(f.calls().at(-1).args[0], 'rm');
+    } finally { f.close(); }
+  }
+});
+
+test('the EG workflow requires both shards and keeps browser setup with the integration tests', () => {
+  const workflow = fileURLToPath(new URL('../workflows/ci-rust.yml', import.meta.url));
+  const jobs = JSON.parse(execFileSync('ruby', ['-ryaml', '-rjson', '-e',
+    'puts JSON.generate(YAML.safe_load(File.read(ARGV.fetch(0))).fetch("jobs"))', workflow],
+  {encoding: 'utf8'}));
+  const eg = jobs['mongo-eg'];
+  assert.deepEqual(eg.strategy, {
+    'fail-fast': false,
+    matrix: {shard: ['storage-and-ingress', 'routed-turns']},
+  });
+  assert.equal(eg.if, "inputs.track == 'eg'");
+  assert.equal(eg['continue-on-error'], undefined);
+  const run = eg.steps.at(-1);
+  assert.equal(run.run, 'bash .github/scripts/authenticated-mongo-contract.sh eg');
+  assert.equal(run.env.CMA_EG_MONGO_SHARD, '${{ matrix.shard }}');
+  assert.equal(run.if, undefined);
+  assert.equal(run['continue-on-error'], undefined);
+  for (const name of [
+    'Authenticated Mongo startup regressions',
+    'Gateway sealed-record migration regressions',
+    'Prepare compiled gateway browser contract',
+    'Install gateway contract browser',
+  ]) {
+    assert.equal(eg.steps.find(step => step.name === name)?.if, "matrix.shard == 'storage-and-ingress'");
+  }
+  assert.ok(jobs.mongo.needs.includes('mongo-eg'));
+});
 
 test('an unknown track is refused before creating a Mongo fixture', () => {
   const f = fixture(true);

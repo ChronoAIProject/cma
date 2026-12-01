@@ -398,7 +398,6 @@ export function Composer({
             aria-describedby={hasNotice ? noticeId : undefined}
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.open}
             aria-controls={commands.open ? commands.id : undefined}
             aria-activedescendant={commands.activeId}
             placeholder={inputPlaceholder}

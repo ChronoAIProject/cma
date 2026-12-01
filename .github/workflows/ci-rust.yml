@@ -216,10 +216,19 @@ jobs:
           path: "api/target/cmaeg-latency-results/"
           if-no-files-found: "error"
   mongo-harness:
-    name: "Mongo harness regressions"
+    name: "Mongo harness regressions (${{ matrix.fixture }})"
     if: "inputs.track == 'am'"
     runs-on: "ubuntu-latest"
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The source lane also owns unprefixed tests shared by both modes.
+        include:
+          - fixture: source-and-shared
+            test-filter: '--test-skip-pattern=^archive:'
+          - fixture: archive
+            test-filter: '--test-name-pattern=^archive:'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -227,9 +236,13 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: "24.15.0"
-      - name: "Mongo fixture and shard regressions"
+      - name: "Mongo fixture regressions"
+        env:
+          MONGO_HARNESS_FILTER: "${{ matrix.test-filter }}"
+        run: 'node --test "$MONGO_HARNESS_FILTER" .github/scripts/mongo-contract-tests.test.mjs'
+      - name: "Mongo shard and workflow regressions"
+        if: "matrix.fixture == 'source-and-shared'"
         run: |
-          node --test .github/scripts/mongo-contract-tests.test.mjs
           python3 -B .github/scripts/mongo-contract-shards-tests.py
           ruby .github/scripts/ci-tracks-workflow-tests.rb
   mongo-shards:
@@ -288,6 +301,7 @@ jobs:
           MONGO_SHARD: "${{ matrix.shard }}"
           CMA_MONGO_FLAKY_RETRIES: "${{ steps.flaky-retry.outputs.retries }}"
           CMA_MONGO_FLAKY_REPORT_DIR: "${{ steps.flaky-retry.outputs.report-dir }}"
+          CMA_NEXTEST_KNOWN_FAILURE_PROFILE: "mongo-ordinary"
         run: 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'
       - name: "Flag tests that passed only on their retry"
         id: "flaky-report"
@@ -311,10 +325,14 @@ jobs:
           retention-days: 3
           if-no-files-found: "error"
   mongo-eg:
-    name: "Gateway Mongo execution"
+    name: "Gateway Mongo execution (${{ matrix.shard }})"
     if: "inputs.track == 'eg'"
     runs-on: "ubuntu-latest"
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["storage-and-ingress", "routed-turns"]
     # The shared archive restore lists and downloads this run's artifact.
     permissions:
       contents: "read"
@@ -337,32 +355,33 @@ jobs:
         uses: "./.github/actions/rust-archive"
       -
         name: "Authenticated Mongo startup regressions"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: "node --test .github/scripts/authenticated-mongo-readiness.test.mjs .github/scripts/authenticated-mongo-contract.test.mjs"
       -
         name: "Gateway sealed-record migration regressions"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: "node --test .github/scripts/export-gateway-records.test.mjs"
       -
         name: "Prepare compiled gateway browser contract"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: |
           npm ci --prefix web
           npm run build --prefix web
       -
         name: "Install gateway contract browser"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: |
           node --test .github/scripts/install-contract-browser.test.mjs
           node .github/scripts/install-contract-browser.mjs
       -
         name: "Gateway authenticated Mongo contracts"
-        if: "inputs.track == 'eg'"
         working-directory: "."
+        env:
+          CMA_EG_MONGO_SHARD: "${{ matrix.shard }}"
         run: "bash .github/scripts/authenticated-mongo-contract.sh eg"
   mongo:
     name: "Mongo contracts"

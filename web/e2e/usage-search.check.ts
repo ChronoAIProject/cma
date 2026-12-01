@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { metricRow } from '../src/usage/metrics/fixtures.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
 
 const sandboxId = 'sbx_0123456789abcdef0123456789abcdef';
 const sandboxName = 'New task sandbox fedcba9876543210fedcba9876543210';
@@ -63,6 +63,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/usage');
 
       const usage = page.getByRole('dialog', { name: 'Your usage' });
+      const resources = usage.getByRole('region', { name: 'Your usage resources' });
       await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
       const search = usage.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
       const hint = 'Copy the ID below the Sandbox name.';
@@ -70,22 +71,40 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(usage.getByText(hint)).toBeVisible();
       await search.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('search-hint.png') });
-      const row = usage.getByRole('row').filter({ hasText: sandboxName });
+      const row = resources.getByRole('row').filter({ hasText: sandboxName });
       await expect(row.getByText('Sandbox ID', { exact: true })).toBeVisible();
-      const id = row.getByLabel(`Sandbox ID: ${sandboxId}`, { exact: true });
+      const id = row.getByRole('group', { name: `Sandbox ID: ${sandboxId}`, exact: true });
       await expect(id).toBeVisible();
       await expect(id).toHaveText(displayId);
+      expect(await renderedTextLines(id.locator('code'))).toBe(1);
       expect(await id.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
         true,
       );
       await row.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('sandbox-id.png') });
-      await row
-        .getByRole('button', { name: `Copy Sandbox ID for ${sandboxName}`, exact: true })
-        .click();
+      await id.focus();
+      await page.keyboard.press('Tab');
+      const copy = row.getByRole('button', {
+        name: `Copy Sandbox ID for ${sandboxName}`,
+        exact: true,
+      });
+      await expect(copy).toBeFocused();
+      await page.keyboard.press('Enter');
       await expect(row.getByRole('status')).toHaveText('Sandbox ID copied');
       const copied = await page.evaluate(() => sessionStorage.getItem('copied-sandbox-id'));
       expect(copied).toBe(sandboxId);
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async () => {
+          throw new Error('Clipboard denied');
+        };
+      });
+      await page.keyboard.press('Enter');
+      await expect(row.getByRole('status')).toContainText('Copy unavailable');
+      const fullValue = row.getByText(sandboxId, { exact: true });
+      await expect(fullValue).toBeVisible();
+      await expect(fullValue).toHaveCSS('white-space', 'normal');
+      await expect(fullValue).toHaveCSS('overflow-wrap', 'anywhere');
+      await expect(copy).toBeFocused();
 
       for (const { label, query, rows } of cases) {
         await test.step(label, async () => {

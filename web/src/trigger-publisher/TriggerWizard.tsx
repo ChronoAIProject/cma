@@ -66,6 +66,7 @@ export function TriggerWizard({
   const [profileReload, setProfileReload] = useState(0);
   const activeProfile = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
+  const modelInput = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const command = usePublisherCommand<CommandResult>(
     (result) => {
@@ -164,9 +165,16 @@ export function TriggerWizard({
       : command.failure?.field === 'presentation.title'
         ? command.failure
         : undefined;
+  const modelValidation =
+    errors['target.inline.agent.model'] !== undefined
+      ? errors
+      : command.failure?.field === 'target.inline.agent.model'
+        ? command.failure
+        : undefined;
   useEffect(() => {
+    if (step === 0 && modelValidation !== undefined) modelInput.current?.focus();
     if (step === 2 && titleValidation !== undefined) titleInput.current?.focus();
-  }, [step, titleValidation]);
+  }, [step, modelValidation, titleValidation]);
   const update = (next: SetStateAction<TriggerContent>) => {
     setContent(next);
     setConfirmed(false);
@@ -322,6 +330,7 @@ export function TriggerWizard({
             value={content}
             profiles={profiles}
             errors={fieldErrors}
+            modelInput={modelInput}
             disabled={locked || unavailable}
             onChange={update}
             onSelect={select}

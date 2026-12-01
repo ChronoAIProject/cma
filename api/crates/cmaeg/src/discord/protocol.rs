@@ -122,14 +122,16 @@ impl GatewayEnd {
 pub(super) fn endpoint(raw: &str) -> Result<Url, GatewayError> {
     let mut url = Url::parse(raw).map_err(|_| GatewayError::Protocol)?;
     let host = url.host_str().ok_or(GatewayError::Protocol)?;
+    let gateway_host = host.strip_prefix("gateway").is_some_and(|suffix| {
+        suffix == ".discord.gg" || (suffix.starts_with('-') && suffix.ends_with(".discord.gg"))
+    });
     if url.scheme() != "wss"
         || !url.username().is_empty()
         || url.password().is_some()
         || url.port().is_some_and(|port| port != 443)
         || !matches!(url.path(), "" | "/")
         || url.fragment().is_some()
-        || !(host == "gateway.discord.gg"
-            || (host.starts_with("gateway-") && host.ends_with(".discord.gg")))
+        || !gateway_host
     {
         return Err(GatewayError::Protocol);
     }

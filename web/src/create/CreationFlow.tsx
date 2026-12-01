@@ -41,6 +41,7 @@ export function CreationFlow({
           client={client}
           viewerId={viewerId}
           workspaceId={'workspaceId' in request ? request.workspaceId : undefined}
+          workspaceLabel={'workspaceId' in request ? request.workspaceLabel : undefined}
           sandboxId={'sandboxId' in request ? request.sandboxId : undefined}
           canCreateSandbox={canCreateSandbox}
           onCreated={onCreated}

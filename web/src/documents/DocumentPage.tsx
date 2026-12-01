@@ -1,21 +1,20 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { DocumentsClient, DocumentView } from '../api/documents';
-import { DocumentError } from '../api/documents';
+import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
-import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
+import { useCommentsPanel } from './useCommentsPanel';
 import { DocumentDeletion } from './DocumentDeletion';
 import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { downloadDocumentDraft } from './documentDownload';
-import { documentRefusal, MAX_DOCUMENT_BYTES, type DocumentRefusal } from './documentLimits';
+import * as documentLimits from './documentLimits';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
 import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
 import { ownsSavedDocument } from './savedExport';
@@ -43,13 +42,12 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [shareToken] = useState(() => readDocumentShareToken(id));
   const [loaded, setLoaded] = useState<Loaded>();
   const [error, setError] = useState<string>();
-  const [limit, setLimit] = useState<DocumentRefusal>();
+  const [limit, setLimit] = useState<documentLimits.DocumentRefusal>();
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
-  const [commentsOpen, setCommentsOpen] = useState(false);
+  const { commentsOpen, commentsButton, closeComments, toggleComments } = useCommentsPanel();
   const [preview, setPreview] = useState(false);
-  const commentsPresence = usePresence(commentsOpen);
   const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -57,6 +55,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [intent, setIntent] = useState<DocumentSaveIntent>();
   const loadRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef<AbortController | undefined>(undefined);
+  const titleInput = useRef<HTMLInputElement>(null);
   const exportButton = useRef<HTMLButtonElement>(null);
   const reloadButton = useRef<HTMLButtonElement>(null);
   const focusReloadAfterExport = useRef(false);
@@ -67,7 +66,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const owner = loaded?.document.access === 'owner';
   const dirty = owner && (title !== loaded.document.title || markdown !== loaded.markdown);
   const canChange = owner && !preview && !busy && !conflict;
-  const oversized = dirty && new TextEncoder().encode(markdown).length > MAX_DOCUMENT_BYTES;
+  const oversized = dirty && documentLimits.sourceExceedsLimit(markdown);
   const visibleLimit = oversized ? { limit: 'content-size' as const, reasons: [] } : limit;
   const canSave =
     canChange &&
@@ -198,11 +197,11 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     } catch (cause) {
       if (!request.signal.aborted) {
         if (cause instanceof DocumentError && [401, 403, 404].includes(cause.status)) revoke();
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500) {
+        if (cause instanceof DocumentError && documentLimits.documentWriteRefused(cause.status)) {
           setIntent(undefined);
           if (cause.status === 409) setConflict(true);
         }
-        const refusal = documentRefusal(cause);
+        const refusal = documentLimits.documentRefusal(cause);
         if (refusal) {
           console.warn('Document save refused by a limit.', { limit: refusal.limit });
           setLimit(refusal);
@@ -255,6 +254,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             <input
               className="document-title document-page__title"
               aria-label="Document title"
+              ref={titleInput}
               value={title}
               maxLength={240}
               disabled={!canChange}
@@ -306,8 +306,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               ) : null}
               <Button
                 size="sm"
+                ref={commentsButton}
                 aria-expanded={commentsOpen}
-                onClick={() => setCommentsOpen(!commentsOpen)}
+                onClick={toggleComments}
               >
                 Comments
               </Button>
@@ -411,6 +412,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {owner && intent ? (
         <DocumentSaveNotice
           text={markdown}
+          returnFocus={titleInput}
           busy={busy}
           canRetry={canSave}
           error={error}
@@ -445,15 +447,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               </div>
             )}
           </div>
-          {loaded && commentsPresence.present ? (
+          {loaded ? (
             <DocumentComments
               client={client}
-              exiting={commentsPresence.exiting}
+              open={commentsOpen}
               document={loaded.document}
               viewer={viewer}
               shareToken={shareToken}
               onUpdated={updateMetadata}
-              onClose={() => setCommentsOpen(false)}
+              onClose={closeComments}
             />
           ) : null}
         </div>

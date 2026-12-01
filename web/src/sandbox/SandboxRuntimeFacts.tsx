@@ -132,7 +132,7 @@ function automaticUpdatesText(
 ): string {
   if (status === 'failed') return 'Unavailable while the Sandbox needs attention';
   if (update.currentVersionConfirmed === false) {
-    return 'The current Desktop runtime could not be confirmed';
+    return 'Unavailable until the runtime version is confirmed';
   }
   if (update.automaticUpdateEligible !== true) {
     return (
