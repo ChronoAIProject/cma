@@ -12,7 +12,7 @@ async fn idle_connection_fixture(
 ) -> Agent {
     let mut agent = ready_conversation_fixture(store, suffix).await;
     let expected = agent.revision;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     agent.status = status;
     agent.conversation.active_turn =
         matches!(status, AgentStatus::Working | AgentStatus::WaitingApproval)
@@ -120,6 +120,15 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
     );
     let mut obsolete = request.clone();
     obsolete.runtime_generation += 1;
+    assert_eq!(
+        store
+            .schedule_agent_connection_recovery_in(&scope, candidate, obsolete)
+            .await
+            .unwrap(),
+        AgentConnectionRecoveryOutcome::Superseded
+    );
+    let mut obsolete = request.clone();
+    obsolete.expected_authority_fence = request.expected_authority_fence.map(|fence| fence + 1);
     assert_eq!(
         store
             .schedule_agent_connection_recovery_in(&scope, candidate, obsolete)
