@@ -6,6 +6,9 @@
 
 #[path = "agent_lifecycle_submission.rs"]
 mod submission;
+pub(crate) use submission::payload_digest;
+#[cfg(test)]
+pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
 use layer1_public::rest::{
@@ -49,11 +52,14 @@ mod bootstrap;
 mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
 mod progress;
+pub(crate) use progress::TerminalReceipt;
 #[path = "agent_lifecycle_tasks.rs"]
 mod tasks;
 #[path = "agent_lifecycle_worker.rs"]
 mod worker;
 pub(crate) use tasks::{DrainTimeout as LifecycleDrainTimeout, TaskScope as LifecycleDrain};
+#[cfg(test)]
+pub(crate) use worker::settle_connected_fixture;
 #[path = "agent_lifecycle_workspace.rs"]
 mod workspace;
 
@@ -111,7 +117,30 @@ pub(crate) struct InlineAgentLifecycle {
     #[cfg(test)]
     public_repository_probe: OnceLock<Arc<dyn repository_preflight::PublicRepositoryReadiness>>,
     worker_slots: Arc<tokio::sync::Semaphore>,
+    creation_wake: Arc<tokio::sync::Notify>,
     tasks: LifecycleDrain,
+}
+
+impl LifecycleInput {
+    pub(crate) fn captured_limits(&self) -> layer2_core::sandbox::SandboxLimits {
+        // Capacity was introduced with expandable inline Sandboxes. Historical
+        // admissions must recreate their original immutable one-slot profile.
+        let maximum = if self.capacity.is_some() { 16 } else { 1 };
+        layer2_core::sandbox::SandboxLimits {
+            max_workspaces: maximum,
+            max_agents_per_workspace: maximum,
+        }
+    }
+
+    pub(crate) fn captured_capacity(
+        &self,
+        bounds: layer2_core::profiles::ProfileCapacityBounds,
+    ) -> layer3_adapter::SandboxCapacity {
+        self.capacity.unwrap_or(layer3_adapter::SandboxCapacity {
+            cpu_millis: bounds.min_cpu_millis,
+            memory_mib: bounds.min_memory_mib,
+        })
+    }
 }
 
 struct ProvisionInput {
@@ -178,6 +207,7 @@ impl InlineAgentLifecycle {
             #[cfg(test)]
             public_repository_probe: OnceLock::new(),
             worker_slots: Arc::new(tokio::sync::Semaphore::new(crate::store::DISCOVERY_BATCH)),
+            creation_wake: Arc::new(tokio::sync::Notify::new()),
             tasks: LifecycleDrain::new(crate::store::DISCOVERY_BATCH + 1),
         });
         let _ = instance.self_ref.set(Arc::downgrade(&instance));
@@ -391,60 +421,6 @@ impl InlineAgentLifecycle {
         self.progress(&lease, "agent_startup", "ready", "Your Agent is ready")
             .await?;
         Ok(agent_id.to_string())
-    }
-}
-
-#[async_trait]
-impl AgentLifecycleProvisioner for InlineAgentLifecycle {
-    async fn desktop_capability(
-        &self,
-        caller: &Caller,
-        context: Option<&CallerContext>,
-        scope: layer1_public::rest::DesktopCreationScope,
-    ) -> Result<
-        layer2_core::sandbox::desktop_creation::DesktopCapability,
-        AgentLifecycleProvisioningError,
-    > {
-        self.read_desktop_capability(caller, context, scope).await
-    }
-
-    async fn create(
-        &self,
-        caller: &Caller,
-        context: Option<&CallerContext>,
-        delegated_credential: Option<&str>,
-        request: AgentLifecycleCreateRequest,
-        idempotency_key: &str,
-    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
-        self.submit(
-            caller,
-            context,
-            delegated_credential,
-            request,
-            idempotency_key,
-            None,
-        )
-        .await
-    }
-
-    async fn create_with_submission(
-        &self,
-        caller: &Caller,
-        context: Option<&CallerContext>,
-        delegated_credential: Option<&str>,
-        request: AgentLifecycleCreateRequest,
-        idempotency_key: &str,
-        submission: layer1_public::rest::creation_outcomes::Submission,
-    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
-        self.submit(
-            caller,
-            context,
-            delegated_credential,
-            request,
-            idempotency_key,
-            Some(submission),
-        )
-        .await
     }
 }
 
