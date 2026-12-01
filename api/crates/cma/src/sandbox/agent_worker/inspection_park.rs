@@ -19,14 +19,13 @@ tokio::task_local! {
 pub(super) async fn observe<F: Future>(
     agent: &Agent,
     sandbox: &Sandbox,
-    control: Option<&crate::config::InspectionRefusalControl>,
+    staging_expiry: Option<SystemTime>,
     read: F,
 ) -> F::Output {
     if let (Ok(Some(attempt)), Some(binding)) = (ATTEMPT.try_with(Clone::clone), &sandbox.runtime) {
         let claimed = agent.clone();
         let binding = binding.clone();
-        let staging_refusal = control
-            .and_then(|control| control.expiry_for(&sandbox.id, agent.work.step))
+        let staging_refusal = staging_expiry
             .map(|expiry| StagingInspectionRefusal::new(binding.runtime_id.clone(), expiry));
         return layer3_adapter::owner_protocol::observe_inspection_failure(
             move |refusal| {
