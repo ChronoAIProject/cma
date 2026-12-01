@@ -53,8 +53,7 @@ pub(super) fn assess(
                     && spec.variant == case.variant.as_str()
                     && spec.class == case.class
             });
-            match spec
-                .map(|spec| multireplica::validate_imported(root, manifest, spec, result, None))
+            match spec.map(|spec| multireplica::validate_bundle_case(root, manifest, spec, result))
             {
                 Some(Ok(())) => Vec::new(),
                 Some(Err(multireplica::CheckError::Blocked(reason))) => {

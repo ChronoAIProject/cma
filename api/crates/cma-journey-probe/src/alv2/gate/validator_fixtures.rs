@@ -2,6 +2,7 @@ mod clocks;
 mod distributed;
 mod inputs;
 mod matrix;
+mod pause;
 mod reconciliation;
 mod replica_limits;
 mod rollback;
