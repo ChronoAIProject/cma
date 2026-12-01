@@ -6,6 +6,7 @@ use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     execution_authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::Agent;
 use layer2_core::{rfc3339_at, sandbox_shard_id, AgentId, SandboxId};
@@ -48,12 +49,34 @@ fn due_filter(scope: &WorkScope<'_>, now: &str) -> Document {
     doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
         "status": "ready",
-        "op_lease": Bson::Null,
         "record.requested_stop_reason": Bson::Null,
         "work_ready_at": {"$lte": now},
         "owned_workspace_cleanup_admission_v1": {"$exists": false},
         "channel_reuse_cleanup_execution": {"$exists": false},
         "$expr": {"$and": [
+            {"$eq": [{"$type": "$status"}, "string"]},
+            {"$or": [
+                {"$in": [{"$type": "$op_lease"}, ["missing", "null"]]},
+                {"$cond": [
+                    {"$eq": [{"$type": "$op_lease"}, "object"]},
+                    {"$and": [
+                        {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+                        {"$gt": ["$op_lease.op_fence", 0]},
+                        {"$or": [
+                            {"$eq": [{"$size": {"$objectToArray": "$op_lease"}}, 1]},
+                            {"$and": [
+                                {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+                                {"$ne": ["$op_lease.op_id", ""]},
+                                {"$eq": [{"$type": "$agent_settled_operation"}, "object"]},
+                                {"$eq": ["$agent_settled_operation.operation_id", "$op_lease.op_id"]},
+                                {"$in": [{"$type": "$agent_settled_operation.op_fence"}, ["int", "long"]]},
+                                {"$eq": ["$agent_settled_operation.op_fence", "$op_lease.op_fence"]},
+                            ]},
+                        ]},
+                    ]},
+                    false,
+                ]},
+            ]},
             {"$ne": [ready.clone(), Bson::Null]},
             {"$lte": [ready, "$$NOW"]},
             {"$or": [
@@ -98,14 +121,15 @@ pub(super) async fn due(
         .agents
         .find(filter)
         .sort(doc! {"work_ready_at": 1, "_id": 1})
-        .projection(doc! {"_id": 1, "sandbox_id": 1, "shard_id": 1})
-        .limit(i64::from(limit))
+        .projection(doc! {"_id": 1, "sandbox_id": 1, "shard_id": 1, "op_lease": 1})
+        .batch_size(u32::from(limit))
         .await
         .map_err(unavailable)?;
     let mut candidates = Vec::new();
     while let Some(row) = rows.try_next().await.map_err(unavailable)? {
-        let id = row.get_str("_id").map_err(corrupt)?;
-        let sandbox = row.get_str("sandbox_id").map_err(corrupt)?;
+        let (Ok(id), Ok(sandbox)) = (row.get_str("_id"), row.get_str("sandbox_id")) else {
+            continue;
+        };
         let shard = sandbox_shard_id(sandbox);
         if id.is_empty()
             || sandbox.is_empty()
@@ -115,7 +139,13 @@ pub(super) async fn due(
                 && !matches!(row.get("shard_id"),
                     Some(Bson::Int64(value)) if *value == i64::from(shard))
         {
-            return Err(corrupt("invalid routed Agent skill candidate"));
+            continue;
+        }
+        if row.get_document("op_lease").is_ok_and(|lease| {
+            lease.len() > 1
+                && mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).is_err()
+        }) {
+            continue;
         }
         candidates.push(ScopedCandidate {
             id: AgentId(id.to_owned()),
@@ -123,6 +153,9 @@ pub(super) async fn due(
             shard_id: shard,
             placement_revision: scope.placement_revision,
         });
+        if candidates.len() == usize::from(limit) {
+            break;
+        }
     }
     Ok(candidates)
 }
@@ -210,13 +243,11 @@ async fn claim_transaction(
     let mut predicate = due_filter(scope, now);
     predicate.insert("sandbox_id", candidate.sandbox_id.as_str());
     predicate.insert("shard_id", i32::from(candidate.shard_id));
-    let filter =
-        lifecycle_admission_filter(candidate.id.as_str(), None, "ready", predicate.clone())
-            .map_err(guard_error)?;
+    predicate.insert("_id", candidate.id.as_str());
     let mut cursor = store
         .agents
         .aggregate([
-            doc! {"$match": filter},
+            doc! {"$match": &predicate},
             doc! {"$set": {"skill_claim_time": "$$NOW"}},
         ])
         .session(&mut *session)
@@ -314,9 +345,10 @@ async fn claim_transaction(
         .and_then(|seconds| i64::try_from(seconds).ok())
         .and_then(|seconds| seconds.checked_mul(1000))
         .ok_or(SandboxStoreError::Conflict)?;
+    let fence = current.operation_fence();
     let filter = lifecycle_admission_filter(
         current.id.as_str(),
-        None,
+        (fence != 0).then_some(fence),
         "ready",
         doc! {"$and": [
             envelope, predicate, {"$expr": {"$gt": [DateTime::from_millis(expiry_ms), "$$NOW"]}},

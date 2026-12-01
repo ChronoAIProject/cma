@@ -43,6 +43,7 @@ async fn probe_route(
     let request = FencedRequest {
         authority_fence: request.authority_fence,
         provenance: request.provenance,
+        startup_access_tool: None,
         request: ProbePayload {
             request: request.request,
             probe,

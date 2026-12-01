@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) async fn assert_pause_fences_startup() {
     use super::prepared_open_ready::{parent_fence, verify_startup_source, StartupSource};
-    use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
+    use crate::store::agent_admission::mongo_integration_tests::c3b_native_startup_fixture;
     use crate::store::agent_log_segments::transaction_scope::TransactionScope;
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -13,13 +13,9 @@ pub(super) async fn assert_pause_fences_startup() {
         AgentStartupPublication, AgentWorkDiscovery, StartupWorkFilter, WorktreeStore,
     };
 
-    let (client, name, store, admission, command_id) = c3b_startup_fixture("pause_startup").await;
+    let (client, name, store, admission, command_id) =
+        c3b_native_startup_fixture("pause_startup").await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
-    let mut active = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-    let revision = active.revision;
-    active.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
-    active.revision += 1;
-    store.save_sandbox(revision, active).await.unwrap();
     let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "fixture-manager",
@@ -101,7 +97,10 @@ pub(super) async fn assert_pause_fences_startup() {
     );
     assert_eq!(startup_pause_rows(&store, &claim).await, before);
     assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        store.get_agent(&claim.agent.id).await.unwrap(),
+        Some(claim.agent)
+    );
     assert_eq!(
         store.get_worktree(&claim.worktree.id).await.unwrap(),
         Some(claim.worktree)
@@ -248,6 +247,33 @@ pub(super) async fn assert_startup_ready_refusals(
         .is_none());
     assert_eq!(startup_pause_rows(store, claim).await, before);
 
+    for (collection, id, changed_parent) in [
+        (
+            &store.sandboxes,
+            claim.sandbox.id.as_str(),
+            doc! {"record.lifecycle.home.receipt.storage_reference": "changed-fixture-storage"},
+        ),
+        (
+            &store.workspaces,
+            claim.workspace.id.as_str(),
+            doc! {"record.name": "changed-directory", "name": "changed-directory"},
+        ),
+    ] {
+        let key = doc! {"_id": id};
+        let original = collection.find_one(key.clone()).await.unwrap().unwrap();
+        collection
+            .update_one(key.clone(), doc! {"$set": changed_parent})
+            .await
+            .unwrap();
+        assert!(store.startup_custody(claim, None).await.unwrap().is_none());
+        assert_eq!(
+            store.publish_startup_ready(claim, proof, at).await.unwrap(),
+            Superseded
+        );
+        collection.replace_one(key, original).await.unwrap();
+    }
+    assert_eq!(startup_pause_rows(store, claim).await, before);
+
     let key = claim
         .first_command_hold
         .as_ref()
@@ -286,6 +312,107 @@ pub(super) async fn assert_startup_ready_refusals(
         .unwrap();
     assert!(renewed.lease_until_ms >= claim.lease.lease_until_ms);
     assert_eq!(renewed.originating_fence(), claim.lease.originating_fence());
+    assert_eq!(
+        store.startup_custody(claim, None).await.unwrap(),
+        Some(renewed.clone())
+    );
+    let renewed_again = store
+        .startup_custody(claim, Some(&renewed))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(renewed_again.lease_until_ms >= renewed.lease_until_ms);
+    assert_eq!(
+        store.startup_custody(claim, None).await.unwrap(),
+        Some(renewed_again.clone())
+    );
+
+    let mut elapsed = claim.clone();
+    elapsed.lease.deadline_at_ms = 1;
+    let key = doc! {"_id": claim.agent.id.as_str()};
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"op_lease.deadline_at_ms": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .startup_custody(&elapsed, None)
+        .await
+        .unwrap()
+        .is_none());
+    let live = store
+        .startup_recovery_custody(&elapsed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(live.deadline_at_ms, 1);
+    let mut wrong_owner = elapsed.clone();
+    wrong_owner.lease.owner_member = "other-member".into();
+    assert!(store
+        .startup_recovery_custody(&wrong_owner)
+        .await
+        .unwrap()
+        .is_none());
+    let mut stale = elapsed.clone();
+    stale.lease.op_fence += 1;
+    assert!(store
+        .startup_recovery_custody(&stale)
+        .await
+        .unwrap()
+        .is_none());
+    let rollback = layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
+    elapsed.lease.phase = rollback;
+    assert!(store
+        .startup_recovery_custody(&elapsed)
+        .await
+        .unwrap()
+        .is_none());
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"op_lease.phase": record_bson(&rollback).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .startup_custody(&elapsed, None)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store
+            .startup_recovery_custody(&elapsed)
+            .await
+            .unwrap()
+            .unwrap()
+            .phase,
+        rollback
+    );
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"op_lease.lease_until_ms": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .startup_recovery_custody(&elapsed)
+        .await
+        .unwrap()
+        .is_none());
+    store
+        .agents
+        .update_one(
+            key,
+            doc! {"$set": {"op_lease": record_bson(&renewed_again).unwrap()}},
+        )
+        .await
+        .unwrap();
 }
 
 pub(super) async fn assert_malformed_startup_release(

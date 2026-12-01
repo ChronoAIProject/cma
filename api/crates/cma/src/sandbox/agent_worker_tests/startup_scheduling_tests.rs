@@ -69,7 +69,7 @@ pub(super) async fn memory_startup_receipt(
         &CodexConfig::default(),
     )
     .unwrap();
-    let request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
+    let request_sha256 = harness.store.pin_startup_open(claim, &payload).unwrap();
     let status = harness
         .adapter
         .runtime_status(&harness.runtime)
@@ -151,7 +151,7 @@ async fn worker_dispatch_fits_the_default_tokio_stack() {
 async fn fresh_agent_startup_publishes_one_open_for_its_worktree_home_and_conversation() {
     use layer2_core::sandbox::store::AgentStartupPublication;
 
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("fresh-scheduled", vec![]).await;
     assert!(admitted.work.warm_conversation_id.is_none());
     let claim = claim_memory_startup(&harness, &admitted).await;
@@ -194,7 +194,7 @@ async fn fresh_agent_startup_publishes_one_open_for_its_worktree_home_and_conver
 
 #[tokio::test]
 async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("scheduled-retry", vec![]).await;
     let mut pending = admitted.clone();
     pending.revision += 1;
@@ -236,7 +236,7 @@ async fn worker_dispatches_the_original_command_released_by_ready() {
     use layer2_core::sandbox::agent_io::AgentCommandStore;
     use layer2_core::sandbox::store::AgentStartupPublication;
 
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     let agent = harness
         .admit_with_first_message("first-message", Vec::new(), Some("Inspect the workspace"))
@@ -305,7 +305,7 @@ async fn startup_without_a_first_prompt_releases_no_command() {
     use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
     use layer2_core::sandbox::store::{AgentStartupPublication, PageRequest};
 
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     let agent = harness
         .admit("startup-without-first-prompt", Vec::new())
@@ -329,4 +329,104 @@ async fn startup_without_a_first_prompt_releases_no_command() {
         .unwrap()
         .items
         .is_empty());
+}
+
+pub(super) async fn first_message_write_conflicts_retry_without_retaining_eighteen_minute_lease() {
+    use super::first_message_contention_tests::scoped_startup;
+    use layer2_core::ids::AgentCommandId;
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandLedgerError};
+    use mongodb::{bson::doc, options::ClientOptions, Client};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
+    let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+    for failures in [1_i32, 40, 45] {
+        let app = format!(
+            "cma-first-message-contention-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(app.clone());
+        let mut fixture =
+            scoped_startup::Fixture::new(Client::with_options(options).unwrap()).await;
+        let agent = fixture
+            .harness
+            .admit_with_first_message("write-conflict", Vec::new(), Some("Run checks once"))
+            .await;
+        fixture.run_startup(&agent.id).await;
+        assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+        let original = fixture.command(&agent).await.unwrap();
+        let id = AgentCommandId(original.get_str("_id").unwrap().into());
+        let authority = fixture.authority(&agent).await;
+        let worker = super::sdk_conformance_tests::command_worker_for_startup(
+            &fixture.harness,
+            "first-command-contention",
+        )
+        .await;
+        admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": { "times": failures },
+                "data": { "failCommands": ["update"], "appName": &app,
+                    "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"] },
+            })
+            .await
+            .unwrap();
+        let outcome = authority.run(worker.run_scheduled(&id)).await;
+        admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await
+            .unwrap();
+        if failures == 1 {
+            outcome.unwrap().unwrap();
+        } else {
+            assert!(matches!(
+                outcome.unwrap(),
+                Err(CommandLedgerError::Conflict)
+            ));
+            assert_eq!(fixture.command(&agent).await.unwrap(), original);
+            let pending = fixture
+                .harness
+                .store
+                .get_command(&id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(pending.work.lease.is_none());
+            assert!(pending.work.dispatch.is_none());
+            assert!(fixture.harness.backend.prompt_acceptances().is_empty());
+            authority
+                .run(worker.run_scheduled(&id))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let final_command = fixture.command(&agent).await.unwrap();
+        assert_eq!(final_command.get("_id"), original.get("_id"));
+        assert_eq!(
+            final_command.get("startup_release_fence"),
+            original.get("startup_release_fence")
+        );
+        let decoded = fixture
+            .harness
+            .store
+            .get_command(&id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(decoded.work.lease.is_none());
+        assert!(decoded.work.dispatch.is_some());
+        assert_eq!(fixture.harness.backend.prompt_acceptances().len(), 1);
+        assert_eq!(
+            fixture
+                .harness
+                .store
+                .agent_log(&agent.id, 0, 100)
+                .await
+                .unwrap()
+                .iter()
+                .filter(|entry| matches!(entry.kind, AgentLogKind::OwnerMessage { .. }))
+                .count(),
+            1
+        );
+        fixture.database.drop().await.unwrap();
+    }
 }
