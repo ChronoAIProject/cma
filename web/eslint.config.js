@@ -3,6 +3,9 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
+const manualFieldAria = 'JSXAttribute[name.name=/^aria-(invalid|describedby)$/]';
+const fieldBindingMessage = 'Spread the FormField binding onto the validated control.';
+
 export default tseslint.config(
   { ignores: ['dist', 'node_modules', 'coverage'] },
   js.configs.recommended,
@@ -32,6 +35,27 @@ export default tseslint.config(
     plugins: { 'react-hooks': reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules,
+    },
+  },
+  {
+    files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep}.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        { selector: manualFieldAria, message: fieldBindingMessage },
+      ],
+    },
+  },
+  {
+    files: ['src/services/channelForm/Fields.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: `FunctionDeclaration[id.name=/^(TextField|NumberField|Choice)$/] ${manualFieldAria}`,
+          message: fieldBindingMessage,
+        },
+      ],
     },
   },
 );

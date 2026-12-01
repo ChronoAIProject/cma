@@ -63,8 +63,7 @@ export function TriggerWizard({
   const [profileReload, setProfileReload] = useState(0);
   const activeProfile = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
-  const modelInput = useRef<HTMLInputElement>(null);
-  const titleInput = useRef<HTMLInputElement>(null);
+  const wizard = useRef<HTMLElement>(null);
   const command = usePublisherCommand<CommandResult>(
     (result) => {
       onChange(result.document);
@@ -146,24 +145,18 @@ export function TriggerWizard({
   useEffect(() => {
     if (command.pending) heading.current?.focus();
   }, [command.pending]);
-  const titleValidation =
-    errors['presentation.title'] !== undefined
-      ? errors
-      : command.failure?.field === 'presentation.title'
-        ? command.failure
-        : undefined;
-  const modelValidation =
-    errors['target.inline.agent.model'] !== undefined
-      ? errors
-      : command.failure?.field === 'target.inline.agent.model'
-        ? command.failure
-        : undefined;
+  const fieldFailure =
+    command.failure?.field && !command.failure.uncertain && !command.failure.conflict
+      ? command.failure
+      : undefined;
   useEffect(() => {
-    if (step === 0 && modelValidation !== undefined) modelInput.current?.focus();
-    if (step === 2 && titleValidation !== undefined) titleInput.current?.focus();
-  }, [step, modelValidation, titleValidation]);
+    if (Object.keys(errors).length > 0 || fieldFailure) {
+      wizard.current?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus();
+    }
+  }, [step, errors, fieldFailure]);
   const update = (next: SetStateAction<TriggerContent>) => {
     setContent(next);
+    if (fieldFailure) command.clearFailure();
     setConfirmed(false);
     setNotice('');
     setErrors({});
@@ -246,7 +239,7 @@ export function TriggerWizard({
       setReconciling(false);
     }
   };
-  const failureField = command.failure?.field;
+  const failureField = fieldFailure?.field;
   const normalizedField =
     (['sandbox', 'workspace', 'agent'] as const)
       .map((kind) => `target.${kind}_profile`)
@@ -254,12 +247,12 @@ export function TriggerWizard({
   const fieldErrors = {
     ...errors,
     ...profileErrors,
-    ...(normalizedField === undefined ? {} : { [normalizedField]: command.failure?.message ?? '' }),
+    ...(normalizedField === undefined ? {} : { [normalizedField]: fieldFailure?.message ?? '' }),
   };
   const revision = (document?.revision_count ?? 0) + 1;
   const conflict = command.failure?.conflict === true || placementConflict;
   return (
-    <section className="trigger-wizard" aria-labelledby="trigger-step-heading">
+    <section className="trigger-wizard" aria-labelledby="trigger-step-heading" ref={wizard}>
       <ol className="trigger-steps" aria-label="Publishing steps">
         {STEP_NAMES.map((name, index) => {
           const current = step === index;
@@ -287,7 +280,6 @@ export function TriggerWizard({
             value={content}
             profiles={profiles}
             errors={fieldErrors}
-            modelInput={modelInput}
             disabled={locked || unavailable}
             onChange={update}
             onSelect={select}
@@ -314,7 +306,6 @@ export function TriggerWizard({
         <PresentationStep
           value={content}
           errors={fieldErrors}
-          titleInput={titleInput}
           disabled={locked || unavailable}
           onChange={update}
         />
