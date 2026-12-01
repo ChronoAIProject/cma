@@ -235,10 +235,15 @@ pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Re
             Err(_) => return StatusCode::BAD_REQUEST.into_response(),
         }
     };
-    let peer = match receiver::verify(relay, &request, &bytes, &id, &mut trace).await {
+    let peer = match receiver::verify(relay, &request, &bytes, &id, &mut trace) {
         Ok(peer) => peer,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
+    if let Some(proof) = &peer {
+        if let Err(response) = receiver::require_sender(relay, proof, trace.as_ref()).await {
+            return response;
+        }
+    }
     if request.method() == Method::POST {
         let Some(commands) = &observation.commands else {
             return trace::refuse(trace.as_ref(), Decision::CommandServiceMissing, None, None);
