@@ -7,17 +7,17 @@ use layer3_adapter::RuntimeHandle;
 use super::*;
 
 #[cfg(unix)]
-struct TestDirectory(std::path::PathBuf);
+pub(in crate::bridge) struct TestDirectory(std::path::PathBuf);
 
 #[cfg(unix)]
 impl TestDirectory {
-    fn new() -> Self {
+    pub(in crate::bridge) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cma-bridge-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
 
-    fn path(&self) -> &std::path::Path {
+    pub(in crate::bridge) fn path(&self) -> &std::path::Path {
         &self.0
     }
 }

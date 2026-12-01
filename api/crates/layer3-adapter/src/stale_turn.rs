@@ -232,3 +232,190 @@ mod tests {
         assert!(!seal.matches_durable_output(Some(&source)));
     }
 }
+
+#[cfg(test)]
+pub(crate) mod stop_fixture {
+    use crate::agent_sandbox::{AgentSandboxClient, AgentSandboxConfig};
+    use crate::hosted::{NativeRuntimeTransport, ProviderHostedControlTransport};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{json, Value};
+    use std::{
+        net::SocketAddr,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::task::JoinSet;
+    use tokio_tungstenite::tungstenite::{
+        handshake::server::{Request, Response},
+        Message,
+    };
+
+    const QUALIFIED_IMAGE: &str =
+        "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+    pub(crate) async fn hosted_transport(
+        runtime: SocketAddr,
+    ) -> (ProviderHostedControlTransport, tokio::task::AbortHandle) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let api = tokio::spawn(async move {
+            let mut connections = JoinSet::new();
+            let lost_stop_reply = Arc::new(AtomicBool::new(false));
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let (socket, _) = accepted.unwrap();
+                        connections.spawn(serve(socket, runtime, Arc::clone(&lost_stop_reply)));
+                    }
+                    Some(connection) = connections.join_next(), if !connections.is_empty() => {
+                        connection.unwrap();
+                    }
+                }
+            }
+        });
+        let mut configuration = kube::Config::new(format!("http://{address}").parse().unwrap());
+        configuration.default_retry = false;
+        let client = AgentSandboxClient::new(
+            kube::Client::try_from(configuration).unwrap(),
+            AgentSandboxConfig {
+                namespace: "fixture".into(),
+                deployment: "fixture".into(),
+                service_account: "default".into(),
+                runtime_class: None,
+                image_pull_secrets: vec![],
+                template_network_policy: None,
+                template_fs_group_change_policy: None,
+                native_claim_guard_enabled: false,
+                native_resume_placement_enabled: false,
+                runtime_startup_breaker_enabled: false,
+                control_key: "fixture".repeat(8),
+            },
+            "fixture",
+        )
+        .unwrap();
+        let transport = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
+            client,
+            NativeRuntimeTransport::KubernetesPortforward,
+        )
+        .unwrap()
+        .with_qualified_stale_turn_image(QUALIFIED_IMAGE.into())
+        .unwrap();
+        (transport, api.abort_handle())
+    }
+
+    async fn serve(mut socket: TcpStream, runtime: SocketAddr, lost_stop_reply: Arc<AtomicBool>) {
+        let mut header = [0; 8192];
+        let header_len = loop {
+            let received = socket.peek(&mut header).await.unwrap();
+            if received == 0 {
+                return;
+            }
+            if header[..received]
+                .windows(4)
+                .any(|part| part == b"\r\n\r\n")
+            {
+                break received;
+            }
+            assert!(received < header.len());
+            tokio::task::yield_now().await;
+        };
+        let path = std::str::from_utf8(&header[..header_len])
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap();
+        let body = if path.starts_with("/api/v1/namespaces/fixture/pods/claimed-pod/portforward?") {
+            forward(socket, runtime, lost_stop_reply).await;
+            return;
+        } else if path == "/apis/agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxes/claimed" {
+            json!({
+                "apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                "metadata":{"name":"claimed","namespace":"fixture","uid":"sandbox-uid",
+                    "resourceVersion":"7","generation":1,"labels":{"cma/control-plane":"fixture"}},
+                "status":{"conditions":[{"type":"Ready","status":"True","observedGeneration":1}]}
+            })
+        } else {
+            assert!(path.starts_with("/api/v1/namespaces/fixture/pods?"), "{path}");
+            pod_list()
+        }.to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+    }
+
+    fn pod_list() -> Value {
+        let sandbox_hash = b"claimed".iter().fold(2_166_136_261u32, |hash, byte| {
+            (hash ^ u32::from(*byte)).wrapping_mul(16_777_619)
+        });
+        json!({"apiVersion":"v1","kind":"PodList","metadata":{"resourceVersion":"8"},"items":[{
+            "metadata":{"name":"claimed-pod","namespace":"fixture","uid":"original-pod",
+                "labels":{"cma/control-plane":"fixture","agents.x-k8s.io/sandbox-name-hash":format!("{sandbox_hash:08x}")},
+                "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                    "name":"claimed","uid":"sandbox-uid","controller":true}]},
+            "spec":{"containers":[{"name":"runtime"}]},
+            "status":{"phase":"Running","podIP":"192.0.2.1","conditions":[{"type":"Ready","status":"True"}],
+                "containerStatuses":[{"name":"runtime","image":"fixture/runtime",
+                    "imageID":format!("fixture/runtime@{QUALIFIED_IMAGE}"),"ready":true,
+                    "restartCount":0,"containerID":"containerd://original",
+                    "state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}}}]}
+        }]})
+    }
+
+    async fn forward(socket: TcpStream, runtime: SocketAddr, lost_stop_reply: Arc<AtomicBool>) {
+        #[allow(clippy::result_large_err)]
+        let mut websocket =
+            tokio_tungstenite::accept_hdr_async(socket, |_: &Request, mut response: Response| {
+                response.headers_mut().insert(
+                    "sec-websocket-protocol",
+                    "v5.channel.k8s.io".parse().unwrap(),
+                );
+                Ok(response)
+            })
+            .await
+            .unwrap();
+        for channel in [0, 1] {
+            let mut frame = vec![channel];
+            frame.extend(9090u16.to_le_bytes());
+            websocket.send(Message::Binary(frame)).await.unwrap();
+        }
+        let mut runtime = TcpStream::connect(runtime).await.unwrap();
+        let mut buffer = [0; 8192];
+        let mut drop_reply = false;
+        loop {
+            tokio::select! {
+                incoming = websocket.next() => match incoming {
+                    Some(Ok(Message::Binary(frame))) if frame.first() == Some(&0) => {
+                        if frame[1..].starts_with(b"POST /runtime/agents/agent-1/stale-turn/stop ")
+                            && !lost_stop_reply.swap(true, Ordering::SeqCst)
+                        {
+                            drop_reply = true;
+                        }
+                        runtime.write_all(&frame[1..]).await.unwrap();
+                    }
+                    Some(Ok(Message::Ping(payload))) => websocket.send(Message::Pong(payload)).await.unwrap(),
+                    _ => return,
+                },
+                read = runtime.read(&mut buffer) => {
+                    let read = read.unwrap();
+                    if read == 0 || drop_reply {
+                        return;
+                    }
+                    let mut frame = vec![0];
+                    frame.extend_from_slice(&buffer[..read]);
+                    if websocket.send(Message::Binary(frame)).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}

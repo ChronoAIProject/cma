@@ -175,3 +175,141 @@ impl StaleTurnProducer for ProviderHostedControlTransport {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stale_turn::stop_fixture::hosted_transport;
+    use crate::{
+        hosted::HostedControlTransport,
+        owner_protocol::{scope, test_support::TestAuthority},
+        stale_turn::{StaleTurnHold, StaleTurnProducer, StaleTurnTarget, MAX_SEAL_BYTES},
+        wire::v4::StaleTurnStopRequest,
+    };
+    use std::net::SocketAddr;
+    use tokio::io::AsyncWriteExt as _;
+    use tokio::{
+        io::{AsyncBufReadExt, BufReader},
+        net::{TcpListener, TcpStream},
+    };
+
+    const RECEIVER_TEST: &str = "bridge::observation::state::tests::hosted_stop::runtime_receiver";
+
+    async fn line(control: &mut BufReader<TcpStream>) -> String {
+        let mut value = String::new();
+        assert_ne!(
+            control.read_line(&mut value).await.unwrap(),
+            0,
+            "runtime fixture exited"
+        );
+        value
+    }
+
+    async fn advance(control: &mut BufReader<TcpStream>, command: &str, response: &str) {
+        control
+            .get_mut()
+            .write_all(command.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(line(control).await, response);
+    }
+
+    async fn exercise(receiver: &std::ffi::OsStr) {
+        let coordination = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut runtime = tokio::process::Command::new(receiver)
+            .args(["--exact", RECEIVER_TEST, "--ignored", "--nocapture"])
+            .env(
+                "CMA_STALE_TURN_COORDINATION",
+                coordination.local_addr().unwrap().to_string(),
+            )
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let (control, _) = tokio::select! {
+            accepted = coordination.accept() => accepted.unwrap(),
+            status = runtime.wait() => panic!("runtime failed before connecting: {status:?}"),
+        };
+        let mut control = BufReader::new(control);
+        let address: SocketAddr = line(&mut control).await.trim_end().parse().unwrap();
+        assert!(address.ip().is_loopback());
+        let (transport, relay) = hosted_transport(address).await;
+        let handle = RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid");
+        transport
+            .bind_runtime(&handle, "sandbox-test")
+            .await
+            .unwrap();
+        let endpoint = transport.endpoint(&handle).await.unwrap();
+        control
+            .get_mut()
+            .write_all(format!("{}\n", endpoint.control_token().unwrap()).as_bytes())
+            .await
+            .unwrap();
+
+        let target: StaleTurnTarget = serde_json::from_str(&line(&mut control).await).unwrap();
+        assert_eq!(target.runtime, handle);
+        let request = StaleTurnStopRequest {
+            rt_op_id: "d".repeat(64),
+            target,
+        };
+        let first = TestAuthority::new(request.target.writer_epoch);
+        assert_eq!(
+            scope(first.clone(), transport.request_stale_turn_stop(&request)).await,
+            Err(StaleTurnHold::Unconfirmed),
+        );
+        advance(&mut control, "handoff\n", "handoff\n").await;
+
+        let mut retry = request.clone();
+        retry.target.writer_epoch += 1;
+        let successor = TestAuthority::new(retry.target.writer_epoch);
+        assert_eq!(
+            scope(first, transport.request_stale_turn_stop(&request)).await,
+            Err(StaleTurnHold::Unconfirmed),
+        );
+
+        let mut different = retry.clone();
+        different.rt_op_id = "e".repeat(64);
+        assert_eq!(
+            scope(
+                successor.clone(),
+                transport.request_stale_turn_stop(&different)
+            )
+            .await,
+            Err(StaleTurnHold::Unconfirmed),
+        );
+        scope(successor.clone(), transport.request_stale_turn_stop(&retry))
+            .await
+            .unwrap();
+        assert_eq!(
+            scope(
+                successor.clone(),
+                transport.observe_stale_turn_seal(&retry.target, MAX_SEAL_BYTES)
+            )
+            .await
+            .err(),
+            Some(StaleTurnHold::Unconfirmed),
+        );
+
+        advance(&mut control, "seal\n", "sealed\n").await;
+        let evidence = scope(
+            successor,
+            transport.observe_stale_turn_seal(&retry.target, MAX_SEAL_BYTES),
+        )
+        .await
+        .unwrap();
+        assert!(evidence.seal.matches(&retry.target));
+        assert_eq!(evidence.seal.stop_receipt_id, request.rt_op_id);
+        control.get_mut().write_all(b"verified\n").await.unwrap();
+        assert!(runtime.wait().await.unwrap().success());
+        relay.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the Layer 4 test binary via CMA_STALE_TURN_RECEIVER"]
+    async fn hosted_stale_turn_stop_keeps_the_admitted_key_across_writer_handoff() {
+        let receiver = std::env::var_os("CMA_STALE_TURN_RECEIVER")
+            .expect("set CMA_STALE_TURN_RECEIVER to the built layer4-runtime test binary");
+        tokio::time::timeout(Duration::from_secs(25), exercise(&receiver))
+            .await
+            .expect("bounded hosted stale-turn qualification");
+    }
+}
