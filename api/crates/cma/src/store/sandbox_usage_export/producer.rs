@@ -137,7 +137,7 @@ pub(super) async fn exercise_malformed_forbidden(capture: &CaptureStore, claim: 
             }),
         ),
     ] {
-        let fields = Document::from_iter([(field, value)]);
+        let fields = Document::from_iter([(field.to_owned(), value)]);
         events
             .update_one(event_filter.clone(), doc! {"$set":fields})
             .await
