@@ -167,6 +167,42 @@ pub(in crate::store) fn retirement_slot_release() -> mongodb::bson::Document {
 }
 
 impl MongoSandboxStore {
+    /// Once R1 wins, Phase B can no longer record a new dispatch. A missing
+    /// marker under that exact lease proves the original cold create never sent.
+    pub(crate) async fn confirm_undispatched_create_rollback(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<bool, SandboxStoreError> {
+        cold_allocation_dispatch(ctx)?;
+        if ctx.lease.phase != OpExecPhase::FencingRollback {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let authority =
+            sandbox_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
+        let origin = signed(ctx.lease.originating_fence(), "originating_fence")
+            .map_err(SandboxStoreError::Corrupt)?;
+        let dispatch = format!("${ALLOCATION_DISPATCH}");
+        Ok(self
+            .sandboxes
+            .find_one(doc! {"$and": [
+                authority,
+                {"$expr": {"$and": [
+                    {"$eq": [
+                        {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]},
+                        origin,
+                    ]},
+                    {"$eq": [{"$type": dispatch}, "missing"]},
+                    {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
+                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                ]}},
+            ]})
+            .projection(doc! {"_id": 1})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .is_some())
+    }
+
     /// A single majority-acknowledged CAS records possible provider dispatch.
     pub(crate) async fn begin_cold_create_allocation(
         &self,
