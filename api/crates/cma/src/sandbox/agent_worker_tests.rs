@@ -119,13 +119,14 @@ impl Harness {
     ) -> (
         Self,
         Arc<layer2_core::agent_ownership::test_support::MemoryOwnershipStore>,
+        Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
     ) {
         let mut harness = Self::with_upgrade_support(skills.clone()).await;
         let (ownership, coordinator) = lifecycle_failure_tests::owner().await;
         harness.registry.install_ownership(coordinator.clone());
         harness.now = SystemTime::now();
         let mut config = AgentWorkerConfig::new(coordinator.instance_id.clone(), DEPLOYMENT_ID)
-            .with_ownership(Some(coordinator));
+            .with_ownership(Some(coordinator.clone()));
         config.lease_duration = Duration::from_secs(30);
         config.retry_delay = Duration::from_secs(1);
         config.open_timeout = Duration::from_secs(2);
@@ -144,7 +145,7 @@ impl Harness {
             config,
         );
         startup_scheduling_tests::install_memory_startup(&harness.worker, harness.store.clone());
-        (harness, ownership)
+        (harness, ownership, coordinator)
     }
 
     async fn with_generation(skills: Arc<dyn AgentSkillResolver>, generation: u64) -> Self {
@@ -469,7 +470,7 @@ use fixture_models::{agent_profile, sandbox, sandbox_spec, workspace, DEPLOYMENT
 
 #[tokio::test]
 async fn scoped_memory_startup_attaches_the_published_conversation() {
-    let (harness, ownership) =
+    let (harness, ownership, coordinator) =
         Harness::with_scoped_startup(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("scoped-memory-startup", Vec::new()).await;
     ownership.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
@@ -481,4 +482,15 @@ async fn scoped_memory_startup_attaches_the_published_conversation() {
         target.runtime_generation
     );
     assert!(recording.identity().authority_fence > 0);
+    let owner = coordinator
+        .acquire_target(&layer2_core::agent_ownership::AgentPlacementTarget {
+            agent_id: ready.id,
+            sandbox_id: ready.sandbox_id,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(harness
+        .registry
+        .owned_target_is_recording(&target, &owner.token));
 }

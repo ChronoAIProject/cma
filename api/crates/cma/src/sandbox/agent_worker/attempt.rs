@@ -39,16 +39,15 @@ impl AgentWorker {
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         let mut scheduled = ScheduledTiming::new();
         let mut timing = AttemptTiming::new();
-        let result = self
-            .run_scoped_attempt(
-                candidate,
-                now,
-                attempt,
-                routing,
-                &mut scheduled,
-                &mut timing,
-            )
-            .await;
+        let result = Box::pin(self.run_scoped_attempt(
+            candidate,
+            now,
+            attempt,
+            routing,
+            &mut scheduled,
+            &mut timing,
+        ))
+        .await;
         timing.outcome = match &result {
             Ok(ScheduleOutcome::Idle) => "idle",
             Ok(ScheduleOutcome::Completed) => "completed",
