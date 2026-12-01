@@ -13,7 +13,7 @@ use crate::profiles::{
 };
 use crate::sandbox::store::{
     PageRequest, SandboxAdmission, SandboxAdmissionStore, SandboxEventStore, SandboxStore as _,
-    SandboxTransaction, SandboxTransactionStore, SandboxWorkerStore as _,
+    SandboxTransaction, SandboxTransactionStore,
 };
 use crate::{
     Authorization, Caller, Capability, SandboxId, SandboxProfileId, ServiceId, SubjectId,
@@ -1742,10 +1742,6 @@ async fn concurrent_delete_returns_the_winning_retirement_state() {
 
 #[tokio::test]
 async fn lease_takeover_fences_a_stale_worker_commit() {
-    const CLAIM_AT: &str = "2099-01-01T00:00:00Z";
-    const CLAIM_END: &str = "2099-01-01T00:00:05Z";
-    const LATER_AFTER_CLAIM: &str = "2099-01-01T00:00:10Z";
-
     let profiles = Arc::new(InMemoryProfileStore::default());
     let store = Arc::new(InMemorySandboxStore::default());
     let reference = publish(
@@ -1767,79 +1763,78 @@ async fn lease_takeover_fences_a_stale_worker_commit() {
     );
     let owner = caller("owner", [Capability::CreateSandbox]);
     let sandbox = service.create(&owner, request(reference)).await.unwrap();
-
-    let mut first = store
-        .claim_sandbox_work(&sandbox.id, "worker-a", CLAIM_AT.into(), CLAIM_END.into())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(store
-        .claim_sandbox_work(&sandbox.id, "worker-b", CLAIM_AT.into(), CLAIM_END.into())
-        .await
-        .unwrap()
-        .is_none());
-    let predecessor = super::lifecycle_tests::lease(
-        None,
-        "create-fenced-sandbox",
-        lifecycle::MajorOpKind::ProvisionSandbox,
-        CLAIM_AT,
+    let predecessor = sandbox.in_flight_operation().unwrap();
+    assert_eq!(
+        predecessor.op_kind,
+        lifecycle::MajorOpKind::ProvisionSandbox
     );
-    let claimed_revision = first.revision;
-    first.hydrate_operation_lease(Some(predecessor.clone()));
-    first.revision += 1;
-    store
-        .save_sandbox(claimed_revision, first.clone())
-        .await
+    let before_expiry = predecessor.lease_until_ms - 1;
+    let first = store
+        .claim_numbered_sandbox_operation(&sandbox.id, &predecessor.owner_member, before_expiry)
+        .unwrap()
         .unwrap();
-    assert!(predecessor
-        .reacquire_expired(predecessor.lease_until_ms - 1)
+    assert_eq!(first, sandbox);
+    assert!(store
+        .claim_numbered_sandbox_operation(&sandbox.id, "worker-b", before_expiry)
+        .unwrap()
         .is_none());
-    let takeover = predecessor
-        .take_over("worker-b".into(), predecessor.lease_until_ms)
+    assert!(predecessor.reacquire_expired(before_expiry).is_none());
+
+    let at_expiry = predecessor.lease_until_ms;
+    let second = store
+        .claim_numbered_sandbox_operation(&sandbox.id, "worker-b", at_expiry)
+        .unwrap()
         .unwrap();
-    assert!(takeover.op_fence > predecessor.op_fence);
+    let takeover = second.in_flight_operation().unwrap();
+    assert_eq!(takeover.op_fence, predecessor.op_fence + 1);
     assert_eq!(takeover.op_id, predecessor.op_id);
     assert_eq!(takeover.deadline_at_ms, predecessor.deadline_at_ms);
-    let mut second = store
-        .claim_sandbox_work(
-            &sandbox.id,
-            "worker-b",
-            CLAIM_END.into(),
-            LATER_AFTER_CLAIM.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(second.work.lease.as_ref().unwrap().fence > first.work.lease.as_ref().unwrap().fence);
-    let successor_revision = second.revision;
-    second.hydrate_operation_lease(Some(takeover));
-    second.revision += 1;
-    store
-        .save_sandbox(successor_revision, second.clone())
-        .await
-        .unwrap();
-    let stale_revision = first.revision;
-    first.revision += 1;
     assert_eq!(
-        store
-            .commit(
-                crate::sandbox::store::SandboxTransaction::SaveSandboxAndAppend {
-                    command_revival: None,
-                    released_runtime: None,
-                    expected_revision: stale_revision,
-                    sandbox: Box::new(first),
-                    event_at: LATER.into(),
-                    event: SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Provisioning,
-                        to: SandboxStatus::Active,
-                    },
-                }
-            )
-            .await
-            .unwrap_err(),
-        SandboxStoreError::Conflict
+        takeover.originating_fence(),
+        predecessor.originating_fence()
     );
-    assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(second));
+    assert_eq!(first.revision, second.revision);
+
+    let mut proposed = second.clone();
+    let active = super::lifecycle_test_support::sandbox();
+    proposed.runtime = active.runtime;
+    proposed.credential.current = active.credential.current;
+    proposed.credential.key_generation = active.credential.key_generation;
+    proposed.credential.delivered = true;
+    proposed
+        .transition(SandboxStatus::Active, second.updated_at.clone(), None)
+        .unwrap();
+    proposed.validate().unwrap();
+    let events_before = store.sandbox_events(&sandbox.id, 0, 10).await.unwrap();
+    assert_eq!(
+        store.publish_numbered_sandbox_success(&first, proposed.clone(), vec![], at_expiry),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&sandbox.id).await.unwrap(),
+        Some(second.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&sandbox.id, 0, 10).await.unwrap(),
+        events_before
+    );
+
+    store
+        .publish_numbered_sandbox_success(&second, proposed.clone(), vec![], at_expiry)
+        .unwrap();
+    assert_eq!(
+        store.get_sandbox(&sandbox.id).await.unwrap(),
+        Some(proposed)
+    );
+    let events = store.sandbox_events(&sandbox.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), events_before.len() + 1);
+    assert_eq!(
+        events.last().unwrap().kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Provisioning,
+            to: SandboxStatus::Active,
+        }
+    );
 }
 
 #[test]
