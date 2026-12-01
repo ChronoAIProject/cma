@@ -122,6 +122,12 @@ pub(super) mod fenced_rollback {
         }
     }
 
+    pub(in crate::sandbox::worker_tests) fn unused_revive_effects(
+        fixture: &Fixture,
+    ) -> impl SandboxOperationEffects + 'static {
+        TimedOutRevive::new(fixture, ProviderState::PodPresent)
+    }
+
     #[async_trait::async_trait]
     impl SandboxOperationEffects for TimedOutRevive {
         type Receipt = ();
