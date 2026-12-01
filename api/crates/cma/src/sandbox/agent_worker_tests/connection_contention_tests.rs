@@ -1,5 +1,6 @@
 //! Exercise normal worker reconnection after a definitively aborted publication.
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use crate::store::MongoSandboxStore;
 use mongodb::bson::doc;
@@ -10,72 +11,72 @@ use tokio::sync::{watch, Notify};
 async fn idle_due_work_discovery_wake_reaches_mongo_before_fallback() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    for paced in [false, true] {
-        let database = format!("cma_due_wake_{}", uuid::Uuid::new_v4().simple());
-        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let harness =
-            Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-        let metrics = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
-        let discoveries = metrics::counter!(
-            "cma_worker_operations_total",
-            "worker" => "agents",
-            "phase" => "discovery",
-            "outcome" => "ok"
-        );
-        // Register the series before the scheduler starts.
-        discoveries.absolute(0);
-        let wait_for_scan = |count: u64| {
-            let metrics = metrics.clone();
-            async move {
-                tokio::time::timeout(Duration::from_secs(2), async {
-                    loop {
-                        if metrics.render().lines().any(|line| {
-                            line.starts_with("cma_worker_operations_total{")
-                                && line.contains("worker=\"agents\"")
-                                && line.contains("phase=\"discovery\"")
-                                && line.contains("outcome=\"ok\"")
-                                && line.rsplit_once(' ').is_some_and(|(_, value)| {
-                                    value.parse::<u64>().is_ok_and(|value| value >= count)
-                                })
-                        }) {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(1)).await;
+    let database = format!("cma_due_wake_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+    let harness = Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let discoveries = metrics::counter!(
+        "cma_worker_operations_total",
+        "worker" => "agents",
+        "phase" => "discovery",
+        "outcome" => "ok"
+    );
+    // Register the series before the scheduler starts.
+    discoveries.absolute(0);
+    let wait_for_scan = |count: u64| {
+        let metrics = metrics.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if metrics.render().lines().any(|line| {
+                        line.starts_with("cma_worker_operations_total{")
+                            && line.contains("worker=\"agents\"")
+                            && line.contains("phase=\"discovery\"")
+                            && line.contains("outcome=\"ok\"")
+                            && line.rsplit_once(' ').is_some_and(|(_, value)| {
+                                value.parse::<u64>().is_ok_and(|value| value >= count)
+                            })
+                    }) {
+                        break;
                     }
-                })
-                .await
-                .expect("successful Agent discovery");
-            }
-        };
-        let (shutdown, signal) = watch::channel(false);
-        let scheduler = AgentScheduler::new(harness.worker.clone(), store.agent_admitted.clone())
-            .with_idle_discovery_pacing(paced)
-            .spawn(signal);
-        wait_for_scan(1).await;
-        let agent = harness.admit("due-work-wake", vec![]).await;
-        let committed = tokio::time::Instant::now();
-        wait_for_scan(2).await;
-        println!(
-            "DUE_DISCOVERY paced={paced} wake_ms={:.3}",
-            committed.elapsed().as_secs_f64() * 1e3
-        );
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let stored = harness.stored(&agent.id).await;
-                if stored.work.lease.is_some() || stored.revision != agent.revision {
-                    break;
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+            })
+            .await
+            .expect("successful Agent discovery");
+        }
+    };
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = AgentScheduler::new(
+        harness.worker.clone(),
+        store.agent_admitted.clone(),
+        DispatchRouting::fixture(),
+    )
+    .spawn(signal);
+    wait_for_scan(1).await;
+    let agent = harness.admit("due-work-wake", vec![]).await;
+    let committed = tokio::time::Instant::now();
+    wait_for_scan(2).await;
+    println!(
+        "DUE_DISCOVERY wake_ms={:.3}",
+        committed.elapsed().as_secs_f64() * 1e3
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let stored = harness.stored(&agent.id).await;
+            if stored.work.lease.is_some() || stored.revision != agent.revision {
+                break;
             }
-        })
-        .await
-        .expect("Agent scheduler advanced the admitted work");
-        shutdown.send(true).unwrap();
-        scheduler.await.unwrap();
-        client.database(&database).drop().await.unwrap();
-    }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("Agent scheduler advanced the admitted work");
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+    client.database(&database).drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -96,10 +97,14 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
         let history = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
         let parent_ready = Arc::new(Notify::new());
         let (shutdown, signal) = watch::channel(false);
-        let scheduler = AgentScheduler::new(harness.worker.clone(), Arc::new(Notify::new()))
-            .with_event_driven_reconciliation(parent_ready.clone(), false)
-            .with_idle_reconciliation_pacing(paced)
-            .spawn(signal);
+        let scheduler = AgentScheduler::new(
+            harness.worker.clone(),
+            Arc::new(Notify::new()),
+            DispatchRouting::fixture(),
+        )
+        .with_event_driven_reconciliation(parent_ready.clone(), false)
+        .with_idle_reconciliation_pacing(paced)
+        .spawn(signal);
         // Start immediately after the first successful sweep. A missed wake
         // then exercises the full healthy fallback interval.
         tokio::time::timeout(Duration::from_secs(5), async {
