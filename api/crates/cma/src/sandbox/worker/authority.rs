@@ -87,9 +87,7 @@ impl SandboxWorker {
                 .await;
         }
         let requires_adoption = match sandbox.work.step {
-            SandboxWorkStep::RunInstall
-            | SandboxWorkStep::DeliverInitialCredential
-            | SandboxWorkStep::DeliverRotatedCredential => true,
+            SandboxWorkStep::DeliverInitialCredential => true,
             SandboxWorkStep::CreateProfileWorkspace(_) => {
                 self.dependencies.workspaces.requires_runtime_adoption()
             }
@@ -97,56 +95,13 @@ impl SandboxWorker {
         };
         if requires_adoption {
             let inspection_started = std::time::Instant::now();
-            let initial_install = sandbox.work.step == SandboxWorkStep::RunInstall
-                && sandbox.status == layer2_core::sandbox::SandboxStatus::Installing
-                && sandbox.lifecycle.operation.is_none()
-                && sandbox.runtime.as_ref().is_some_and(|binding| {
-                    binding.provision_generation == Some(1) && binding.boot_id.is_some()
-                })
-                && sandbox.lifecycle.home.as_ref().is_some_and(|home| {
-                    home.native_pool.is_some()
-                        && home.receipt.is_some()
-                        && home.request.policy.is_native_vct()
-                })
-                && sandbox.credential.key_generation == 0
-                && !sandbox.credential.delivered
-                && sandbox.credential.pending.is_none()
-                && sandbox.credential.current.is_none();
-            let consolidated_fallback =
-                initial_install && self.config.native_install_fallback_enabled;
-            let admission = if consolidated_fallback {
-                layer3_adapter::InspectionAdmission::initial_install()
-            } else {
-                layer3_adapter::InspectionAdmission::ready()
-            };
-            let inspect = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
+            let attached = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
                 self.dependencies.adapter.as_ref(),
                 &sandbox,
                 &self.config.deployment_id,
-                &admission,
-            );
-            let attached = if initial_install {
-                let fence = sandbox.work.lease.as_ref().map_or(0, |lease| lease.fence);
-                let keys = layer2_core::operation_keys::DeterministicKeyTree::new(
-                    sandbox.id.as_str(),
-                    "initial-install",
-                    fence,
-                );
-                let action = format!("diagnostic.initial_install.{}", sandbox.work.attempts);
-                let trace = layer3_adapter::reopen_diagnostics::Trace::new(
-                    crate::sandbox::lifecycle_failure::diagnostic_id(&keys, &action),
-                    "initial_install",
-                );
-                tracing::info!(
-                    sandbox_id = %sandbox.id,
-                    attempt_id = %trace.attempt(),
-                    consolidated_fallback,
-                    "Initial native Install inspection started"
-                );
-                trace.run(inspect).await
-            } else {
-                inspect.await
-            };
+                &layer3_adapter::InspectionAdmission::ready(),
+            )
+            .await;
             tracing::info!(
                 sandbox_id = %sandbox.id,
                 step = ?sandbox.work.step,
@@ -163,25 +118,12 @@ impl SandboxWorker {
         let effect: Pin<Box<dyn Future<Output = Result<(), SandboxStoreError>> + Send + '_>> =
             match sandbox.work.step {
                 SandboxWorkStep::ProvisionRuntime => Box::pin(self.provision(sandbox, now)),
-                SandboxWorkStep::RunInstall => Box::pin(self.install(sandbox, now)),
-                SandboxWorkStep::MintInitialCredential | SandboxWorkStep::MintRotatedCredential => {
-                    Box::pin(self.mint(sandbox, now))
-                }
-                SandboxWorkStep::DeliverInitialCredential
-                | SandboxWorkStep::DeliverRotatedCredential => Box::pin(self.deliver(sandbox, now)),
+                SandboxWorkStep::MintInitialCredential => Box::pin(self.mint(sandbox, now)),
+                SandboxWorkStep::DeliverInitialCredential => Box::pin(self.deliver(sandbox, now)),
                 SandboxWorkStep::CreateProfileWorkspace(index) => {
                     Box::pin(self.create_workspace(sandbox, index, now))
                 }
                 SandboxWorkStep::Activate => Box::pin(self.activate(sandbox, now)),
-                SandboxWorkStep::WaitForCredentialRotation => {
-                    Box::pin(self.begin_rotation(sandbox, now))
-                }
-                SandboxWorkStep::RevokeRotatedCredential => {
-                    Box::pin(self.revoke_rotated(sandbox, now))
-                }
-                SandboxWorkStep::FinishCredentialRotation => {
-                    Box::pin(self.finish_rotation(sandbox, now))
-                }
                 _ => {
                     return Err(SandboxStoreError::InvalidTransaction(
                         "fixture work requires an admitted operation",
@@ -193,18 +135,10 @@ impl SandboxWorker {
 }
 
 fn can_follow(sandbox: &Sandbox) -> bool {
-    (sandbox.status == SandboxStatus::CredentialRotating
-        && matches!(
-            sandbox.work.step,
-            SandboxWorkStep::MintRotatedCredential
-                | SandboxWorkStep::DeliverRotatedCredential
-                | SandboxWorkStep::RevokeRotatedCredential
-                | SandboxWorkStep::FinishCredentialRotation
-        ))
-        || (matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Installing
-        ) && sandbox.runtime.is_some())
+    matches!(
+        sandbox.status,
+        SandboxStatus::Provisioning | SandboxStatus::Installing
+    ) && sandbox.runtime.is_some()
 }
 
 impl SandboxWorker {

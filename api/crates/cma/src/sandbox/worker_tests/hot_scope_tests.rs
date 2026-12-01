@@ -1,95 +1,49 @@
+use super::harness::fenced_mongo::Fixture;
 use super::*;
-use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore};
+use layer2_core::agent_ownership::WorkScope;
+use mongodb::bson::{self, doc};
 
-async fn hot_scope(harness: &Harness, active: &Sandbox, now: SystemTime) -> u64 {
-    let mut granted = active.clone();
-    let mut services = active.credential.effective_reaches();
-    services.push(ServiceId::new("api-github"));
-    services.sort();
-    let scope = granted
-        .revise_live_service_access(&active.owner, &services, rfc3339_at(now))
-        .unwrap();
-    let floor = scope.credential_generation_floor;
-    harness
+pub(super) async fn assert_live_scope_revision_discovered(
+    fixture: &Fixture,
+    scope: &WorkScope<'_>,
+    current: &Sandbox,
+) {
+    let due = fixture
         .store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision: active.revision,
-            sandbox: Box::new(granted),
-            event_at: rfc3339_at(now),
-            event: SandboxEventKind::ServiceAccessRevised {
-                scope: Box::new(scope),
-            },
-        })
+        .due_credential_deliveries(scope, None, 50)
         .await
         .unwrap();
-    floor
-}
-
-#[tokio::test]
-async fn one_due_sweep_delivers_hot_scope_and_revokes_old_key_without_lifecycle_or_runtime_change()
-{
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let floor = hot_scope(&harness, &active, now).await;
-    assert_eq!(harness.worker.run_due(now).await.unwrap(), 1);
-    let after = harness.stored(&created.id).await;
-    assert_eq!(after.status, SandboxStatus::Active, "{:?}", after.failure);
-    assert_eq!(after.runtime, active.runtime);
-    assert_eq!(after.lifecycle, active.lifecycle);
-    assert!(after.credential.current.as_ref().unwrap().generation > floor);
-    assert!(after.credential.delivered && after.credential.revoke_debt.is_empty());
-    assert_eq!(
-        harness.actions.snapshot(),
-        ["mint:1", "mint:3", "revoke:provider-key-1"]
-    );
-    assert_eq!(
-        harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Credential(_)))
-            .count(),
-        2
-    );
-    assert_eq!(harness.worker.run_due(now).await.unwrap(), 0);
-}
-
-#[tokio::test]
-async fn due_sweep_stops_on_retry_and_never_reports_active_before_old_key_revocation() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    hot_scope(&harness, &active, now).await;
-    harness.credentials.fail_revokes(1);
-    assert_eq!(harness.worker.run_due(now).await.unwrap(), 1);
-    let blocked = harness.stored(&created.id).await;
-    assert_eq!(
-        blocked.status,
-        SandboxStatus::CredentialRotating,
-        "{:?}",
-        blocked.failure
-    );
-    assert_eq!(blocked.work.step, SandboxWorkStep::RevokeRotatedCredential);
-    assert!(!blocked.credential.revoke_debt.is_empty());
-    assert!(blocked.work.attempts > 0);
-    assert_eq!(harness.worker.run_due(now).await.unwrap(), 0);
-    assert_eq!(harness.stored(&created.id).await, blocked);
-    assert_eq!(
-        harness
-            .worker
-            .run_due(stamp_time(&blocked.work.ready_at))
-            .await
-            .unwrap(),
-        1
-    );
-    let recovered = harness.stored(&created.id).await;
-    assert_eq!(recovered.status, SandboxStatus::Active);
-    assert!(recovered.credential.revoke_debt.is_empty());
-    assert_eq!(recovered.runtime, active.runtime);
+    assert!(due.iter().all(|(candidate, _)| candidate.id != current.id));
+    let mut revised = current.clone();
+    let mut services = revised.credential.effective_reaches();
+    services.push(ServiceId::new("fixture-extra-service"));
+    let revision = revised
+        .revise_live_service_access(&current.owner, &services, current.updated_at.clone())
+        .unwrap();
+    assert_eq!(revised.status, SandboxStatus::Active);
+    assert_eq!(revised.runtime, current.runtime);
+    assert_eq!(revised.lifecycle, current.lifecycle);
+    assert!(revised.needs_service_access_credential());
+    assert!(revised.credential.next_generation().unwrap() > revision.credential_generation_floor);
+    let updated = fixture.rows.update_one(
+        doc! { "_id": revised.id.as_str(), "revision": i64::try_from(current.revision).unwrap() },
+        doc! { "$set": {
+            "record": bson::serialize_to_document(&revised).unwrap(),
+            "revision": i64::try_from(revised.revision).unwrap(),
+            "work_pending": revised.work.step.is_pending(),
+            "work_ready_at": &revised.work.ready_at,
+        } },
+    ).await.unwrap();
+    assert_eq!(updated.matched_count, 1);
+    let due = fixture
+        .store
+        .due_credential_deliveries(scope, None, 50)
+        .await
+        .unwrap();
+    assert!(due
+        .iter()
+        .any(|(candidate, epoch)| candidate.id == revised.id
+            && *epoch == 2
+            && candidate.credential == revised.credential
+            && candidate.runtime == current.runtime));
 }
