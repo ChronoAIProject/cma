@@ -117,7 +117,7 @@ impl Sandbox {
         self.status == SandboxStatus::Active && self.lifecycle.checkpoint_capture.is_none()
     }
 
-    /// Generic writes may only preserve debt or transfer an existing teardown hold.
+    /// Generic writes preserve the independently acquired checkpoint authority.
     pub fn validate_checkpoint_capture_successor(
         &self,
         next: &Sandbox,
@@ -125,81 +125,15 @@ impl Sandbox {
         if self.lifecycle.background_checkpoint != next.lifecycle.background_checkpoint
             || self.lifecycle.checkpoint_epoch_high_water
                 != next.lifecycle.checkpoint_epoch_high_water
+            || self.lifecycle.checkpoint_capture != next.lifecycle.checkpoint_capture
+            || self.lifecycle.checkpoint_capture_completed_at
+                != next.lifecycle.checkpoint_capture_completed_at
         {
             return Err(invalid_capture());
         }
-        if self.lifecycle.checkpoint_capture == next.lifecycle.checkpoint_capture
-            && self.lifecycle.checkpoint_capture_completed_at
-                == next.lifecycle.checkpoint_capture_completed_at
-        {
-            return Ok(());
-        }
-        let mut expected = self.clone();
-        if next.status == SandboxStatus::Retiring
-            && next.in_flight_operation().is_some_and(|lease| {
-                expected
-                    .begin_retirement(next.updated_at.clone(), lease.clone())
-                    .is_ok()
-            })
-            && expected == *next
-        {
-            return Ok(());
-        }
-        Err(invalid_capture())
-    }
-
-    pub(super) fn preserve_lifecycle_checkpoint_debt(
-        &mut self,
-        at: String,
-    ) -> Result<(), SandboxModelError> {
-        use super::{
-            SandboxImageRotationPhase as Rotation, SandboxLifecycleOperation as Operation,
-            SandboxPausePhase as Pause,
-        };
-        // A retained-home lifecycle never acquired a checkpoint writer hold.
-        // Keep existing historical debt, but do not invent debt when retirement
-        // preempts a native pause whose provider acknowledgement was lost.
-        if self.lifecycle.checkpoint_capture.is_some() || self.retained_home_recovery().is_some() {
-            return Ok(());
-        }
-        let operation = match self.lifecycle.operation.as_ref() {
-            Some(
-                operation @ Operation::Pause {
-                    phase:
-                        Pause::CaptureAndPublishCheckpoint
-                        | Pause::PauseAgents
-                        | Pause::TeardownRuntime
-                        | Pause::ResumeWriters,
-                    ..
-                },
-            )
-            | Some(
-                operation @ Operation::ImageRotation {
-                    phase:
-                        Rotation::CaptureAndPublishCheckpoint
-                        | Rotation::PauseAgents
-                        | Rotation::TeardownRuntime,
-                    ..
-                },
-            ) => operation,
-            _ => return Ok(()),
-        };
-        let Some(runtime) = self.runtime.clone() else {
-            return Ok(());
-        };
-        let epoch = operation
-            .checkpoint_epoch()
-            .map(Ok)
-            .unwrap_or_else(|| self.next_checkpoint_epoch())?;
-        self.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
-            authority: operation.authority().clone(),
-            runtime,
-            checkpoint_epoch: epoch,
-            phase: SandboxCheckpointCapturePhase::ResumeWriters,
-            work: CheckpointCaptureWork::new(at),
-        });
         Ok(())
     }
+
     pub fn begin_checkpoint_capture(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
         if !self.checkpoint_capture_cooldown_elapsed(&at)
