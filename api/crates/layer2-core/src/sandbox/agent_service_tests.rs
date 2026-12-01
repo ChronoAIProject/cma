@@ -361,7 +361,7 @@ async fn create_returns_typed_readiness_and_limit_refusals() {
             AgentServiceError::WorkspaceNotReady,
         ),
         (
-            SandboxStatus::Installing,
+            SandboxStatus::Provisioning,
             WorkspaceStatus::Ready,
             AgentServiceError::SandboxNotReady,
         ),
