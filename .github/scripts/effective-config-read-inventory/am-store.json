@@ -463,6 +463,7 @@
   "api/crates/cma/src/store/usage_reports/tests/page_batch.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/usage_reports/tests/pressure.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/usage_reports/tests/projection_scale.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
+  "api/crates/cma/src/store/usage_reports/tests/report_expiry.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/usage_reports/tests/retained_recovery.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/usage_reports/tests/retained_restart.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/usage_reports/tests/submission.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
