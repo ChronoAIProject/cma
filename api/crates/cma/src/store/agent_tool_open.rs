@@ -261,20 +261,13 @@ fn settled(
     if number(lease, "op_fence") != Some(expected.write_fence) {
         return Ok(None);
     }
-    let settlement = row.get_document("agent_settled_operation").ok();
     if lease.get_str("op_kind").ok() == Some("restart_agent") {
-        let Some(settlement) = settlement else {
-            return Ok(None);
-        };
         let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)? else {
             return Ok(None);
         };
         let operation_id = dispatch.operation_id.as_str();
         let qualified = lease.get_str("op_id").ok() == Some(operation_id)
-            && settlement.get_str("operation_id").ok() == Some(operation_id)
-            && number(settlement, "op_fence") == Some(expected.write_fence)
-            && number(settlement, "observation_generation")
-                .is_some_and(|generation| generation <= agent.revision)
+            && matches_settlement(row, operation_id, expected.write_fence, agent.revision)
             && restart_matches(lineage, expected, &dispatch)?
             && restart_finality(row, expected, agent)?;
         return Ok(qualified.then_some(OpenPublication::Published));
@@ -297,14 +290,8 @@ fn settled(
         expected.provenance.originating_fence,
     )
     .supervisor_operation_key("open_agent_complete");
-    let settlement_matches = settlement.is_none_or(|settlement| {
-        settlement.get_str("operation_id").ok() == Some(operation_id)
-            && number(settlement, "op_fence") == Some(expected.write_fence)
-            && number(settlement, "observation_generation")
-                .is_some_and(|generation| generation <= agent.revision)
-    });
     let qualified = !operation_id.is_empty()
-        && settlement_matches
+        && matches_settlement(row, operation_id, expected.write_fence, agent.revision)
         && number(witness, "originating_fence") == Some(expected.provenance.originating_fence)
         && witness.get_str("open_request_sha256").ok() == Some(expected.request_sha256)
         && witness.get_str("agent_created_at").ok() == Some(agent.created_at.as_str())
@@ -320,6 +307,16 @@ fn settled(
         && proof.worktree_branch == tree.branch
         && proof.worktree_base_commit == tree.base_commit;
     Ok(qualified.then_some(OpenPublication::Published))
+}
+
+fn matches_settlement(row: &Document, operation_id: &str, fence: u64, revision: u64) -> bool {
+    row.get_document("agent_settled_operation")
+        .is_ok_and(|settlement| {
+            settlement.get_str("operation_id").ok() == Some(operation_id)
+                && number(settlement, "op_fence") == Some(fence)
+                && number(settlement, "observation_generation")
+                    .is_some_and(|observed| observed <= revision)
+        })
 }
 
 fn restart_matches(
@@ -402,6 +399,31 @@ fn digest(value: &str) -> bool {
 
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(format!("invalid Agent Open witness: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_settlement;
+    use mongodb::bson::{doc, Document};
+
+    #[test]
+    fn open_requires_the_exact_settlement_under_the_observed_revision() {
+        let row = doc! { "agent_settled_operation": {
+            "operation_id": "startup", "op_fence": 2_i64, "observation_generation": 3_i64,
+        }};
+        assert!(matches_settlement(&row, "startup", 2, 3));
+        assert!(matches_settlement(&row, "startup", 2, 4));
+        assert!(!matches_settlement(&row, "restart", 2, 4));
+        assert!(!matches_settlement(&row, "startup", 1, 4));
+        assert!(!matches_settlement(&row, "startup", 2, 2));
+        assert!(!matches_settlement(&Document::new(), "startup", 2, 4));
+        assert!(!matches_settlement(
+            &doc! { "agent_settled_operation": "invalid" },
+            "startup",
+            2,
+            4,
+        ));
+    }
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
