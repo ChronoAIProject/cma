@@ -1037,77 +1037,12 @@ impl MongoSandboxStore {
             SandboxStoreError,
         >,
     ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::Confirmed;
-        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-        use crate::store::transaction_terminal::GuardedTerminal as _;
-
-        let replay = retained_publication_filter(
-            ctx,
-            SandboxStatus::Active,
-            doc! {
-                "op_revive_dispatch.payload_sha256": dispatch_sha256,
-                "op_revive_receipt_sha256": receipt_sha256,
-            },
-        )?;
-        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
-        let scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(db_unavailable)?;
-        let staged = self
-            .stage_revive_publication(scope, ctx, dispatch_sha256, receipt_sha256, &replay, verify)
-            .await;
-        match staged {
-            Ok(Confirmed::Applied(())) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
-                    if let Some(wake) = &self.agent_command_admitted {
-                        wake.notify_one();
-                    }
-                    self.agent_parent_ready.notify_waiters();
-                    self.sandbox_admitted.notify_one();
-                    Ok(Confirmed::Applied(()))
-                }
-                CommitOutcome::Unknown(error) => {
-                    self.read_sandbox_operation_commit(&session, replay, error)
-                        .await?;
-                    if let Some(wake) = &self.agent_command_admitted {
-                        wake.notify_one();
-                    }
-                    self.agent_parent_ready.notify_waiters();
-                    self.sandbox_admitted.notify_one();
-                    Ok(Confirmed::Replayed(()))
-                }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(db_unavailable(error))
-                }
-            },
-            outcome => {
-                session.abort_guarded().await.map_err(db_unavailable)?;
-                outcome.map_err(domain_error)
-            }
-        }
-    }
-
-    async fn stage_revive_publication(
-        &self,
-        mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
-        dispatch_sha256: &str,
-        receipt_sha256: &str,
-        replay: &Document,
-        verify: impl FnOnce(
-            CurrentRevivePublication,
-        ) -> Result<
-            (
-                layer2_core::sandbox::store::SandboxLifecycleMutation,
-                Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>,
-            ),
-            SandboxStoreError,
-        >,
-    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, ApplyError> {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::agent_log_segments::read_format;
+        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
         use crate::store::agents::read_agent;
+        use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+        use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
         use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
 
@@ -1117,162 +1052,202 @@ impl MongoSandboxStore {
         {
             return Ok(Confirmed::Superseded);
         }
-        let id = ctx.resource_id();
-        match self.retained_publication_fence(&mut scope, ctx).await? {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-        }
-
-        let mut predicate = sandbox_phase_filter(
-            SandboxStatus::Reviving.as_str(),
+        let replay = retained_publication_filter(
             ctx,
-            OpExecPhase::Executing,
-            true,
-        )
-        .map_err(ApplyError::Domain)?;
-        predicate.insert(
-            "$and",
-            [doc! {
-                "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
-            }],
-        );
-        let current_row = scope
-            .find_one(&self.sandboxes, predicate.clone())
-            .await
-            .map_err(ApplyError::Driver)?;
-        let Some(row) = current_row else {
-            return if scope
-                .find_projected(&self.sandboxes, replay.clone(), doc! {"_id": 1})
-                .await
-                .map_err(ApplyError::Driver)?
-                .is_some()
-            {
-                Ok(Confirmed::Replayed(()))
-            } else {
-                Ok(Confirmed::Superseded)
-            };
-        };
-        let (current, dispatch) =
-            read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
-        let rows = scope
-            .find_page(
-                &self.agents,
-                doc! {"sandbox_id": id, "status": "paused"},
-                doc! {"_id": 1},
-                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
-            )
-            .await
-            .map_err(ApplyError::Driver)?;
-        let agents = rows
-            .iter()
-            .map(read_agent)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(ApplyError::Domain)?;
-        if agents
-            .iter()
-            .any(|agent| agent.sandbox_id != current.id || agent.owner != current.owner)
-        {
-            return Err(corrupt("retained reopen Agent lineage changed".into()));
-        }
-        let (mutation, tombstones) = verify(CurrentRevivePublication {
-            lease: bson::deserialize_from_document(
-                row.get_document("op_lease")
-                    .map_err(|error| corrupt(error.to_string()))?
-                    .clone(),
-            )
-            .map_err(|error| corrupt(error.to_string()))?,
-            sandbox: current.clone(),
-            agents: agents.clone(),
-            runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
-            receiver: layer3_adapter::wire::v4::RuntimeIdentity {
-                sandbox_id: id.to_owned(),
-                generation: ctx.runtime_generation,
-                home_identity: dispatch.home_identity,
-                boot_id: dispatch.boot_id,
+            SandboxStatus::Active,
+            doc! {
+                "op_revive_dispatch.payload_sha256": dispatch_sha256,
+                "op_revive_receipt_sha256": receipt_sha256,
             },
-        })
-        .map_err(ApplyError::Domain)?;
-        let mut legacy = Vec::new();
-        for change in &mutation.agents {
-            let (row, agent) = rows
+        )?;
+        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        let mut scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let phases = self.sandbox_phases(SandboxStatus::Reviving.as_str());
+        let mut terminal = None;
+        let staged = async {
+            let id = ctx.resource_id();
+            match self.retained_publication_fence(&mut scope, ctx).await? {
+                FenceCheck::Current => {}
+                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+            }
+
+            let mut predicate = sandbox_phase_filter(
+                SandboxStatus::Reviving.as_str(),
+                ctx,
+                OpExecPhase::Executing,
+                true,
+            )
+            .map_err(ApplyError::Domain)?;
+            predicate.insert(
+                "$and",
+                [doc! {
+                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
+                }],
+            );
+            let current_row = scope
+                .find_one(&self.sandboxes, predicate.clone())
+                .await
+                .map_err(ApplyError::Driver)?;
+            let Some(row) = current_row else {
+                return if scope
+                    .find_projected(&self.sandboxes, replay.clone(), doc! {"_id": 1})
+                    .await
+                    .map_err(ApplyError::Driver)?
+                    .is_some()
+                {
+                    Ok(Confirmed::Replayed(()))
+                } else {
+                    Ok(Confirmed::Superseded)
+                };
+            };
+            let (current, dispatch) =
+                read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
+            let rows = scope
+                .find_page(
+                    &self.agents,
+                    doc! {"sandbox_id": id, "status": "paused"},
+                    doc! {"_id": 1},
+                    MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
+                )
+                .await
+                .map_err(ApplyError::Driver)?;
+            let agents = rows
                 .iter()
-                .zip(&agents)
-                .find(|(_, agent)| agent.id == change.agent.id)
-                .ok_or_else(conflict)?;
-            if read_format(row).map_err(ApplyError::Domain)?.is_some() {
-                self.publish_retained_agent_in_scope(
-                    &mut scope,
-                    &ctx.lease,
-                    agent,
-                    change,
-                    &mutation.appended_at,
-                    true,
+                .map(read_agent)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(ApplyError::Domain)?;
+            if agents
+                .iter()
+                .any(|agent| agent.sandbox_id != current.id || agent.owner != current.owner)
+            {
+                return Err(corrupt("retained reopen Agent lineage changed".into()));
+            }
+            let (mutation, tombstones) = verify(CurrentRevivePublication {
+                lease: bson::deserialize_from_document(
+                    row.get_document("op_lease")
+                        .map_err(|error| corrupt(error.to_string()))?
+                        .clone(),
+                )
+                .map_err(|error| corrupt(error.to_string()))?,
+                sandbox: current.clone(),
+                agents: agents.clone(),
+                runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
+                receiver: layer3_adapter::wire::v4::RuntimeIdentity {
+                    sandbox_id: id.to_owned(),
+                    generation: ctx.runtime_generation,
+                    home_identity: dispatch.home_identity,
+                    boot_id: dispatch.boot_id,
+                },
+            })
+            .map_err(ApplyError::Domain)?;
+            let mut legacy = Vec::new();
+            for change in &mutation.agents {
+                let (row, agent) = rows
+                    .iter()
+                    .zip(&agents)
+                    .find(|(_, agent)| agent.id == change.agent.id)
+                    .ok_or_else(conflict)?;
+                if read_format(row).map_err(ApplyError::Domain)?.is_some() {
+                    self.publish_retained_agent_in_scope(
+                        &mut scope,
+                        &ctx.lease,
+                        agent,
+                        change,
+                        &mutation.appended_at,
+                        true,
+                    )
+                    .await?;
+                } else {
+                    legacy.push((row, agent, change));
+                }
+            }
+
+            let session = scope.release();
+            match check_fence(&self.sandboxes, session, id, ctx.lease.op_fence)
+                .await
+                .map_err(guarded_error)?
+            {
+                FenceCheck::Current => {}
+                FenceCheck::StaleFence => return Err(conflict()),
+                FenceCheck::Superseded => return Err(conflict()),
+            }
+            let next = &mutation.sandbox;
+            let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+            fields.insert("op_revive_receipt_sha256", receipt_sha256);
+            let outcomes = mutation
+                .agents
+                .iter()
+                .map(|change| (&change.agent, change.expected_revision, &change.logs))
+                .collect::<Vec<_>>();
+            let encode = |error: bson::error::Error| corrupt(error.to_string());
+            let write = phases.prepare_phase_c(
+                ctx,
+                doc! {"$set": fields},
+                doc! {
+                    "dispatch_sha256": dispatch_sha256,
+                    "receipt_sha256": receipt_sha256,
+                    "agents": bson::serialize_to_bson(&outcomes).map_err(encode)?,
+                    "tombstones": bson::serialize_to_bson(&tombstones).map_err(encode)?,
+                    "events": bson::serialize_to_bson(&mutation.events).map_err(encode)?,
+                    "previous_revision": signed(current.revision, "Sandbox revision").map_err(corrupt)?,
+                },
+            ).map_err(ApplyError::Domain)?;
+            let published = phases
+                .publish_terminal_in_session(&write, session)
+                .await?;
+            if published != Confirmed::Applied(()) {
+                return Ok(published);
+            }
+            for (row, agent, change) in legacy {
+                self.publish_legacy_retained_agent(session, row, agent, change, &mutation.appended_at)
+                    .await?;
+            }
+            self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
+                .await?;
+            self.settle_published_revive_commands(session, ctx, &mutation)
+                .await?;
+            crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
+                .await?;
+            for event in mutation.events {
+                crate::store::sandbox_events::append_in_transaction(
+                    self,
+                    session,
+                    &next.id,
+                    mutation.appended_at.clone(),
+                    event,
                 )
                 .await?;
-            } else {
-                legacy.push((row, agent, change));
             }
+            terminal = Some(write);
+            Ok(Confirmed::Applied(()))
+        }.await;
+        let write = match (staged, terminal) {
+            (Ok(Confirmed::Applied(())), Some(write)) => write,
+            (outcome, _) => {
+                session.abort_guarded().await.map_err(db_unavailable)?;
+                return outcome.map_err(domain_error);
+            }
+        };
+        let result = match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Confirmed::Applied(()),
+            CommitOutcome::Unknown(error) => {
+                phases
+                    .confirm_terminal_commit(&session, &write, error)
+                    .await?
+            }
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                return Err(db_unavailable(error));
+            }
+        };
+        if let Some(wake) = &self.agent_command_admitted {
+            wake.notify_one();
         }
-
-        let session = scope.release();
-        match check_fence(&self.sandboxes, session, id, ctx.lease.op_fence)
-            .await
-            .map_err(guarded_error)?
-        {
-            FenceCheck::Current => {}
-            FenceCheck::StaleFence => return Err(conflict()),
-            FenceCheck::Superseded => return Err(conflict()),
-        }
-        let next = &mutation.sandbox;
-        let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
-        fields.insert("op_revive_receipt_sha256", receipt_sha256);
-        let outcomes = mutation
-            .agents
-            .iter()
-            .map(|change| (&change.agent, change.expected_revision, &change.logs))
-            .collect::<Vec<_>>();
-        let encode = |error: bson::error::Error| corrupt(error.to_string());
-        let phases = self.sandbox_phases(SandboxStatus::Reviving.as_str());
-        let terminal = phases.prepare_phase_c(
-            ctx,
-            doc! {"$set": fields},
-            doc! {
-                "dispatch_sha256": dispatch_sha256,
-                "receipt_sha256": receipt_sha256,
-                "agents": bson::serialize_to_bson(&outcomes).map_err(encode)?,
-                "tombstones": bson::serialize_to_bson(&tombstones).map_err(encode)?,
-                "events": bson::serialize_to_bson(&mutation.events).map_err(encode)?,
-                "previous_revision": signed(current.revision, "Sandbox revision").map_err(corrupt)?,
-            },
-        ).map_err(ApplyError::Domain)?;
-        let published = phases
-            .publish_terminal_in_session(&terminal, session)
-            .await?;
-        if published != Confirmed::Applied(()) {
-            return Ok(published);
-        }
-        for (row, agent, change) in legacy {
-            self.publish_legacy_retained_agent(session, row, agent, change, &mutation.appended_at)
-                .await?;
-        }
-        self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
-            .await?;
-        self.settle_published_revive_commands(session, ctx, &mutation)
-            .await?;
-        crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
-            .await?;
-        for event in mutation.events {
-            crate::store::sandbox_events::append_in_transaction(
-                self,
-                session,
-                &next.id,
-                mutation.appended_at.clone(),
-                event,
-            )
-            .await?;
-        }
-        Ok(Confirmed::Applied(()))
+        self.agent_parent_ready.notify_waiters();
+        self.sandbox_admitted.notify_one();
+        Ok(result)
     }
 
     async fn publish_retained_agent_in_scope(
