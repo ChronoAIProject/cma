@@ -306,6 +306,8 @@ async fn issue_1164_owner_delete_fences_a_held_peer_reopen() {
 mod b5_reopen_mongo {
     use super::*;
 
+    mod deadline;
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn issue_1164_peer_reopen_stops_when_the_original_claim_expires() {

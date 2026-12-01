@@ -192,6 +192,8 @@ pub(super) async fn assert_seal_rollback(
 
 #[cfg(test)]
 mod b5_mongo_contracts {
+    mod credential_outbox;
+    mod lost_resume;
     use super::super::retirement_retry_tests::{confirmed_home, mongo};
     use super::*;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
