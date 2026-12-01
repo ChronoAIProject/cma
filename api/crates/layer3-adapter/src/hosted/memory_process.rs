@@ -179,6 +179,7 @@ fn publish_process(
             output_stream_id,
             running: true,
             connection_fence: 0,
+            observed_attachment: None,
             updates: tokio::sync::mpsc::channel(1).0,
         },
     );
