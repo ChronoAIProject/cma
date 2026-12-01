@@ -13,7 +13,10 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
     }
     let pending = harness.stored(&agent.id).await;
     assert_eq!(pending.status, AgentStatus::Starting);
-    assert_eq!(pending.work.step, AgentWorkStep::PublishReady);
+    assert_eq!(
+        pending.operation_lease().map(|lease| lease.op_kind),
+        Some(layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent)
+    );
     assert!(pending.conversation.conversation_id.is_some());
     assert!(!harness
         .store

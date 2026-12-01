@@ -87,7 +87,12 @@ async fn workspace_wait_requeues_after_concurrent_initial_credential_delivery() 
         WorkspaceStatus::Preparing
     );
     let deferred = h.stored(&waiting.id).await;
-    assert_eq!(deferred.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(deferred.status, AgentStatus::Starting);
+    assert_eq!(
+        deferred.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StartAgent)
+    );
+    assert!(deferred.has_no_runtime_effects());
     assert!(deferred.work.lease.is_none());
     assert_eq!(
         deferred.conversation.first_message,
@@ -223,7 +228,12 @@ async fn workspace_wait_requeue_rebuilds_after_a_concurrent_workspace_revision()
     result.unwrap();
     assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 2);
     let deferred = h.stored(&claimed.id).await;
-    assert_eq!(deferred.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(deferred.status, AgentStatus::Starting);
+    assert_eq!(
+        deferred.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StartAgent)
+    );
+    assert!(deferred.has_no_runtime_effects());
     assert!(deferred.work.lease.is_none());
     assert_eq!(deferred.work.ready_at, deferred.updated_at);
     assert_eq!(
@@ -318,7 +328,12 @@ async fn exhausted_wait_binding_releases_the_lease_and_is_discovered_again() {
     assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 7);
     assert_eq!(fixture.trace.commits.load(Ordering::SeqCst), 1);
     let queued = h.stored(&claimed.id).await;
-    assert_eq!(queued.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(queued.status, AgentStatus::Starting);
+    assert_eq!(
+        queued.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StartAgent)
+    );
+    assert!(queued.has_no_runtime_effects());
     assert_eq!(queued.work.attempts, claimed.work.attempts + 1);
     assert!(queued.work.lease.is_none());
     assert_eq!(
@@ -433,7 +448,12 @@ async fn assert_bound(
 ) {
     let h = &fixture.bootstrap.harness;
     let agent = h.stored(&claimed.id).await;
-    assert_eq!(agent.work.step, AgentWorkStep::AddWorktree);
+    assert_eq!(agent.status, AgentStatus::Starting);
+    assert_eq!(
+        agent.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StartAgent)
+    );
+    assert!(agent.has_no_runtime_effects());
     assert!(agent.work.lease.is_none());
     assert_eq!(
         agent.conversation.first_message,
@@ -450,14 +470,10 @@ async fn assert_bound(
     let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
     assert_eq!(
         logs.iter()
-            .filter(|entry| matches!(
-                entry.kind,
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::WaitForWorkspace
-                }
-            ))
+            .filter(|entry| matches!(entry.kind, AgentLogKind::ConversationOpened { .. }))
             .count(),
-        1
+        0
     );
+    assert!(agent.work.original_open.is_none());
     assert_eq!(h.backend.requests().await.len(), requests_before);
 }
