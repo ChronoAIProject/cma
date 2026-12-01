@@ -1,6 +1,11 @@
 //! Reconcile the exact Open on the runtime named by the admitted restart.
 use std::time::{Duration, SystemTime};
 
+use layer2_core::sandbox::{
+    store::{AgentRuntimeLineage, SandboxStoreError},
+    Agent,
+};
+#[cfg(test)]
 use layer2_core::{
     rfc3339_at,
     sandbox::{
@@ -8,23 +13,31 @@ use layer2_core::{
         store::{
             missing_runtime_restart_teardown_is_eligible, AgentRestartTeardown,
             AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentStopReceipt,
-            AgentWorkPublicationLineage, AgentWorkPublicationParents, SandboxStoreError,
+            AgentWorkPublicationLineage, AgentWorkPublicationParents,
         },
-        Agent, Sandbox,
+        Sandbox,
     },
     seconds_from_rfc3339,
 };
-use layer3_adapter::wire::v4::{MutationProvenance, StopAgentPayload};
+use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
 use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{AdapterError, AgentSlot};
 
-use super::{
-    restart::runtime_identity,
-    support::{claimed_fence, validate_lineage, WorkerFailure},
-    AgentWorker,
-};
-use crate::sandbox::live_agent_stopper::DurableAgentControlReceipt;
+#[cfg(test)]
+use super::support::{claimed_fence, validate_lineage, WorkerFailure};
+use super::AgentWorker;
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 
+pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
+    RuntimeIdentity {
+        sandbox_id: value.sandbox_id.to_string(),
+        generation: value.generation,
+        home_identity: value.home_identity.clone(),
+        boot_id: value.boot_id.clone(),
+    }
+}
+
+#[cfg(test)]
 impl AgentWorker {
     pub(super) async fn restart_teardown(
         &self,

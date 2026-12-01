@@ -2,7 +2,6 @@ use super::*;
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::read_owner_stop_acknowledgement,
-    transaction_terminal::GuardedTerminal as _,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,

@@ -1,35 +1,43 @@
 //! Reopen a retained conversation under its admitted runtime and current work lease.
+#[cfg(test)]
+use super::support::{claimed_fence, PublicationParents, WorkerFailure};
 use super::{
-    support::{claimed_fence, runtime_options, AgentContext, PublicationParents, WorkerFailure},
+    restart_teardown::runtime_identity,
+    support::{runtime_options, AgentContext},
     AgentWorker,
 };
-use crate::sandbox::{
-    live_agent_stopper::DurableAgentControlReceipt, worker::lifecycle::reopen_output,
-};
+use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+#[cfg(test)]
+use crate::sandbox::worker::lifecycle::reopen_output;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    store::{
-        owner_restart_ready, AgentReopenGuard, AgentRestartDispatch, AgentRestartSource,
-        AgentRuntimeLineage, AgentWorkPublication, OwnerRestartOutputFence, SandboxMutationGuard,
-        SandboxStoreError,
-    },
+    store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
     Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
-use layer2_core::{rfc3339_at, seconds_from_rfc3339};
+#[cfg(test)]
+use layer2_core::{
+    rfc3339_at,
+    sandbox::store::{
+        owner_restart_ready, AgentReopenGuard, AgentRestartDispatch, AgentWorkPublication,
+        OwnerRestartOutputFence, SandboxMutationGuard,
+    },
+    seconds_from_rfc3339,
+};
 use layer3_adapter::codex::render_launch;
 use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, MutationProvenance, ReopenAgent, RestartAgentPayload, RestartAgentRequest,
-    RuntimeIdentity,
 };
 use layer3_adapter::wire::FencedRequest;
+#[cfg(test)]
+use layer3_adapter::AgentProcessAction;
 use layer3_adapter::{
-    AdapterError, AgentOpenRequest, AgentProcessAction, ConversationChannel, ConversationId,
-    ConversationUpdate,
+    AdapterError, AgentOpenRequest, ConversationChannel, ConversationId, ConversationUpdate,
 };
 use std::time::{Duration, SystemTime};
 
 impl AgentWorker {
+    #[cfg(test)]
     pub(super) async fn restart_conversation(
         &self,
         agent: Agent,
@@ -258,6 +266,7 @@ impl AgentWorker {
                 .is_ok_and(|identity| identity == runtime_identity(pin))
     }
 
+    #[cfg(test)]
     async fn retry_restart(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
         self.handle_failure(
             agent,
@@ -268,15 +277,6 @@ impl AgentWorker {
             now,
         )
         .await
-    }
-}
-
-pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
-    RuntimeIdentity {
-        sandbox_id: value.sandbox_id.to_string(),
-        generation: value.generation,
-        home_identity: value.home_identity.clone(),
-        boot_id: value.boot_id.clone(),
     }
 }
 
@@ -324,6 +324,7 @@ fn restart_request(
     ))
 }
 
+#[cfg(test)]
 fn restart_time_remaining(
     accepted_at: &str,
     lease_expires_at: u64,

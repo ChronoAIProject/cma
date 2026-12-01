@@ -18,7 +18,6 @@ use layer2_core::sandbox::{
     AgentStatus, SandboxEventKind, SandboxStatus, WorktreeStatus,
 };
 use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};
-use mongodb::bson::Document;
 use mongodb::ClientSession;
 
 pub(crate) enum ChildDeleteFinality<'a> {

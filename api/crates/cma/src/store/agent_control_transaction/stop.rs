@@ -85,7 +85,7 @@ pub(super) async fn schedule(
                     .await
                 })
                 .await
-                .map_err(AgentControlStoreError::Unavailable);
+                .map_err(AgentControlStoreError::Unavailable)?;
             }
             CommitOutcome::Failed(error) => return Err(unavailable(error)),
         }
@@ -380,13 +380,7 @@ fn seal_conversation(
     }
 
     let mut events = Vec::new();
-    if let Some(turn_sequence) = next.conversation.active_turn.take() {
-        let event = AgentLogKind::TurnInterrupted { turn_sequence };
-        if let Some(task) = next.conversation.observations.task_acceptance.as_mut() {
-            task.observe_execution(Some(turn_sequence), std::slice::from_ref(&event));
-        }
-        events.push(event);
-    }
+    events.extend(next.conversation.interrupt_active_turn());
     if let Some(first) = next
         .conversation
         .first_message

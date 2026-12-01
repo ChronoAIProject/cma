@@ -118,7 +118,7 @@ pub(super) fn control_snapshot_matches(
         let Ok(lease) = snapshot
             .row
             .get_document("op_lease")
-            .map(|row| row.clone())
+            .cloned()
             .ok()
             .map(mongodb::bson::deserialize_from_document::<ActiveOpLease>)
             .transpose()
