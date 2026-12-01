@@ -437,7 +437,7 @@ impl SandboxWorker {
         )
         .map_err(retained_phase_b_error)?;
         let mut dispatched = self
-            .dispatch_retained_reopen(store, ctx, sandbox, &handle, &observed, batch)
+            .dispatch_admitted_reopen(store, ctx, sandbox, &handle, &observed, batch)
             .await
             .map_err(RetainedEffectError::phase_b)?;
         dispatched.renewed_credential = renewed_credential;
@@ -912,9 +912,29 @@ impl SandboxWorker {
         }
     }
 
+    #[cfg(test)]
+    pub(in crate::sandbox) async fn dispatch_retained_reopen(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        runtime: &RuntimeHandle,
+        observed: &RuntimeStatus,
+        batch: super::reopen_owned::RetainedReopenBatch,
+    ) -> Result<RetainedReviveBatch> {
+        self.dispatch_admitted_reopen(store, ctx, sandbox, runtime, observed, batch)
+            .await
+            .map_err(|error| match error {
+                RetainedEffectError::Adapter(error) => error,
+                RetainedEffectError::CustodyLost => {
+                    AdapterError::Rejected("Op 7 batch lost its admitted authority".into())
+                }
+            })
+    }
+
     /// Batch effects begin only after the exact boot and payload are durable.
     /// Drop the Mongo session before making the receiver call.
-    pub(in crate::sandbox) async fn dispatch_retained_reopen(
+    async fn dispatch_admitted_reopen(
         &self,
         store: &crate::store::MongoSandboxStore,
         ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
