@@ -274,7 +274,7 @@ async fn retirement_receipt_releases_quota_and_survives_worker_replacement() {
     f.cleanup().await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_census_cannot_authorize_cleanup_after_claim_takeover() {
     retirement_fixture::assert_takeover_fences_terminal_publication().await;

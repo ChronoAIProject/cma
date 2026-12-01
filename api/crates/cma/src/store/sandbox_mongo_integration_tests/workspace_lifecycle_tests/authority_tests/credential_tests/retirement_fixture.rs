@@ -316,7 +316,12 @@ pub(super) async fn assert_independent_queued_debt_holds_retirement() {
 }
 
 pub(super) async fn assert_takeover_fences_terminal_publication() {
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use futures_util::TryStreamExt;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Condvar,
+    };
+    use tokio::sync::Notify;
 
     let f = Fixture::new("retirement_stale_gate").await;
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
@@ -345,40 +350,130 @@ pub(super) async fn assert_takeover_fences_terminal_publication() {
     let parents = Kind::Sandbox.rows(&independent);
     let filter = doc! {"_id": f.claim.id.as_str()};
     let row = parents.find_one(filter.clone()).await.unwrap().unwrap();
-    let stored_lease = row.get_document("op_lease").unwrap();
-    let predecessor: ActiveOpLease =
-        mongodb::bson::deserialize_from_document(stored_lease.clone()).unwrap();
-    let takeover_at = predecessor.lease_until_ms;
-    let successor = predecessor
-        .take_over("successor".into(), takeover_at)
-        .unwrap();
+    let mut predecessor = f.operation.clone().unwrap();
+    predecessor.lease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(predecessor.lease.op_id, receipt.op_id);
+    assert_eq!(predecessor.lease.op_fence, receipt.op_fence);
     assert_eq!(
-        successor.originating_fence(),
-        predecessor.originating_fence()
+        predecessor.owner_epoch,
+        row.get_i64("owner_epoch").unwrap() as u64
     );
-    assert_eq!(
-        parents
-            .update_one(
-                doc! {"_id": f.claim.id.as_str(), "op_lease": stored_lease},
-                doc! {"$set": {"op_lease": mongodb::bson::serialize_to_document(&successor).unwrap()}},
+
+    // Pause the actual terminal update after the predecessor has scanned the
+    // sealed obligations. A separate client then claims the expired lease.
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new((Mutex::new(false), Condvar::new()));
+    let armed = Arc::new(AtomicBool::new(false));
+    let observer = (entered.clone(), release.clone(), armed.clone());
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command_name == "update"
+                && event.command.get_str("update").ok() == Some("sandboxes")
+                && observer.2.swap(false, Ordering::SeqCst)
+            {
+                observer.0.notify_one();
+                let (lock, signal) = &*observer.1;
+                let (released, _) = signal
+                    .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(20), |released| {
+                        !*released
+                    })
+                    .unwrap();
+                assert!(
+                    *released,
+                    "the successor must finish claiming before release"
+                );
+            }
+        }
+    }));
+    let client = Client::with_options(options).unwrap();
+    let first = MongoSandboxStore::open(&client, &f.name).await.unwrap();
+    armed.store(true, Ordering::SeqCst);
+    let (id, owner, op_id, fence) = (
+        f.claim.id.clone(),
+        f.claim.owner.clone(),
+        receipt.op_id.clone(),
+        receipt.op_fence,
+    );
+    let running = tokio::spawn(async move {
+        first
+            .publish_retirement(
+                &RetireTarget {
+                    sandbox_id: &id,
+                    owner: &owner,
+                    op_id: &op_id,
+                    write_fence: fence,
+                },
+                now_ms,
+                Duration::ZERO,
             )
             .await
-            .unwrap()
-            .modified_count,
-        1
+    });
+    tokio::time::timeout(Duration::from_secs(20), entered.notified())
+        .await
+        .unwrap();
+    Kind::Sandbox
+        .set(&independent, doc! {"op_lease.lease_until_ms": 0_i64})
+        .await;
+    predecessor.lease.lease_until_ms = 0;
+    let successor = match independent
+        .sandbox_phases("retiring")
+        .claim_expired_operation(&predecessor, "successor", predecessor.owner_epoch + 1)
+        .await
+        .unwrap()
+    {
+        Confirmed::Applied(next) | Confirmed::Replayed(next) => next,
+        other => panic!("successor must claim expired retirement custody: {other:?}"),
+    };
+    assert_eq!(
+        successor.lease.originating_fence(),
+        predecessor.lease.originating_fence()
     );
+    assert_eq!(successor.lease.op_id, predecessor.lease.op_id);
+    assert_eq!(successor.lease.op_fence, predecessor.lease.op_fence + 1);
+    assert_eq!(successor.owner_epoch, predecessor.owner_epoch + 1);
+    let takeover_at = independent
+        .sandbox_phases("retiring")
+        .server_time_ms()
+        .await
+        .unwrap();
     let successor_row = parents.find_one(filter.clone()).await.unwrap().unwrap();
+    let debts = f
+        .client
+        .database(&f.name)
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
+    let debt_filter = doc! {"sandbox_id": f.claim.id.as_str()};
+    let before_debts: Vec<Document> = debts
+        .find(debt_filter.clone())
+        .sort(doc! {"_id": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
     let events = independent
         .sandbox_events(&f.claim.id, 0, 100)
         .await
         .unwrap();
+    *release.0.lock().unwrap() = true;
+    release.1.notify_one();
     assert_eq!(
-        f.store
-            .publish_retirement(&target, takeover_at, Duration::ZERO)
-            .await
-            .unwrap(),
+        running.await.unwrap().unwrap(),
         RetirementPublication::StaleFence
     );
+    let after_debts: Vec<Document> = debts
+        .find(debt_filter)
+        .sort(doc! {"_id": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(after_debts, before_debts);
     assert_eq!(parents.find_one(filter).await.unwrap(), Some(successor_row));
     assert_eq!(
         independent
@@ -388,7 +483,7 @@ pub(super) async fn assert_takeover_fences_terminal_publication() {
         events
     );
     let successor_target = RetireTarget {
-        write_fence: successor.op_fence,
+        write_fence: successor.lease.op_fence,
         ..target
     };
     assert!(matches!(
