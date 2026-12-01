@@ -1,8 +1,7 @@
 //! Compare paths, entry types and bytes; remount policy and umask are not content identity.
 use super::{
-    conflict, io,
+    MARKER, conflict, io,
     preparation::{DirectoryIdentity, Stage},
-    MARKER,
 };
 use crate::{
     agent_filesystem::io as fd,
@@ -75,12 +74,12 @@ impl Tree {
     }
 }
 pub(super) fn prove_previous(
-    expected: &Path,
-    target: &Path,
+    expected: &File,
+    target: &File,
     receipt: Option<&AgentSkillInstallReceipt>,
-) -> Result<Tree> {
-    let expected = snapshot(expected, None)?;
-    let mut actual = snapshot(target, receipt)?;
+) -> Result<(Tree, String)> {
+    let expected = snapshot_open(expected, None)?;
+    let mut actual = snapshot_open(target, receipt)?;
     if expected
         .entries
         .iter()
@@ -94,10 +93,7 @@ pub(super) fn prove_previous(
     // Additional regular content (including runtime caches) is retained in the
     // exchanged old tree outside discovery, never deleted or copied into the new version.
     actual.has_extra = actual.entries.len() != expected.entries.len();
-    Ok(actual)
-}
-pub(super) fn digest(path: &Path, receipt: Option<&AgentSkillInstallReceipt>) -> Result<String> {
-    Ok(snapshot(path, receipt)?.digest())
+    Ok((actual, expected.digest()))
 }
 
 pub(super) fn digest_open(
@@ -105,11 +101,6 @@ pub(super) fn digest_open(
     receipt: Option<&AgentSkillInstallReceipt>,
 ) -> Result<String> {
     Ok(snapshot_open(directory, receipt)?.digest())
-}
-
-fn snapshot(path: &Path, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {
-    let directory = directory(path)?;
-    snapshot_open(&directory, receipt)
 }
 
 fn snapshot_open(directory: &File, receipt: Option<&AgentSkillInstallReceipt>) -> Result<Tree> {

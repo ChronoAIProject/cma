@@ -1,6 +1,6 @@
 //! Replace exactly one proved installation; the published directory is never absent.
 use crate::{
-    agent_skill_install::{root, Stage, MARKER},
+    agent_skill_install::{MARKER, Stage, root},
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
@@ -210,7 +210,7 @@ async fn replace(
         match load_proof(&evidence, request).map_err(|_| recovery_conflict())? {
             Some(proof) => {
                 if let Some(stage) = &reservation {
-                    stage.require_current()?;
+                    stage.require_current().map_err(|_| recovery_conflict())?;
                 } else if proof.comparison_tree.is_some() {
                     return Err(recovery_conflict());
                 }
@@ -245,12 +245,14 @@ async fn replace(
         .as_ref()
         .map_or(default_stage.as_path(), |stage| &stage.path);
     let staged = match &reservation {
-        Some(stage) => stage.open()?,
-        None => tree::directory(stage)?,
-    };
-    let candidate = tree::child_directory(&staged, "new")?;
-    let skills = tree::directory(&parent)?;
-    let installed = tree::child_directory(&skills, &request.skill.id)?;
+        Some(stage) => stage.open(),
+        None => tree::directory(stage),
+    }
+    .map_err(|_| recovery_conflict())?;
+    let candidate = tree::child_directory(&staged, "new").map_err(|_| recovery_conflict())?;
+    let skills = tree::directory(&parent).map_err(|_| recovery_conflict())?;
+    let installed =
+        tree::child_directory(&skills, &request.skill.id).map_err(|_| recovery_conflict())?;
     // Without this request's receipt, only the two proved trees permit exchange.
     // Every other observed state fails terminally with the previous version;
     // preserve all staged, installed and journal evidence for owner action.
@@ -276,7 +278,9 @@ async fn replace(
     root(config, request).map_err(|_| recovery_conflict())?;
     check()?;
     if let Some(reservation) = &reservation {
-        reservation.require_current()?;
+        reservation
+            .require_current()
+            .map_err(|_| recovery_conflict())?;
     }
     if tree::exchange(&skills, &staged, &request.skill.id, &installed, &candidate).is_err()
         && !tree::receipt_matches(&target, &receipt).unwrap_or(false)
@@ -309,8 +313,6 @@ async fn prepare(
     let result: Result<Proof> = async {
         let upgrade = request.upgrade.as_ref().expect("upgrade intent checked");
         let receipt = AgentSkillInstallReceipt::from_request(request);
-        let candidate = stage.join("new");
-        let expected = stage.join("previous");
         let comparison = install_staged_archive(config, client, &upgrade.previous, reservation, "previous", check)
             .await.map_err(|error| {
                 if error.code == "skill_unavailable" {
@@ -322,12 +324,10 @@ async fn prepare(
         point(config, "previous_extracted")?;
         // A profile installation has no marker. Live installations must carry
         // the exact previous receipt; a marker alone never proves its files.
-        if std::fs::symlink_metadata(expected.join(MARKER)).is_ok() {
-            return Err(conflict("previous archive contains a reserved receipt"));
-        }
-        let previous_directory = DirectoryIdentity::from_file(&tree::directory(target)?)?;
-        let previous =
-            tree::prove_previous(&expected, target, upgrade.previous_receipt.as_ref())?;
+        let installed = tree::directory(target)?;
+        let previous_directory = DirectoryIdentity::from_file(&installed)?;
+        let (previous, comparison_tree) =
+            tree::prove_previous(&comparison, &installed, upgrade.previous_receipt.as_ref())?;
         if previous.has_extra {
             retention::reserve(stage, previous.bytes)?;
         }
@@ -335,7 +335,7 @@ async fn prepare(
         let extracted = install_staged_archive(config, client, &request.skill, reservation, "new", check).await?;
         reservation.require_current()?;
         point(config, "new_extracted")?;
-        let new_tree = tree::digest(&candidate, None)?;
+        let new_tree = tree::digest_open(&extracted, None)?;
         crate::agent_skill_install::write_receipt(&extracted, &receipt)?;
         point(config, "receipt_staged")?;
         let proof = Proof {
@@ -343,7 +343,7 @@ async fn prepare(
             previous_tree,
             new_tree,
             retain_previous: previous.has_extra,
-            comparison_tree: Some(tree::digest(&expected, None)?),
+            comparison_tree: Some(comparison_tree),
             previous_directory: Some(previous_directory),
             comparison_directory: Some(DirectoryIdentity::from_file(&comparison)?),
             candidate_directory: Some(DirectoryIdentity::from_file(&extracted)?),
