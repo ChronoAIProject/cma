@@ -1,9 +1,171 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
 use layer2_core::sandbox::store::AgentStore;
-use layer2_core::sandbox::AgentWorkStep;
 
 const AT: &str = "2026-09-05T00:00:00Z";
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::suggestions::{
+        work_from_turn, SuggestionCompletion, SuggestionObservation, SuggestionStatus,
+        SuggestionStore,
+    };
+    use layer2_core::sandbox::{
+        AgentTitle, AgentTitleClaimRequest, AgentTitleSource, AgentTitleStore,
+    };
+
+    for change in ["none", "agent", "parent"] {
+        let (client, name, mut store) = database().await;
+        let parent = active_sandbox("sbx_callback_fence");
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let mut agent = ready_agent(&parent, "agt_callback_fence");
+        agent.conversation.last_seq = 0;
+        // An Agent restart can advance the conversation on the same Sandbox boot.
+        agent.conversation.runtime_generation = Some(2);
+        store.create_agent(agent.clone()).await.unwrap();
+        let mut source = Vec::new();
+        for kind in [
+            AgentLogKind::Created {
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.worktree_id.clone(),
+            },
+            AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: 2,
+            },
+            AgentLogKind::TurnStarted {
+                turn_sequence: 3,
+                origin_key: None,
+                model: None,
+            },
+            AgentLogKind::OwnerMessage {
+                content: "Explain the design.".into(),
+            },
+            AgentLogKind::AgentMessage {
+                content: "The database records every accepted change.".into(),
+            },
+            AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        ] {
+            source.push(
+                store
+                    .append_agent_log(&agent.id, AT.into(), kind)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+        let request = AgentTitleClaimRequest::new(agent.id.clone(), "fixture-writer");
+        let claim = store
+            .acquire_agent_title_claim(&request, std::time::SystemTime::now())
+            .await
+            .unwrap()
+            .expect("initial title claim");
+        let suggestion =
+            work_from_turn(&agent, &parent, &source[2..]).expect("initial suggestion work");
+        store
+            .suggestions
+            .insert_one(crate::store::suggestions::document(&suggestion).unwrap())
+            .await
+            .unwrap();
+        store.writer_policy = std::sync::Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "mode": "accounts",
+                "accounts": [parent.owner.as_str()],
+                "capabilities": ["suggested_followup_admission"],
+            }))
+            .unwrap(),
+        );
+        let suggestion = store
+            .claim_suggestions(suggestion.created_at_ms)
+            .await
+            .unwrap()
+            .expect("the original turn can claim work with independent generations");
+
+        if change == "parent" {
+            store
+                .sandboxes
+                .update_one(
+                    doc! { "_id": parent.id.as_str() },
+                    doc! { "$set": {
+                        "runtime_generation": 2_i64,
+                        "record.runtime.provision_generation": 2_i64,
+                        "record.lifecycle.runtime_generation_high_water": 2_i64,
+                    }},
+                )
+                .await
+                .unwrap();
+            let successor = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(successor.revision, parent.revision);
+            assert_eq!(successor.runtime.unwrap().provision_generation, Some(2));
+        } else if change == "agent" {
+            store
+                .agents
+                .update_one(
+                    doc! { "_id": agent.id.as_str() },
+                    doc! { "$set": {
+                        "runtime_generation": 3_i64,
+                        "record.conversation.runtime_generation": 3_i64,
+                    }},
+                )
+                .await
+                .unwrap();
+            let successor = store.get_agent(&agent.id).await.unwrap().unwrap();
+            assert_eq!(successor.revision, agent.revision);
+            assert_eq!(successor.conversation.runtime_generation, Some(3));
+        }
+
+        let title_published = store
+            .complete_agent_title(
+                &claim,
+                &AgentTitle::new("Design notes").unwrap(),
+                AgentTitleSource::Generated,
+                AT.into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(title_published, change == "none");
+        store
+            .complete_suggestions(
+                &suggestion,
+                SuggestionCompletion {
+                    status: SuggestionStatus::Empty,
+                    set: None,
+                    observation: SuggestionObservation {
+                        elapsed_ms: 1,
+                        usage: Default::default(),
+                        failure: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let title = store.agent_title(&agent.id).await.unwrap();
+        let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
+        assert_eq!(title.is_some(), change == "none");
+        assert_eq!(&logs[..source.len()], source);
+        if change == "none" {
+            assert!(
+                matches!(&logs[source.len()..], [entry] if matches!(entry.kind, AgentLogKind::TitleSet { .. }))
+            );
+        } else {
+            assert_eq!(logs.len(), source.len());
+        }
+        let row = store
+            .suggestions
+            .find_one(doc! { "_id": &suggestion.id })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.get_str("status").unwrap(),
+            if change == "none" { "empty" } else { "expired" }
+        );
+        client.database(&name).drop().await.unwrap();
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -50,8 +212,8 @@ async fn single_append_receipt_refuses_absent_mismatched_and_uncommitted_rows() 
             agent_id: agent.id.clone(),
             seq: 2,
             appended_at: AT.into(),
-            kind: AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            kind: AgentLogKind::ModeChanged {
+                mode: "code".into(),
             },
         };
         let mut absent_agent = expected.clone();

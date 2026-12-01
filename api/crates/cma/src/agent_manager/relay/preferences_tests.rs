@@ -278,7 +278,7 @@ async fn preferences_system_prompt_uses_the_same_owner_and_durable_replay() {
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn preferences_system_prompt_retains_idle_runtime_and_parent_guards() {
-    use layer2_core::sandbox::{AgentStatus, SandboxStatus};
+    use layer2_core::sandbox::AgentStatus;
     use std::sync::atomic::Ordering;
     for condition in ["unsupported", "busy", "paused-parent"] {
         let (mongo, name, durable) =
@@ -317,21 +317,7 @@ async fn preferences_system_prompt_retains_idle_runtime_and_parent_guards() {
                             .unwrap();
                         let revision = parent.revision;
                         parent.revision += 1;
-                        parent.status = SandboxStatus::Paused;
-                        parent.runtime = None;
-                        parent.lifecycle.checkpoints.latest = Some(
-                            layer2_core::sandbox::SandboxCheckpointRef::seal(
-                                &layer3_adapter::CheckpointReceipt {
-                                    epoch: 1,
-                                    object_reference: "preferences-fixture-checkpoint".into(),
-                                    sha256: "a".repeat(64),
-                                    writers: layer3_adapter::WriterState::Resumed,
-                                },
-                                &[],
-                                parent.created_at.clone(),
-                            )
-                            .unwrap(),
-                        );
+                        super::settings::pause_with_retained_home(&mut parent);
                         store.save_sandbox(revision, parent).await.unwrap();
                     }
                 }

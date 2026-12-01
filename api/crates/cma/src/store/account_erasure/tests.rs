@@ -7,7 +7,7 @@ use mongodb::{
 };
 use std::sync::{Arc, Mutex};
 
-async fn once(
+pub(super) async fn once(
     db: &Database,
     subject: &SubjectId,
     inventory: &ErasureInventory,
@@ -41,6 +41,109 @@ pub(super) async fn count(db: &Database, collection: &str) -> u64 {
         .await
         .unwrap()
 }
+
+pub(super) async fn migrate_outbox_fixture() -> Database {
+    use cma_service_migrations::{atomic_lifecycle, Release, Runner};
+    use futures_util::TryStreamExt;
+
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("erasure_migration_{}", uuid::Uuid::new_v4().simple());
+    let db = client.database(&name);
+    let operator = migration_fixture_user(
+        &db,
+        &uri,
+        "d5-operator",
+        cma_service_migrations::operator_role(&name, atomic_lifecycle::LEDGER),
+    )
+    .await;
+    atomic_lifecycle::runner(&operator)
+        .await
+        .unwrap()
+        .activate("Drained fixture writers")
+        .await
+        .unwrap();
+    let migrator = migration_fixture_user(
+        &db,
+        &uri,
+        "d5-migrator",
+        atomic_lifecycle::role(&name, true),
+    )
+    .await;
+    let runner = atomic_lifecycle::runner(&migrator).await.unwrap();
+    let manifest = runner.manifest(atomic_lifecycle::MIGRATION_ID).unwrap();
+    let digest = "b".repeat(64);
+    let image = format!("ghcr.io/fixture/cma-agent-manager@sha256:{digest}");
+    let source = "a".repeat(40);
+    let release = || Release {
+        source: &source,
+        image: &image,
+    };
+    atomic_lifecycle::apply(&runner, &manifest.checksum(), release())
+        .await
+        .unwrap();
+    let ledger = db.collection::<Document>(atomic_lifecycle::LEDGER);
+    let convergence = doc! {"_id": format!("completed:{}", manifest.id)};
+    let original_receipt = ledger.find_one(convergence.clone()).await.unwrap().unwrap();
+    let plan = runner.plan_outbox_owner_index().await.unwrap();
+    assert_eq!(plan["postcondition_ready"], false);
+    let index_manifest = runner
+        .manifest(Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID)
+        .unwrap();
+    let checksum = index_manifest.checksum();
+    let applied = runner
+        .apply_outbox_owner_index(&checksum, release())
+        .await
+        .unwrap();
+    assert_eq!(applied["outcome"], "completed");
+    let replay = runner
+        .apply_outbox_owner_index(&checksum, release())
+        .await
+        .unwrap();
+    assert_eq!(replay["outcome"], "already_completed");
+    assert_eq!(
+        ledger.find_one(convergence).await.unwrap(),
+        Some(original_receipt)
+    );
+    let debts = db.collection::<Document>(atomic_lifecycle::OUTBOX_DEBTS);
+    let mut indexes = debts.list_indexes().await.unwrap();
+    while let Some(index) = indexes.try_next().await.unwrap() {
+        if index
+            .keys
+            .keys()
+            .map(String::as_str)
+            .eq(["owner_id", "_id"])
+            && index.keys == doc! {"owner_id": 1, "_id": 1}
+            && !index.options.as_ref().is_some_and(|options| {
+                options.sparse == Some(true)
+                    || options.hidden == Some(true)
+                    || options.partial_filter_expression.is_some()
+            })
+        {
+            return db;
+        }
+    }
+    panic!("the migration must install the full owner index before account erasure runs");
+}
+
+async fn migration_fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> Database {
+    let role_name = role.get_str("createRole").unwrap().to_owned();
+    db.run_command(role).await.unwrap();
+    let password = uuid::Uuid::new_v4().simple().to_string();
+    db.run_command(doc! {"createUser": user, "pwd": &password, "roles": [role_name]})
+        .await
+        .unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.credential = Some(
+        mongodb::options::Credential::builder()
+            .username(user.to_owned())
+            .password(password)
+            .source(db.name().to_owned())
+            .build(),
+    );
+    Client::with_options(options).unwrap().database(db.name())
+}
+
 pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id);
     sandbox.owner = SubjectId::new(owner);
@@ -50,10 +153,7 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     sandbox.runtime = None;
     sandbox.credential.current = None;
     sandbox.credential.delivered = false;
-    sandbox.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        NOW.into(),
-    );
+    idle_fixture_sandbox(&mut sandbox);
     put(
         db,
         "sandboxes",
@@ -61,6 +161,64 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     )
     .await;
 }
+
+pub(super) fn idle_fixture_sandbox(sandbox: &mut layer2_core::sandbox::Sandbox) {
+    sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
+}
+
+pub(super) fn retain_workspace_fixture_runtime(sandbox: &mut layer2_core::sandbox::Sandbox) {
+    sandbox.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
+    sandbox.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(
+            &sandbox.id,
+        ),
+    ));
+}
+
+pub(super) async fn publish_fixture_workspace_ready(
+    store: &crate::store::MongoSandboxStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    id: &layer2_core::WorkspaceId,
+) -> layer2_core::sandbox::Workspace {
+    use layer2_core::sandbox::store::{
+        ClaimedWork, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore, WORK_LEASE_SECONDS,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let begun = tokio::time::Instant::now();
+    let clock = SystemTime::now();
+    let now = layer2_core::rfc3339_at(clock);
+    let expires = layer2_core::rfc3339_at(clock + Duration::from_secs(WORK_LEASE_SECONDS));
+    let claimed = store
+        .claim_workspace_work(id, "fixture-workspace-worker", now.clone(), expires.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = WorkAuthority::new(ClaimedWork::Workspace(Box::new(claimed.clone())), begun)
+        .with_parent(parent.clone())
+        .unwrap();
+    let published = store
+        .scope_workspace_publication(Box::pin(authority.run(
+            async {
+                let (lease, _) = store.workspace_operation(&claimed).await?;
+                store
+                    .pin_workspace_effect_target(&claimed, &lease, parent, &[])
+                    .await?;
+                let mut initialized = claimed.clone();
+                initialized.record_resolved_commit("a".repeat(40)).unwrap();
+                let ready = store
+                    .publish_workspace_initialization(&claimed, parent, &lease, initialized, &now)
+                    .await?;
+                Ok(ready.status == layer2_core::sandbox::WorkspaceStatus::Ready)
+            },
+            || store.renew_workspace_authority(&claimed, &now, &expires),
+        )))
+        .await
+        .unwrap();
+    assert!(published);
+    store.get_workspace(id).await.unwrap().unwrap()
+}
+
 pub(in crate::store) async fn drain(
     db: &Database,
     owner: &str,

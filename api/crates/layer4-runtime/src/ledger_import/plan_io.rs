@@ -97,6 +97,15 @@ impl Archive {
         name: &str,
         write: impl FnOnce(&mut File) -> Result<()>,
     ) -> Result<()> {
+        self.write_verified(name, write, || Ok(()))
+    }
+
+    fn write_verified(
+        &self,
+        name: &str,
+        write: impl FnOnce(&mut File) -> Result<()>,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         self.verify()?;
         if name.is_empty() || name == "." || name == ".." || name.contains('/') {
             return Err(invalid());
@@ -106,7 +115,10 @@ impl Archive {
                 &self.directory.0,
                 name,
                 write,
-                || self.verify(),
+                || {
+                    self.verify()?;
+                    verify()
+                },
                 |_| Ok(()),
             );
         }
@@ -130,7 +142,8 @@ impl Archive {
             .map_err(|_| storage())?;
         file.sync_all().map_err(|_| storage())?;
         self.directory.0.sync_all().map_err(|_| storage())?;
-        self.verify()
+        self.verify()?;
+        verify()
     }
 
     pub(super) fn bytes(&self, name: &str, bytes: &[u8]) -> Result<()> {
@@ -141,11 +154,29 @@ impl Archive {
         self.json_bounded(name, value, 24 * 1024 * 1024)
     }
 
+    pub(super) fn ready(
+        &self,
+        value: &impl serde::Serialize,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<String> {
+        self.json_verified("ready.json", value, 24 * 1024 * 1024, verify)
+    }
+
     pub(super) fn json_bounded(
         &self,
         name: &str,
         value: &impl serde::Serialize,
         maximum: u64,
+    ) -> Result<String> {
+        self.json_verified(name, value, maximum, || Ok(()))
+    }
+
+    fn json_verified(
+        &self,
+        name: &str,
+        value: &impl serde::Serialize,
+        maximum: u64,
+        verify: impl FnOnce() -> Result<()>,
     ) -> Result<String> {
         let mut digest = Sha256::new();
         struct HashWriter<'a> {
@@ -167,23 +198,27 @@ impl Archive {
                 self.file.flush()
             }
         }
-        self.write(name, |file| {
-            serde_json::to_writer(
-                HashWriter {
-                    file,
-                    digest: &mut digest,
-                    remaining: maximum,
-                },
-                value,
-            )
-            .map_err(|error| {
-                if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
-                    capacity_at_least("manifest_bytes", u128::from(maximum) + 1)
-                } else {
-                    storage()
-                }
-            })
-        })?;
+        self.write_verified(
+            name,
+            |file| {
+                serde_json::to_writer(
+                    HashWriter {
+                        file,
+                        digest: &mut digest,
+                        remaining: maximum,
+                    },
+                    value,
+                )
+                .map_err(|error| {
+                    if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+                        capacity_at_least("manifest_bytes", u128::from(maximum) + 1)
+                    } else {
+                        storage()
+                    }
+                })
+            },
+            verify,
+        )?;
         Ok(crate::command::hex(&digest.finalize()))
     }
 

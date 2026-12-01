@@ -1,59 +1,31 @@
-use crate::sandbox::{
-    Sandbox, SandboxCheckpointRef, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxPausePhase, SandboxRevivePhase, SandboxStatus, SandboxWorkStep,
-};
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle_execution_support::valid_runtime_binding;
+use crate::sandbox::{Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus};
 
 pub(super) fn checkpoint_sandbox_advanced(
     current: &Sandbox,
     next: &Sandbox,
     checkpoint: &SandboxCheckpointRef,
     appended_at: &str,
-    nonblocking: bool,
 ) -> bool {
+    let Some(lease) = current
+        .lifecycle
+        .background_checkpoint
+        .as_ref()
+        .and_then(|capture| capture.work.lease.as_ref())
+    else {
+        return false;
+    };
     let mut expected = current.clone();
-    let result = if nonblocking {
-        let Some(capture) = current.lifecycle.background_checkpoint.as_ref() else {
-            return false;
-        };
-        let Some(lease) = capture.work.lease.as_ref() else {
-            return false;
-        };
-        expected.publish_background_checkpoint(
+    expected
+        .publish_background_checkpoint(
             checkpoint.clone(),
             &lease.holder,
             lease.fence,
             appended_at.into(),
         )
-    } else if let Some(capture) = current.lifecycle.checkpoint_capture.as_ref() {
-        let Some(lease) = capture.work.lease.as_ref() else {
-            return false;
-        };
-        expected
-            .publish_captured_checkpoint(
-                checkpoint.clone(),
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-            .map(|_| ())
-    } else if current.lifecycle.operation.is_none() {
-        expected
-            .publish_opportunistic_checkpoint(checkpoint.clone(), appended_at.into())
-            .map(|_| ())
-    } else {
-        let Some(lease) = current.work.lease.as_ref() else {
-            return false;
-        };
-        expected
-            .publish_lifecycle_checkpoint(
-                checkpoint.clone(),
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-            .map(|_| ())
-    };
-    result.is_ok() && expected == *next
+        .is_ok()
+        && expected == *next
 }
 
 pub(super) fn lifecycle_sandbox_advanced(
@@ -61,314 +33,227 @@ pub(super) fn lifecycle_sandbox_advanced(
     next: &Sandbox,
     appended_at: &str,
 ) -> bool {
-    let Some(lease) = current.work.lease.as_ref() else {
+    let at = appended_at;
+    let reconstruct = |advance: &dyn Fn(&mut Sandbox) -> Result<(), SandboxModelError>| {
+        let mut expected = current.clone();
+        advance(&mut expected).is_ok() && expected == *next
+    };
+
+    if current.status == SandboxStatus::Active && next.status == SandboxStatus::Pausing {
+        return next.in_flight_operation().is_some_and(|lease| {
+            reconstruct(&|expected| {
+                expected.begin_pause(
+                    at.into(),
+                    next.lifecycle.paused_notice.clone(),
+                    lease.clone(),
+                )
+            })
+        });
+    }
+
+    let Some(lease) = current.in_flight_operation() else {
         return false;
     };
-    let mut expected = current.clone();
-    let retries_same_phase = current.lifecycle.operation == next.lifecycle.operation
-        && current.status == next.status
-        && next.work.attempts == current.work.attempts.saturating_add(1);
-    let reserves_runtime = current.lifecycle.runtime_provision.is_none()
-        && next.lifecycle.runtime_provision.is_some()
-        && current.lifecycle.operation == next.lifecycle.operation;
-    let renewed_writer = current
-        .lifecycle
-        .operation
-        .as_ref()
-        .zip(next.lifecycle.operation.as_ref())
-        .is_some_and(|(old, new)| {
-            old.authority().writer_resume_generation != new.authority().writer_resume_generation
-        });
-    let recorded_quiescence = next
+    if lease.phase != OpExecPhase::Executing
+        || !matches!(
+            lease.op_kind,
+            MajorOpKind::PauseSandbox
+                | MajorOpKind::ReviveSandbox
+                | MajorOpKind::UpdateSandboxImage
+        )
+    {
+        // Rollback publication uses its dedicated transaction with proof of
+        // effect finality and the matching child and command settlement.
+        return false;
+    }
+    let holder = &lease.owner_member;
+    let fence = lease.op_fence;
+    let recovery = matches!(
+        lease.op_kind,
+        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+    );
+
+    if let Some(receipt) = next
         .lifecycle
         .unpublished_recovery
         .as_ref()
-        .and_then(|recovery| recovery.quiescence.clone())
+        .and_then(|state| state.quiescence.as_ref())
         .filter(|receipt| {
             current
                 .lifecycle
                 .unpublished_recovery
                 .as_ref()
-                .is_some_and(|recovery| recovery.quiescence.as_ref() != Some(receipt))
-        });
-    let parked_failure = (next.work.step == SandboxWorkStep::None)
-        .then(|| {
-            next.runtime_update_request()
-                .and_then(|request| request.failure.clone())
+                .is_some_and(|state| state.quiescence.as_ref() != Some(*receipt))
         })
-        .flatten();
-    let result = if let Some(receipt) = recorded_quiescence {
-        expected.complete_unpublished_runtime_quiescence(
-            receipt,
-            &lease.holder,
-            lease.fence,
-            appended_at.into(),
-        )
-    } else if current.credential.current != next.credential.current {
-        let Some(authority) = next.credential.current.clone() else {
-            return false;
-        };
-        expected.replace_lifecycle_service_access_credential(
-            authority,
-            &lease.holder,
-            lease.fence,
-            appended_at.into(),
-        )
-    } else if renewed_writer {
-        if let Some(failure) = parked_failure {
-            expected.park_runtime_update_after_writer_resume(
-                failure,
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-        } else {
-            expected.retry_lifecycle_after_writer_resume(
-                next.work.ready_at.clone(),
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-        }
-    } else if reserves_runtime {
-        expected
-            .reserve_lifecycle_runtime_generation(
-                next.lifecycle.runtime_generation_high_water,
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-            .map(|_| ())
-    } else if let Some(failure) =
-        parked_failure.filter(|_| current.lifecycle.operation == next.lifecycle.operation)
     {
-        expected.park_failed_runtime_update(failure, &lease.holder, lease.fence, appended_at.into())
-    } else if retries_same_phase {
-        expected.retry_lifecycle(
-            next.work.ready_at.clone(),
-            &lease.holder,
-            lease.fence,
-            appended_at.into(),
-        )
-    } else if let (SandboxStatus::Failed, None, Some(failure)) = (
-        next.status,
-        next.lifecycle.operation.as_ref(),
-        next.failure.as_ref(),
-    ) {
-        expected
-            .fail_lifecycle(
-                failure.detail.clone(),
-                &lease.holder,
-                lease.fence,
-                appended_at.into(),
-            )
-            .map(|_| ())
-    } else {
-        advance_phase(&mut expected, next, &lease.holder, lease.fence, appended_at)
-    };
-    result.is_ok() && expected == *next
-}
-
-fn advance_phase(
-    expected: &mut Sandbox,
-    submitted: &Sandbox,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    match expected
-        .lifecycle
-        .operation
-        .clone()
-        .ok_or_else(invalid_execution)?
-    {
-        SandboxLifecycleOperation::Pause { phase, .. } => match phase {
-            SandboxPausePhase::CaptureAndPublishCheckpoint => {
-                if expected.lifecycle.home_recovery.is_some() {
-                    expected.complete_lifecycle_persistent_pause(holder, fence, at.into())
-                } else {
-                    Err(invalid_execution())
-                }
-            }
-            SandboxPausePhase::PauseAgents => {
-                expected.complete_lifecycle_agent_pause(holder, fence, at.into())
-            }
-            SandboxPausePhase::TeardownRuntime => {
-                if submitted.lifecycle.suspended_runtime.is_some() {
-                    expected.complete_lifecycle_runtime_suspension(holder, fence, at.into())
-                } else {
-                    expected.complete_lifecycle_runtime_teardown(holder, fence, at.into())
-                }
-            }
-            SandboxPausePhase::PublishPaused => {
-                expected.publish_lifecycle_paused(holder, fence, at.into())
-            }
-            SandboxPausePhase::ResumeWriters => expected.complete_pause_cancellation(
-                submitted.work.ready_at.clone(),
-                holder,
-                fence,
-                at.into(),
-            ),
-        },
-        SandboxLifecycleOperation::Revive { phase, .. } => {
-            advance_revive_phase(expected, submitted, phase, holder, fence, at)
-        }
-        SandboxLifecycleOperation::ImageRotation { phase, .. } => {
-            advance_rotation_phase(expected, submitted, phase, holder, fence, at)
-        }
+        return lease.op_kind == MajorOpKind::UpdateSandboxImage
+            && reconstruct(&|expected| {
+                expected.complete_unpublished_runtime_quiescence(
+                    receipt.clone(),
+                    holder,
+                    fence,
+                    at.into(),
+                )
+            });
     }
-}
 
-fn advance_revive_phase(
-    expected: &mut Sandbox,
-    submitted: &Sandbox,
-    phase: SandboxRevivePhase,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    match phase {
-        SandboxRevivePhase::CheckpointVerification => {
-            verify_checkpoint(expected, holder, fence, at)
-        }
-        SandboxRevivePhase::RuntimeProvisioning => {
-            bind_runtime(expected, submitted, holder, fence, at)
-        }
-        SandboxRevivePhase::CredentialDelivery => {
-            expected.complete_lifecycle_credential_delivery(holder, fence, at.into())
-        }
-        SandboxRevivePhase::HomeRestore => {
-            expected.complete_lifecycle_home_restore(holder, fence, at.into())
-        }
-        SandboxRevivePhase::ConversationReopen => {
-            expected.complete_lifecycle_conversation_reopen(holder, fence, at.into())
-        }
-        SandboxRevivePhase::QueuedMessageDelivery => {
-            advance_queue(expected, submitted, holder, fence, at)
-        }
-        SandboxRevivePhase::PublishActive => publish_active(expected, submitted, holder, fence, at),
-    }
-}
-
-fn advance_rotation_phase(
-    expected: &mut Sandbox,
-    submitted: &Sandbox,
-    phase: SandboxImageRotationPhase,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    match phase {
-        SandboxImageRotationPhase::CaptureAndPublishCheckpoint
-            if expected.retained_home_recovery().is_some() =>
-        {
-            expected.complete_lifecycle_persistent_pause(holder, fence, at.into())
-        }
-        SandboxImageRotationPhase::CaptureAndPublishCheckpoint => Err(invalid_execution()),
-        SandboxImageRotationPhase::PauseAgents => {
-            expected.complete_lifecycle_agent_pause(holder, fence, at.into())
-        }
-        SandboxImageRotationPhase::TeardownRuntime => {
-            if submitted.lifecycle.suspended_runtime.is_some() {
+    if next.status != current.status {
+        return match (lease.op_kind, next.status) {
+            (MajorOpKind::PauseSandbox, SandboxStatus::Paused) => reconstruct(&|expected| {
                 expected.complete_lifecycle_runtime_suspension(holder, fence, at.into())
-            } else {
-                expected.complete_lifecycle_runtime_teardown(holder, fence, at.into())
+            }),
+            (MajorOpKind::ReviveSandbox, SandboxStatus::Active) => {
+                next.runtime.as_ref().is_some_and(|binding| {
+                    reconstruct(&|expected| {
+                        expected.publish_same_image_revival(lease, binding.clone(), at.into())
+                    })
+                })
             }
+            (MajorOpKind::UpdateSandboxImage, SandboxStatus::Active) => {
+                manual_update_published(current, next, at)
+            }
+            _ => false,
+        };
+    }
+
+    if current.credential.current != next.credential.current {
+        return next.credential.current.as_ref().is_some_and(|authority| {
+            reconstruct(&|expected| {
+                expected.replace_lifecycle_service_access_credential(
+                    authority.clone(),
+                    holder,
+                    fence,
+                    at.into(),
+                )
+            })
+        });
+    }
+    if next.runtime != current.runtime {
+        if let Some(binding) = next.runtime.as_ref() {
+            return recovery
+                && reconstruct(&|expected| {
+                    if expected.admitted_retained_runtime_transition().is_some() {
+                        let evidence =
+                            next.lifecycle
+                                .retained_startup_policy
+                                .as_ref()
+                                .ok_or_else(|| {
+                                    SandboxModelError::invalid_value(
+                                        "sandbox.lifecycle.retained_startup_policy",
+                                    )
+                                })?;
+                        expected.bind_retained_lifecycle_runtime(
+                            binding.clone(),
+                            evidence.observation.clone(),
+                            holder,
+                            fence,
+                            at.into(),
+                        )
+                    } else {
+                        expected.bind_lifecycle_runtime(binding.clone(), holder, fence, at.into())
+                    }
+                });
         }
-        SandboxImageRotationPhase::CheckpointVerification => {
-            verify_checkpoint(expected, holder, fence, at)
-        }
-        SandboxImageRotationPhase::RuntimeProvisioning => {
-            bind_runtime(expected, submitted, holder, fence, at)
-        }
-        SandboxImageRotationPhase::CredentialDelivery => {
-            expected.complete_lifecycle_credential_delivery(holder, fence, at.into())
-        }
-        SandboxImageRotationPhase::HomeRestore => {
-            expected.complete_lifecycle_home_restore(holder, fence, at.into())
-        }
-        SandboxImageRotationPhase::ConversationReopen => {
-            expected.complete_lifecycle_conversation_reopen(holder, fence, at.into())
-        }
-        SandboxImageRotationPhase::QueuedMessageDelivery => {
-            advance_queue(expected, submitted, holder, fence, at)
-        }
-        SandboxImageRotationPhase::PublishActive => {
-            publish_active(expected, submitted, holder, fence, at)
+        return false;
+    }
+    if current.lifecycle.runtime_provision.is_none() && next.lifecycle.runtime_provision.is_some() {
+        return recovery
+            && reconstruct(&|expected| {
+                expected
+                    .reserve_lifecycle_runtime_generation(
+                        next.lifecycle.runtime_generation_high_water,
+                        holder,
+                        fence,
+                        at.into(),
+                    )
+                    .map(|_| ())
+            });
+    }
+    if let Some(failure) = next
+        .runtime_update_request()
+        .and_then(|request| request.failure.as_ref())
+    {
+        if current
+            .runtime_update_request()
+            .and_then(|request| request.failure.as_ref())
+            != Some(failure)
+        {
+            return lease.op_kind == MajorOpKind::UpdateSandboxImage
+                && reconstruct(&|expected| {
+                    expected.park_failed_runtime_update(failure.clone(), lease, at.into())
+                });
         }
     }
-}
-
-fn verify_checkpoint(
-    expected: &mut Sandbox,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    if let Some(source) = expected.retained_home_recovery().cloned() {
-        return expected.complete_lifecycle_home_verification(&source, holder, fence, at.into());
+    if current.status == next.status
+        && next.work.attempts == current.work.attempts.saturating_add(1)
+    {
+        return reconstruct(&|expected| {
+            expected.retry_lifecycle(next.work.ready_at.clone(), holder, fence, at.into())
+        });
     }
-    let checkpoint = expected
-        .lifecycle
-        .checkpoints
-        .latest
-        .clone()
-        .ok_or_else(invalid_execution)?;
-    expected.complete_lifecycle_checkpoint_verification(&checkpoint, holder, fence, at.into())
+    false
 }
 
-fn bind_runtime(
-    expected: &mut Sandbox,
-    submitted: &Sandbox,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    let binding = submitted.runtime.clone().ok_or_else(invalid_execution)?;
-    if expected.admitted_retained_runtime_transition().is_some() {
-        let evidence = submitted
-            .lifecycle
-            .retained_startup_policy
-            .as_ref()
-            .ok_or_else(invalid_execution)?;
-        expected.bind_retained_lifecycle_runtime(
-            binding,
-            evidence.observation.clone(),
-            holder,
-            fence,
-            at.into(),
-        )
-    } else {
-        expected.bind_lifecycle_runtime(binding, holder, fence, at.into())
+fn manual_update_published(current: &Sandbox, next: &Sandbox, at: &str) -> bool {
+    let (Some(target), Some(home), Some(binding)) = (
+        current.admitted_runtime_update_target(),
+        current.retained_home_recovery(),
+        next.runtime.as_ref(),
+    ) else {
+        return false;
+    };
+    let invalid = || SandboxModelError::invalid_value("sandbox.runtime_update");
+    let Some(generation) = binding.provision_generation else {
+        return false;
+    };
+    if home.resume_pause.is_some()
+        || current.needs_service_access_credential()
+        || current.require_unpublished_runtime_quiescence().is_err()
+        || current.lifecycle.unpublished_recovery.is_some()
+        || current.lifecycle.rollback_image.is_none()
+        || !valid_runtime_binding(binding, &binding.bound_at)
+        || binding.runtime_version != target
+        || binding.boot_id.is_none()
+        || generation <= home.source_generation
+    {
+        return false;
     }
-}
-
-fn advance_queue(
-    expected: &mut Sandbox,
-    submitted: &Sandbox,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    if expected.lifecycle.operation == submitted.lifecycle.operation {
-        expected.publish_lifecycle_queue_progress(holder, fence, at.into())
-    } else {
-        expected.complete_lifecycle_queued_message_delivery(holder, fence, at.into())
-    }
-}
-
-fn publish_active(
-    expected: &mut Sandbox,
-    submitted: &Sandbox,
-    holder: &str,
-    fence: u64,
-    at: &str,
-) -> Result<(), crate::sandbox::SandboxModelError> {
-    expected.publish_lifecycle_active(submitted.work.ready_at.clone(), holder, fence, at.into())
-}
-
-const fn invalid_execution() -> crate::sandbox::SandboxModelError {
-    crate::sandbox::SandboxModelError::invalid_value("sandbox.lifecycle.execution")
+    let mut expected = current.clone();
+    let mut publish = || -> Result<(), SandboxModelError> {
+        if current.runtime.as_ref() == Some(binding) {
+            if generation != current.lifecycle.runtime_generation_high_water {
+                return Err(invalid());
+            }
+        } else {
+            let original = current.retained_runtime_binding().ok_or_else(invalid)?;
+            if current.admitted_retained_runtime_transition().is_some()
+                || current.lifecycle.runtime_provision.is_some()
+                || generation
+                    != current
+                        .lifecycle
+                        .runtime_generation_high_water
+                        .checked_add(1)
+                        .ok_or_else(invalid)?
+                || current.lifecycle.rollback_image.as_deref()
+                    != Some(original.runtime_version.as_str())
+                || binding.bound_at != at
+            {
+                return Err(invalid());
+            }
+            expected.runtime = None;
+            expected.lifecycle.suspended_runtime = Some(Box::new(original.clone()));
+            expected.validate_resumed_binding(binding)?;
+            expected.lifecycle.suspended_runtime = None;
+            expected.lifecycle.runtime_generation_high_water = generation;
+            expected.runtime = Some(binding.clone());
+        }
+        expected.complete_runtime_update_publication(at)?;
+        expected.lifecycle.cancel_operation();
+        expected.lifecycle.rollback_image = None;
+        expected.work.settle(at.into());
+        expected.transition(SandboxStatus::Active, at.into(), None)
+    };
+    publish().is_ok() && expected == *next
 }
 
 pub(super) fn custom_authority_preserved(current: &Sandbox, next: &Sandbox) -> bool {

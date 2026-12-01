@@ -1,15 +1,24 @@
 //! Advisory retry pacing outside the rollback-sensitive Agent record schema.
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{AgentRetryObservation, AgentWorkMutation, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentWorkStep};
+use layer2_core::sandbox::store::{
+    AgentConnectionRecoveryCandidate, AgentRetryObservation, AgentWorkMutation, SandboxStoreError,
+};
+use layer2_core::sandbox::{Agent, AgentLogKind, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
 use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
+mod retained_connection;
+pub(crate) use retained_connection::{
+    ConnectionRetryAdmission, ConnectionRetryObservation, ConnectionRetryRefusal,
+};
+
 pub(super) mod discovery;
 mod discovery_probe;
+#[cfg(test)]
+pub(super) use discovery_probe::assert_bad_startup_row_does_not_hide_next;
 #[cfg(test)]
 mod discovery_scope_tests;
 pub(in crate::store) mod ownership;
@@ -17,6 +26,11 @@ const FIELD: &str = "worker_failure_pacing_v1";
 const CLASS: &str = "agent_runtime_unavailable";
 const PARENT_CLASS: &str = "agent_parent_not_ready";
 const MAX_DELAY: u64 = 300;
+
+fn retained_recovery_eligible(agent: &Agent) -> bool {
+    AgentConnectionRecoveryCandidate::from_agent(agent)
+        .is_some_and(|candidate| candidate.recovery_eligible)
+}
 
 pub(super) fn command_generation(row: &Document) -> Option<u64> {
     match row.get("agent_command_admission_fence") {
@@ -57,7 +71,7 @@ impl Pacing {
             return false;
         };
         matches!(self.class.as_str(), CLASS | PARENT_CLASS)
-            && agent.work.step == AgentWorkStep::PublishConnection
+            && retained_recovery_eligible(agent)
             && self.ready_at == agent.work.ready_at
             && self.attempts == agent.work.attempts
             && self.repeats <= 4
@@ -88,14 +102,17 @@ pub(super) async fn record_with_marker(
         (logs, None) => logs,
         _ => return Ok(()),
     };
-    let class = match evidence {
-        [AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::PublishConnection,
-            failure,
-        }] if matches!(failure.class.as_str(), CLASS | PARENT_CLASS) => failure.class.as_str(),
-        _ => return Ok(()),
+    let [entry] = evidence else {
+        return Ok(());
     };
-    if next.work.step != AgentWorkStep::PublishConnection || next.work.lease.is_some() {
+    let Some(failure) = retained_connection_failure(entry) else {
+        return Ok(());
+    };
+    let class = failure.class.as_str();
+    if !matches!(class, CLASS | PARENT_CLASS) {
+        return Ok(());
+    }
+    if !retained_recovery_eligible(next) || next.work.lease.is_some() {
         return Ok(());
     }
     let Some(at) = layer2_core::seconds_from_rfc3339(&mutation.appended_at) else {
@@ -227,6 +244,18 @@ pub(super) async fn decision(
         }
     }
     Ok(Decision::Hold)
+}
+
+fn retained_connection_failure(entry: &AgentLogKind) -> Option<TypedFailure> {
+    let AgentLogKind::Historical { payload, .. } = entry else {
+        return None;
+    };
+    if payload["type"].as_str() != Some("work_step_failed")
+        || payload["step"].as_str() != Some("publish_connection")
+    {
+        return None;
+    }
+    serde_json::from_value(payload["failure"].clone()).ok()
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

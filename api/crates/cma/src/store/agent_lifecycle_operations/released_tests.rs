@@ -28,7 +28,7 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
         runtime_image: None,
         cpu_millis: 2_000,
         memory_mib: 4_096,
-        nyxid_services: vec![],
+        service_scopes: vec![],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 16,
@@ -37,7 +37,7 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
         software_install_commands: vec![],
         environment_variables: vec![],
     };
-    let sandbox = Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId("sbx_repo_qualified".into()),
         owner,
         name: "repo-qualified".into(),
@@ -71,7 +71,7 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
             max_agents_per_workspace: 16,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         revision: 1,
         created_at: NOW.into(),
         updated_at: NOW.into(),
@@ -79,6 +79,15 @@ fn plain_sandbox(owner: &str, key: &str, operation_id: &str) -> Sandbox {
         retired_at: None,
         purge_after: None,
     };
+    let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        None,
+        operation_id.into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease));
     sandbox.validate().unwrap();
     sandbox
 }
@@ -268,7 +277,7 @@ fn unpinned_release_ignores_non_repository_and_post_provisioning_and_refuses_tam
     );
     let mut active = sandbox.clone();
     active.status = SandboxStatus::Active;
-    active.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    active.work = SandboxWorkState::settled(NOW.into());
     assert_eq!(
         resolve_unpinned_agent_release(&active, &valid_row, true).unwrap(),
         ReleaseDecision::None

@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicUsize;
 use async_trait::async_trait;
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, PromptResponse, TurnStopReason};
 
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{
     AgentConversationMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
@@ -46,8 +47,11 @@ impl AgentRuntimeRegistry for ChangingParentRegistry {
                         input: self.sender.clone(),
                     });
                 }
-                ParentChange::Pause => sandbox.begin_pause(LATER.into(), None).unwrap(),
-                ParentChange::Retire => sandbox.begin_retirement(LATER.into()).unwrap(),
+                ParentChange::Pause => admit_pause(&mut sandbox),
+                ParentChange::Retire => {
+                    let lease = parent_change_lease(&sandbox, "retire", MajorOpKind::RetireSandbox);
+                    sandbox.begin_retirement(LATER.into(), lease).unwrap();
+                }
                 ParentChange::Revision => sandbox.revision += 1,
             }
             self.store.save_sandbox(expected, sandbox).await.unwrap();
@@ -79,8 +83,9 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
         .append_agent_log(
             &ready.id,
             "2026-09-04T23:58:00Z".into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            AgentLogKind::Historical {
+                payload: serde_json::json!({"type": "work_step_completed", "step": "none"}),
+                preparation_failure: None,
             },
         )
         .await
@@ -113,6 +118,27 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
     assert_eq!(registry.resolution.load(Ordering::SeqCst), 1);
 }
 
+fn admit_pause(sandbox: &mut Sandbox) {
+    let lease = parent_change_lease(sandbox, "pause", MajorOpKind::PauseSandbox);
+    sandbox
+        .transition(SandboxStatus::Pausing, LATER.into(), None)
+        .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease));
+    assert!(sandbox.in_flight_operation().is_some());
+}
+
+fn parent_change_lease(sandbox: &Sandbox, name: &str, kind: MajorOpKind) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        format!("{name}:{}", sandbox.id),
+        kind,
+        "fixture-member".into(),
+        now_ms,
+    )
+    .unwrap()
+}
+
 async fn begin_capture(store: &InMemorySandboxStore, parent: Sandbox) {
     let mut next = parent.clone();
     next.begin_checkpoint_capture(LATER.into()).unwrap();
@@ -123,9 +149,7 @@ async fn begin_capture(store: &InMemorySandboxStore, parent: Sandbox) {
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: LATER.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            events: Vec::new(),
         })
         .await
         .unwrap();
@@ -323,7 +347,7 @@ async fn direct_store_admission_requires_exact_parent_even_when_agent_revision_i
     );
     mutation.admission_guard = Some(SandboxMutationGuard::capture(&parent));
     let mut changed = parent.clone();
-    changed.begin_pause(LATER.into(), None).unwrap();
+    admit_pause(&mut changed);
     store
         .save_sandbox(parent.revision, changed.clone())
         .await

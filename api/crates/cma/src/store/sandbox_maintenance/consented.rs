@@ -1,14 +1,13 @@
 //! Admit owner-approved quiescence and its workflow receipt in one transaction.
+use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+#[cfg(test)]
+use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_access::AgentAccessError;
-use layer2_core::sandbox::store::{
-    apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
-    SandboxMaintenanceOutcome, SandboxStoreError,
-};
-use layer2_core::sandbox::{
-    Sandbox, SandboxLifecycleOperation, SandboxReviveCause, SandboxStatus, SandboxWorkStep,
-};
-use mongodb::bson::{doc, DateTime, Timestamp};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::{SandboxMaintenanceOutcome, SandboxStoreError};
+use layer2_core::sandbox::{SandboxReviveCause, SandboxStatus};
+use mongodb::bson::{doc, Bson, DateTime, Timestamp};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
@@ -16,12 +15,12 @@ use super::super::agent_access_requests::{
     self as access, AgentAccessDecision, AgentAccessLease, AgentAccessPhase, AgentAccessRecord,
 };
 use super::super::lifecycle_execution::load_sandbox_agents;
-use super::super::sandbox_events::{append_in_transaction, validate_in_transaction};
+use super::super::sandbox_events::{event_id, read_event, validate_in_transaction};
 use super::super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, unsigned, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
-use super::super::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use super::super::sandboxes::read_sandbox;
 use super::evidence::fence_live_agents;
 #[cfg(test)]
 use super::evidence::live_activities;
@@ -80,17 +79,6 @@ enum Action {
 }
 
 impl MongoSandboxStore {
-    #[cfg(test)]
-    /// Seed historical paused workflows for recovery tests; new approvals update live.
-    /// A consented pause never interrupts active/queued Agent work and cannot
-    /// outlive the exact durable access-request lease that authorizes it.
-    pub(crate) async fn schedule_access_request_pause(
-        &self,
-        lease: &AgentAccessLease,
-    ) -> Result<SandboxMaintenanceOutcome, AgentAccessError> {
-        self.schedule_access_lifecycle(lease, Action::Pause).await
-    }
-
     /// Revival is admitted only for the exact completed pause of this request.
     pub(crate) async fn schedule_access_request_revival(
         &self,
@@ -198,11 +186,19 @@ async fn apply(
             access::Error::Driver(error) | access::Error::Discovery(error) => driver(error),
             access::Error::DiscoveryStopped => Error::Access(AgentAccessError::Unavailable),
         })?;
-    let document = store
+    let mut sandboxes = store
         .sandboxes
-        .find_one(doc! { "_id": record.requester.sandbox_id.as_str() })
+        .aggregate([
+            doc! { "$match": { "_id": record.requester.sandbox_id.as_str() } },
+            doc! { "$set": { "admission_clock": "$$NOW" } },
+        ])
         .session(&mut *session)
         .await
+        .map_err(driver)?;
+    let document = sandboxes
+        .next(session)
+        .await
+        .transpose()
         .map_err(driver)?
         .ok_or(AgentAccessError::NotFound)?;
     let current = read_sandbox(&document).map_err(domain)?;
@@ -216,38 +212,40 @@ async fn apply(
         },
         access,
     };
-    let recorded_operation = match action {
+    let (op_kind, active_status, settled_status, key_scope, recorded_operation) = match action {
         #[cfg(test)]
-        Action::Pause if record.phase == AgentAccessPhase::Pausing => Some(
-            record
-                .progress
-                .pause_operation_id
-                .as_deref()
-                .ok_or(AgentAccessError::Unavailable)?,
+        Action::Pause => (
+            MajorOpKind::PauseSandbox,
+            SandboxStatus::Pausing,
+            SandboxStatus::Paused,
+            "consented-pause",
+            if record.phase == AgentAccessPhase::Pausing {
+                Some(
+                    record
+                        .progress
+                        .pause_operation_id
+                        .as_deref()
+                        .ok_or(AgentAccessError::Unavailable)?,
+                )
+            } else {
+                None
+            },
         ),
-        Action::Revive => record.progress.revive_operation_id.as_deref(),
-        #[cfg(test)]
-        Action::Pause => None,
+        Action::Revive => (
+            MajorOpKind::ReviveSandbox,
+            SandboxStatus::Reviving,
+            SandboxStatus::Active,
+            "consented-revive",
+            record.progress.revive_operation_id.as_deref(),
+        ),
     };
     if let Some(operation) = recorded_operation {
-        let expected_status = match action {
-            #[cfg(test)]
-            Action::Pause => SandboxStatus::Paused,
-            Action::Revive => SandboxStatus::Active,
-        };
-        let matching = current.lifecycle.operation.as_ref().map_or_else(
-            || current.status == expected_status && latest_operation_matches(&current, operation),
-            |active| {
-                active.authority().operation_id == operation
-                    && match action {
-                        #[cfg(test)]
-                        Action::Pause => matches!(active, SandboxLifecycleOperation::Pause { .. }),
-                        Action::Revive => {
-                            matches!(active, SandboxLifecycleOperation::Revive { .. })
-                        }
-                    }
-            },
-        );
+        let matching = current.operation_lease().is_some_and(|active| {
+            active.op_id == operation
+                && active.op_kind == op_kind
+                && active.phase == OpExecPhase::Executing
+                && (current.status == active_status || current.status == settled_status)
+        });
         if !matching {
             return Err(AgentAccessError::Conflict.into());
         }
@@ -267,12 +265,26 @@ async fn apply(
         .await
         .map_err(ApplyError::from)?;
     let requested_at = layer2_core::now_rfc3339();
-    let (expected_revision, sandbox, event) = match action {
+    let bucket = layer2_core::sandbox_shard_id(current.id.as_str());
+    let member = store
+        .sandbox_admission_routing()
+        .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+        .and_then(|view| view.owner_of(bucket).map(|owner| owner.instance_id.clone()))
+        .ok_or(AgentAccessError::Unavailable)?;
+    let owner_epoch = match document.get("owner_epoch") {
+        Some(Bson::Int32(epoch)) if *epoch > 0 => *epoch as u64,
+        Some(Bson::Int64(epoch)) if *epoch > 0 => *epoch as u64,
+        None | Some(Bson::Null) if current.operation_lease().is_none() => 1,
+        _ => return Err(AgentAccessError::Conflict.into()),
+    };
+    let operation_id = layer2_core::DeterministicKeyTree::ingress_scope_key(
+        current.owner.as_str(),
+        key_scope,
+        &record.id,
+    );
+    match action {
         #[cfg(test)]
         Action::Pause => {
-            // Another approved request may have expanded this shared Sandbox
-            // while this one waited. Reject stale consent before downtime;
-            // the later grant must not discover it after pausing the runtime.
             let approved = record.approved_services()?;
             if current
                 .credential
@@ -283,22 +295,29 @@ async fn apply(
                 return Err(AgentAccessError::Invalid.into());
             }
             let activities = live_activities(store, &agents, session, &requested_at).await?;
-            match apply_consented_quiet_pause(
+            let result = apply_consented_quiet_pause(
                 &current,
                 &activities,
                 &record.requester.owner,
                 &requested_at,
+                || {
+                    let now = document
+                        .get_datetime("admission_clock")
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                        .timestamp_millis();
+                    layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                        current.operation_lease(),
+                        operation_id.clone(),
+                        MajorOpKind::PauseSandbox,
+                        member.clone(),
+                        now,
+                    )
+                    .ok_or(SandboxStoreError::Conflict)
+                },
             )
-            .map_err(domain)?
-            {
-                SandboxMaintenanceApplication::Complete(outcome) => {
-                    return Ok(complete(record, outcome))
-                }
-                SandboxMaintenanceApplication::Persist {
-                    expected_revision,
-                    sandbox,
-                    event,
-                } => (expected_revision, *sandbox, event),
+            .map_err(domain)?;
+            if let SandboxMaintenanceApplication::Complete(outcome) = result {
+                return Ok(complete(record, outcome));
             }
         }
         Action::Revive => {
@@ -307,12 +326,16 @@ async fn apply(
                 .pause_operation_id
                 .as_deref()
                 .ok_or(AgentAccessError::Unavailable)?;
+            let settled_pause = current.operation_lease().is_some_and(|active| {
+                active.op_id == pause
+                    && active.op_kind == MajorOpKind::PauseSandbox
+                    && active.phase == OpExecPhase::Executing
+            });
             if current.status != SandboxStatus::Paused
-                || !latest_operation_matches(&current, pause)
-                || current.lifecycle.operation.is_some()
+                || !settled_pause
                 || current.lifecycle.checkpoint_capture.is_some()
                 || current.runtime.is_some()
-                || current.work.step != SandboxWorkStep::None
+                || current.in_flight_operation().is_some()
                 || current.work.lease.is_some()
                 || current.credential.pending.is_some()
                 || !record
@@ -322,32 +345,7 @@ async fn apply(
             {
                 return Err(AgentAccessError::Conflict.into());
             }
-            let mut command = SandboxLifecycleCommand::revive(
-                current.id.clone(),
-                record.requester.owner.clone(),
-                requested_at.clone(),
-                SandboxReviveCause::ExplicitRequest,
-            );
-            command.managed_runtime_version = store
-                .managed_resume_destination(&current, session)
-                .await
-                .map_err(domain)?;
-            match apply_sandbox_lifecycle_command(current.clone(), &command).map_err(domain)? {
-                SandboxLifecycleCommandApplication::Commit {
-                    expected_revision,
-                    sandbox,
-                    event,
-                } => (expected_revision, sandbox, event),
-                _ => return Err(AgentAccessError::Conflict.into()),
-            }
         }
-    };
-    if store
-        .legacy_reuse_blocks_quiescence(&current, &sandbox, session)
-        .await
-        .map_err(driver)?
-    {
-        return Ok(complete(record, SandboxMaintenanceOutcome::NotEligible));
     }
     validate_in_transaction(store, &current.id, last_seq, session)
         .await
@@ -359,25 +357,63 @@ async fn apply(
             _ => AgentAccessError::Conflict.into(),
         })?;
     fence_live_agents(store, &agents, session).await?;
-    let advanced = store.sandboxes.update_one(
-        crate::store::work_schema::query(doc! {
-            "_id": current.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "channel_reuse_cleanup_execution": { "$exists": false },
-            "revision": signed(expected_revision, "consented pause revision").map_err(|_| AgentAccessError::Conflict)?,
-            "last_seq": signed(last_seq, "consented pause event sequence").map_err(|_| AgentAccessError::Conflict)?,
-        }),
-        crate::store::work_lease_update::replacement(sandbox_replacement_fields(&sandbox).map_err(domain)?),
-    ).session(&mut *session).await.map_err(driver)?;
-    if advanced.matched_count != 1 {
+    let (sandbox, admitted) = match action {
+        #[cfg(test)]
+        Action::Pause => {
+            store
+                .stage_retained_pause(
+                    session,
+                    &current,
+                    RetainedPause {
+                        operation_id: &operation_id,
+                        owner_member: &member,
+                        owner_epoch,
+                        at: &requested_at,
+                        cause: RetainedPauseCause::Manual,
+                        notice: Some("Applying your approved service access update.".into()),
+                    },
+                )
+                .await
+        }
+        Action::Revive => {
+            store
+                .admit_same_image_revive(
+                    session,
+                    &current,
+                    SameImageRevive {
+                        operation_id: &operation_id,
+                        owner_member: &member,
+                        owner_epoch,
+                        cause: SandboxReviveCause::ExplicitRequest,
+                        at: &requested_at,
+                        pending_followup_update: None,
+                    },
+                )
+                .await
+        }
+    }
+    .map_err(|error| match error {
+        crate::store::sandbox_transactions::ApplyError::Domain(error) => domain(error),
+        crate::store::sandbox_transactions::ApplyError::Driver(error) => driver(error),
+    })?;
+    let event_seq = last_seq.checked_add(1).ok_or(AgentAccessError::Conflict)?;
+    let event_row = store
+        .sandbox_events
+        .find_one(doc! { "_id": event_id(&current.id, event_seq) })
+        .session(&mut *session)
+        .await
+        .map_err(driver)?
+        .ok_or(AgentAccessError::Conflict)?;
+    let event = read_event(&event_row).map_err(domain)?;
+    if event.appended_at != sandbox.updated_at
+        || event.kind
+            != (layer2_core::sandbox::SandboxEventKind::StatusChanged {
+                from: current.status,
+                to: sandbox.status,
+            })
+    {
         return Err(AgentAccessError::Conflict.into());
     }
-    crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, expected_revision)
-        .await
-        .map_err(ApplyError::from)?;
-    let event = append_in_transaction(store, session, &current.id, requested_at.clone(), event)
-        .await
-        .map_err(ApplyError::from)?;
     let mut predicate = access::lease_filter(lease, DateTime::now().timestamp_millis());
     predicate.insert(
         "record.revision",
@@ -395,16 +431,7 @@ async fn apply(
         Action::Revive => AgentAccessPhase::Reviving,
     };
     record.updated_at = requested_at;
-    let operation_id = Some(
-        sandbox
-            .lifecycle
-            .operation
-            .as_ref()
-            .ok_or(AgentAccessError::Unavailable)?
-            .authority()
-            .operation_id
-            .clone(),
-    );
+    let operation_id = Some(admitted.op_id);
     match action {
         #[cfg(test)]
         Action::Pause => record.progress.pause_operation_id = operation_id,
@@ -429,16 +456,6 @@ async fn apply(
         },
         access: record,
     })
-}
-
-fn latest_operation_matches(sandbox: &Sandbox, expected: &str) -> bool {
-    sandbox
-        .lifecycle
-        .next_authority
-        .checked_sub(1)
-        .is_some_and(|generation| {
-            expected == format!("sandbox-lifecycle-v1:{}:{generation}", sandbox.id.as_str())
-        })
 }
 
 async fn reconcile(

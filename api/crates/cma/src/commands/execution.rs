@@ -87,11 +87,6 @@ fn inspect_lineage_target(
             agent_status = ?agent.status, sandbox_status = ?sandbox.status,
             error_kind = "agent_not_ready", "Queued command is waiting for its Agent");
     }
-    // Publication is durable work driven by the recovery worker. A queued
-    // append can wait without taking another command claim or owner scope.
-    if command.awaits_connection_publication(agent, sandbox) {
-        return Err(CommandReadiness::WaitingForAttachment);
-    }
     // Ordinary appends behind a live turn or an unsettled first message need
     // neither an ownership claim nor revival. The driver will re-read durable
     // readiness after waiting or when publication/turn completion wakes it.
@@ -188,6 +183,13 @@ impl AgentCommandExecution for ResourceCommandExecution {
             || current.status.is_terminal()
         {
             return CommandAttempt::Retry;
+        }
+        // Authorization and lease readback can consume the remaining cancel
+        // window. A late attempt must leave the selected turn undisturbed.
+        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
+            && current.queue_expired(&layer2_core::now_rfc3339())
+        {
+            return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
         }
         match observe_command_preparation(
             &current,

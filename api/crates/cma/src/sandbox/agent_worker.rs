@@ -4,9 +4,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{AgentCreateAdmission, AgentLifecycleStore, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder, AgentWorkStep};
-use layer2_core::{rfc3339_at, AgentId};
+#[cfg(test)]
+use layer2_core::rfc3339_at;
+use layer2_core::sandbox::store::AgentCreateAdmission;
+use layer2_core::sandbox::store::{AgentLifecycleStore, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder};
+use layer2_core::AgentId;
 use layer3_adapter::SandboxAdapter;
 use tokio::sync::Semaphore;
 
@@ -16,13 +19,13 @@ use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 mod acquisition_backoff;
 mod attempt;
 pub(super) use attempt::ScheduleOutcome;
+#[cfg(test)]
 mod attempt_timing;
 mod capacity;
 #[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
 pub(crate) use capacity::reconnect::{CapacityRecoveryReconnect, ReconnectAction};
 mod cleanup;
-mod cleanup_publication;
 mod cleanup_retry;
 #[cfg(test)]
 pub(super) use cleanup_retry::same_cleanup_claim;
@@ -34,24 +37,22 @@ pub(in crate::sandbox) mod connection_output;
 mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
-#[cfg(test)]
-pub(super) use connection_recovery_progress::same_recovery_claim;
-#[cfg(test)]
-pub(in crate::sandbox) use connection_retry::same_connection_claim;
+pub(super) use connection_recovery_progress::same_recovery_observation;
 mod create_completion;
-mod first_message;
-mod first_message_publication;
 mod inspection_park;
 mod ledger_retry;
 mod ledger_telemetry;
 mod live_skills;
 mod ownership_pacing;
+#[cfg(test)]
 mod prepared_open_ready;
-mod prepared_replay;
+#[cfg(test)]
+pub(in crate::sandbox) mod prepared_replay;
 mod reconcile;
 mod restart;
 mod restart_teardown;
 pub(crate) use reconcile::ConnectionSweep;
+#[cfg(test)]
 mod startup;
 mod startup_hold_work;
 mod startup_holds;
@@ -59,9 +60,9 @@ mod startup_open;
 mod startup_publication;
 mod startup_support;
 mod startup_timing;
-mod startup_wait;
-use startup_wait::WorkspaceWaitOutcome;
-mod support;
+pub(in crate::sandbox) mod support;
+use support::effects::ScopedAgentOperations;
+use support::lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites};
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
 
@@ -89,11 +90,7 @@ pub(crate) struct AgentWorkerDependencies {
 
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
-    pub capture_delivery: Option<super::native_retirement_delivery::CaptureDelivery>,
-    pub native_retirement_finality_enabled: bool,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
-    pub retirement_reporter:
-        Option<Arc<dyn crate::store::native_retirement_action::RetirementRecords>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     skip_ineligible_reconciliation: bool,
     defer_foreign_reconciliation: bool,
@@ -104,7 +101,6 @@ pub(crate) struct AgentWorkerConfig {
     pub work_retry_policy_enabled: bool,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
-    pub confirmed_open_close_enabled: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
     pub holder: String,
@@ -120,9 +116,6 @@ pub(crate) struct AgentWorkerConfig {
 impl AgentWorkerConfig {
     pub fn new(holder: impl Into<String>, deployment_id: impl Into<String>) -> Self {
         Self {
-            capture_delivery: None,
-            native_retirement_finality_enabled: false,
-            retirement_reporter: None,
             ownership: None,
             skip_ineligible_reconciliation: false,
             defer_foreign_reconciliation: false,
@@ -134,7 +127,6 @@ impl AgentWorkerConfig {
             work_retry_policy_enabled: false,
             cleanup_continuation_enabled: false,
             owner_stop_settlement_enabled: false,
-            confirmed_open_close_enabled: false,
             managed_documents_enabled: false,
             access_transport_migration: None,
             holder: holder.into(),
@@ -221,27 +213,11 @@ impl AgentWorkerConfig {
     }
 }
 
-#[derive(Clone, Copy)]
-enum WorkExecution {
-    Completed,
-    WorkspaceWait(WorkspaceWaitOutcome),
-}
-
-impl From<()> for WorkExecution {
-    fn from((): ()) -> Self {
-        Self::Completed
-    }
-}
-
-impl From<WorkspaceWaitOutcome> for WorkExecution {
-    fn from(outcome: WorkspaceWaitOutcome) -> Self {
-        Self::WorkspaceWait(outcome)
-    }
-}
-
 pub(crate) struct AgentWorker {
     dependencies: AgentWorkerDependencies,
     config: AgentWorkerConfig,
+    scoped_operations: OnceLock<RegisteredAgentOperations>,
+    startup_discovery: tokio::sync::Mutex<attempt::StartupDiscovery>,
     acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
@@ -250,6 +226,12 @@ pub(crate) struct AgentWorker {
     completion_admission_slots: Arc<Semaphore>,
     #[cfg(test)]
     completion_admission_lookup: Mutex<Option<CompletionAdmissionLookup>>,
+}
+
+struct RegisteredAgentOperations {
+    effects: ScopedAgentOperations,
+    startup_writes: Box<dyn AgentStartupPersistence>,
+    codex_config: layer3_adapter::codex::CodexConfig,
 }
 
 impl AgentWorker {
@@ -267,6 +249,8 @@ impl AgentWorker {
                 .startup_sibling_hold_enabled
                 .then(startup_holds::StartupHolds::default),
             config,
+            scoped_operations: OnceLock::new(),
+            startup_discovery: tokio::sync::Mutex::default(),
             acquisition_backoff: acquisition_backoff::Backoff::default(),
             maintenance: reconcile::MaintenanceChecks::default(),
             capacity_restart,
@@ -275,6 +259,36 @@ impl AgentWorker {
             #[cfg(test)]
             completion_admission_lookup: Mutex::new(None),
         })
+    }
+
+    #[allow(
+        dead_code,
+        reason = "C3b and C3f register the durable Agent operations"
+    )]
+    pub(crate) fn install_scoped_operations(
+        &self,
+        effects: ScopedAgentOperations,
+        startup_writes: AgentStartupWrites,
+        codex_config: layer3_adapter::codex::CodexConfig,
+    ) -> Result<(), SandboxStoreError> {
+        self.install_agent_persistence(effects, Box::new(startup_writes), codex_config)
+    }
+
+    fn install_agent_persistence(
+        &self,
+        effects: ScopedAgentOperations,
+        startup_writes: Box<dyn AgentStartupPersistence>,
+        codex_config: layer3_adapter::codex::CodexConfig,
+    ) -> Result<(), SandboxStoreError> {
+        self.scoped_operations
+            .set(RegisteredAgentOperations {
+                effects,
+                startup_writes,
+                codex_config,
+            })
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
+            })
     }
 
     fn retain_startup_timing(
@@ -314,6 +328,7 @@ impl AgentWorker {
         timings.remove(agent)
     }
 
+    #[cfg(test)]
     pub(crate) async fn due_work(
         &self,
         now: SystemTime,
@@ -327,139 +342,26 @@ impl AgentWorker {
             .await
     }
 
-    async fn execute(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
-        self.execute_observed(agent, now).await.map(drop)
-    }
-
-    async fn execute_observed(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Result<WorkExecution, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        if matches!(
-            agent.work.step,
-            AgentWorkStep::RemoveHome
-                | AgentWorkStep::RemoveWorktree
-                | AgentWorkStep::EnsureProcessClosed
-        ) {
-            return self
-                .execute_with_retired_cleanup(agent, now, started)
-                .await
-                .map(WorkExecution::from);
-        }
-        let claimed = agent.clone();
-        let result = self.execute_step(agent, now).await;
-        let mut execution = WorkExecution::Completed;
-        let result = result.map(|outcome| execution = outcome);
-        self.finish_execution(&claimed, result, now, started)
-            .await?;
-        Ok(execution)
-    }
-
-    // Keep the cleanup path's parent records and publication futures out of
-    // the common poll frame, including when the selected step is startup.
-    fn execute_with_retired_cleanup(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-        started: tokio::time::Instant,
-    ) -> impl Future<Output = Result<(), SandboxStoreError>> + Send + '_ {
-        Box::pin(async move {
-            let claimed = agent.clone();
-            let preflight = self.prepare_retired_cleanup(&agent).await;
-            let at = now + started.elapsed();
-            let result = match preflight {
-                Ok(Some(parents)) => self.complete_retired_cleanup(&agent, parents, at).await,
-                Ok(None) => self.execute_step(agent, at).await.map(drop),
-                Err(error) => return self.finish_cleanup_preflight(&agent, error, at).await,
-            };
-            self.finish_execution(&claimed, result, now, started).await
-        })
-    }
-
     pub(super) fn wake_command_scheduler(&self, agent_id: &AgentId) {
         if let Some(wake) = &self.config.command_wake {
             let _ = wake.send(agent_id.clone());
         }
     }
 
-    fn finish_execution<'a>(
-        &'a self,
-        claimed: &'a Agent,
-        result: Result<(), SandboxStoreError>,
-        now: SystemTime,
-        started: tokio::time::Instant,
-    ) -> impl Future<Output = Result<(), SandboxStoreError>> + Send + 'a {
-        Box::pin(async move {
-            let result = self
-                .finish_capacity_attempt(claimed, result, now + started.elapsed())
-                .await;
-            let result = self
-                .finish_cleanup_attempt(claimed, result, now + started.elapsed())
-                .await;
-            self.finish_interaction_step_attempt(claimed, result, now + started.elapsed())
-                .await
-        })
-    }
-
     #[cfg(test)]
     pub(in crate::sandbox) async fn execute_claimed_for_test(
         &self,
-        agent: Agent,
+        observed: Agent,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        self.execute(agent, now).await
-    }
-
-    fn execute_step(
-        &self,
-        agent: Agent,
-        now: SystemTime,
-    ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + '_>> {
-        match agent.work.step {
-            AgentWorkStep::InstallSkill => self.box_step(agent, now, Self::install_skill),
-            AgentWorkStep::WaitForWorkspace => self.box_step(agent, now, Self::wait_for_workspace),
-            AgentWorkStep::AddWorktree => self.box_step(agent, now, Self::add_worktree),
-            AgentWorkStep::MaterializeHome => self.box_step(agent, now, Self::materialize_home),
-            AgentWorkStep::OpenConversation => self.box_step(agent, now, Self::open_conversation),
-            AgentWorkStep::PublishReady => self.box_step(agent, now, Self::publish_ready),
-            AgentWorkStep::PublishConnection => self.box_step(agent, now, Self::publish_connection),
-            AgentWorkStep::DispatchFirstMessage => {
-                self.box_step(agent, now, Self::dispatch_first_message)
-            }
-            AgentWorkStep::FenceInteraction => self.box_step(agent, now, Self::fence_interaction),
-            AgentWorkStep::CloseProcess => self.box_step(agent, now, Self::close_process),
-            AgentWorkStep::PublishStopped => self.box_step(agent, now, Self::publish_stopped),
-            AgentWorkStep::EnsureProcessClosed => {
-                self.box_step(agent, now, Self::ensure_process_closed)
-            }
-            AgentWorkStep::RemoveHome => self.box_step(agent, now, Self::remove_home),
-            AgentWorkStep::RemoveWorktree => self.box_step(agent, now, Self::remove_worktree),
-            AgentWorkStep::PublishDeleted => self.box_step(agent, now, Self::publish_deleted),
-            AgentWorkStep::RestartConversation => {
-                self.box_step(agent, now, Self::restart_conversation)
-            }
-            AgentWorkStep::RestartTeardown => self.box_step(agent, now, Self::restart_teardown),
-            AgentWorkStep::None => Box::pin(async { Err(SandboxStoreError::Conflict) }),
+        let current = self.dependencies.store.get_agent(&observed.id).await?;
+        if current.as_ref() != Some(&observed) {
+            return Err(SandboxStoreError::Conflict);
         }
-    }
-
-    // An unoptimized dispatcher that builds every future inline reserves
-    // stack space for all of them even though it polls only the selected step.
-    #[inline(never)]
-    fn box_step<'a, F, T>(
-        &'a self,
-        agent: Agent,
-        now: SystemTime,
-        step: impl FnOnce(&'a Self, Agent, SystemTime) -> F,
-    ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + 'a>>
-    where
-        F: Future<Output = Result<T, SandboxStoreError>> + Send + 'a,
-        T: Into<WorkExecution>,
-    {
-        let future = step(self, agent, now);
-        Box::pin(async move { future.await.map(Into::into) })
+        match self.run_one(&observed.id, now).await? {
+            true => Ok(()),
+            false => Err(SandboxStoreError::Conflict),
+        }
     }
 }
 

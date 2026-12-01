@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::{
     profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot},
     sandbox::{store::*, *},
@@ -21,6 +22,7 @@ pub(super) struct Store {
     pub(super) pauses: Mutex<Vec<SandboxInactivityPauseRequest>>,
     pub(super) failure: Mutex<Option<(&'static str, String, Failure)>>,
     pub(super) loss_race: Mutex<Option<Sandbox>>,
+    pub(super) rotation_race: Mutex<Option<Sandbox>>,
     pub(super) restored_recovery_row: Mutex<Option<Sandbox>>,
     pub(super) delay: Duration,
     /// When set, pause requests are decided by this store instead of being
@@ -36,6 +38,7 @@ impl Store {
             pauses: Mutex::default(),
             failure: Mutex::default(),
             loss_race: Mutex::default(),
+            rotation_race: Mutex::default(),
             restored_recovery_row: Mutex::default(),
             delay,
             pause_decisions: std::sync::OnceLock::new(),
@@ -133,8 +136,23 @@ impl SandboxStore for Store {
                 .as_mut()
                 .filter(|row| row.id == request.snapshot.sandbox.id)
             {
+                let admitted_at_ms = layer2_core::seconds_from_rfc3339(&request.requested_at)
+                    .and_then(|seconds| i64::try_from(seconds).ok())
+                    .and_then(|seconds| seconds.checked_mul(1_000))
+                    .ok_or(SandboxStoreError::InvalidTransaction(
+                        "invalid operation time",
+                    ))?;
+                let lease = ActiveOpLease::successor(
+                    row.operation_lease(),
+                    format!("{}:revision:{}", row.id, row.revision),
+                    MajorOpKind::UpdateSandboxImage,
+                    "in-memory".into(),
+                    admitted_at_ms,
+                )
+                .ok_or(SandboxStoreError::Conflict)?;
                 *row =
-                    apply_unpublished_runtime_recovery(&restored_snapshot(row), &request)?.sandbox;
+                    apply_unpublished_runtime_recovery(&restored_snapshot(row), &request, lease)?
+                        .sandbox;
                 return Ok(row.clone());
             }
         }
@@ -238,7 +256,19 @@ impl SandboxMaintenanceStore for Store {
         &self,
         request: SandboxImageRotationRequest,
     ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
-        self.inner.schedule_image_rotation(request).await
+        let race = self.rotation_race.lock().unwrap().take();
+        if let Some(incumbent) = race {
+            assert_eq!(incumbent.id, request.sandbox_id);
+            self.inner
+                .save_sandbox(incumbent.revision - 1, incumbent)
+                .await?;
+        }
+        let id = request.sandbox_id.clone();
+        let outcome = self.inner.schedule_image_rotation(request).await?;
+        if outcome == SandboxMaintenanceOutcome::Scheduled {
+            self.observe("rotation_scheduled", id.as_str()).await?;
+        }
+        Ok(outcome)
     }
     async fn preview_inactivity_pause(
         &self,
@@ -258,9 +288,11 @@ impl SandboxMaintenanceStore for Store {
     }
 }
 
-pub(super) fn sandbox(index: usize) -> Sandbox {
+pub(in crate::sandbox::reconciliation::sweep) fn sandbox(index: usize) -> Sandbox {
     let now = "2026-09-05T00:00:00Z".to_string();
-    Sandbox {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(&now).unwrap()).unwrap() * 1000;
+    let mut sandbox = Sandbox {
         id: SandboxId(format!("sbx_{index:03}")),
         owner: SubjectId::new("owner"),
         name: format!("fixture-{index}"),
@@ -274,7 +306,7 @@ pub(super) fn sandbox(index: usize) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1000,
                 memory_mib: 1024,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,
@@ -284,7 +316,7 @@ pub(super) fn sandbox(index: usize) -> Sandbox {
                 environment_variables: vec![],
             },
         },
-        status: SandboxStatus::Installing,
+        status: SandboxStatus::Provisioning,
         failure: None,
         runtime: None,
         credential: SandboxCredentialState {
@@ -299,7 +331,7 @@ pub(super) fn sandbox(index: usize) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, now.clone()),
+        work: SandboxWorkState::settled(now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
@@ -311,7 +343,15 @@ pub(super) fn sandbox(index: usize) -> Sandbox {
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        format!("create:{}", sandbox.id),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-worker".into(),
+        now_ms,
+    ));
+    sandbox
 }
 
 pub(super) async fn setup(count: usize, delay: Duration) -> (Arc<Store>, SandboxReconciler) {
@@ -354,5 +394,104 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
     type Writer = Self;
     fn make_writer(&'a self) -> Self {
         self.clone()
+    }
+}
+
+pub(in crate::sandbox::reconciliation::sweep) mod mongo {
+    use super::*;
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox_shard_id;
+    use layer3_adapter::{RuntimeHandle, SandboxSpec};
+    use mongodb::bson::{doc, Document};
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+    use mongodb::{Client, Database};
+
+    pub(in crate::sandbox::reconciliation::sweep) async fn traced_mongo(
+    ) -> (Database, MongoSandboxStore, Arc<Mutex<Vec<Document>>>) {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
+        let mut options = ClientOptions::parse(uri).await.unwrap();
+        let queries = Arc::new(Mutex::new(Vec::new()));
+        let trace = queries.clone();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command.get_str("find").ok() == Some("sandboxes") {
+                    trace.lock().unwrap().push(event.command);
+                }
+            }
+        }));
+        let client = Client::with_options(options).unwrap();
+        let name = format!("cma_b6_{}", uuid::Uuid::new_v4().simple());
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        (client.database(&name), store, queries)
+    }
+
+    pub(in crate::sandbox::reconciliation::sweep) async fn insert(
+        db: &Database,
+        store: &MongoSandboxStore,
+        index: usize,
+    ) -> SandboxId {
+        let row = sandbox(index);
+        let id = row.id.clone();
+        store.create_sandbox(row).await.unwrap();
+        let shard = i32::from(sandbox_shard_id(id.as_str()));
+        let result = db
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! {"_id": id.as_str()},
+                doc! {"$set": {"shard_id": shard}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.matched_count, 1);
+        id
+    }
+
+    pub(in crate::sandbox::reconciliation::sweep) async fn reconciler(
+        store: Arc<MongoSandboxStore>,
+        routing: DispatchRouting,
+        registered: bool,
+    ) -> (SandboxReconciler, RuntimeHandle) {
+        let (_, fixture) = setup(0, Duration::ZERO).await;
+        let orphan = fixture
+            .adapter
+            .provision(&SandboxSpec {
+                sandbox_id: "sbx_orphan".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let reconciler = SandboxReconciler::new(
+            store.clone(),
+            fixture.adapter,
+            fixture.policy,
+            "test".into(),
+        )
+        .with_dispatch_routing(routing, store, registered);
+        (reconciler, orphan)
+    }
+
+    pub(in crate::sandbox::reconciliation::sweep) async fn contains_runtime(
+        reconciler: &SandboxReconciler,
+        handle: &RuntimeHandle,
+    ) -> bool {
+        reconciler
+            .adapter
+            .runtime_inventory()
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| &row.handle == handle)
+    }
+
+    pub(in crate::sandbox::reconciliation::sweep) async fn finish(reconciler: &SandboxReconciler) {
+        for _ in 0..8 {
+            if reconciler.run_due(SystemTime::now()).await.unwrap() {
+                return;
+            }
+        }
+        panic!("healthy reconciliation failed to finish");
     }
 }

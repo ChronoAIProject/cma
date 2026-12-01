@@ -5,10 +5,10 @@ mod probe;
 mod races;
 use probe::{Fixture, Pause};
 
-fn ready(original: &Workspace) -> Workspace {
+pub(super) fn ready(original: &Workspace) -> Workspace {
     let mut next = original.clone();
     next.record_resolved_commit("a".repeat(40)).unwrap();
-    next.work.schedule(WorkspaceWorkStep::None, MINUTE.into());
+    next.work.reset_schedule(MINUTE.into());
     next.transition(WorkspaceStatus::Ready, MINUTE.into(), None)
         .unwrap();
     next
@@ -32,7 +32,15 @@ async fn retire(store: &MongoSandboxStore, id: &SandboxId, retired: bool) {
     let mut parent = store.get_sandbox(id).await.unwrap().unwrap();
     let from = parent.status;
     let expected_revision = parent.revision;
-    parent.begin_retirement(MINUTE.into()).unwrap();
+    let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        parent.operation_lease(),
+        "publication-retire".into(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+        "fixture".into(),
+        (layer2_core::seconds_from_rfc3339(MINUTE).unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    parent.begin_retirement(MINUTE.into(), lease).unwrap();
     store
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
@@ -52,9 +60,7 @@ async fn retire(store: &MongoSandboxStore, id: &SandboxId, retired: bool) {
         parent
             .transition(SandboxStatus::Retired, TWO_MINUTES.into(), None)
             .unwrap();
-        parent
-            .work
-            .schedule(SandboxWorkStep::None, TWO_MINUTES.into());
+        parent.work.settle(TWO_MINUTES.into());
         store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 command_revival: None,
@@ -113,14 +119,76 @@ async fn ready_refuses_retiring_retired_and_missing_parent_without_event_or_wake
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn ready_preserves_active_installing_progress_and_single_revision_publication() {
-    for status in [SandboxStatus::Active, SandboxStatus::Installing] {
+async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
+    for bootstrap in [false, true] {
         let mut f = Fixture::new().await;
-        if status == SandboxStatus::Installing {
-            f.parent.status = status;
-            f.parent.revision += 1;
-            f.peer.save_sandbox(1, f.parent.clone()).await.unwrap();
+        if bootstrap {
+            f.parent.id = SandboxId("sbx_ready_bootstrap".into());
+            f.parent.name = "ready-bootstrap".into();
+            f.parent.status = SandboxStatus::Provisioning;
+            f.parent.origin = SandboxOrigin::Lifecycle {
+                operation_id: "fixture-workspace-bootstrap".into(),
+            };
+            f.parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
+                f.original.profile.id.clone(),
+                f.original.profile.revision,
+            )];
+            f.parent.profile.digest =
+                layer2_core::profiles::content_digest(&f.parent.profile.content).unwrap();
+            f.parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+                runtime_id: "fixture-bootstrap-runtime".into(),
+                runtime_version: "fixture-image".into(),
+                provision_generation: Some(1),
+                boot_id: Some("a".repeat(32)),
+                bound_at: NOW.into(),
+            });
+            f.parent.lifecycle.runtime_generation_high_water = 1;
+            f.parent.lifecycle.home = Some(Box::new(
+                crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(
+                    &f.parent.id,
+                ),
+            ));
+            let request = SandboxAdmission::new(
+                f.parent.clone(),
+                SandboxAdmissionName::Exact(f.parent.name.clone()),
+                4,
+                NOW.into(),
+            )
+            .unwrap();
+            let SandboxAdmissionResult::Created(parent) =
+                f.peer.admit_sandbox(request).await.unwrap()
+            else {
+                panic!("the bootstrap parent must be admitted once");
+            };
+            f.parent = parent;
+            f.original = workspace(&f.parent, "wks_bootstrap_manual", "bootstrap-manual");
+            // Retained manual rows cannot qualify for profile bootstrap.
+            f.peer.create_workspace(f.original.clone()).await.unwrap();
+
+            let before = f.rows().await;
+            assert_eq!(
+                f.peer.commit(publication(&f.original)).await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(f.rows().await, before);
+            let mut profile = workspace(&f.parent, "wks_bootstrap_profile", "bootstrap-profile");
+            profile.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+            let WorkspaceAdmissionResult::Created(admitted) = f
+                .peer
+                .admit_workspace(WorkspaceAdmission {
+                    binding: None,
+                    workspace: profile,
+                    kind: WorkspaceAdmissionKind::SandboxProfile,
+                    event_at: NOW.into(),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("the declared profile slot must be newly admitted");
+            };
+            f.original = admitted;
         }
+        let before = f.peer.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
         let (a, b) = tokio::join!(
             f.store.commit(publication(&f.original)),
             f.peer.commit(publication(&f.original))
@@ -132,11 +200,15 @@ async fn ready_preserves_active_installing_progress_and_single_revision_publicat
             Some(ready(&f.original))
         );
         let events = f.peer.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
-        assert_eq!(events.len(), 1);
-        assert!(matches!(
-            events[0].kind,
-            SandboxEventKind::WorkspaceReady { .. }
-        ));
+        assert_eq!(events.len(), before.len() + 1);
+        assert!(events.starts_with(&before));
+        assert_eq!(
+            events.last().unwrap().kind,
+            SandboxEventKind::WorkspaceReady {
+                workspace_id: f.original.id.clone(),
+                resolved_commit: ready(&f.original).resolved_commit.unwrap(),
+            }
+        );
         f.close().await;
     }
 }
@@ -150,21 +222,38 @@ async fn generic_save_cannot_bypass_ready_parent_fence_or_omit_ready_event() {
             retire(&f.peer, &f.parent.id, true).await;
         }
         let before = f.rows().await;
+        let next = ready(&f.original);
+        let wake = f.store.agent_parent_ready.notified();
+        tokio::pin!(wake);
+        wake.as_mut().enable();
         let result = f
             .store
-            .save_workspace(f.original.revision, ready(&f.original))
+            .save_workspace(f.original.revision, next.clone())
             .await;
         if retired {
             assert_eq!(result, Err(SandboxStoreError::Conflict));
             assert_eq!(f.rows().await, before);
+            assert!(tokio::time::timeout(Duration::from_millis(20), wake)
+                .await
+                .is_err());
         } else {
             result.unwrap();
+            tokio::time::timeout(Duration::from_secs(1), wake)
+                .await
+                .unwrap();
+            assert_eq!(
+                f.peer.get_workspace(&f.original.id).await.unwrap(),
+                Some(next.clone())
+            );
             let events = f.peer.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
             assert_eq!(events.len(), 1);
-            assert!(matches!(
+            assert_eq!(
                 events[0].kind,
-                SandboxEventKind::WorkspaceReady { .. }
-            ));
+                SandboxEventKind::WorkspaceReady {
+                    workspace_id: next.id,
+                    resolved_commit: next.resolved_commit.unwrap(),
+                }
+            );
         }
         f.close().await;
     }
@@ -179,9 +268,7 @@ async fn removal_wins_workspace_revision_and_cleanup_completes_after_parent_reti
         removing
             .transition(WorkspaceStatus::Removing, MINUTE.into(), None)
             .unwrap();
-        removing
-            .work
-            .schedule(WorkspaceWorkStep::Remove, MINUTE.into());
+        removing.work.reset_schedule(MINUTE.into());
         f.peer
             .save_workspace(f.original.revision, removing.clone())
             .await
@@ -195,9 +282,7 @@ async fn removal_wins_workspace_revision_and_cleanup_completes_after_parent_reti
         removed
             .transition(WorkspaceStatus::Removed, TWO_MINUTES.into(), None)
             .unwrap();
-        removed
-            .work
-            .schedule(WorkspaceWorkStep::None, TWO_MINUTES.into());
+        removed.work.reset_schedule(TWO_MINUTES.into());
         f.store
             .commit(SandboxTransaction::SaveWorkspaceAndAppend {
                 repository_runtime: None,

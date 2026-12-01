@@ -1,35 +1,43 @@
 //! Failed bindings advance under a protective hold; other checkpoints require success.
 use super::{
     authority::Authority,
-    corrupt, provider_error,
+    binding_holds::BindingResources,
+    corrupt,
+    homes::{HomeInventory, HomeInventoryStep, OrphanLease},
+    provider_error,
+    startup::StartupPage,
     telemetry::{Phase, Telemetry},
-    SandboxReconciler,
+    SandboxReconciler, ShardView,
 };
+use futures_util::future::BoxFuture;
+use layer2_core::agent_ownership::ScopedCursor;
+#[cfg(test)]
+use layer2_core::rfc3339_at;
 use layer2_core::{
-    rfc3339_at,
     sandbox::{
-        store::{
-            InactivityPauseCause, PageRequest, SandboxInactivityPauseRequest, SandboxStoreError,
-        },
+        store::{PageRequest, SandboxStoreError},
         Sandbox, SandboxStatus,
     },
     SandboxId,
 };
-use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment, RuntimeObservation};
+use layer3_adapter::RuntimeObservation;
 use std::{
     collections::{HashSet, VecDeque},
     time::{Duration, SystemTime},
 };
+use tokio::time::Instant;
 
 // Leave five seconds of margin under BackgroundWork's 30-second hard bound.
 // Every external call is inside one of these bounded steps, including grouped
-// fresh ownership checks + cleanup. No pending I/O survives a yielded attempt.
+// fresh ownership checks + cleanup. Only the read-only fleet listing is retained.
 const SLICE: Duration = Duration::from_secs(20);
 const OPERATION: Duration = Duration::from_secs(5);
 const BINDING_OPPORTUNITY: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 pub(super) struct Progress {
+    placement_revision: Option<u64>,
+    orphan_fence: Option<u64>,
     sweep: Sweep,
     binding_refresh: Option<Sweep>,
     refresh_required: bool,
@@ -39,14 +47,15 @@ pub(super) struct Progress {
 struct Sweep {
     phase: Phase,
     inventory: Vec<RuntimeObservation>,
+    inventory_read: Option<RuntimeInventoryRead>,
     authority: Authority,
     binding_cursor: Option<SandboxId>,
     pending_binding: Option<SandboxId>,
     runtime_index: usize,
-    claim_inventory: Option<Box<dyn layer3_adapter::InventoryCursor<NativePoolClaim>>>,
-    home_inventory: Option<Box<dyn layer3_adapter::InventoryCursor<HomeVolumeAttachment>>>,
-    claims: VecDeque<NativePoolClaim>,
-    homes: VecDeque<HomeVolumeAttachment>,
+    home_inventory: Option<HomeInventory>,
+    orphan_custody: Option<OrphanCustody>,
+    custody_page: PageRequest,
+    scoped_binding_cursor: Option<ScopedCursor<String>>,
     candidates: VecDeque<SandboxId>,
     candidate_page: PageRequest,
     candidates_finished: bool,
@@ -54,19 +63,50 @@ struct Sweep {
     explicit_updates_only: bool,
 }
 
+struct RuntimeInventoryRead {
+    started_at: Instant,
+    read: BoxFuture<'static, layer3_adapter::Result<Vec<RuntimeObservation>>>,
+}
+
+#[derive(Default)]
+struct OrphanCustody {
+    storage: BindingResources,
+    bound_handles: HashSet<String>,
+}
+
+impl OrphanCustody {
+    fn from_authority(authority: &Authority, inventory: &[RuntimeObservation]) -> Self {
+        Self {
+            storage: BindingResources::from_global_authority(authority.items.values(), inventory),
+            bound_handles: authority
+                .items
+                .values()
+                .flat_map(|sandbox| {
+                    sandbox
+                        .runtime
+                        .iter()
+                        .chain(sandbox.lifecycle.suspended_runtime.as_deref())
+                })
+                .map(|binding| binding.runtime_id.clone())
+                .collect(),
+        }
+    }
+}
+
 impl Default for Sweep {
     fn default() -> Self {
         Self {
             phase: Phase::Inventory,
             inventory: Vec::new(),
+            inventory_read: None,
             authority: Authority::default(),
             binding_cursor: None,
             pending_binding: None,
             runtime_index: 0,
-            claim_inventory: None,
             home_inventory: None,
-            claims: VecDeque::new(),
-            homes: VecDeque::new(),
+            orphan_custody: None,
+            custody_page: PageRequest::default(),
+            scoped_binding_cursor: None,
             candidates: VecDeque::new(),
             candidate_page: PageRequest::default(),
             candidates_finished: false,
@@ -78,8 +118,27 @@ impl Default for Sweep {
 
 #[path = "reconciliation_schedule.rs"]
 mod schedule;
+#[path = "reconciliation_updates.rs"]
+mod updates;
 
 impl Sweep {
+    fn reset_orphan_inventory(&mut self, authorized: bool) {
+        if self.phase.is_orphan_scan() {
+            self.phase = if authorized {
+                Phase::OrphanInventory
+            } else {
+                Phase::PlatformSpend
+            };
+            self.inventory.clear();
+            self.inventory_read = None;
+            self.runtime_index = 0;
+            self.home_inventory = None;
+            self.orphan_custody = None;
+            self.custody_page = PageRequest::default();
+            self.authority = Authority::default();
+        }
+    }
+
     fn next_binding(&self) -> Option<SandboxId> {
         use std::ops::Bound::{Excluded, Unbounded};
         self.authority
@@ -112,23 +171,68 @@ impl Sweep {
         &mut self,
         reconciler: &SandboxReconciler,
         now: SystemTime,
+        view: Option<&ShardView>,
+        orphan_fence: Option<u64>,
+        shutdown: &tokio::sync::watch::Receiver<bool>,
     ) -> Result<u64, SandboxStoreError> {
+        if view.is_some() && self.phase.is_orphan_scan() {
+            if orphan_fence.is_none() {
+                self.reset_orphan_inventory(false);
+                return Ok(0);
+            }
+            reconciler.check_orphan_claim().await?;
+        }
         match self.phase {
             Phase::Inventory => {
-                self.inventory = reconciler
-                    .adapter
-                    .runtime_inventory()
-                    .await
-                    .map_err(provider_error)?;
+                if view.is_none() {
+                    self.inventory = reconciler
+                        .adapter
+                        .runtime_inventory()
+                        .await
+                        .map_err(provider_error)?;
+                }
                 self.phase = Phase::Authority;
             }
             Phase::Authority => {
+                if let Some(view) = view {
+                    if self.scoped_binding_cursor.is_none() {
+                        // A wake only schedules B1's own lease and deadline
+                        // discovery. It carries no effect or placement authority.
+                        reconciler.store.wake_sandbox_executor();
+                    }
+                    let page = reconciler
+                        .scoped_binding_page(view, self.scoped_binding_cursor.as_ref(), shutdown)
+                        .await?;
+                    match page {
+                        StartupPage::Settled { next } => {
+                            let complete = next.is_none();
+                            self.scoped_binding_cursor = next;
+                            if complete {
+                                self.phase = if orphan_fence.is_some() {
+                                    Phase::OrphanInventory
+                                } else {
+                                    Phase::PlatformSpend
+                                };
+                            }
+                        }
+                        StartupPage::Retry | StartupPage::AuthorityLost => {
+                            // Preserve this page for the next opportunity. A
+                            // new placement discards the enclosing progress.
+                            return Err(SandboxStoreError::Conflict);
+                        }
+                    }
+                    return Ok(0);
+                }
                 let page = reconciler
                     .store
                     .sandbox_runtime_authority(&self.authority.request)
                     .await?;
                 let items = page.items.len() as u64;
                 if self.authority.accept(page)? {
+                    self.orphan_custody = Some(OrphanCustody::from_authority(
+                        &self.authority,
+                        &self.inventory,
+                    ));
                     reconciler
                         .binding_holds
                         .retain_authority(&self.authority.items);
@@ -173,6 +277,7 @@ impl Sweep {
                         sandbox
                             .validate()
                             .map_err(|error| corrupt(&error.to_string()))?;
+                        reconciler.check_current_sandbox(&id)?;
                         reconciler
                             .reconcile_binding(&sandbox, &self.inventory, now, false)
                             .await?
@@ -190,9 +295,40 @@ impl Sweep {
                 self.authority = Authority::default();
                 self.phase = Phase::Runtimes;
             }
+            Phase::OrphanInventory => {
+                let pending = self.inventory_read.get_or_insert_with(|| {
+                    let adapter = reconciler.adapter.clone();
+                    RuntimeInventoryRead {
+                        started_at: Instant::now(),
+                        read: Box::pin(async move { adapter.runtime_inventory().await }),
+                    }
+                });
+                // The timed turn borrows the read. Cancelling that borrow
+                // keeps the provider's in-flight pagination state for retry.
+                let result = pending.read.as_mut().await;
+                tracing::trace!(parent: None, elapsed = ?pending.started_at.elapsed(), "completed fleet inventory read");
+                self.inventory_read = None;
+                self.inventory = result.map_err(provider_error)?;
+                self.phase = Phase::OrphanAuthority;
+                return Ok(self.inventory.len() as u64);
+            }
+            Phase::OrphanAuthority => {
+                return self.read_orphan_custody(reconciler).await;
+            }
             Phase::Runtimes => {
                 if let Some(observed) = self.inventory.get(self.runtime_index) {
-                    let held = reconciler.binding_holds.protects_runtime(observed);
+                    let durably_held = if view.is_some() {
+                        self.orphan_custody
+                            .as_ref()
+                            .ok_or_else(|| {
+                                corrupt("orphan runtime scan requires complete durable custody")
+                            })?
+                            .bound_handles
+                            .contains(observed.handle.as_str())
+                    } else {
+                        false
+                    };
+                    let held = durably_held || reconciler.binding_holds.protects_runtime(observed);
                     if !held {
                         reconciler.reconcile_runtime(observed).await?;
                     }
@@ -200,255 +336,41 @@ impl Sweep {
                     return Ok(u64::from(!held));
                 }
                 self.inventory.clear();
-                self.phase = Phase::ClaimInventory;
-            }
-            Phase::ClaimInventory => {
-                if let Some(pools) = reconciler.adapter.native_pools() {
-                    if self.claim_inventory.is_none() {
-                        self.claim_inventory = pools.claim_inventory_cursor();
-                    }
-                    let items = match &mut self.claim_inventory {
-                        Some(cursor) => cursor.advance().await.map_err(provider_error)?,
-                        None => Some(pools.inventory_claims().await.map_err(provider_error)?),
-                    };
-                    let Some(items) = items else { return Ok(0) };
-                    self.claims = items.into();
-                    self.claim_inventory = None;
-                }
-                self.phase = Phase::Claims;
-            }
-            Phase::Claims => {
-                if let Some(claim) = self.claims.front() {
-                    let held = reconciler
-                        .binding_holds
-                        .contains(&claim.request.home.sandbox_id);
-                    if !held {
-                        reconciler.reconcile_native_claim(claim).await?;
-                    }
-                    self.claims.pop_front();
-                    return Ok(u64::from(!held));
-                }
                 self.phase = Phase::HomeInventory;
             }
             Phase::HomeInventory => {
-                if let Some(homes) = reconciler.adapter.home_volumes() {
-                    if self.home_inventory.is_none() {
-                        self.home_inventory = homes.inventory_cursor();
-                    }
-                    let items = match &mut self.home_inventory {
-                        Some(cursor) => cursor.advance().await.map_err(provider_error)?,
-                        None => Some(homes.inventory().await.map_err(provider_error)?),
+                if self.home_inventory.is_none() {
+                    let lease = match view.and_then(ShardView::work_scope) {
+                        Some(scope) => OrphanLease {
+                            member_instance_id: scope.member_instance_id.into(),
+                            placement_revision: scope.placement_revision,
+                            fence: orphan_fence.ok_or(SandboxStoreError::Conflict)?,
+                        },
+                        None => OrphanLease {
+                            member_instance_id: "fixture-member".into(),
+                            placement_revision: 0,
+                            fence: 0,
+                        },
                     };
-                    let Some(items) = items else { return Ok(0) };
-                    self.homes = items.into();
-                    self.home_inventory = None;
+                    let custody = self.orphan_custody.take().ok_or_else(|| {
+                        corrupt("orphan home scan requires complete durable custody")
+                    })?;
+                    self.home_inventory = Some(HomeInventory::new(lease, custody.storage));
                 }
-                self.phase = Phase::Homes;
-            }
-            Phase::Homes => {
-                if let Some(home) = self.homes.front() {
-                    let held = reconciler.binding_holds.contains(&home.request.sandbox_id);
-                    if !held {
-                        reconciler.reconcile_home(home).await?;
-                    }
-                    self.homes.pop_front();
-                    return Ok(u64::from(!held));
-                }
-                self.phase = Phase::PlatformSpend;
-            }
-            Phase::PlatformSpend => {
-                // Once per sweep; a closure entered here alerts from the one
-                // writer whose guarded update inserted it.
-                self.platform_stop = reconciler.platform_spend_stop(now).await;
-                self.phase = Phase::Policy;
-                return Ok(1);
-            }
-            Phase::Policy => {
-                self.explicit_updates_only = !self.platform_stop
-                    && reconciler.automatic_pause_threshold(now).await?.is_none();
-                self.phase = if !self.explicit_updates_only || reconciler.released.is_some() {
-                    Phase::Candidates
-                } else {
-                    Phase::Complete
-                };
-            }
-            Phase::Candidates => {
-                if self.candidates_finished {
-                    self.phase = Phase::Complete;
-                } else {
-                    let page = reconciler
-                        .store
-                        .sandbox_maintenance_candidates(&self.candidate_page)
-                        .await?;
-                    let mut previous = self.candidate_page.cursor.as_deref();
-                    for id in &page.items {
-                        if previous.is_some_and(|previous| previous >= id.as_str()) {
-                            return Err(corrupt(
-                                "maintenance candidate scan is not strictly ordered",
-                            ));
-                        }
-                        previous = Some(id.as_str());
-                    }
-                    if page.items.len() > usize::from(self.candidate_page.limit)
-                        || page.next.as_ref().is_some_and(|next| {
-                            page.items.is_empty() || previous != Some(next.as_str())
-                        })
-                    {
-                        return Err(corrupt("maintenance candidate scan did not advance"));
-                    }
-                    self.candidates_finished = page.next.is_none();
-                    self.candidate_page.cursor = page.next;
-                    self.candidates = page.items.into();
-                    if !self.candidates.is_empty() {
-                        self.phase = Phase::Profiles;
+                let inventory = self.home_inventory.as_mut().expect("inventory initialized");
+                match inventory.advance(reconciler, reconciler).await? {
+                    HomeInventoryStep::Yielded => {}
+                    HomeInventoryStep::Complete => self.phase = Phase::PlatformSpend,
+                    HomeInventoryStep::AuthorityLost => {
+                        self.reset_orphan_inventory(true);
+                        return Err(SandboxStoreError::Conflict);
                     }
                 }
+                return Ok(0);
             }
-            Phase::Profiles => {
-                let id = self
-                    .candidates
-                    .front()
-                    .expect("candidate is retained until admission finishes");
-                if reconciler.binding_holds.contains(id.as_str()) {
-                    self.next_candidate();
-                    return Ok(0);
-                }
-                if !self.explicit_updates_only {
-                    if let Some(agents) = &reconciler.profile_agents {
-                        if agents.reconcile_profile_agents(id).await.is_err() {
-                            tracing::warn!(parent: None, phase = "profiles", reason = "unavailable", "automatic profile agent reconciliation failed");
-                        }
-                    }
-                }
-                self.phase = Phase::RuntimeUpdates;
-                return Ok(1);
-            }
-            Phase::RuntimeUpdates => {
-                if self.skip_held_candidate(reconciler) {
-                    return Ok(0);
-                }
-                // A platform spend stop defers managed runtime updates: their
-                // rotation starts a runtime even on a paused Sandbox, and an
-                // outstanding one would keep the candidate from the pause.
-                // They run again after the lift (decision 26).
-                if reconciler.platform_spend_stop(now).await {
-                    self.phase = Phase::IdlePause;
-                    return Ok(0);
-                }
-                let id = self
-                    .candidates
-                    .front()
-                    .expect("candidate is retained until admission finishes");
-                if reconciler
-                    .reconcile_runtime_update(id, now, !self.explicit_updates_only)
-                    .await?
-                {
-                    self.next_candidate();
-                } else {
-                    self.phase = Phase::IdlePause;
-                }
-                return Ok(1);
-            }
-            Phase::IdlePause => {
-                if self.skip_held_candidate(reconciler) {
-                    return Ok(0);
-                }
-                // A sweep can yield or retry after policy changes. Never carry
-                // enablement, grace or a threshold across an admission attempt.
-                // A platform spend stop is a platform action, not inactivity.
-                // Re-read per candidate (cached per interval): a lift mid-sweep
-                // must not keep pausing with the platform notice.
-                self.platform_stop = reconciler.platform_spend_stop(now).await;
-                let (pause_after_seconds, cause) = if self.platform_stop {
-                    (0, InactivityPauseCause::PlatformSpendStop)
-                } else {
-                    let Some(threshold) = reconciler.automatic_pause_threshold(now).await? else {
-                        // An unrelated candidate must not hide a later explicit
-                        // update when automatic inactivity maintenance is off.
-                        self.explicit_updates_only = true;
-                        self.next_candidate();
-                        return Ok(0);
-                    };
-                    (threshold, InactivityPauseCause::Inactivity)
-                };
-                let sandbox_id = self
-                    .candidates
-                    .front()
-                    .expect("candidate is retained until admission finishes")
-                    .clone();
-                let outcome = reconciler
-                    .store
-                    .schedule_inactivity_pause(SandboxInactivityPauseRequest {
-                        sandbox_id: sandbox_id.clone(),
-                        requested_at: rfc3339_at(now),
-                        pause_after_seconds,
-                        auto_pause_enabled: true,
-                        expected_policy_revision: None,
-                        cause,
-                    })
-                    .await?;
-                tracing::info!(parent: None,
-                    sandbox_id = %sandbox_id,
-                    outcome = ?outcome,
-                    threshold_seconds = pause_after_seconds,
-                    "automatic sandbox pause decision"
-                );
-                self.next_candidate();
-                return Ok(1);
-            }
-            Phase::Complete => {}
+            _ => return self.step_maintenance(reconciler, now, view).await,
         }
         Ok(0)
-    }
-
-    // A binding refresh can introduce a hold while this candidate is retained
-    // midway through maintenance. Recheck at every admission boundary.
-    fn skip_held_candidate(&mut self, reconciler: &SandboxReconciler) -> bool {
-        if self
-            .candidates
-            .front()
-            .is_some_and(|id| reconciler.binding_holds.contains(id.as_str()))
-        {
-            self.next_candidate();
-            return true;
-        }
-        false
-    }
-
-    fn next_candidate(&mut self) {
-        self.candidates.pop_front();
-        self.phase = if self.candidates.is_empty() {
-            Phase::Candidates
-        } else {
-            Phase::Profiles
-        };
-    }
-}
-
-impl SandboxReconciler {
-    async fn automatic_pause_threshold(
-        &self,
-        now: SystemTime,
-    ) -> Result<Option<u64>, SandboxStoreError> {
-        let policy = self.policy.current_sandbox_policy().await.map_err(|_| {
-            SandboxStoreError::Unavailable("sandbox maintenance policy is unavailable".into())
-        })?;
-        if !self
-            .policy
-            .automatic_pause_allowed(&rfc3339_at(now))
-            .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable(
-                    "automatic pause enablement policy is unavailable".into(),
-                )
-            })?
-        {
-            tracing::debug!(parent: None,
-                "automatic sandbox pause is disabled or within its enablement grace period"
-            );
-            return Ok(None);
-        }
-        Ok(Some(policy.inactivity_pause_after_seconds))
     }
 }
 
@@ -461,7 +383,7 @@ fn terminal_retired_without_binding(sandbox: &Sandbox) -> bool {
     sandbox.status == SandboxStatus::Retired
         && sandbox.runtime.is_none()
         && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.lifecycle.operation.is_none()
+        && sandbox.in_flight_operation().is_none()
         && !sandbox.requires_runtime_loss_recovery()
         && sandbox.lifecycle.home.as_ref().is_none_or(|home| {
             home.released
@@ -475,3 +397,80 @@ fn terminal_retired_without_binding(sandbox: &Sandbox) -> bool {
 #[cfg(test)]
 #[path = "reconciliation_sweep_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod b6_mongo_contracts {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn cold_sweep_acquisition_requires_scalar_dates() {
+        super::tests::cold_sweep_and_retirement_authority().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn malformed_global_claims_hold_orphans() {
+        super::tests::schedule_tests::malformed_global_claims_hold_orphans().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b6_mongo_scope_filters_owned_buckets_before_page_and_resume() {
+        super::tests::cadence_tests::mongo_owned_pages().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn partial_authority_never_reclaims_and_retries_only_the_unfinished_page() {
+        super::tests::policy_tests::partial_authority().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn nonleader_never_reclaims_orphan_after_partial_scan() {
+        super::tests::policy_tests::nonleader_authority().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn rank_zero_preserves_runtime_alias_custodied_by_another_replica() {
+        super::tests::cadence_tests::mongo_foreign_runtime_alias().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn rank_zero_preserves_quarantined_provider_aliases() {
+        let (db, store, _) = super::tests::fixtures::mongo::traced_mongo().await;
+        let (leader, _) = super::tests::cadence_tests::two_replicas(&db).await;
+        store.exercise_quarantined_custody(&db, Some(leader)).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn fleet_inventory_resumes_until_rank_zero_changes() {
+        super::tests::schedule_tests::resumes_slow_fleet_inventory().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn explicit_updates_defer_to_existing_worker_ownership() {
+        super::tests::policy_tests::explicit_updates::mongo_explicit_update_owner().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn two_daily_boundaries_and_release_drift_never_start_update() {
+        super::tests::policy_tests::explicit_updates::mongo_release_drift().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn only_admitted_manual_target_resumes_after_spend_lifts() {
+        super::tests::policy_tests::explicit_updates::mongo_spend_lift().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn shard_takeover_resumes_fencing_rollback_on_recorded_image() {
+        super::tests::policy_tests::explicit_updates::rollback_takeover().await;
+    }
+}

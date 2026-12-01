@@ -94,25 +94,35 @@ async fn unconfirmed_desktop_runtime_blocks_manual_update() {
     assert_eq!(sandbox, before);
 }
 
+fn operation_successor(sandbox: &Sandbox, id: &str, kind: MajorOpKind) -> ActiveOpLease {
+    let admitted_at_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        id.into(),
+        kind,
+        "fixture-worker".into(),
+        admitted_at_ms,
+    )
+    .unwrap()
+}
+
 fn paused_runtime_sandbox() -> Sandbox {
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_paused", "owner", SandboxStatus::Active, 4),
         false,
     );
-    sandbox.begin_pause(NOW.into(), None).unwrap();
-    for pause_step in [
-        Sandbox::complete_lifecycle_persistent_pause,
-        Sandbox::complete_lifecycle_agent_pause,
-        Sandbox::complete_lifecycle_runtime_suspension,
-        Sandbox::publish_lifecycle_paused,
-    ] {
-        let fence = sandbox
-            .work
-            .claim("fixture-worker".into(), NOW, "2026-09-05T01:00:00Z".into())
-            .unwrap();
-        pause_step(&mut sandbox, "fixture-worker", fence, NOW.into()).unwrap();
-    }
+    let pause = operation_successor(&sandbox, "fixture-pause", MajorOpKind::PauseSandbox);
+    sandbox
+        .begin_pause(NOW.into(), None, pause.clone())
+        .unwrap();
+    assert_eq!(sandbox.in_flight_operation(), Some(&pause));
+    sandbox
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, NOW.into())
+        .unwrap();
     assert_eq!(sandbox.status, SandboxStatus::Paused);
+    assert_eq!(sandbox.operation_lease(), Some(&pause));
+    assert!(sandbox.in_flight_operation().is_none());
     sandbox.validate().unwrap();
     sandbox
 }
@@ -146,16 +156,16 @@ async fn paused_runtime_advertises_only_an_exact_manual_target() {
 
 #[test]
 fn reviving_runtime_projects_the_pinned_followup_after_release_drift() {
-    use layer2_core::sandbox::SandboxReviveCause;
-
     let mut sandbox = paused_runtime_sandbox();
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let revive = operation_successor(&sandbox, "fixture-revive", MajorOpKind::ReviveSandbox);
     sandbox
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .begin_revive_with_followup_update(target.clone(), NOW.into(), revive.clone())
         .unwrap();
     assert_eq!(sandbox.status, SandboxStatus::Reviving);
+    assert_eq!(sandbox.in_flight_operation(), Some(&revive));
     assert!(sandbox.runtime_update_request().is_none());
     let original = &sandbox.retained_runtime_binding().unwrap().runtime_version;
-    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let newer = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
 
     for latest in [&target, &newer] {
@@ -163,7 +173,11 @@ fn reviving_runtime_projects_the_pinned_followup_after_release_drift() {
             Arc::new(InMemorySandboxStore::default()),
             latest.clone(),
         );
-        let view = SandboxRuntimeUpdateView::project(&sandbox, &service, Some(&target));
+        let view = SandboxRuntimeUpdateView::project(
+            &sandbox,
+            &service,
+            sandbox.pending_followup_update(),
+        );
         assert_eq!(view.state, SandboxRuntimeUpdateStatus::Queued);
         assert_eq!(view.current_version.as_deref(), Some(original.as_str()));
         assert_eq!(view.target_version.as_deref(), Some(target.as_str()));

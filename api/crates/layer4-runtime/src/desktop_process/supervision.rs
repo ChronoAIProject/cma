@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use tokio::sync::{oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::restart_budget::RestartBudget;
 use super::transport::authenticate;
-use super::{DesktopGeneration, DesktopProcess, DesktopState, DesktopUnavailable};
+use super::{DesktopGeneration, DesktopLaunch, DesktopProcess, DesktopState, DesktopUnavailable};
 use crate::config::RuntimeConfig;
 
 enum State {
@@ -17,7 +17,7 @@ enum State {
 }
 
 enum ProcessOwner {
-    Starting(Box<DesktopProcess>),
+    Starting,
     Running(JoinHandle<()>),
     Stopped,
 }
@@ -26,16 +26,20 @@ pub(crate) struct Supervision {
     config: RuntimeConfig,
     state: watch::Sender<State>,
     shutdown: watch::Sender<bool>,
+    launch: DesktopLaunch,
+    identity: watch::Sender<Option<(i32, u64)>>,
     owner: Mutex<ProcessOwner>,
 }
 
 impl Supervision {
-    pub(super) fn new(config: RuntimeConfig, initial: DesktopProcess) -> Self {
+    pub(super) fn new(config: RuntimeConfig) -> Self {
         Self {
             config,
             state: watch::Sender::new(State::Starting),
             shutdown: watch::Sender::new(false),
-            owner: Mutex::new(ProcessOwner::Starting(Box::new(initial))),
+            launch: DesktopLaunch::default(),
+            identity: watch::Sender::new(None),
+            owner: Mutex::new(ProcessOwner::Starting),
         }
     }
 
@@ -56,26 +60,49 @@ impl Supervision {
         }
     }
 
+    pub(super) fn live_process_identity(&self) -> Option<(i32, u64)> {
+        (*self.identity.borrow())
+            .filter(|&(pid, ticks)| super::guardian::leader_start_ticks(pid) == Some(ticks))
+    }
+
     pub(crate) async fn start_background(&self, startup_limit: Duration) {
+        let config = self.config.clone();
+        self.start_with(startup_limit, move |gate| gate.start(config.clone()))
+            .await;
+    }
+
+    pub(super) async fn start_with<Fut>(
+        &self,
+        startup_limit: Duration,
+        mut launch: impl FnMut(DesktopLaunch) -> Fut + Send + 'static,
+    ) where
+        Fut: Future<Output = crate::failure::Result<Option<DesktopProcess>>> + Send + 'static,
+    {
         let mut owner = self.owner.lock().await;
-        if !matches!(*owner, ProcessOwner::Starting(_)) {
+        if !matches!(*owner, ProcessOwner::Starting) || *self.shutdown.borrow() {
             return;
         }
-        let ProcessOwner::Starting(initial) = std::mem::replace(&mut *owner, ProcessOwner::Stopped)
-        else {
-            unreachable!("desktop startup ownership checked")
-        };
-        let config = self.config.clone();
         let mut driver = Recovery {
             state: self.state.clone(),
             shutdown: self.shutdown.subscribe(),
+            identity: self.identity.clone(),
             budget: RestartBudget::new(),
             startup_limit,
         };
+        let gate = self.launch.clone();
         *owner = ProcessOwner::Running(tokio::spawn(async move {
-            driver
-                .run(*initial, || DesktopProcess::start(&config), None)
-                .await;
+            if *driver.shutdown.borrow() {
+                return;
+            }
+            let mut launch = move || launch(gate.clone());
+            match launch().await {
+                Ok(Some(initial)) => driver.run(initial, launch, None).await,
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(?error, "initial desktop could not launch");
+                    driver.state.send_replace(State::Failed);
+                }
+            }
         }));
     }
 
@@ -93,34 +120,32 @@ impl Supervision {
     }
 
     pub(super) async fn shutdown(&self) {
-        self.shutdown.send_replace(true);
+        self.signal_shutdown();
         let mut owner = self.owner.lock().await;
-        match std::mem::replace(&mut *owner, ProcessOwner::Stopped) {
-            ProcessOwner::Running(task) => {
-                if let Err(error) = task.await {
-                    tracing::error!(%error, "desktop supervisor task failed");
-                }
+        if let ProcessOwner::Running(task) = &mut *owner {
+            if let Err(error) = task.await {
+                tracing::error!(%error, "desktop supervisor task failed");
             }
-            ProcessOwner::Starting(mut child) => {
-                if let Err(error) = child.finish(false).await {
-                    tracing::error!(%error, "initial desktop cleanup failed");
-                    child.fence();
-                }
-            }
-            ProcessOwner::Stopped => {}
         }
+        *owner = ProcessOwner::Stopped;
+    }
+
+    fn signal_shutdown(&self) {
+        self.launch.close();
+        self.shutdown.send_replace(true);
     }
 }
 
 impl Drop for Supervision {
     fn drop(&mut self) {
-        self.shutdown.send_replace(true);
+        self.signal_shutdown();
     }
 }
 
 struct Recovery {
     state: watch::Sender<State>,
     shutdown: watch::Receiver<bool>,
+    identity: watch::Sender<Option<(i32, u64)>>,
     budget: RestartBudget,
     startup_limit: Duration,
 }
@@ -133,18 +158,21 @@ enum End {
 }
 
 impl Recovery {
-    async fn run(
+    async fn run<Fut>(
         &mut self,
         initial: DesktopProcess,
-        mut launch: impl FnMut() -> crate::failure::Result<DesktopProcess>,
+        mut launch: impl FnMut() -> Fut,
         mut first_ready: Option<oneshot::Sender<()>>,
-    ) {
+    ) where
+        Fut: Future<Output = crate::failure::Result<Option<DesktopProcess>>>,
+    {
         let initial_started = Instant::now();
-        let mut next = Ok(initial);
+        let mut next = Ok(Some(initial));
         let mut attempt = 0_u64;
         loop {
             let retry = match next {
-                Ok(mut child) => {
+                Ok(Some(mut child)) => {
+                    self.identity.send_replace(child.live_process_identity());
                     let (end, ready_since) =
                         self.drive(&mut child, attempt, first_ready.take()).await;
                     let failed_at = Instant::now();
@@ -167,6 +195,7 @@ impl Recovery {
                     if delay.is_some() || matches!(end, End::Shutdown) {
                         self.state.send_replace(State::Restarting);
                     }
+                    self.identity.send_replace(None);
                     let result = match &end {
                         End::Uncertain(error) => Err(error.clone()),
                         _ => child.finish(matches!(end, End::Exit)).await,
@@ -194,6 +223,7 @@ impl Recovery {
                     }
                     delay
                 }
+                Ok(None) => return,
                 Err(error) => {
                     tracing::warn!(%error, attempt, "replacement desktop did not start");
                     self.record_failure(Instant::now(), None)
@@ -204,15 +234,7 @@ impl Recovery {
             if !wait_to_retry(self.shutdown.clone(), delay).await {
                 return;
             }
-            // Holding the watch read guard orders the spawn against shutdown
-            // publishing its stop signal, including at the end of backoff.
-            next = {
-                let shutdown = self.shutdown.borrow();
-                if *shutdown {
-                    return;
-                }
-                launch()
-            };
+            next = launch().await;
             attempt = attempt.saturating_add(1);
         }
     }

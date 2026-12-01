@@ -11,7 +11,8 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::AgentOutputCommit;
 use crate::sandbox::{
-    AgentConversationError, AgentMessageAssembly, AgentOutputCategory, AgentUpdateOutcome,
+    AgentConversationError, AgentMessageAssembly, AgentOutputCategory, AgentStatus,
+    AgentUpdateOutcome,
 };
 use crate::{seconds_from_rfc3339, AgentId};
 
@@ -65,7 +66,7 @@ impl DurableAgentUpdateRecorder {
                 Some(guard) => guard
                     .project(&persisted)
                     .map_err(|_| AgentConversationError::StaleGeneration)?,
-                None if persisted.work.step.fences_conversation_output() => {
+                None if persisted.status == AgentStatus::Restarting => {
                     return Err(AgentConversationError::StaleGeneration);
                 }
                 None => persisted.clone(),

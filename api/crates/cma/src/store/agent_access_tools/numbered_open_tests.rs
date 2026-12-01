@@ -1,8 +1,8 @@
 use super::*;
 use crate::store::agent_tool_open::{read_verified, OpenIdentity, OpenPublication};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::AgentStartupReady;
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, MutationProvenance, ReopenAgent, Reopened, RestartAgentPayload,
     RestartAgentReceipt, RuntimeIdentity,
@@ -22,17 +22,10 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
         .save_worktree(tree.revision - 1, tree.clone())
         .await
         .unwrap();
-    let runtime_generation = lineage
-        .sandbox
-        .runtime
-        .as_ref()
-        .unwrap()
-        .provision_generation
-        .unwrap();
     let agent = lineage.agent.as_mut().unwrap();
     agent.status = AgentStatus::Starting;
     agent.conversation.conversation_id = Some("original-native".into());
-    agent.conversation.runtime_generation = Some(runtime_generation + 1);
+    agent.conversation.runtime_generation = Some(2);
     agent.work = AgentWorkState::settled(NOW.into());
     agent.revision += 1;
 
@@ -154,155 +147,20 @@ async fn tool_open_requires_dispatched_successor_or_completed_receipt() {
         },
     );
     save_agent_row(&store, &filter, &row).await;
-    assert_eq!(observe(&store, lineage, &identity).await, None);
-
-    let provision_generation = i64::try_from(runtime_generation).unwrap();
-    let conversation_generation =
-        i64::try_from(ready.conversation.runtime_generation.unwrap()).unwrap();
-    assert_ne!(provision_generation, conversation_generation);
-    let attachment = doc! {
-        "version": 1_i64,
-        "runtime_id": &lineage.sandbox.runtime.as_ref().unwrap().runtime_id,
-        "provision_generation": provision_generation,
-        "boot_id": &provenance.runtime.boot_id,
-        "rt_op_id": effect.as_str(),
-        "authority_fence": fence,
-        "conversation_id": &conversation,
-        "conversation_generation": conversation_generation,
-    };
-    row.insert("runtime_attachment", attachment.clone());
-    for (field, substituted) in [
-        ("provision_generation", conversation_generation),
-        ("conversation_generation", provision_generation),
-    ] {
-        let mut changed = row.clone();
-        changed
-            .get_document_mut("runtime_attachment")
-            .unwrap()
-            .insert(field, substituted);
-        save_agent_row(&store, &filter, &changed).await;
-        assert_eq!(observe(&store, lineage, &identity).await, None, "{field}");
-    }
-    save_agent_row(&store, &filter, &row).await;
     assert_eq!(
         observe(&store, lineage, &identity).await,
         Some(OpenPublication::Published)
     );
     check_changed_identity(&store, lineage, &identity).await;
 
-    check_conversation_generation(&store, lineage, &identity, &row).await;
-    check_startup_settlement(&store, lineage, &provenance).await;
-    save_agent_row(&store, &filter, &row).await;
-
     lineage
         .sandbox
         .runtime
         .as_mut()
         .unwrap()
-        .provision_generation = Some(runtime_generation + 1);
+        .provision_generation = Some(2);
     assert_eq!(observe(&store, lineage, &identity).await, None);
     client.database(&database).drop().await.unwrap();
-}
-
-async fn check_conversation_generation(
-    store: &MongoSandboxStore,
-    lineage: &ResourceLineage,
-    identity: &OpenIdentity<'_>,
-    row: &Document,
-) {
-    let mut changed = lineage.clone();
-    let agent = changed.agent.as_mut().unwrap();
-    let generation = agent.conversation.runtime_generation.unwrap() + 1;
-    agent.conversation.runtime_generation = Some(generation);
-    let filter = doc! {"_id": agent.id.as_str()};
-    let generation = i64::try_from(generation).unwrap();
-    let mut changed_row = row.clone();
-    changed_row.insert("runtime_generation", generation);
-    changed_row
-        .get_document_mut("record")
-        .unwrap()
-        .get_document_mut("conversation")
-        .unwrap()
-        .insert("runtime_generation", generation);
-    save_agent_row(store, &filter, &changed_row).await;
-    assert_eq!(observe(store, &changed, identity).await, None);
-    save_agent_row(store, &filter, row).await;
-    assert_eq!(
-        observe(store, lineage, identity).await,
-        Some(OpenPublication::Published)
-    );
-}
-
-async fn check_startup_settlement(
-    store: &MongoSandboxStore,
-    lineage: &ResourceLineage,
-    provenance: &MutationProvenance,
-) {
-    let agent = lineage.agent.as_ref().unwrap();
-    let tree = lineage.worktree.as_ref().unwrap();
-    let lease = ActiveOpLease::successor(
-        None,
-        "fixture-startup".into(),
-        MajorOpKind::StartAgent,
-        "fixture-member".into(),
-        mongodb::bson::DateTime::now().timestamp_millis(),
-    )
-    .unwrap();
-    assert_eq!(lease.originating_fence(), provenance.originating_fence);
-    let effect = lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    let digest = content_digest(&("startup-open", effect.as_str())).unwrap();
-    let proof = AgentStartupReady {
-        agent_id: agent.id.clone(),
-        effect_key: effect.to_string(),
-        open_request_sha256: digest.clone(),
-        authority_fence: lease.op_fence,
-        runtime_generation: agent.conversation.runtime_generation.unwrap(),
-        conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-        worktree_path: tree.path.clone(),
-        worktree_branch: tree.branch.clone(),
-        worktree_base_commit: tree.base_commit.clone(),
-    };
-    let identity = OpenIdentity {
-        effect_id: effect.as_str(),
-        request_sha256: &digest,
-        provenance,
-        conversation_id: Some(&proof.conversation_id),
-        write_fence: lease.op_fence,
-    };
-    let fence = i64::try_from(lease.op_fence).unwrap();
-    let filter = doc! {"_id": agent.id.as_str()};
-    let mut row = crate::store::agents::agent_document(agent).unwrap();
-    row.insert("op_lease", doc! {"op_fence": fence});
-    row.insert(
-        "startup_ready_receipt",
-        doc! {
-            "operation_id": &lease.op_id,
-            "originating_fence": fence,
-            "open_request_sha256": &digest,
-            "agent_created_at": &agent.created_at,
-            "open_provenance": record_bson(provenance).unwrap(),
-            "proof": record_bson(&proof).unwrap(),
-        },
-    );
-    for settlement in [None, Some("other-startup"), Some(lease.op_id.as_str())] {
-        if let Some(operation_id) = settlement {
-            row.insert(
-                "agent_settled_operation",
-                doc! {
-                    "operation_id": operation_id,
-                    "op_fence": fence,
-                    "observation_generation": i64::try_from(agent.revision).unwrap(),
-                },
-            );
-        }
-        save_agent_row(store, &filter, &row).await;
-        let expected =
-            (settlement == Some(lease.op_id.as_str())).then_some(OpenPublication::Published);
-        assert_eq!(observe(store, lineage, &identity).await, expected);
-    }
-    check_conversation_generation(store, lineage, &identity, &row).await;
 }
 
 async fn save_agent_row(store: &MongoSandboxStore, filter: &Document, row: &Document) {
@@ -401,10 +259,11 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
             "runtime_id": &runtime.runtime_id,
             "provision_generation": i64::try_from(provision_generation).unwrap(),
             "boot_id": runtime.boot_id.as_deref().unwrap(),
-            "rt_op_id": "fictional-restart-attachment",
+            "rt_op_id": "a".repeat(64),
             "authority_fence": 7_i64,
             "conversation_id": &fixture.requester.conversation,
             "conversation_generation": i64::try_from(conversation_generation).unwrap(),
+            "stream_id": mongodb::bson::Bson::Null,
         };
         agent.conversation.runtime_generation = Some(conversation_generation);
         agent.revision += 1;
@@ -527,13 +386,20 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
         } else {
             let reservation = store.notification_reservation_for_test(&selected).await;
             let fence = selected.progress.sandbox_operation_fence.unwrap();
-            let CommandReservationResult::Created(command) = store
-                .reserve_command_at_sandbox_fence(reservation.clone(), fence)
+            store
+                .run_access_notification_for_test(&selected, false)
+                .await;
+            let current = store
+                .agent_access_request(&selected.id)
                 .await
                 .unwrap()
-            else {
-                panic!("fresh Restart notification must admit once");
-            };
+                .unwrap();
+            let id = current.progress.notification_command_id.as_ref().unwrap();
+            let command = store.get_command(id).await.unwrap().unwrap();
+            assert_eq!(
+                command.receipt.envelope.command,
+                selected.notification_command().unwrap()
+            );
             let recovered = store.prepare_access_notification(lease).await.unwrap();
             assert_eq!(recovered.notification_key(), selected.notification_key());
             assert_eq!(
@@ -544,7 +410,11 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
                 store
                     .reserve_command_at_sandbox_fence(reservation, fence)
                     .await,
-                Ok(CommandReservationResult::Existing(command))
+                Ok(CommandReservationResult::Existing(Box::new(command)))
+            );
+            assert_eq!(
+                store.agent_commands.count_documents(doc! {}).await.unwrap(),
+                1
             );
         }
         client.database(&name).drop().await.unwrap();

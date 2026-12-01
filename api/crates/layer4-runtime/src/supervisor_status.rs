@@ -14,7 +14,8 @@ impl Supervisor {
     ) -> layer3_adapter::RuntimeStartupPolicyObservation {
         layer3_adapter::RuntimeStartupPolicyObservation {
             runtime,
-            legacy_journal_recovery_enabled: self.config.legacy_journal_recovery_enabled,
+            // Contract 4 uses indexed recovery and has no serving V1 override.
+            legacy_journal_recovery_enabled: false,
         }
     }
 
@@ -27,10 +28,10 @@ impl Supervisor {
             generation: self.config.generation,
             home_identity: self.config.home_identity.clone().ok_or_else(invalid)?,
         };
-        let observation = layer3_adapter::RuntimeLedgerObservation {
+        let observation = layer3_adapter::RuntimeLedgerObservation::new(
             runtime,
-            ledger: self.mutations.observation().await?,
-        };
+            self.mutations.observation().await?,
+        );
         observation.validate_for(&request).map_err(|_| invalid())?;
         Ok(observation)
     }
@@ -97,10 +98,6 @@ impl Supervisor {
             agent_skill_install: true,
             agent_skill_upgrade: false,
             agent_model_catalog: true,
-            // Advertised only by the negotiated HTTP status response. Embedded
-            // status in legacy Workspace protocols must retain its original shape.
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             sandbox_id: request.sandbox_id.clone(),
@@ -108,8 +105,8 @@ impl Supervisor {
             home_identity: request.home_identity.clone(),
             boot_id: self.boot_id.clone(),
             installation_ready,
-            credential_ready: matches!(*phase, Phase::Credentialed | Phase::RestoreCredentialed),
-            restore_pending: matches!(*phase, Phase::RestorePending | Phase::RestoreCredentialed),
+            credential_ready: *phase == Phase::Credentialed,
+            restore_pending: false,
             agent_processes: self
                 .agents
                 .read()

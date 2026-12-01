@@ -201,7 +201,7 @@ async fn canary_profile_requires_its_exact_owner_revision_and_lifecycle_origin()
     retired.retired_at = Some(LATER.into());
     retired.purge_after = Some(LATER.into());
     retired.updated_at = LATER.into();
-    retired.work = SandboxWorkState::new(SandboxWorkStep::Purge, LATER.into());
+    retired.work = SandboxWorkState::settled(LATER.into());
     replay_store
         .save_sandbox(first.revision, retired.clone())
         .await

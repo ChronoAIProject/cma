@@ -230,9 +230,9 @@ impl FrozenEvidence {
         for (evidence, metric) in payload.metrics.iter().zip([
             SourceMetric::CpuCounter,
             SourceMetric::WorkingSet,
-            SourceMetric::PvcUsed,
+            SourceMetric::VolumeUsed,
         ]) {
-            if evidence.metric_code != metric_code(metric)
+            if evidence.metric_code != metric.usage_stream_code()
                 || evidence.quantity_unit != unit(metric)
                 || evidence.intervals.first().map(|row| row.from_ms) != Some(payload.scope.from_ms)
                 || evidence.intervals.last().map(|row| row.to_ms) != Some(payload.scope.to_ms)
@@ -341,7 +341,7 @@ fn metric_evidence(intervals: Vec<CoverageInterval>) -> Result<Vec<MetricEvidenc
     [
         SourceMetric::CpuCounter,
         SourceMetric::WorkingSet,
-        SourceMetric::PvcUsed,
+        SourceMetric::VolumeUsed,
     ]
     .into_iter()
     .map(|metric| {
@@ -356,7 +356,7 @@ fn metric_evidence(intervals: Vec<CoverageInterval>) -> Result<Vec<MetricEvidenc
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| BatchError::Invalid)?;
         Ok(MetricEvidence {
-            metric_code: metric_code(metric).to_owned(),
+            metric_code: metric.usage_stream_code().to_owned(),
             quantity_unit: unit(metric).to_owned(),
             coverage: coverage(&rows),
             intervals: rows,
@@ -415,10 +415,10 @@ fn valid_interval(row: &CoverageInterval) -> bool {
                     row.expected_ms == if allocation.is_some() { duration } else { 0 }
                 }
                 MeasurementStatus::NotRunning => {
-                    !row.metric.is_pvc() && allocation.is_some() && row.expected_ms == 0
+                    !row.metric.is_volume() && allocation.is_some() && row.expected_ms == 0
                 }
                 MeasurementStatus::NotAllocated => {
-                    row.metric.is_pvc() && allocation.is_some() && row.expected_ms == 0
+                    row.metric.is_volume() && allocation.is_some() && row.expected_ms == 0
                 }
                 _ => false,
             };
@@ -440,14 +440,6 @@ fn valid_interval(row: &CoverageInterval) -> bool {
     }
 }
 
-fn metric_code(metric: SourceMetric) -> &'static str {
-    match metric {
-        SourceMetric::CpuCounter => "cma.sandbox.cpu.runtime_core_seconds",
-        SourceMetric::WorkingSet => "cma.sandbox.ram.working_set_gib_seconds",
-        SourceMetric::PvcUsed => "cma.sandbox.disk.pvc_used_gib_seconds",
-        SourceMetric::PvcCapacity => "cma.sandbox.disk.pvc_capacity_gib_seconds",
-    }
-}
 fn coverage(rows: &[CoverageInterval]) -> MetricCoverage {
     let mut result = MetricCoverage::default();
     for row in rows {

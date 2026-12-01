@@ -1,66 +1,6 @@
 use super::*;
 use super::{startup_lease, write_open_fence};
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn mongo_provider_relay_predecessor_matches_opaque_open_identity() {
-    let f = Fixture::new().await;
-    let attachment = f.open(&f.source).await;
-    f.source.confirm_open(&attachment, NATIVE).await.unwrap();
-    let row = f
-        .store
-        .bindings
-        .tool_relays
-        .find_one(doc! {"_id": attachment.provenance_sha256()})
-        .await
-        .unwrap()
-        .unwrap();
-    let mut record = f.source.read_relay(&row).unwrap();
-    let boot = record.boot_id.clone().unwrap();
-    let key = layer2_core::operation_keys::DeterministicKeyTree::new(
-        f.conversation.agent_id.as_str(),
-        "fixture-restart",
-        2,
-    )
-    .supervisor_operation_key("restart_agent");
-    record.request =
-        AgentOpenRequest::new(key.to_string(), record.request.options, Some(NATIVE.into()));
-    record.scope.numbered_open = Some(key.to_string());
-    record.scope.request_sha256 = record.request.request_sha256.clone();
-    record.scope.runtime.boot_id = Some(boot);
-    let mut session = f.client.start_session().await.unwrap();
-    assert!(f.source.save_relay(&record, &mut session).await.is_ok());
-    assert!(matches!(
-        f.source
-            .has_confirmed_relay_open(&record.scope, &record.request, Some(NATIVE), &mut session,)
-            .await,
-        Ok(true)
-    ));
-    assert!(matches!(
-        f.source
-            .has_confirmed_relay_open(
-                &record.scope,
-                &record.request,
-                Some("unrelated-native"),
-                &mut session,
-            )
-            .await,
-        Ok(false)
-    ));
-    let foreign = AgentOpenRequest::new(
-        "unrelated-open-operation",
-        record.request.options.clone(),
-        Some(NATIVE.into()),
-    );
-    assert!(matches!(
-        f.source
-            .has_confirmed_relay_open(&record.scope, &foreign, Some(NATIVE), &mut session,)
-            .await,
-        Ok(false)
-    ));
-    f.client.database(&f.database).drop().await.unwrap();
-}
-
 async fn claim(f: &Fixture, fence: u64) {
     let mut agent = f
         .store

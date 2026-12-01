@@ -3,9 +3,13 @@ use super::*;
 use crate::store::agent_log_segments::{
     incarnation, publication, schema, writer_control, writer_gate,
 };
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentLogPublicationIdentity};
 use layer2_core::sandbox::{AgentRuntimeTarget, TypedFailure};
 use mongodb::bson;
+
+mod observation;
+use observation::{assert_scoped_recovery, expected_route, scoped_worker, ObservedReconnect};
 
 async fn allow_segmented_adoption(store: &MongoSandboxStore, agent: &Agent) {
     let db = store.client.database(&store.agents.namespace().db);
@@ -61,8 +65,7 @@ pub(super) async fn segmented_agent(
     crate::store::skill_result_test_support::assert_format(store, &agent.id, true).await;
     let mut current = store.get_agent(&agent.id).await.unwrap().unwrap();
     current.status = status;
-    current.work.step = AgentWorkStep::None;
-    current.work.lease = None;
+    current.work.settle(current.work.ready_at.clone());
     current.conversation.active_turn =
         matches!(status, AgentStatus::Working | AgentStatus::WaitingApproval)
             .then_some(current.conversation.last_seq);
@@ -116,7 +119,7 @@ pub(super) fn loss_identity(agent: &Agent) -> LiveAgentAttachmentIdentity {
         agent_id: agent.id.clone(),
         conversation_id: agent.conversation.conversation_id.clone().unwrap(),
         runtime_generation: agent.conversation.runtime_generation.unwrap(),
-        authority_fence: agent.work.next_fence - 1,
+        authority_fence: agent.operation_fence(),
         nonce: 1,
     }
 }
@@ -162,38 +165,34 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
         ReconnectAction::Deferred
     );
 
-    // 2. Path 1: missing_attachment schedules PublishConnection on a Working segmented Agent.
+    let observer = ObservedReconnect::new(&store, router.clone());
+    let (worker_store, worker, registry) = scoped_worker(&store, observer.clone()).await;
+
+    // 2. Missing attachment recovery selects the exact Working segmented Agent.
     let working = segmented_agent(&store, "path-missing", AgentStatus::Working).await;
-    let registry = LiveAgentRegistry::default();
-    let handler = loss_handler(&store, router.clone());
+    let handler = loss_handler(&store, observer.clone());
     handler
         .missing_attachment(&runtime_target(&working), &registry)
         .await;
+    assert_eq!(observer.take(), vec![expected_route(&working, false)]);
     let after_missing = store.get_agent(&working.id).await.unwrap().unwrap();
-    assert_eq!(after_missing.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(after_missing.revision, working.revision + 1);
+    assert_eq!(after_missing, working);
     assert_eq!(after_missing.status, AgentStatus::Working);
+    assert_scoped_recovery(&worker_store, &worker, &observer, &working).await;
 
-    // 3. Path 2: reconcile_connections sweep schedules PublishConnection on an ordinary segmented Agent.
+    // 3. The scoped sweep selects and admits the retained Ready Agent itself.
     let sweep_agent = segmented_agent(&store, "path-reconcile", AgentStatus::Ready).await;
-    let worker = later::support::worker(&store, router.clone());
-    assert!(
-        worker
-            .reconcile_connections(SystemTime::now())
-            .await
-            .unwrap()
-            >= 1
-    );
+    assert_scoped_recovery(&worker_store, &worker, &observer, &sweep_agent).await;
     let after_sweep = store.get_agent(&sweep_agent.id).await.unwrap().unwrap();
-    assert_eq!(after_sweep.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(after_sweep.revision, sweep_agent.revision + 1);
+    assert_eq!(after_sweep, sweep_agent);
 
-    // 4. Path 3: connection_lost schedules PublishConnection on an ordinary segmented Agent.
+    // 4. Connection loss routes the original Working Agent to reconciliation.
     let lost_agent = segmented_agent(&store, "path-lost", AgentStatus::Working).await;
     handler.connection_lost(loss_identity(&lost_agent)).await;
+    assert_eq!(observer.take(), vec![expected_route(&lost_agent, false)]);
     let after_lost = store.get_agent(&lost_agent.id).await.unwrap().unwrap();
-    assert_eq!(after_lost.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(after_lost.revision, lost_agent.revision + 1);
+    assert_eq!(after_lost, lost_agent);
+    assert_scoped_recovery(&worker_store, &worker, &observer, &lost_agent).await;
     assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
 
     // 5. Verify the surviving-publication range query uses the compound index
@@ -249,8 +248,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
     // 1. Legacy Agent (read_format.is_none()) with an unexpected recovery work row
     // fails closed across BOTH format_version 2 and format_version 1.
     let mut legacy = ready_with_created(&store, "legacy-cross-format").await;
-    legacy.work.step = AgentWorkStep::None;
-    legacy.work.lease = None;
+    legacy.work.settle(legacy.work.ready_at.clone());
     legacy.revision += 1;
     replace_agent_fixture(&store, &legacy).await;
     let legacy = store.get_agent(&legacy.id).await.unwrap().unwrap();
@@ -292,9 +290,17 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
             .await;
         handler.connection_lost(loss_identity(&legacy)).await;
         let worker = later::support::worker(&store, router.clone());
+        let connections = worker.scoped_connections(Arc::new(store.clone()));
+        let buckets = [layer2_core::sandbox_shard_id(legacy.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: "current-restart",
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
         assert_eq!(
-            worker
-                .reconcile_connections(SystemTime::now())
+            connections
+                .reconcile_in(&scope, SystemTime::now())
                 .await
                 .unwrap(),
             0
@@ -309,7 +315,7 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
             .unwrap();
     }
     // Remove legacy agent before testing segmented surviving-publication sweep
-    // so reconcile_connections counts only the segmented Agent.
+    // so reconciliation counts only the segmented Agent.
     store
         .agents
         .delete_one(doc! {"_id": legacy.id.as_str()})
@@ -365,9 +371,17 @@ async fn cross_format_and_surviving_publication_fail_closed_and_preserve_error_k
         .await;
     handler.connection_lost(loss_identity(&seg)).await;
     let worker = later::support::worker(&store, router.clone());
+    let connections = worker.scoped_connections(Arc::new(store.clone()));
+    let buckets = [layer2_core::sandbox_shard_id(seg.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "current-restart",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         0

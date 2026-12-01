@@ -94,7 +94,15 @@ async fn retire_and_prove(
         .unwrap();
     assert_eq!(retiring.status, SandboxStatus::Retiring);
     assert!(retiring.work.lease.is_none());
-    assert!(retiring.lifecycle.operation.is_none());
+    let retirement = retiring.in_flight_operation().unwrap();
+    assert_eq!(retirement.op_kind, MajorOpKind::RetireSandbox);
+    assert_eq!(retirement.phase, OpExecPhase::Executing);
+    assert_eq!(
+        retirement.op_fence,
+        before
+            .operation_lease()
+            .map_or(1, |lease| lease.op_fence + 1)
+    );
     assert_eq!(
         fixture
             .harness

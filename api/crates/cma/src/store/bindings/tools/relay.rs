@@ -288,27 +288,11 @@ impl MongoProviderToolSource {
         let mut predecessor = scope.clone();
         predecessor.request_sha256.clone_from(&open.request_sha256);
         predecessor.numbered_open = numbered.then(|| open.operation_id.clone());
-        self.has_confirmed_relay_open(
-            &predecessor,
-            &open,
-            request.resume_conversation.as_deref(),
-            session,
-        )
-        .await
-    }
-
-    pub(super) async fn has_confirmed_relay_open(
-        &self,
-        scope: &Scope,
-        request: &AgentOpenRequest,
-        conversation: Option<&str>,
-        session: &mut ClientSession,
-    ) -> transaction::Result<bool> {
-        let previous = self.relay_record(scope, session).await?;
+        let previous = self.relay_record(&predecessor, session).await?;
         Ok(previous.is_some_and(|record| {
             record.confirmed
-                && record.request == *request
-                && record.conversation.as_deref() == conversation
+                && record.request == open
+                && record.conversation.as_ref() == request.resume_conversation.as_ref()
                 && record.boot_id == scope.runtime.boot_id
         }))
     }

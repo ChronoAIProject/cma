@@ -62,7 +62,6 @@ impl RuntimeServices {
         config: &Config,
         stores: &MongoStores,
         adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-        sandbox_policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
         admission: Option<Arc<MongoNativePoolAdmission>>,
     ) -> Result<Self, String> {
         let inspector = Arc::new(
@@ -145,7 +144,6 @@ impl RuntimeServices {
                     stores.sandbox_model.clone(),
                     stores.released_runtime.clone(),
                 )
-                .with_automatic_policy(sandbox_policy)
                 .with_unpublished_recovery(Arc::new(
                     crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
                         adapter,
@@ -185,8 +183,6 @@ pub(super) fn lifecycle_config(
         workspace_prepare_observations: config.features.workspace_prepare_observations,
         ownership,
         runtime_loss_bounded_proof_enabled: config.features.runtime_loss_bounded_proof_enabled,
-        native_retirement_finality_enabled: config.features.native_retirement_finality_enabled,
-        native_retirement_capture_enabled: config.features.native_retirement_capture_enabled,
         parent_not_ready_pacing_enabled: config.features.parent_not_ready_pacing_enabled,
         inspection_refusal: config.runtime.inspection_refusal.clone(),
         startup_sibling_hold_enabled: config.features.startup_sibling_hold_enabled,
@@ -196,16 +192,13 @@ pub(super) fn lifecycle_config(
         native_home_readiness_recheck_enabled: config
             .features
             .native_home_readiness_recheck_enabled,
-        native_install_fallback_enabled: config.features.native_install_fallback_enabled,
         native_publisher_reopen_fallback_enabled: config
             .features
             .native_publisher_reopen_fallback_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
-        log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
-        confirmed_open_close_enabled: config.features.confirmed_open_close_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,
@@ -214,7 +207,6 @@ pub(super) fn lifecycle_config(
         managed_documents_enabled: config.document_storage.is_some(),
         event_driven_reconciliation: config.features.event_driven_reconciliation,
         pace_idle_agent_reconciliation: config.features.pace_idle_agent_reconciliation,
-        pace_idle_agent_discovery: config.features.pace_idle_agent_discovery,
         resume_agent_reconciliation: config.features.resume_agent_reconciliation,
         stale_turn_reconciliation: config.features.stale_turn_reconciliation,
         stale_turn_terminal: config.features.stale_turn_terminal,

@@ -5,7 +5,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::{Agent, AgentOperationDelivery, Sandbox};
 
 impl AgentAccessWorker {
-    pub(super) async fn notify(
+    pub(crate) async fn notify(
         &self,
         record: &AgentAccessRecord,
         context: &CallerContext,

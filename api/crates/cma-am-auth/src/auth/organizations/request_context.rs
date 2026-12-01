@@ -30,17 +30,16 @@ impl AuthState {
         if let Some(principal) = &resolved.binding {
             return crate::auth::binding::context(principal);
         }
-        let credential = resolved
-            .delegated_credential
-            .as_deref()
-            .and_then(|verified| self.provider_credential_context(&resolved.subject, verified))
-            .unwrap_or_else(|| CredentialContext {
-                // A request without verified provider credential evidence has
-                // no reusable credential identity or lifecycle effect key.
+        let credential = match (&self.mode, &resolved.delegated_credential) {
+            (AuthMode::Provider { .. }, Some(value)) => self
+                .provider_credential_context(&resolved.subject, value)
+                .expect("provider mode is matched"),
+            _ => CredentialContext {
                 issuer: "cma:local-request".into(),
                 subject: resolved.subject.clone(),
                 credential_id: uuid::Uuid::new_v4().to_string(),
-            });
+            },
+        };
         CallerContext {
             credential_source: resolved.credential_source,
             caller: Caller::new(resolved.subject.clone(), resolved.authorization.clone()),

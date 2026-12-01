@@ -1,18 +1,18 @@
 use super::*;
 use layer3_adapter::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-    RUNTIME_CONTRACT_LABEL,
+    RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
 };
 
 pub(super) fn candidate(index: usize) -> Sandbox {
     let mut row = sandbox(index);
     row.status = SandboxStatus::Failed;
+    row.hydrate_operation_lease(None);
     row.failure = Some(TypedFailure {
         class: "restore_failed".into(),
         detail: "fixture".into(),
     });
-    row.work
-        .schedule(SandboxWorkStep::None, row.updated_at.clone());
+    row.work.settle(row.updated_at.clone());
     row.lifecycle.home = Some(Box::new(home(&row.id)));
     row.lifecycle.runtime_generation_high_water = 2;
     row.runtime = Some(RuntimeBinding {
@@ -101,7 +101,9 @@ pub(super) async fn recovery_setup(
     )
 }
 
-fn home(id: &layer2_core::SandboxId) -> SandboxHome {
+pub(in crate::sandbox::reconciliation::sweep::tests) fn home(
+    id: &layer2_core::SandboxId,
+) -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
@@ -125,7 +127,10 @@ fn home(id: &layer2_core::SandboxId) -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            RUNTIME_CONTRACT_VERSION.into(),
+                        ),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),

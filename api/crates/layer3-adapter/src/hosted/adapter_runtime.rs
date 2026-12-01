@@ -80,14 +80,16 @@ impl HostedAdapter {
         &self,
         request: &RuntimeAdoptionRequest,
     ) -> crate::Result<crate::RetainedStartupPolicyPredecessor> {
-        let rendered = self.retained_request(request, request.generation)?;
+        // The native observer reconciles this render against the stopped member's
+        // recorded contract and digest before returning predecessor evidence.
+        let candidate = self.retained_request(request, request.generation)?;
         let home = request.spec.home_volume.as_deref().ok_or_else(|| {
             crate::AdapterError::Rejected("retained policy inspection requires a home".into())
         })?;
         self.verify_spec_home(&request.spec).await?;
         self.verify_adoption_home_route(request)?;
         crate::hosted::retained_startup_policy::require(self.backend.as_ref())?
-            .inspect_retained_startup_policy(&request.handle, &rendered, home)
+            .inspect_retained_startup_policy(&request.handle, &candidate, home)
             .await
     }
 
@@ -300,14 +302,6 @@ impl HostedAdapter {
     async fn verify_spec_home(&self, spec: &SandboxSpec) -> crate::Result<()> {
         if let Some(home) = &spec.home_volume {
             home.validate_for(&spec.sandbox_id)?;
-            self.verify_home(home).await?;
-        }
-        Ok(())
-    }
-
-    pub(super) async fn verify_bound_home(&self, handle: &RuntimeHandle) -> crate::Result<()> {
-        let state = self.known_state(handle).await?;
-        if let Some(home) = &state.home_volume {
             self.verify_home(home).await?;
         }
         Ok(())

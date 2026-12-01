@@ -1,5 +1,6 @@
 //! Durable requests and receipts. Pending payloads are immutable across retries.
 use super::*;
+use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum FundingError {
@@ -96,8 +97,14 @@ pub(crate) struct SandboxBillingState {
     /// Compare-and-swap version; every persisted change increments it.
     pub revision: u64,
     pub source_operation: String,
+    /// Original admission fence. Old funding records retain their provider ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_fence: Option<u64>,
     pub operation_id: String,
     pub runtime_generation: u64,
+    /// Last reservation slot issued for this funding generation.
+    #[serde(default)]
+    window_slot: u64,
     /// A confirmed exclusion pins this generation to the ordinary unbilled lifecycle.
     #[serde(default)]
     pub unbilled_generation: Option<u64>,
@@ -121,13 +128,17 @@ pub(crate) struct SandboxBillingState {
 
 impl SandboxBillingState {
     pub fn new(sandbox: &Sandbox, generation: u64) -> Self {
+        let (source_operation, source_fence) = source_operation(sandbox);
+        let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
         Self {
             sandbox_id: sandbox.id.to_string(),
             owner_id: sandbox.owner.to_string(),
             revision: 0,
-            source_operation: source_operation(sandbox),
-            operation_id: uuid::Uuid::new_v4().to_string(),
+            source_operation,
+            source_fence: Some(source_fence),
+            operation_id: provider_uuid(keys.funding_operation_key(generation)),
             runtime_generation: generation,
+            window_slot: 0,
             unbilled_generation: None,
             quote: None,
             pending: None,
@@ -143,19 +154,91 @@ impl SandboxBillingState {
             attempts: 0,
         }
     }
+
+    pub(super) fn start_generation(&mut self, sandbox: &Sandbox, generation: u64) {
+        let (source_operation, source_fence) = source_operation(sandbox);
+        let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
+        self.source_operation = source_operation;
+        self.source_fence = Some(source_fence);
+        self.operation_id = provider_uuid(keys.funding_operation_key(generation));
+        self.runtime_generation = generation;
+        self.window_slot = 0;
+    }
+
+    pub(super) fn reserve_window_id(&mut self) -> Result<String, FundingError> {
+        self.window_slot = self
+            .window_slot
+            .checked_add(1)
+            .ok_or_else(|| FundingError::Invalid("reservation slot overflow".into()))?;
+        let (source_operation, source_fence) = self
+            .source_fence
+            .map_or((self.operation_id.as_str(), 1), |fence| {
+                (self.source_operation.as_str(), fence)
+            });
+        let keys = DeterministicKeyTree::new(&self.sandbox_id, source_operation, source_fence);
+        Ok(provider_uuid(keys.funding_reservation_key(
+            self.runtime_generation,
+            self.window_slot,
+        )))
+    }
 }
 
 pub(super) fn seconds(now: SystemTime) -> u64 {
     now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
-pub(super) fn source_operation(sandbox: &Sandbox) -> String {
-    sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(|op| op.authority().operation_id.clone())
-        .unwrap_or_else(|| format!("{}:initial", sandbox.id))
+fn source_operation(sandbox: &Sandbox) -> (String, u64) {
+    if let Some(lease) = sandbox.operation_lease() {
+        return (lease.op_id.clone(), lease.originating_fence());
+    }
+    (format!("{}:initial", sandbox.id), 1)
+}
+
+fn provider_uuid(key: DerivedOpKey) -> String {
+    // The provider requires the version-4 bit pattern on the wire. The
+    // remaining bits come from the deterministic funding key.
+    let digest_prefix = uuid::Uuid::parse_str(&key.as_str()[..32]).expect("hexadecimal effect key");
+    uuid::Builder::from_random_bytes(digest_prefix.into_bytes())
+        .into_uuid()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reservation_slot_is_stable_after_reload_and_preserves_legacy_operation() {
+        let legacy_operation = "2a26450a-2a30-4e86-a063-516d33e95077";
+        let original: SandboxBillingState = serde_json::from_value(serde_json::json!({
+            "sandbox_id": "sbx_funding_fixture",
+            "owner_id": "fixture-owner",
+            "revision": 1,
+            "source_operation": "create:sbx_funding_fixture",
+            "operation_id": legacy_operation,
+            "runtime_generation": 1,
+            "coverage_start": 0,
+            "windows": [],
+            "evidence_cursor": 0,
+            "stopped": false,
+            "retry_at": 0,
+            "attempts": 0,
+        }))
+        .unwrap();
+        for source_fence in [None, Some(1)] {
+            let mut state = original.clone();
+            state.source_fence = source_fence;
+            let mut retry = state.clone();
+            let first = state.reserve_window_id().unwrap();
+            assert_eq!(first, retry.reserve_window_id().unwrap());
+            assert_eq!(uuid::Uuid::parse_str(&first).unwrap().get_version_num(), 4);
+            let stored = serde_json::to_value(&state).unwrap();
+            let mut reloaded: SandboxBillingState = serde_json::from_value(stored).unwrap();
+            assert_eq!(reloaded.operation_id, legacy_operation);
+            assert_eq!(reloaded.source_fence, source_fence);
+            assert_ne!(first, reloaded.reserve_window_id().unwrap());
+        }
+    }
 }
 
 pub(super) fn generation(sandbox: &Sandbox) -> u64 {

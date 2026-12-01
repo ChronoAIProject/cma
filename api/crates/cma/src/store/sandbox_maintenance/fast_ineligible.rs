@@ -80,15 +80,14 @@ fn has_valid_maintenance_fields(document: &Document) -> bool {
 mod tests {
     use super::document_is_fast_ineligible;
     use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
     use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::checkpoint_for_agents;
     use crate::store::sandbox_quarantine;
     use crate::store::sandboxes::sandbox_document;
     use layer2_core::ids::SandboxId;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::{InactivityPauseCause, SandboxInactivityPauseRequest};
-    use layer2_core::sandbox::{
-        Sandbox, SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkStep,
-        TypedFailure,
-    };
+    use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus, TypedFailure};
 
     const NOW: &str = "2026-11-29T12:00:00Z";
 
@@ -112,13 +111,44 @@ mod tests {
     }
 
     fn doc_for(sandbox: &Sandbox) -> mongodb::bson::Document {
-        sandbox_document(sandbox, 1).expect("valid test sandbox document")
+        let mut document = sandbox_document(sandbox, 1).expect("valid test sandbox document");
+        if let Some(lease) = sandbox.operation_lease() {
+            document.insert(
+                "op_lease",
+                mongodb::bson::serialize_to_document(lease).unwrap(),
+            );
+            document.insert("owner_epoch", 1_i64);
+        }
+        document
+    }
+
+    fn with_operation(mut sandbox: Sandbox, status: SandboxStatus, kind: MajorOpKind) -> Sandbox {
+        let at = mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+            .unwrap()
+            .timestamp_millis();
+        let lease = ActiveOpLease::successor(
+            sandbox.operation_lease(),
+            format!("fixture-{}", sandbox.id),
+            kind,
+            "fixture-worker".into(),
+            at,
+        )
+        .unwrap();
+        let home = native_home(&sandbox.id);
+        sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+            home_identity: home.attachment().unwrap().identity().unwrap(),
+            source_generation: sandbox.lifecycle.runtime_generation_high_water,
+            resume_pause: None,
+        }));
+        sandbox.lifecycle.home = Some(Box::new(home));
+        sandbox.status = status;
+        sandbox.hydrate_operation_lease(Some(lease));
+        sandbox
     }
 
     fn idle_active_sandbox(id: &str) -> Sandbox {
         let mut sandbox = active_sandbox(id);
-        sandbox.work.step = SandboxWorkStep::None;
-        sandbox.work.lease = None;
+        sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
         sandbox
     }
 
@@ -133,21 +163,16 @@ mod tests {
     fn sandbox_in_status(status: SandboxStatus) -> Sandbox {
         match status {
             SandboxStatus::Paused => paused_sandbox("fast_skip_paused"),
-            SandboxStatus::Reviving => {
-                let mut sandbox = paused_sandbox("fast_skip_reviving");
-                sandbox
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
-                    .unwrap();
-                sandbox
-            }
-            SandboxStatus::Rotating => {
-                let mut sandbox = idle_active_sandbox("fast_skip_rotating");
-                let identity = SandboxRotationIdentity::capture(&sandbox, &[]).unwrap();
-                sandbox
-                    .begin_image_rotation("image-v2".into(), identity, NOW.into())
-                    .unwrap();
-                sandbox
-            }
+            SandboxStatus::Reviving => with_operation(
+                paused_sandbox("fast_skip_reviving"),
+                status,
+                MajorOpKind::ReviveSandbox,
+            ),
+            SandboxStatus::Rotating => with_operation(
+                idle_active_sandbox("fast_skip_rotating"),
+                status,
+                MajorOpKind::UpdateSandboxImage,
+            ),
             SandboxStatus::Failed => {
                 let mut sandbox = idle_active_sandbox("fast_skip_failed");
                 sandbox.status = SandboxStatus::Failed;
@@ -168,10 +193,7 @@ mod tests {
             other => {
                 let mut sandbox = idle_active_sandbox("fast_skip_status");
                 sandbox.status = other;
-                if matches!(
-                    other,
-                    SandboxStatus::Provisioning | SandboxStatus::Installing
-                ) {
+                if other == SandboxStatus::Provisioning {
                     sandbox.runtime = None;
                 }
                 sandbox
@@ -183,10 +205,8 @@ mod tests {
     fn non_active_non_pausing_sandboxes_short_circuit_unless_policy_revision_pinned() {
         for status in [
             SandboxStatus::Provisioning,
-            SandboxStatus::Installing,
             SandboxStatus::Paused,
             SandboxStatus::Reviving,
-            SandboxStatus::CredentialRotating,
             SandboxStatus::Rotating,
             SandboxStatus::Failed,
             SandboxStatus::Retiring,
@@ -245,8 +265,7 @@ mod tests {
             &req(&active.id, InactivityPauseCause::Inactivity, Some(2)),
         ));
 
-        let mut pausing = active;
-        pausing.begin_pause(NOW.into(), None).unwrap();
+        let pausing = with_operation(active, SandboxStatus::Pausing, MajorOpKind::PauseSandbox);
         let pausing_doc = doc_for(&pausing);
         assert!(!document_is_fast_ineligible(
             &pausing_doc,

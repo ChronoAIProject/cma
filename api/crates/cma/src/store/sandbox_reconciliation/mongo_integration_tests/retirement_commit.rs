@@ -1,5 +1,7 @@
 use super::retirement::finality_loss;
 use super::*;
+use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
+use layer2_core::{sandbox_shard_id, OutboxStatus};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
@@ -119,7 +121,7 @@ async fn retirement_finality_child_write_invalidates_transaction_snapshot() {
             .work
             .cleanup_debt
             .push(layer2_core::sandbox::AgentCleanupDebt {
-                step: AgentWorkStep::DispatchFirstMessage,
+                effect: AgentEffect::CloseProcess,
                 operation_id: "concurrent-external".into(),
                 request_sha256: "c".repeat(64),
             });
@@ -142,4 +144,47 @@ async fn retirement_finality_child_write_invalidates_transaction_snapshot() {
         assert_eq!(store.get_agent(&child.id).await.unwrap(), Some(child));
         client.database(&name).drop().await.unwrap();
     }
+}
+
+pub(super) async fn settle_original_home(store: &MongoSandboxStore, parent: &Sandbox, at: i64) {
+    let writer = store.outbox_debts();
+    let due = writer
+        .due_in(&[sandbox_shard_id(parent.id.as_str())], at, 10)
+        .await
+        .unwrap();
+    let [candidate] = due.as_slice() else {
+        panic!("one original home obligation")
+    };
+    let DebtPayload::Home(home) = &candidate.payload else {
+        panic!("original home debt")
+    };
+    let original = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(home.home, original.request);
+    assert_eq!(home.receipt.as_ref(), Some(&original.receipt));
+    let ClaimOutcome::Claimed(claim) = writer
+        .claim_in(candidate, "fixture-worker", at, at + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("claim the original home debt")
+    };
+    assert_eq!(
+        writer
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-home-absence".into(),
+                },
+                at
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
 }

@@ -72,6 +72,8 @@ pub(in crate::store) async fn fence_obligation(
                 "_id": sandbox.as_str(),
                 "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                 FIELD: { "$exists": false },
+                "retirement_seal": { "$exists": false },
+                "status": { "$nin": ["retiring", "retired"] },
             }),
             doc! { "$inc": { CHILD_WRITE_FENCE: 1_i64 } },
         )

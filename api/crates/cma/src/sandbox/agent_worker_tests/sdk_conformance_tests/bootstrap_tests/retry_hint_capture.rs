@@ -64,7 +64,7 @@ async fn bootstrap_workspace_wait_skips_all_retry_hint_reads() {
         .unwrap()
         .unwrap();
     assert_eq!(claimed.status, AgentStatus::Starting);
-    assert_eq!(claimed.work.step, AgentWorkStep::WaitForWorkspace);
+    assert!(claimed.has_no_runtime_effects());
     assert!(claimed.work.lease.is_some());
     assert!(store.ownership_retry_hints().is_some());
     let before = reads.load(Ordering::SeqCst);

@@ -1,39 +1,60 @@
 //! Actual gated adoption must not hide an Agent from restart discovery.
 use super::retained_assessment::{fixture, ready_source};
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
 pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: Agent) -> Agent {
-    assert_eq!(agent.work.step, AgentWorkStep::PublishConnection);
-    let mut claimed = store
-        .claim_agent_work(&agent.id, "worker", NOW.into(), MINUTE.into())
+    let collection = &store.agents;
+    let row = collection
+        .find_one(
+            doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
+        )
         .await
         .unwrap()
         .unwrap();
-    let expected_agent_revision = claimed.revision;
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    claimed
-        .work
-        .advance("worker", fence, AgentWorkStep::None, NOW.into())
-        .unwrap();
-    claimed.updated_at = NOW.into();
-    claimed.revision = expected_agent_revision + 1;
-    claimed.conversation.last_seq += 1;
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision,
-            holder: "worker".into(),
-            fence,
-            agent: claimed,
-            worktree: None,
-            appended_at: NOW.into(),
-            sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            }],
-        })
+    let current = crate::store::agents::read_agent(&row).unwrap();
+    assert_eq!(current.status, AgentStatus::Ready);
+    let lease = current.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_fence, current.operation_fence());
+    assert!(!current.work.is_settled());
+    assert!(current.work.ready_at.as_str() <= NOW);
+
+    let mut agent = current.clone();
+    agent.work.settle(NOW.into());
+    agent.updated_at = NOW.into();
+    agent.revision += 1;
+    let mut finished = crate::store::agents::agent_replacement_fields(&agent).unwrap();
+    crate::store::agent_log_integrity::carry_integrity_for_revision(
+        &row,
+        &current,
+        &agent,
+        &mut finished,
+    )
+    .unwrap();
+    finished.insert(
+        "op_lease",
+        doc! {"op_fence": i64::try_from(lease.op_fence).unwrap()},
+    );
+    // The retained fixture already has the open evidence. Settle its exact
+    // startup envelope without adding another ConversationOpened event.
+    let result = collection
+        .update_one(
+            doc! {
+                "_id": agent.id.as_str(),
+                "revision": i64::try_from(current.revision).unwrap(),
+                "op_lease": row.get_document("op_lease").unwrap(),
+            },
+            doc! {"$set": finished},
+        )
         .await
         .unwrap();
-    store.get_agent(&agent.id).await.unwrap().unwrap()
+    assert_eq!(result.modified_count, 1);
+    let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(ready, agent);
+    assert!(ready.work.is_settled());
+    ready
 }
 
 #[tokio::test]
@@ -96,11 +117,13 @@ async fn live_discovery_pages_legacy_and_adopted_agents_without_rewriting_them()
         // publication is still pending. A completed legacy connection is idle.
         if candidate.agent_id == adopted.id {
             assert!(!candidate.recovery_eligible);
-            assert_eq!(candidate.work_step, AgentWorkStep::PublishConnection);
+            assert_eq!(candidate.revision, adopted.revision);
+            assert_eq!(candidate.sandbox_id, adopted.sandbox_id);
         } else {
             assert_eq!(candidate.agent_id, legacy.id);
             assert!(candidate.recovery_eligible);
-            assert_eq!(candidate.work_step, AgentWorkStep::None);
+            assert_eq!(candidate.revision, legacy.revision);
+            assert_eq!(candidate.sandbox_id, legacy.sandbox_id);
         }
         assert_eq!(candidate.runtime_generation, 1);
         seen.push(candidate.agent_id.clone());

@@ -103,6 +103,16 @@ pub trait AgentCommandStore: Send + Sync {
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError>;
 
+    /// Reserve fresh input only under the captured Sandbox operation fence.
+    /// Zero denotes an absent lease. Matching durable receipts still replay.
+    async fn reserve_command_at_sandbox_fence(
+        &self,
+        _request: CommandReservation,
+        _expected_fence: u64,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
     /// Persistence only; the calling service must authorize every status read.
     async fn get_command(
         &self,

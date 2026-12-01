@@ -1,6 +1,6 @@
 //! Preserve the runtime and issuer authority while admitting one idle reload.
 use super::*;
-use crate::store::agent_tool_open::{self, OpenPublication};
+use crate::store::agent_tool_open::OpenPublication;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 use layer2_core::sandbox::{
     AgentOperationDelivery, AgentOperationIntent, AgentStatus, SandboxStatus,
@@ -160,7 +160,10 @@ impl MongoProviderToolSource {
                 .await?;
             publication == OpenPublication::Published
         } else {
-            agent_tool_open::settled_initial_fence(agent, fence)
+            fence > 0
+                && agent.status == AgentStatus::Ready
+                && agent.operation_lease().is_none()
+                && agent.operation_fence() == fence
         };
         if original.conversation != conversation
             || original.boot_id != observed.boot_id

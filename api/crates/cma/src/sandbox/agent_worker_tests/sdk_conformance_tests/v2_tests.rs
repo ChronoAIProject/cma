@@ -5,16 +5,26 @@ use layer2_core::Caller;
 
 #[tokio::test]
 async fn response_admission_reads_durable_open_before_ready_publication_without_retry() {
+    use crate::sandbox::agent_worker_tests::startup_scheduling_tests::{
+        claim_memory_startup, memory_startup_receipt,
+    };
     use tower::ServiceExt;
     let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = harness.admit("response-before-ready", vec![]).await;
-    for _ in 0..3 {
-        harness.run(&agent.id, harness.now).await;
-    }
+    let claim = claim_memory_startup(&harness, &agent).await;
+    let receipt = memory_startup_receipt(&harness, &claim).await;
     let pending = harness.stored(&agent.id).await;
     assert_eq!(pending.status, AgentStatus::Starting);
-    assert_eq!(pending.work.step, AgentWorkStep::PublishReady);
-    assert!(pending.conversation.conversation_id.is_some());
+    assert_eq!(
+        pending.operation_lease().map(|lease| lease.op_kind),
+        Some(layer2_core::sandbox::lifecycle::MajorOpKind::StartAgent)
+    );
+    assert!(pending.conversation.conversation_id.is_none());
+    let resources = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert_eq!(
+        resources.agents[&layer3_adapter::AgentSlot::new(agent.id.as_str())].to_string(),
+        receipt.conversation_id
+    );
     assert!(!harness
         .store
         .agent_log(&agent.id, 0, 100)
@@ -145,7 +155,11 @@ impl AgentCommandAuthorizer for Authority {
         &self,
         command: &AgentCommandEnvelope,
     ) -> Result<Caller, CommandAuthorizationError> {
-        if command.authorization.authority_id != "official-sdk-fixture"
+        let startup = command.authorization.authority_id
+            == format!("agent-startup:{}", command.correlation_id)
+            && command.source.reference == command.correlation_id
+            && command.actor == human_context(&self.0).actor;
+        if (command.authorization.authority_id != "official-sdk-fixture" && !startup)
             || command.owner
                 != (AgentOwner::Person {
                     subject: self.0.clone(),

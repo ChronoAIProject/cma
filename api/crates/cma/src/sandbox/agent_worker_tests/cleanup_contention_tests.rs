@@ -1,175 +1,147 @@
-//! Definite Mongo publication aborts must not strand a cleanup claim for 18 minutes.
+//! Cleanup publication aborts preserve the claimed operation and its retry identity.
+use super::cleanup_scheduling_tests::{admit_delete, ScopedDeleteFixture};
 use super::*;
-use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::store::AgentStopRequest;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::{AgentWorkMutation, SandboxStoreError};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use mongodb::{bson::doc, options::ClientOptions, Client};
 
 mod retirement;
 
-const STEPS: [AgentWorkStep; 7] = [
-    AgentWorkStep::FenceInteraction,
-    AgentWorkStep::CloseProcess,
-    AgentWorkStep::PublishStopped,
-    AgentWorkStep::EnsureProcessClosed,
-    AgentWorkStep::RemoveHome,
-    AgentWorkStep::RemoveWorktree,
-    AgentWorkStep::PublishDeleted,
-];
-
-async fn prepare<S: FixtureStore>(h: &Harness<S>, wanted: AgentWorkStep) -> Agent {
-    let key = format!("cleanup-conflict-{wanted:?}-{}", uuid::Uuid::new_v4());
-    let admitted = h.admit(&key, vec![]).await;
-    if wanted == AgentWorkStep::EnsureProcessClosed {
-        // A lost OpenAgent response and definitive reconnect refusal leave a
-        // failed child with possible runtime effects but no CloseProcess receipt.
-        // This exercises the external ensure-close operation, not its skip path.
-        for _ in 0..2 {
-            h.run(&admitted.id, SystemTime::now()).await;
-        }
-        h.backend.lose_next_response(WireOperation::OpenAgent);
-        h.run(&admitted.id, SystemTime::now()).await;
-        h.backend.fail_next(
-            WireOperation::OpenAgent,
-            "request_rejected",
-            "synthetic rejection",
-        );
-        let current = h.stored(&admitted.id).await;
-        assert!(h
-            .worker
-            .run_one(
-                &admitted.id,
-                SystemTime::now().max(ledger_hold_tests::due(&current))
-            )
-            .await
-            .unwrap());
-        let failed = h.stored(&admitted.id).await;
-        assert_eq!(failed.status, AgentStatus::Failed);
-        h.store
-            .schedule_agent_delete(AgentDeleteRequest {
-                target: AgentControlTarget::from(&failed),
-                requested_at: rfc3339_at(SystemTime::now().max(ledger_hold_tests::due(&failed))),
-            })
-            .await
-            .unwrap();
-        return h.stored(&admitted.id).await;
-    }
-    for _ in 0..20 {
-        let current = h.stored(&admitted.id).await;
-        if current.work.step == wanted {
-            return current;
-        }
-        let now = SystemTime::now().max(ledger_hold_tests::due(&current));
-        match (current.status, current.work.step) {
-            (AgentStatus::Ready, AgentWorkStep::None) => {
-                h.store
-                    .schedule_agent_stop(AgentStopRequest {
-                        target: AgentControlTarget::from(&current),
-                        reason: AgentStopReason::Owner,
-                        requested_at: rfc3339_at(now),
-                    })
-                    .await
-                    .unwrap();
-            }
-            (AgentStatus::Stopped, AgentWorkStep::None) => {
-                h.store
-                    .schedule_agent_delete(AgentDeleteRequest {
-                        target: AgentControlTarget::from(&current),
-                        requested_at: rfc3339_at(now),
-                    })
-                    .await
-                    .unwrap();
-            }
-            _ => assert!(h.worker.run_one(&current.id, now).await.unwrap()),
-        }
-    }
-    panic!("fixture never reached {wanted:?}");
-}
-
 async fn claimed_cleanup() -> (Harness, Agent, SystemTime) {
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let original = prepare(&h, AgentWorkStep::RemoveWorktree).await;
-    let now = SystemTime::now().max(ledger_hold_tests::due(&original));
-    let claimed = h
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut claimed = harness.admit("retained-cleanup-conflict", Vec::new()).await;
+    let original_revision = claimed.revision;
+    let now = SystemTime::now();
+    let stamp = rfc3339_at(now);
+    let now_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    claimed.status = AgentStatus::Deleting;
+    claimed.revision = original_revision + 1;
+    claimed.updated_at.clone_from(&stamp);
+    claimed.work.settle(stamp);
+    claimed.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "fixture-delete".into(),
+        MajorOpKind::DeleteAgent,
+        "agent-worker".into(),
+        now_ms,
+    ));
+    harness
         .store
-        .claim_agent_work(
-            &original.id,
-            "agent-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(30)),
-        )
+        .save_agent(original_revision, claimed.clone())
         .await
-        .unwrap()
         .unwrap();
-    (h, claimed, now)
+    (harness, claimed, now)
 }
 
 #[tokio::test]
-async fn cleanup_conflict_keeps_concurrent_metadata_and_retries_original_step() {
-    let (h, claimed, now) = claimed_cleanup().await;
+async fn cleanup_conflict_keeps_concurrent_metadata_and_retries_original_operation() {
+    use super::super::agent_worker::same_cleanup_claim;
+
+    let (harness, claimed, now) = claimed_cleanup().await;
+    let lease = claimed.operation_lease().unwrap();
     let mut updated = claimed.clone();
     updated.title = Some("Owner title during cleanup".into());
     updated.revision += 1;
-    h.store
+    harness
+        .store
         .save_agent(claimed.revision, updated.clone())
         .await
         .unwrap();
-    h.worker
-        .finish_cleanup_attempt(
-            &claimed,
-            Err(layer2_core::sandbox::store::SandboxStoreError::Conflict),
-            now,
-        )
+    assert!(same_cleanup_claim(
+        &claimed,
+        &updated,
+        &lease.owner_member,
+        now
+    ));
+    let tail = harness
+        .store
+        .agent_log_entry(&updated.id, updated.conversation.last_seq)
         .await
         .unwrap();
-    let retry = h.stored(&claimed.id).await;
-    ledger_hold_tests::preserved(&updated, &retry);
-    assert_eq!(retry.title, updated.title);
-    assert_eq!(retry.work.attempts, 1);
-    assert!(ledger_hold_tests::due(&retry) < now + Duration::from_secs(5));
-    assert_eq!(finish(&h, &claimed.id).await.status, AgentStatus::Deleted);
+    let due = now + Duration::from_secs(1);
+    let retry = AgentWorkMutation::plan_scoped_retry(
+        &updated,
+        lease,
+        tail.as_ref(),
+        tail.as_ref(),
+        &rfc3339_at(now),
+        &rfc3339_at(due),
+    )
+    .unwrap();
+    assert_eq!(retry.expected_agent_revision, updated.revision);
+    assert_eq!(retry.agent.title, updated.title);
+    assert_eq!(retry.agent.work.attempts, updated.work.attempts + 1);
+    assert_eq!(retry.agent.work.ready_at, rfc3339_at(due));
+    assert!(retry.agent_logs.is_empty());
+    let retained = retry.agent.operation_lease().unwrap();
+    assert_eq!(retained, lease);
+    let next = retained.reacquire_expired(retained.lease_until_ms).unwrap();
+    assert!(next.op_fence > lease.op_fence);
+    assert_eq!(next.op_id, lease.op_id);
+    assert_eq!(next.originating_fence(), lease.originating_fence());
+    assert_eq!(
+        next.effect_keys(claimed.id.as_str())
+            .supervisor_operation_key("purge_agent_slot"),
+        lease
+            .effect_keys(claimed.id.as_str())
+            .supervisor_operation_key("purge_agent_slot"),
+    );
 }
 
 #[tokio::test]
-async fn cleanup_unknown_commits_and_replaced_or_expired_claims_are_untouched() {
-    use layer2_core::sandbox::store::SandboxStoreError;
+async fn cleanup_retry_refuses_replaced_or_expired_custody_and_mismatched_history() {
+    let (harness, claimed, now) = claimed_cleanup().await;
+    let lease = claimed.operation_lease().unwrap();
+    let tail = harness
+        .store
+        .agent_log_entry(&claimed.id, claimed.conversation.last_seq)
+        .await
+        .unwrap()
+        .unwrap();
+    let due = rfc3339_at(now + Duration::from_secs(1));
+    assert!(matches!(
+        AgentWorkMutation::plan_scoped_retry(
+            &claimed,
+            lease,
+            Some(&tail),
+            None,
+            &rfc3339_at(now),
+            &due,
+        ),
+        Err(SandboxStoreError::SequenceConflict)
+    ));
+    let later = now + ActiveOpLease::LEASE_DURATION + Duration::from_secs(1);
+    let next_at = rfc3339_at(later + Duration::from_secs(1));
     for replace in [false, true] {
-        let (h, claimed, now) = claimed_cleanup().await;
-        for result in [
-            Ok(()),
-            Err(SandboxStoreError::Unavailable("unknown commit".into())),
-            Err(SandboxStoreError::AgentLogCapacityExceeded),
-        ] {
-            assert_eq!(
-                h.worker
-                    .finish_cleanup_attempt(&claimed, result.clone(), now)
-                    .await,
-                result
+        let mut current = claimed.clone();
+        if replace {
+            current.hydrate_operation_lease(
+                lease.take_over("replacement".into(), lease.lease_until_ms),
             );
-            assert_eq!(h.stored(&claimed.id).await, claimed);
         }
-        let later = now + Duration::from_secs(31);
-        let expected = if replace {
-            h.store
-                .claim_agent_work(
-                    &claimed.id,
-                    "replacement",
-                    rfc3339_at(later),
-                    rfc3339_at(later + Duration::from_secs(30)),
-                )
-                .await
-                .unwrap()
-                .unwrap()
-        } else {
-            claimed.clone()
-        };
-        assert_eq!(
-            h.worker
-                .finish_cleanup_attempt(&claimed, Err(SandboxStoreError::Conflict), later)
-                .await,
+        assert!(matches!(
+            AgentWorkMutation::plan_scoped_retry(
+                &current,
+                lease,
+                Some(&tail),
+                Some(&tail),
+                &rfc3339_at(later),
+                &next_at,
+            ),
             Err(SandboxStoreError::Conflict)
-        );
-        assert_eq!(h.stored(&claimed.id).await, expected);
+        ));
     }
+    assert_eq!(harness.stored(&claimed.id).await, claimed);
 }
 
 #[tokio::test]
@@ -183,13 +155,17 @@ async fn cleanup_claim_refresh_accepts_only_display_and_log_metadata() {
     metadata.updated_at = rfc3339_at(now + Duration::from_secs(1));
     assert!(same_cleanup_claim(&claimed, &metadata, "agent-worker", now));
     for changed in [
-        "fence", "holder", "step", "runtime", "stop", "profile", "parent", "input", "attempts",
+        "fence", "holder", "kind", "phase", "status", "runtime", "stop", "profile", "parent",
+        "input", "attempts",
     ] {
         let mut candidate = metadata.clone();
+        let mut lease = candidate.operation_lease().unwrap().clone();
         match changed {
-            "fence" => candidate.work.lease.as_mut().unwrap().fence += 1,
-            "holder" => candidate.work.lease.as_mut().unwrap().holder = "replacement".into(),
-            "step" => candidate.work.step = AgentWorkStep::PublishDeleted,
+            "fence" => lease.op_fence += 1,
+            "holder" => lease.owner_member = "replacement".into(),
+            "kind" => lease.op_kind = MajorOpKind::StopAgent,
+            "phase" => lease.phase = OpExecPhase::FencingRollback,
+            "status" => candidate.status = AgentStatus::Stopped,
             "runtime" => candidate.conversation.runtime_generation = Some(99),
             "stop" => {
                 candidate.requested_stop_reason = if candidate.requested_stop_reason.is_some() {
@@ -207,151 +183,170 @@ async fn cleanup_claim_refresh_accepts_only_display_and_log_metadata() {
             "attempts" => candidate.work.attempts += 1,
             _ => unreachable!(),
         }
+        candidate.hydrate_operation_lease(Some(lease));
         assert!(
             !same_cleanup_claim(&claimed, &candidate, "agent-worker", now),
             "{changed}"
         );
     }
     let mut startup = claimed.clone();
-    startup.work.step = AgentWorkStep::AddWorktree;
+    startup.status = AgentStatus::Starting;
+    let mut lease = startup.operation_lease().unwrap().clone();
+    lease.op_kind = MajorOpKind::StartAgent;
+    startup.hydrate_operation_lease(Some(lease));
     assert!(!same_cleanup_claim(&startup, &startup, "agent-worker", now));
 }
 
-async fn finish<S: FixtureStore>(h: &Harness<S>, id: &AgentId) -> Agent {
-    for _ in 0..12 {
-        let current = h.stored(id).await;
-        if current.status == AgentStatus::Deleted {
-            return current;
-        }
-        let now = SystemTime::now().max(ledger_hold_tests::due(&current));
-        if current.status == AgentStatus::Stopped && current.work.step == AgentWorkStep::None {
-            h.store
-                .schedule_agent_delete(AgentDeleteRequest {
-                    target: AgentControlTarget::from(&current),
-                    requested_at: rfc3339_at(now),
+struct PurgePublicationFault {
+    inner: InMemoryHostedBackend,
+    admin: Client,
+    app: String,
+    requests: Arc<Mutex<Vec<PurgeAgentSlotRequest>>>,
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for PurgePublicationFault {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.inner.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeObservation>> {
+        self.inner.adopt(handle, request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.inner.exchange(handle, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.inner.exchange_mutation(handle, request).await
+    }
+
+    async fn purge_agent_slot(
+        &self,
+        handle: &RuntimeHandle,
+        request: &PurgeAgentSlotRequest,
+    ) -> layer3_adapter::Result<PurgeAgentSlotResponse> {
+        let response = self.inner.purge_agent_slot(handle, request).await?;
+        let first = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request.clone());
+            requests.len() == 1
+        };
+        if first {
+            // The receiver has already completed the purge. Abort the
+            // publication transaction, without disrupting the preceding claim.
+            self.admin
+                .database("admin")
+                .run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
+                    "data": {"failCommands": ["update"], "appName": &self.app,
+                        "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"]},
                 })
                 .await
                 .unwrap();
-        } else {
-            assert!(h.worker.run_one(id, now).await.unwrap());
         }
+        Ok(response)
     }
-    panic!("child cleanup did not converge");
+
+    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.inner.teardown(handle).await
+    }
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn cleanup_publication_conflicts_release_only_the_original_claim_and_finish_same_child() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let app = format!("cma-cleanup-conflict-{suffix}");
-    let database = format!("cma_cleanup_conflict_{suffix}");
+    let app = format!("cma-cleanup-conflict-{}", uuid::Uuid::new_v4().simple());
     let admin = Client::with_uri_str(&uri).await.unwrap();
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
     let client = Client::with_options(options).unwrap();
-    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-    let mut h = Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-    h.now = SystemTime::now();
-    let sandbox_before = store
-        .get_sandbox(&h.workspace.sandbox_id)
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let observed = requests.clone();
+    let fault_admin = admin.clone();
+    let fixture = ScopedDeleteFixture::with_client(
+        client,
+        Some(Box::new(move |inner| {
+            Arc::new(PurgePublicationFault {
+                inner,
+                admin: fault_admin,
+                app,
+                requests: observed,
+            })
+        })),
+    )
+    .await;
+    let original = admit_delete(&fixture, "publication-conflict").await;
+    let candidate = fixture.candidate(&original.id).await;
+    let lease = fixture.lease(&original.id).await;
+    let result = fixture.try_run(&candidate).await;
+    admin
+        .database("admin")
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
-        .unwrap()
-        .unwrap();
-    for step in STEPS {
-        // One abort is absorbed by Mongo's transaction loop. Five exhaust its
-        // complete known-abort budget, with no remaining injected failures.
-        for failures in [1_i32, 5] {
-            let original = prepare(&h, step).await;
-            let now = SystemTime::now().max(ledger_hold_tests::due(&original));
-            let claimed = store
-                .claim_agent_work(
-                    &original.id,
-                    "agent-worker",
-                    rfc3339_at(now),
-                    rfc3339_at(now + Duration::from_secs(18 * 60)),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-            let before_requests = h.backend.requests().await.len();
-            admin
-                .database("admin")
-                .run_command(doc! {
-                    "configureFailPoint": "failCommand", "mode": { "times": failures },
-                    "data": { "failCommands": ["update"], "appName": &app,
-                        "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"] },
-                })
-                .await
-                .unwrap();
-            let result = h
-                .worker
-                .execute_claimed_for_test(claimed.clone(), now)
-                .await;
-            admin
-                .database("admin")
-                .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
-                .await
-                .expect("disable the app-scoped failpoint before assertions");
-            result.unwrap_or_else(|error| panic!("{step:?}/{failures}: {error}"));
-            let after = h.stored(&original.id).await;
-            assert!(after.work.lease.is_none(), "{step:?}/{failures}");
-            if failures == 5 {
-                assert_eq!(after.work.step, step);
-                assert_eq!(after.work.attempts, 1);
-                assert_eq!(after.status, claimed.status);
-                assert_eq!(after.work.receipts, claimed.work.receipts);
-                assert_eq!(after.work.cleanup_debt, claimed.work.cleanup_debt);
-                assert!(ledger_hold_tests::due(&after) < now + Duration::from_secs(5));
-            }
-            let completed = finish(&h, &original.id).await;
-            assert_eq!(completed.work.step, AgentWorkStep::None);
-            assert!(completed.work.lease.is_none());
-            assert_eq!(completed.id, original.id);
-            assert_eq!(completed.worktree_id, original.worktree_id);
-            assert_eq!(completed.workspace_id, original.workspace_id);
-            assert_eq!(completed.sandbox_id, original.sandbox_id);
-            let operation = match step {
-                AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed => {
-                    Some(WireOperation::CloseAgent)
-                }
-                AgentWorkStep::RemoveHome => Some(WireOperation::RemoveAgentHome),
-                AgentWorkStep::RemoveWorktree => Some(WireOperation::RemoveWorktree),
-                _ => None,
-            };
-            if let Some(operation) = operation {
-                let identities: Vec<_> = h.backend.requests().await[before_requests..]
-                    .iter()
-                    .filter(|(_, request)| request.operation() == operation)
-                    .map(|(_, request)| ledger_hold_tests::request_identity(request))
-                    .collect();
-                assert_eq!(identities.len(), if failures == 5 { 2 } else { 1 });
-                for pair in identities.windows(2) {
-                    assert_eq!(pair[0].1, pair[1].1, "cleanup operation identity changed");
-                    assert_eq!(pair[0].2, pair[1].2, "cleanup request hash changed");
-                    assert!(
-                        pair[0].0 < pair[1].0,
-                        "successor must acquire fresh authority"
-                    );
-                }
-            }
-        }
-    }
-    let sandbox_after = store
-        .get_sandbox(&h.workspace.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(sandbox_after.status, SandboxStatus::Active);
-    assert_eq!(sandbox_after.runtime, sandbox_before.runtime);
-    assert_eq!(
-        store
-            .get_workspace(&h.workspace.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        WorkspaceStatus::Ready
+        .expect("disable the app-scoped failpoint before assertions");
+    assert!(
+        result.is_err(),
+        "the injected publication abort was not observed"
     );
-    client.database(&database).drop().await.unwrap();
+    assert_eq!(fixture.harness.stored(&original.id).await, original);
+    let row = fixture.row(&original.id).await;
+    assert!(!row.contains_key("agent_delete_finality"));
+    let runtime = fixture
+        .harness
+        .backend
+        .snapshot(&fixture.harness.runtime)
+        .await
+        .unwrap();
+    let slot = AgentSlot::new(original.id.as_str());
+    assert!(!runtime.agents.contains_key(&slot));
+    assert!(!runtime.homes.contains_key(&slot));
+    assert!(runtime.worktrees.is_empty());
+
+    let updated = fixture
+        .database
+        .collection::<mongodb::bson::Document>("agents")
+        .update_one(
+            doc! {"_id": original.id.as_str(), "op_lease.op_id": &lease.op_id},
+            doc! {"$set": {"op_lease.lease_until_ms": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.modified_count, 1);
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let terminal = fixture.harness.stored(&original.id).await;
+    assert_eq!(terminal.status, AgentStatus::Deleted);
+    assert!(terminal.work.is_settled());
+    assert_eq!(terminal.id, original.id);
+    assert_eq!(terminal.worktree_id, original.worktree_id);
+    assert_eq!(terminal.workspace_id, original.workspace_id);
+    assert_eq!(terminal.sandbox_id, original.sandbox_id);
+    assert!(fixture
+        .row(&original.id)
+        .await
+        .contains_key("agent_delete_finality"));
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    let sent = requests.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].request, sent[1].request);
+    assert_eq!(sent[0].provenance, sent[1].provenance);
+    assert!(sent[0].authority_fence < sent[1].authority_fence);
+    fixture.database.drop().await.unwrap();
 }

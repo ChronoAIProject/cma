@@ -1,7 +1,8 @@
 use super::*;
 use crate::sandbox::reconciliation::SandboxReconciler;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
-use layer2_core::sandbox::{AgentStatus, SandboxLifecycleOperation, SandboxRevivePhase};
+use layer2_core::sandbox::AgentStatus;
 mod backend;
 mod binding_retirement_tests;
 mod custom_runtime_tests;
@@ -25,6 +26,18 @@ mod scheduling_tests;
 mod service_access;
 mod status_reuse_tests;
 use backend::NativeBackend;
+
+fn revive_admitted(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Reviving
+        && sandbox.in_flight_operation().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+        })
+        && sandbox.retained_runtime_binding().is_some_and(|runtime| {
+            sandbox
+                .retained_home_recovery()
+                .is_some_and(|home| runtime.provision_generation == Some(home.source_generation))
+        })
+}
 
 struct Fixture {
     harness: Harness,
@@ -110,16 +123,6 @@ impl Fixture {
         config.reopen_output_refusal_enabled = self.reopen_output_refusal;
         config.native_publisher_reopen_fallback_enabled = self.publisher_reopen_fallback;
         config.park_runtime_update_sandbox = self.park_runtime_update_sandbox.clone();
-        config.retirement_finalizer = Some(Arc::new(
-            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
-                self.harness.store.clone(),
-                adapter.clone(),
-                "test".into(),
-                self.backend.retirement_records.clone(),
-                self.retirement_admission.load(Ordering::SeqCst),
-            )
-            .with_clock(Arc::new(move || now + Duration::from_secs(1))),
-        ));
         let worker = SandboxWorker::new(
             SandboxWorkerDependencies {
                 store: self.harness.store.clone(),
@@ -128,12 +131,6 @@ impl Fixture {
                 workspaces: Arc::new(WorkspaceRecorder {
                     actions: self.harness.actions.clone(),
                 }),
-                agents: Arc::new(
-                    crate::sandbox::live_agent_stopper::DurableLiveAgentStopper::new(
-                        self.harness.store.clone(),
-                        self.harness.registry.clone(),
-                    ),
-                ),
                 registry: self.harness.registry.clone(),
                 updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
                 operations: AgentOperationService::new(
@@ -152,30 +149,6 @@ impl Fixture {
             stored.work,
             stored.failure
         );
-        if stored.status == SandboxStatus::Retiring {
-            use crate::sandbox::agent_worker::{
-                AgentWorker, AgentWorkerConfig, AgentWorkerDependencies,
-            };
-            let mut config = AgentWorkerConfig::new("retiring-agent", "test");
-            config.retry_delay = self.retry_delay;
-            let worker = AgentWorker::new(
-                AgentWorkerDependencies {
-                    store: self.harness.store.clone(),
-                    adapter,
-                    skills: Arc::new(crate::sandbox::agent_skills::EmptyAgentSkillResolver),
-                    registry: self.harness.registry.clone(),
-                    updates: DurableAgentUpdateRecorder::new(self.harness.store.clone()),
-                    operations: AgentOperationService::new(
-                        self.harness.store.clone(),
-                        self.harness.registry.clone(),
-                    ),
-                },
-                config,
-            );
-            for id in worker.due_work(now, 100).await.unwrap() {
-                worker.run_one(&id, now).await.unwrap();
-            }
-        }
     }
     async fn drive(
         &self,
@@ -356,14 +329,17 @@ async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_h
         .await
         .unwrap();
     let paused = fixture.pause(&active, &mut now).await;
-    let mut retiring = paused.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    let retiring = fixture
         .harness
         .store
-        .save_sandbox(paused.revision, retiring)
+        .admit_operator_retirement(&paused, &rfc3339_at(now))
         .await
         .unwrap();
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
     let retired = fixture
         .drive(
             &paused.id,
@@ -447,14 +423,20 @@ async fn retirement_after_lost_suspend_response_deletes_the_stopped_crd_and_sett
     assert_eq!(pending.runtime, active.runtime);
     assert!(pending.lifecycle.suspended_runtime.is_none());
     fixture.backend.lose_delete.store(true, Ordering::SeqCst);
-    let mut retiring = pending.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    let retiring = fixture
         .harness
         .store
-        .save_sandbox(pending.revision, retiring)
+        .admit_operator_retirement(&pending, &rfc3339_at(now))
         .await
         .unwrap();
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
+    assert!(
+        retiring.operation_lease().unwrap().op_fence > pending.operation_lease().unwrap().op_fence
+    );
     let retired = fixture
         .drive(
             &active.id,

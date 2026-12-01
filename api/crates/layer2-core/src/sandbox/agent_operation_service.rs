@@ -8,9 +8,8 @@ use super::store::{
     SandboxMutationGuard, SandboxStore, SandboxStoreError,
 };
 use super::{
-    Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry, AgentStatus,
-    FirstMessageDelivery, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase,
-    SandboxStatus,
+    Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry,
+    AgentSkillInstallStatus, AgentStatus, FirstMessageDelivery, SandboxStatus,
 };
 
 pub(super) const MAX_OPERATION_COMMIT_RETRIES: usize = 8;
@@ -232,42 +231,29 @@ impl AgentOperationService {
         if sandbox.lifecycle.checkpoint_capture.is_some() {
             return Err(AgentOperationError::CheckpointInProgress);
         }
-        // A common command remains in its durable queue until the parent has
-        // published Active. PublishActive is still a lifecycle phase; fencing
-        // here would make the ordered writer refuse the same pending command.
-        if self.command_claim.is_some()
-            && !matches!(
-                sandbox.status,
-                SandboxStatus::Active | SandboxStatus::CredentialRotating
-            )
-        {
+        // Claimed commands remain held until the parent publishes Active.
+        if self.command_claim.is_some() && sandbox.status != SandboxStatus::Active {
             return Err(AgentOperationError::StatusConflict {
                 status: agent.status,
             });
         }
         let queues = match sandbox.status {
-            SandboxStatus::Pausing | SandboxStatus::Paused => Ok(true),
-            SandboxStatus::Reviving => match sandbox.lifecycle.operation.as_ref() {
-                Some(SandboxLifecycleOperation::Revive { phase, .. }) => {
-                    Ok(*phase != SandboxRevivePhase::PublishActive)
+            SandboxStatus::Paused => true,
+            SandboxStatus::Active => false,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating => {
+                if sandbox.in_flight_operation().is_none() {
+                    return Err(AgentOperationError::Corrupt(
+                        "sandbox status and admitted operation disagree".into(),
+                    ));
                 }
-                _ => Err(AgentOperationError::Corrupt(
-                    "reviving sandbox lifecycle operation is inconsistent".into(),
-                )),
-            },
-            SandboxStatus::Rotating => match sandbox.lifecycle.operation.as_ref() {
-                Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) => {
-                    Ok(*phase != SandboxImageRotationPhase::PublishActive)
-                }
-                _ => Err(AgentOperationError::Corrupt(
-                    "rotating sandbox lifecycle operation is inconsistent".into(),
-                )),
-            },
-            SandboxStatus::Active | SandboxStatus::CredentialRotating => Ok(false),
-            _ => Err(AgentOperationError::StatusConflict {
-                status: agent.status,
-            }),
-        }?;
+                true
+            }
+            _ => {
+                return Err(AgentOperationError::StatusConflict {
+                    status: agent.status,
+                })
+            }
+        };
         Ok((SandboxMutationGuard::capture(&sandbox), queues))
     }
 
@@ -414,7 +400,12 @@ impl AgentOperationService {
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        if agent.work.step == super::AgentWorkStep::InstallSkill {
+        if agent
+            .work
+            .live_skills
+            .iter()
+            .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
+        {
             return Err(AgentOperationError::StatusConflict {
                 status: agent.status,
             });

@@ -1,13 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{Agent, AgentWorkReceipt};
-use crate::{AgentId, Caller, OperationClaim, WorktreeId};
-use layer3_adapter::{AgentOpenRequest, AgentRestartRuntime};
+use crate::sandbox::{lifecycle::ActiveOpLease, Agent};
+use crate::{AgentId, Caller, OperationClaim, SandboxId, WorkspaceId, WorktreeId};
+use layer3_adapter::AgentOpenRequest;
 
 use super::AgentControlTarget;
 
-/// An internal request. The service supplies the observation after verifying
-/// the exact native Open and Close against the retained runtime.
+/// The service supplies the qualified Stop receipt after verifying the retained conversation.
 #[derive(Clone)]
 pub struct AgentRestartRequest {
     pub target: AgentControlTarget,
@@ -26,20 +25,42 @@ pub struct AgentRestartAcceptance {
     pub worktree_id: WorktreeId,
     pub revision: u64,
     pub accepted_at: String,
-    pub source: AgentRestartSource,
+    /// Historical acceptance can be replayed without qualifying a new Stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<AgentRestartSource>,
     pub next_incarnation: u64,
     pub predecessor_stop_operation: String,
 }
 
-/// Exact process and durable source observed before admission. The acceptance
-/// retains this unchanged across dispatch and reconciliation.
+/// Identity of the retained runtime qualified by a control acknowledgement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRuntimeLineage {
+    pub sandbox_id: SandboxId,
+    pub generation: u64,
+    pub home_identity: String,
+    pub boot_id: String,
+}
+
+/// Evidence recorded after the admitted stop proves the Agent has no processes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentStopReceipt {
+    pub agent_id: AgentId,
+    pub workspace_id: WorkspaceId,
+    pub runtime: AgentRuntimeLineage,
+    pub operation_id: String,
+    pub originating_fence: u64,
+    pub completed_at: String,
+}
+
+/// The durable Stop and retained conversation qualified before restart admission.
+/// The acceptance retains this source across dispatch and reconciliation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRestartSource {
     pub conversation_id: String,
-    pub predecessor_open: AgentWorkReceipt,
-    pub predecessor_close: AgentWorkReceipt,
-    pub runtime: AgentRestartRuntime,
+    pub stop: AgentStopReceipt,
     pub worktree_revision: u64,
     pub workspace_revision: u64,
     pub sandbox_revision: u64,
@@ -50,6 +71,7 @@ pub struct AgentRestartSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRestartWork {
     pub acceptance: AgentRestartAcceptance,
+    pub lease: ActiveOpLease,
     pub dispatched_open: Option<AgentOpenRequest>,
 }
 
@@ -65,43 +87,16 @@ pub struct AgentRestartDispatch {
 pub struct AgentRestartTeardown {
     pub operation_id: String,
     pub acceptance: AgentRestartAcceptance,
+    pub lease: ActiveOpLease,
     pub open: AgentOpenRequest,
-}
-
-impl AgentRestartTeardown {
-    pub fn fence(
-        &self,
-        authority_fence: u64,
-        worktree_path: String,
-        close_successor: bool,
-    ) -> layer3_adapter::wire::AgentRestartFence {
-        use layer3_adapter::wire::{AgentProcessCloseProof, AgentRestartFence};
-        use layer3_adapter::{AgentCloseRequest, AgentSlot};
-        let source = &self.acceptance.source;
-        AgentRestartFence {
-            predecessor: AgentProcessCloseProof {
-                runtime: source.runtime.clone(),
-                close: AgentCloseRequest::new(
-                    source.predecessor_close.operation_id.clone(),
-                    AgentSlot::new(self.acceptance.agent_id.as_str()),
-                ),
-                open_request_sha256: source.predecessor_open.request_sha256.clone(),
-                worktree_path,
-            },
-            successor_operation_id: self.open.operation_id.clone(),
-            authority_fence,
-            successor_open_request_sha256: close_successor
-                .then(|| self.open.request_sha256.clone()),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentRestartTeardownProof {
-    /// Exact runtime fence acknowledgement from the pinned supervisor.
-    RuntimeFence(Box<layer3_adapter::wire::AgentRestartFence>),
-    /// Provider-verified absence of the retired native home allocation and runtime.
-    MissingNativeRuntime,
+    /// The admitted cleanup confirmed that the Agent has no processes.
+    Stopped(Box<AgentStopReceipt>),
+    /// The retained runtime's absence was confirmed independently.
+    MissingRuntime,
 }
 
 #[derive(Clone)]

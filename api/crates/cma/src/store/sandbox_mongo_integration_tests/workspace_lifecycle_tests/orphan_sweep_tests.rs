@@ -37,7 +37,6 @@ async fn insert(store: &MongoSandboxStore, child: &Workspace) {
 fn removing(parent: &Sandbox, id: &str) -> Workspace {
     let mut child = workspace(parent, id, id);
     child.status = WorkspaceStatus::Removing;
-    child.work.step = WorkspaceWorkStep::Remove;
     child
 }
 
@@ -233,7 +232,10 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), Some(claimed));
 
     let mut newer = child.clone();
-    newer.work.step = WorkspaceWorkStep::Remove;
+    newer
+        .transition(WorkspaceStatus::Removing, NOW.into(), None)
+        .unwrap();
+    newer.work.reset_schedule(NOW.into());
     let filter = doc! {"_id": child.id.as_str()};
     peer.workspaces
         .replace_one(filter.clone(), workspace_document(&newer).unwrap())
@@ -281,8 +283,15 @@ async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption(
     let (client, name) = database("orphan_parent_failures").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_workspace_hold");
-    parent.status = SandboxStatus::Retiring;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, NOW.into());
+    let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        parent.operation_lease(),
+        "orphan-parent-retire".into(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+        "fixture".into(),
+        (seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    parent.begin_retirement(NOW.into(), lease).unwrap();
     parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
         format: 1,
         operation_id: uuid::Uuid::new_v4().to_string(),
@@ -293,6 +302,16 @@ async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption(
     });
     let child = workspace(&parent, "wks_parent_hold", "held");
     store.create_sandbox(parent.clone()).await.unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! { "_id": parent.id.as_str() },
+            doc! { "$set": {
+                "op_lease": mongodb::bson::serialize_to_bson(parent.operation_lease().unwrap()).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
     insert(&store, &child).await;
     assert_eq!(
         store

@@ -1,117 +1,74 @@
-//! Adopt only output progress of the original turn when releasing a reconnect claim.
-use super::connection_retry::same_connection_claim;
-use layer2_core::sandbox::{Agent, AgentStatus, FirstMessageDelivery};
-use std::time::SystemTime;
+//! Revalidate the retained prompt before publishing a reconnected receiver.
+use layer2_core::sandbox::{
+    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent, AgentStatus,
+    FirstMessageDelivery,
+};
 
-pub(in crate::sandbox) fn same_recovery_claim(
-    claimed: &Agent,
-    current: &Agent,
-    holder: &str,
-    now: SystemTime,
-) -> bool {
-    let Some(turn) = claimed.conversation.active_turn else {
-        return false;
-    };
-    if !matches!(
-        claimed.status,
-        AgentStatus::Working | AgentStatus::WaitingApproval
-    ) || !matches!(
-        (current.status, current.conversation.active_turn),
-        (AgentStatus::Ready, None) | (AgentStatus::Working | AgentStatus::WaitingApproval, Some(_))
-    ) || current
-        .conversation
-        .active_turn
-        .is_some_and(|active| active != turn)
-    {
-        return false;
+pub(in crate::sandbox) fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
+    let original = &observed.conversation;
+    let latest = &current.conversation;
+    current.id == observed.id
+        && current.owner == observed.owner
+        && current.created_at == observed.created_at
+        && current.revision >= observed.revision
+        && latest.last_seq >= original.last_seq
+        && latest.conversation_id == original.conversation_id
+        && latest.runtime_generation == original.runtime_generation
+        && latest.active_turn == original.active_turn
+        && latest.settings == original.settings
+        && current.operation_fence() == observed.operation_fence()
+        && same_turn_custody(observed.operation_lease(), current.operation_lease())
+        && same_first_dispatch(observed, current)
+        && AgentConnectionRecoveryCandidate::from_agent(current)
+            .is_some_and(|candidate| candidate.recovery_eligible)
+}
+
+fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
+    match (observed, current) {
+        (None, None) => true,
+        (Some(observed), Some(current)) => {
+            current.op_id == observed.op_id
+                && current.op_kind == observed.op_kind
+                && current.op_fence == observed.op_fence
+                && current.originating_fence() == observed.originating_fence()
+                && current.owner_member == observed.owner_member
+                && current.deadline_at_ms == observed.deadline_at_ms
+                && current.phase == observed.phase
+                && current.lease_until_ms >= observed.lease_until_ms
+        }
+        _ => false,
     }
-    if claimed
-        .conversation
-        .observations
-        .task_acceptance
-        .as_ref()
-        .map(|task| (&task.task_id, task.turn_sequence))
-        != current
-            .conversation
-            .observations
-            .task_acceptance
-            .as_ref()
-            .map(|task| (&task.task_id, task.turn_sequence))
-    {
-        return false;
-    }
-    let mut normalized = current.clone();
-    if claimed.ready_at.is_none()
-        && current.status == AgentStatus::Ready
-        && current.conversation.active_turn.is_none()
-    {
-        normalized.ready_at = None;
-    }
-    normalized.status = claimed.status;
-    normalized.conversation.active_turn = Some(turn);
-    normalized.conversation.observations = claimed.conversation.observations.clone();
-    if let (Some(before), Some(after)) = (
-        &claimed.conversation.first_message,
-        &mut normalized.conversation.first_message,
+}
+
+fn same_first_dispatch(observed: &Agent, current: &Agent) -> bool {
+    match (
+        observed.conversation.first_message.as_ref(),
+        current.conversation.first_message.as_ref(),
     ) {
-        let mut expected = before.clone();
-        if after.execution_observed_at != before.execution_observed_at {
-            let Some(at) = &after.execution_observed_at else {
-                return false;
-            };
-            if expected.mark_execution_observed(at.clone()).is_err() {
-                return false;
-            }
+        (None, None) => true,
+        (None, Some(queued)) => {
+            observed.status == AgentStatus::Ready
+                && current.status == AgentStatus::Ready
+                && observed.conversation.active_turn.is_none()
+                && current.conversation.active_turn.is_none()
+                && queued.state == FirstMessageDelivery::Queued
+                && queued.attempt == 0
+                && queued.recovery_generation == 0
+                && queued.dispatch_generation == 0
+                && queued.fence_sequence == 0
+                && queued.turn_sequence.is_none()
+                && queued.validate().is_ok()
         }
-        if after.state != expected.state {
-            let result = match after.state {
-                FirstMessageDelivery::Completed => match &after.completed_at {
-                    Some(at) => expected.complete(at.clone()),
-                    None => return false,
-                },
-                FirstMessageDelivery::Failed => match &after.failure {
-                    Some(failure) => expected.fail(failure.clone()),
-                    None => return false,
-                },
-                _ => return false,
-            };
-            if result.is_err() {
-                return false;
-            }
+        (Some(observed), Some(current)) => {
+            current.origin_key == observed.origin_key
+                && current.text == observed.text
+                && current.payload_sha256 == observed.payload_sha256
+                && current.attempt == observed.attempt
+                && current.recovery_generation == observed.recovery_generation
+                && current.dispatch_generation == observed.dispatch_generation
+                && current.fence_sequence == observed.fence_sequence
+                && current.turn_sequence == observed.turn_sequence
         }
-        if expected != *after {
-            return false;
-        }
-        *after = before.clone();
+        _ => false,
     }
-    if let (Some(before), Some(after)) = (
-        &claimed.conversation.operation,
-        &mut normalized.conversation.operation,
-    ) {
-        if before != after {
-            let Some(at) = &after.execution_observed_at else {
-                return false;
-            };
-            let mut expected = before.clone();
-            if expected.mark_execution_observed(at.clone()).is_err() || expected != *after {
-                return false;
-            }
-        }
-        *after = before.clone();
-    }
-    for (before, after) in claimed
-        .conversation
-        .queued_messages
-        .iter()
-        .zip(&mut normalized.conversation.queued_messages)
-    {
-        if before != after {
-            let mut expected = before.clone();
-            if expected.mark_execution_observed().is_err() || expected != *after {
-                return false;
-            }
-        }
-        *after = before.clone();
-    }
-    same_connection_claim(claimed, &normalized, holder, now)
 }

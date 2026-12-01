@@ -17,10 +17,10 @@ pub fn services(bot: &WorkerProjection<'_>) -> Result<Vec<ServiceId>, BotError> 
     let sandbox = &bot.profiles.sandbox.content;
     if sandbox.model_access != ModelAccess::ChronoaiManaged {
         return Err(BotError::Invalid(
-            "CMAEG bots require a managed model connection".into(),
+            "Event Worker bots require a managed model connection".into(),
         ));
     }
-    let mut services = sandbox.nyxid_services.clone();
+    let mut services = sandbox.service_scopes.clone();
     let model = ServiceId::new(model_service(bot));
     if !services.contains(&model) {
         services.push(model);
@@ -32,12 +32,12 @@ fn model_service(bot: &WorkerProjection<'_>) -> &'static str {
     let sandbox = &bot.profiles.sandbox.content;
     let model = sandbox.agent_provider.connection_services();
     if sandbox
-        .nyxid_services
+        .service_scopes
         .contains(&ServiceId::new(model.managed))
     {
         model.managed
     } else if sandbox
-        .nyxid_services
+        .service_scopes
         .contains(&ServiceId::new(model.legacy_managed))
     {
         model.legacy_managed

@@ -1,17 +1,28 @@
+use super::checkpoint_maintenance_tests::UnusedArchiveFactory;
 use super::*;
-use crate::sandbox::checkpoint_maintenance::{ExportDependencies, SandboxCheckpointMaintenance};
+use crate::sandbox::offline_snapshot_export::{
+    ExportDependencies, OfflineSnapshotExport, SnapshotExportStore,
+};
 use layer2_core::sandbox::store::AgentStore;
 use layer2_core::sandbox::SandboxHome;
-use layer3_adapter::hosted::{CheckpointArchiveStore, CheckpointArchiveStoreFactory};
+use layer3_adapter::hosted::CheckpointArchiveStore;
 use layer3_adapter::*;
 
 #[derive(Default)]
-struct SnapshotProvider {
+pub(super) struct SnapshotProvider {
     snapshots: Mutex<Vec<HomeSnapshotInventoryEntry>>,
     views: Mutex<Vec<HomeSnapshotViewInventoryEntry>>,
     jobs: Mutex<Vec<HomeSnapshotExportJobInventoryEntry>>,
     actions: Mutex<Vec<String>>,
     lose_snapshot_response: AtomicBool,
+    pub(super) upload_payload: Option<Vec<u8>>,
+    pub(super) snapshot_barrier: Mutex<Option<Arc<SnapshotBarrier>>>,
+}
+
+#[derive(Default)]
+pub(super) struct SnapshotBarrier {
+    pub(super) captured: Notify,
+    pub(super) release: Notify,
 }
 
 impl SnapshotProvider {
@@ -43,6 +54,11 @@ impl HomeSnapshotStore for SnapshotProvider {
                 request: request.clone(),
                 receipt: receipt.clone(),
             });
+        let barrier = self.snapshot_barrier.lock().unwrap().take();
+        if let Some(barrier) = barrier {
+            barrier.captured.notify_one();
+            barrier.release.notified().await;
+        }
         if self.lose_snapshot_response.swap(false, Ordering::SeqCst) {
             return Err(AdapterError::Unavailable("lost response".into()));
         }
@@ -73,13 +89,20 @@ impl HomeSnapshotStore for SnapshotProvider {
     async fn remove_snapshot(
         &self,
         request: &HomeSnapshotRequest,
-        _: Option<&HomeSnapshotReceipt>,
+        expected: Option<&HomeSnapshotReceipt>,
     ) -> layer3_adapter::Result<()> {
+        let mut snapshots = self.snapshots.lock().unwrap();
+        if expected.is_some_and(|receipt| {
+            snapshots
+                .iter()
+                .any(|entry| entry.request == *request && entry.receipt != *receipt)
+        }) {
+            return Err(AdapterError::Rejected(
+                "snapshot deletion receipt changed".into(),
+            ));
+        }
         self.record(&format!("remove_snapshot:{}", request.epoch));
-        self.snapshots
-            .lock()
-            .unwrap()
-            .retain(|entry| entry.request != *request);
+        snapshots.retain(|entry| entry.request != *request);
         Ok(())
     }
 }
@@ -188,18 +211,25 @@ impl HomeSnapshotExportJobStore for SnapshotProvider {
         &self,
         request: &HomeSnapshotExportJobRequest,
         _: &HomeSnapshotExportJobObservation,
-        _: &dyn CheckpointArchiveStore,
+        archive: &dyn CheckpointArchiveStore,
     ) -> layer3_adapter::Result<HomeSnapshotExportReceipt> {
         self.record("upload");
+        let (digest, size_bytes) = match &self.upload_payload {
+            Some(payload) => {
+                super::checkpoint_maintenance_tests::transfer_snapshot_fixture(archive, payload)
+                    .await?
+            }
+            None => ("b".repeat(64), 42),
+        };
         Ok(HomeSnapshotExportReceipt {
             request_sha256: request.export.computed_sha256()?,
             checkpoint: CheckpointReceipt {
                 epoch: request.export.snapshot.epoch,
-                object_reference: format!("home-{}.cma", "b".repeat(64)),
-                sha256: "b".repeat(64),
+                object_reference: format!("home-{digest}.cma"),
+                sha256: digest,
                 writers: WriterState::Resumed,
             },
-            archive_bytes: 42,
+            archive_bytes: size_bytes,
             conversations: request
                 .export
                 .conversations
@@ -226,45 +256,25 @@ impl HomeSnapshotExportJobStore for SnapshotProvider {
     }
 }
 
-struct UnusedArchiveFactory;
-impl CheckpointArchiveStoreFactory for UnusedArchiveFactory {
-    fn for_sandbox(&self, _: &str) -> layer3_adapter::Result<Arc<dyn CheckpointArchiveStore>> {
-        Ok(Arc::new(UnusedArchiveFactory))
-    }
-}
-
-#[async_trait::async_trait]
-impl CheckpointArchiveStore for UnusedArchiveFactory {
-    async fn upload(
-        &self,
-        _: layer3_adapter::hosted::CheckpointArchiveUpload,
-    ) -> layer3_adapter::Result<layer3_adapter::hosted::CheckpointArchiveReceipt> {
-        panic!("provider fixture supplies its own verified export receipt")
-    }
-    async fn download(
-        &self,
-        _: &str,
-    ) -> layer3_adapter::Result<layer3_adapter::hosted::CheckpointArchiveDownload> {
-        panic!("no archive reads in maintenance")
-    }
-}
-
-fn worker(harness: &Harness, homes: &Arc<SnapshotProvider>) -> Arc<SandboxCheckpointMaintenance> {
-    SandboxCheckpointMaintenance::with_export_dependencies(
+fn worker(harness: &Harness, homes: &Arc<SnapshotProvider>) -> Arc<OfflineSnapshotExport> {
+    OfflineSnapshotExport::new(
         harness.store.clone(),
-        harness.adapter.clone(),
-        "test".into(),
         "export-worker".into(),
         Arc::new(harness.policy.clone()),
-        ExportDependencies {
-            homes: homes.clone(),
-            objects: Arc::new(UnusedArchiveFactory),
-            image: format!("registry/runtime@sha256:{}", "a".repeat(64)),
-        },
+        export_dependencies(homes),
     )
 }
 
-async fn fixture() -> (Harness, Sandbox, SystemTime, Arc<SnapshotProvider>) {
+pub(super) fn export_dependencies(homes: &Arc<SnapshotProvider>) -> ExportDependencies {
+    let homes: Arc<dyn SnapshotExportStore> = homes.clone();
+    ExportDependencies {
+        homes,
+        objects: Arc::new(UnusedArchiveFactory),
+        image: format!("registry/runtime@sha256:{}", "a".repeat(64)),
+    }
+}
+
+pub(super) async fn fixture() -> (Harness, Sandbox, SystemTime, Arc<SnapshotProvider>) {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);
@@ -309,8 +319,8 @@ async fn fixture() -> (Harness, Sandbox, SystemTime, Arc<SnapshotProvider>) {
 #[tokio::test]
 async fn background_export_records_each_receipt_while_busy_and_schedules_consumer_before_binding() {
     let (harness, active, now, homes) = fixture().await;
+    let runtime_requests = harness.backend.requests().await.len();
     for step in 0..5 {
-        // Recreate the worker every step to exercise durable resumption.
         worker(&harness, &homes)
             .run_once(now + Duration::from_secs(step))
             .await
@@ -342,15 +352,7 @@ async fn background_export_records_each_receipt_while_busy_and_schedules_consume
             "allocate_job"
         ]
     );
-    assert!(harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .all(|(_, request)| !matches!(
-            request,
-            RequestFrame::Checkpoint(_) | RequestFrame::CheckpointForTeardown(_)
-        )));
+    assert_eq!(harness.backend.requests().await.len(), runtime_requests);
 }
 
 #[tokio::test]
@@ -409,9 +411,7 @@ async fn background_export_pause_cancels_and_removes_consumer_before_derived_dis
     }
     let current = harness.stored(&active.id).await;
     let mut pausing = current.clone();
-    pausing
-        .begin_pause(rfc3339_at(now + Duration::from_secs(5)), None)
-        .unwrap();
+    begin_export_source_pause(&mut pausing, now + Duration::from_secs(5));
     harness
         .store
         .save_sandbox(current.revision, pausing)
@@ -434,6 +434,24 @@ async fn background_export_pause_cancels_and_removes_consumer_before_derived_dis
         ["remove_job:1", "remove_view:1", "remove_snapshot:1"]
     );
     assert_eq!(current.next_checkpoint_epoch().unwrap(), 2);
+}
+
+pub(super) fn begin_export_source_pause(sandbox: &mut Sandbox, at: SystemTime) {
+    let at_ms = i64::try_from(
+        at.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "fixture-export-source-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-export-manager".into(),
+        at_ms,
+    )
+    .unwrap();
+    sandbox.begin_pause(rfc3339_at(at), None, lease).unwrap();
 }
 
 #[tokio::test]
@@ -468,7 +486,6 @@ async fn background_export_cleanup_preserves_newer_epochs_and_only_latest_comple
             .progress
             .published
     );
-    // A newer physical capture can exist while an older cleanup is running.
     let mut future = homes.snapshots.lock().unwrap().last().unwrap().clone();
     future.request.epoch = 3;
     future.request.capture_id = format!("{}-checkpoint-3", active.id);

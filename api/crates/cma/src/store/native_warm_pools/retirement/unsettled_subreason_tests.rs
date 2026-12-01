@@ -6,9 +6,8 @@ use super::{
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use layer2_core::sandbox::{
     RuntimeBinding, SandboxHome, SandboxHomeRestore, SandboxHomeRestoreEvidence,
-    SandboxHomeRestoreEvidenceKind, SandboxLifecycleAuthority, SandboxLifecycleOperation,
-    SandboxPausePhase, SandboxReviveFailureClass, SandboxRuntimeUpdateRequest,
-    SandboxRuntimeUpdateState, SandboxWorkLease, SandboxWorkStep, TypedFailure,
+    SandboxHomeRestoreEvidenceKind, SandboxReviveFailureClass, SandboxRuntimeUpdateRequest,
+    SandboxRuntimeUpdateState, SandboxWorkLease, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::NativePoolCleanup, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
@@ -69,20 +68,6 @@ fn sample_runtime(image: &str) -> RuntimeBinding {
     }
 }
 
-fn sample_operation() -> SandboxLifecycleOperation {
-    SandboxLifecycleOperation::Pause {
-        authority: SandboxLifecycleAuthority {
-            operation_id: "op-1".into(),
-            generation: 1,
-            requested_at: "2026-11-30T00:00:00Z".into(),
-            writer_resume_token: None,
-            writer_resume_generation: 0,
-        },
-        phase: SandboxPausePhase::TeardownRuntime,
-        checkpoint_epoch: None,
-    }
-}
-
 fn sample_restore() -> SandboxHomeRestore {
     SandboxHomeRestore {
         restore_id: "restore-1".into(),
@@ -129,8 +114,7 @@ fn retired_sandbox_with_cleaned_native_home_unblocks_and_preserves_fail_closed_g
     sandbox.retired_at = Some("2026-11-30T00:00:00Z".into());
     sandbox.runtime = None;
     sandbox.lifecycle.suspended_runtime = None;
-    sandbox.lifecycle.operation = None;
-    sandbox.work.step = SandboxWorkStep::WaitForPurge;
+
     {
         let home = sandbox.lifecycle.home.as_mut().unwrap();
         home.released = false;
@@ -203,7 +187,7 @@ fn retired_sandbox_with_cleaned_native_home_unblocks_and_preserves_fail_closed_g
     ));
 
     let mut with_op = sandbox.clone();
-    with_op.lifecycle.operation = Some(sample_operation());
+    with_op.status = SandboxStatus::Reviving;
     assert!(matches!(
         owned_home(&with_op, &target, &image).unwrap(),
         Owned::Blocked
@@ -232,8 +216,7 @@ fn pre_selection_terminal_native_vct_unblocks_only_when_provably_unclaimed() {
         sbx.status = status;
         sbx.runtime = None;
         sbx.lifecycle.suspended_runtime = None;
-        sbx.lifecycle.operation = None;
-        sbx.work.step = SandboxWorkStep::None;
+
         if status == SandboxStatus::Failed {
             sbx.failure =
                 Some(SandboxReviveFailureClass::ProvisioningFailed.typed_failure("pre-selection"));
@@ -272,7 +255,7 @@ fn pre_selection_terminal_native_vct_unblocks_only_when_provably_unclaimed() {
         ));
 
         let mut with_op = sbx.clone();
-        with_op.lifecycle.operation = Some(sample_operation());
+        with_op.status = SandboxStatus::Provisioning;
         assert!(matches!(
             owned_home(&with_op, &target, &image).unwrap(),
             Owned::Blocked
@@ -306,7 +289,6 @@ fn pre_selection_terminal_native_vct_unblocks_only_when_provably_unclaimed() {
 
     for status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
@@ -342,9 +324,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
         ] {
             let mut sbx = active_sandbox("settled-non-native-parked-update");
             sbx.status = status;
-            sbx.work.step = SandboxWorkStep::None;
-            sbx.work.lease = None;
-            sbx.lifecycle.operation = None;
+
             sbx.lifecycle.runtime_update = Some(runtime_update_state(
                 old_image.clone(),
                 Some(sample_failure()),
@@ -371,15 +351,11 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
         Owned::Blocked
     ));
 
-    for status in [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Reviving,
-    ] {
+    for status in [SandboxStatus::Provisioning, SandboxStatus::Reviving] {
         let mut sbx = active_sandbox("non-settled-failed-update");
         sbx.status = status;
         sbx.runtime = None;
-        sbx.work.step = SandboxWorkStep::None;
+
         sbx.lifecycle.runtime_update = Some(runtime_update_state(
             old_image.clone(),
             Some(sample_failure()),
@@ -391,7 +367,7 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
     }
 
     let mut scheduled = active_sandbox("ephemeral-scheduled");
-    scheduled.work.step = SandboxWorkStep::RunLifecycleOperation;
+    scheduled.status = SandboxStatus::Rotating;
     scheduled.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
         Some(sample_failure()),
@@ -402,22 +378,26 @@ fn settled_non_native_and_ephemeral_with_parked_failed_runtime_update_unblock_sa
     ));
 
     let mut leased = active_sandbox("ephemeral-leased");
-    leased.work.lease = Some(SandboxWorkLease {
-        holder: "worker-1".into(),
-        fence: 1,
-        expires_at: "2026-11-30T00:05:00Z".into(),
-    });
     leased.lifecycle.runtime_update = Some(runtime_update_state(
         old_image.clone(),
         Some(sample_failure()),
     ));
     assert!(matches!(
         owned_home(&leased, &target, &image).unwrap(),
+        Owned::Unrelated
+    ));
+    leased.work.lease = Some(SandboxWorkLease {
+        holder: "fixture-worker".into(),
+        fence: 1,
+        expires_at: "2099-01-01T00:00:00Z".into(),
+    });
+    assert!(matches!(
+        owned_home(&leased, &target, &image).unwrap(),
         Owned::Blocked
     ));
 
     let mut with_op = active_sandbox("ephemeral-op");
-    with_op.lifecycle.operation = Some(sample_operation());
+    with_op.status = SandboxStatus::Pausing;
     with_op.lifecycle.runtime_update =
         Some(runtime_update_state(old_image, Some(sample_failure())));
     assert!(matches!(

@@ -1,493 +1,497 @@
+use super::preclose::mongo::SealedFixture;
 use super::*;
-use layer2_core::sandbox::store::AgentWorkerStore;
+use crate::outbox::home::tests::settle_claimed_home;
+use crate::outbox::home::{
+    HomeRelease, HomeReleaseFailure, HomeRetirementAuthority, RecoveredHome,
+};
+use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
+use crate::store::outbox_debts::{
+    AttemptError, AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate, DebtPayload,
+    HomeReleaseTarget, WriteDisposition,
+};
+use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use mongodb::bson::{DateTime, Document};
+use serde_json::{json, Value};
+use std::sync::atomic::AtomicUsize;
 
+#[path = "../binding_authority_api.rs"]
+mod api;
 mod credential_hold;
+#[path = "../binding_authority_fixture.rs"]
+#[allow(dead_code)] // The binding tests also use in-flight mutation helpers.
+mod fixture;
+#[path = "../binding_authority_transport.rs"]
+#[allow(dead_code)] // The binding tests also drive a synthetic replacement boot.
+mod transport;
 
-async fn failed_close() -> (Fixture, Sandbox, Vec<Agent>, SystemTime, Owners, Receiver) {
-    let (f, active, children, mut now) = active_siblings().await;
-    let owners = Owners::new().await;
-    let receiver = Receiver::new(&f, &active).await;
-    admit(&f, &active).await;
-    let parent = parent_worker(&f);
-    for _ in 0..3 {
-        now += Duration::from_secs(6);
-        parent.run_one(&active.id, now).await.unwrap();
-        for (index, owner) in owners.coordinators.iter().enumerate() {
-            let worker = child_worker(&f, Some(owner.clone()), &format!("fault-{index}"));
-            for child in &children {
-                let _ = worker.run_one(&child.id, now).await;
+pub(crate) enum NativeRetirementObservation {
+    OriginalPresent,
+    OriginalTerminating,
+    OriginalAbsent,
+    Replacement,
+}
+
+pub(crate) struct RecordingRetirementProvider {
+    native: fixture::NativeFixture,
+    original: [(String, Value); 4],
+}
+
+impl RecordingRetirementProvider {
+    pub(crate) async fn new(parent: &mut Sandbox) -> Self {
+        let native = fixture::NativeFixture::new(parent).await;
+        let original = {
+            let mut state = native.api.state.lock().unwrap();
+            state.before_delete = Some(Box::new(|| Box::pin(std::future::ready(()))));
+            [
+                native.claim_path.as_str(),
+                api::MEMBER,
+                api::POD,
+                api::VOLUME,
+            ]
+            .map(|path| (path.to_owned(), state.rows[path].clone()))
+        };
+        Self { native, original }
+    }
+
+    pub(crate) fn adapter(&self) -> Arc<dyn SandboxAdapter> {
+        self.native.adapter.clone()
+    }
+
+    pub(crate) fn home_release(&self, debt: &DebtCandidate) -> HomeRelease {
+        let DebtPayload::Home(original) = &debt.payload else {
+            panic!("the recording provider requires an exact confirmed home");
+        };
+        HomeRelease::new(
+            self.adapter(),
+            Arc::new(FixtureHomeAuthority {
+                debt_key: debt.debt_key.clone(),
+                original: HomeReleaseTarget::Confirmed(original.clone()),
+                retained: Mutex::new(None),
+            }),
+        )
+    }
+
+    pub(crate) fn set_observation(&self, observation: NativeRetirementObservation) {
+        use NativeRetirementObservation::*;
+
+        let mut state = self.native.api.state.lock().unwrap();
+        for (path, original) in &self.original {
+            let mut row = original.clone();
+            match observation {
+                OriginalAbsent => {
+                    state.rows.remove(path);
+                    continue;
+                }
+                OriginalTerminating if path == &self.native.claim_path => {
+                    // Claim removal can precede controller collection of its member and Pod.
+                    state.rows.remove(path);
+                    continue;
+                }
+                OriginalTerminating if matches!(path.as_str(), api::MEMBER | api::POD) => {
+                    row["metadata"]["deletionTimestamp"] = json!("2026-10-14T00:00:00Z");
+                }
+                Replacement if path == api::MEMBER => {
+                    row["metadata"]["uid"] = json!("fixture-replacement");
+                }
+                _ => {}
             }
+            state.rows.insert(path.clone(), row);
         }
     }
-    blocked(&f, &active, &children).await;
-    assert!(receiver.calls.load(Ordering::SeqCst) > 0);
-    (f, active, children, now, owners, receiver)
 }
 
-pub(super) async fn recovery_between_admission_and_dispatch_returns_to_graceful_stop() {
-    use crate::store::native_retirement_action::RetirementRecords;
-    let (f, active, children, mut now, owners, receiver) = failed_close().await;
-    let before = receiver.calls.load(Ordering::SeqCst);
-    receiver.recover_after.store(before + 1, Ordering::SeqCst);
-    now += Duration::from_secs(6);
-    let clock = Arc::new(Mutex::new(now + Duration::from_secs(1)));
-    let worker = finalizing_parent_worker(&f, clock);
-    worker.run_one(&active.id, now).await.unwrap();
-    assert_eq!(receiver.calls.load(Ordering::SeqCst), before + 2);
+pub(super) async fn exercise_refused_finality() {
+    for case in [
+        ProviderCase::ReplacedMember,
+        ProviderCase::TerminatingMember,
+        ProviderCase::ObservedAbsence,
+        ProviderCase::RetainedPod,
+        ProviderCase::LostDeleteReply,
+    ] {
+        Box::pin(exercise_provider(case)).await;
+    }
+    Box::pin(credential_hold::exercise_credential_hold()).await;
+}
+
+#[derive(Clone, Copy)]
+enum ProviderCase {
+    ReplacedMember,
+    TerminatingMember,
+    ObservedAbsence,
+    RetainedPod,
+    LostDeleteReply,
+}
+
+async fn exercise_provider(case: ProviderCase) {
+    let fixture = SealedFixture::open("provider_finality").await;
+    let mut parent = fixture.parent.clone();
+    let provider = RecordingRetirementProvider::new(&mut parent).await;
+    let native = &provider.native;
+    parent.revision += 1;
+    fixture
+        .store
+        .save_sandbox(fixture.parent.revision, parent)
+        .await
+        .unwrap();
+    let before = native.api.state.lock().unwrap().calls.len();
+    let before_runtime = native.transport.responses.load(Ordering::SeqCst);
+    let receipt = fixture.seal().await;
+    assert_eq!(native.api.state.lock().unwrap().calls.len(), before);
     assert_eq!(
-        f.backend
-            .retirement_records
-            .action(&active.id)
-            .await
-            .unwrap(),
-        None
+        native.transport.responses.load(Ordering::SeqCst),
+        before_runtime
     );
-    assert!(!f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-    blocked(&f, &active, &children).await;
-    receiver.server.abort();
-    owners.cleanup().await;
-}
-
-pub(super) async fn retirement_case6_retained_claim_survives_proof_failure_then_settles_without_expiry(
-) {
-    for lost_delete in [false, true] {
-        let (f, active, children, mut now, owners, receiver) = failed_close().await;
-        now += Duration::from_secs(6);
-        let abandoned_until = now + Duration::from_secs(1080);
-        for child in &children {
-            assert!(f
-                .harness
-                .store
-                .claim_agent_work(
-                    &child.id,
-                    "abandoned-work",
-                    rfc3339_at(now),
-                    rfc3339_at(abandoned_until)
-                )
-                .await
-                .unwrap()
-                .is_some());
+    let target = RetireTarget {
+        sandbox_id: &receipt.sandbox_id,
+        owner: &receipt.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let sealed = fixture.snapshot().await;
+    let now = DateTime::now().timestamp_millis();
+    assert_retirement_pending(&fixture, &target, now).await;
+    let home = due_home(&fixture, now).await;
+    let release = provider.home_release(&home);
+    match case {
+        ProviderCase::ReplacedMember => {
+            provider.set_observation(NativeRetirementObservation::Replacement);
         }
-        f.backend
-            .hold_finality
-            .store(!lost_delete, Ordering::SeqCst);
-        f.backend.lose_delete.store(lost_delete, Ordering::SeqCst);
-        let clock = Arc::new(Mutex::new(now + Duration::from_secs(1)));
-        let worker = finalizing_parent_worker(&f, clock.clone());
-        worker.run_one(&active.id, now).await.unwrap();
-        if !lost_delete {
-            // An acknowledged provider delete can leave Pods or PVCs present
-            // longer than the ordinary retry budget. Dispatch custody must keep
-            // the same StopAgents work due until exact finality is available.
-            use layer2_core::sandbox::work_retry::WORK_RETRY_BUDGET;
-            for _ in 0..=WORK_RETRY_BUDGET {
-                now += Duration::from_secs(6);
-                *clock.lock().unwrap() = now + Duration::from_secs(1);
-                worker.run_one(&active.id, now).await.unwrap();
+        ProviderCase::TerminatingMember => {
+            provider.set_observation(NativeRetirementObservation::OriginalTerminating);
+        }
+        ProviderCase::ObservedAbsence | ProviderCase::RetainedPod => {
+            provider.set_observation(NativeRetirementObservation::OriginalAbsent);
+            if matches!(case, ProviderCase::RetainedPod) {
+                let (_, pod) = provider
+                    .original
+                    .iter()
+                    .find(|(path, _)| path == api::POD)
+                    .unwrap();
+                native
+                    .api
+                    .state
+                    .lock()
+                    .unwrap()
+                    .rows
+                    .insert(api::POD.into(), pod.clone());
             }
-            let pending = f.harness.stored(&active.id).await;
-            assert!(pending.work.attempts > WORK_RETRY_BUDGET);
-            assert!(pending
-                .work
-                .is_due(&rfc3339_at(now + Duration::from_secs(6))));
         }
-        let pending = f.harness.stored(&active.id).await;
-        assert_eq!(pending.status, SandboxStatus::Retiring);
-        assert_eq!(pending.runtime, active.runtime);
-        assert_eq!(pending.credential, active.credential);
-        assert_eq!(pending.lifecycle.home, active.lifecycle.home);
-        assert!(f
-            .harness
-            .adapter
-            .runtime_inventory()
-            .await
-            .unwrap()
-            .is_empty());
-        for child in &children {
-            let stored = f.harness.store.get_agent(&child.id).await.unwrap().unwrap();
-            assert_eq!(stored.status, AgentStatus::Ready);
-            assert_eq!(stored.work.lease.as_ref().unwrap().holder, "abandoned-work");
+        ProviderCase::LostDeleteReply => {
+            provider.set_observation(NativeRetirementObservation::OriginalPresent);
+            native.api.state.lock().unwrap().lose_member_delete = true;
         }
-        // A fresh process has no captured receiver retry handle. Physical absence
-        // remains independently provable from the unchanged original binding.
-        let restarted_service =
-            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
-                f.harness.store.clone(),
-                f.harness.adapter.clone(),
-                "test".into(),
-                f.backend.retirement_records.clone(),
-                false,
-            )
-            .with_clock({
-                let clock = clock.clone();
-                Arc::new(move || *clock.lock().unwrap())
-            });
-        f.backend.hold_finality.store(false, Ordering::SeqCst);
-        now += Duration::from_secs(6);
-        *clock.lock().unwrap() = now + Duration::from_secs(1);
-        let claimed = f
-            .harness
+    }
+    let before_attempt = native.api.state.lock().unwrap().rows.clone();
+    let (first_claim, first_result, now) = attempt_home(&fixture, &release, &home).await;
+    let (claim, result, successful_start, attempts, finished_at) = match case {
+        ProviderCase::ObservedAbsence => (first_claim, first_result, before, 1, now),
+        _ => {
+            let retry_at = now + 1_000;
+            let (failed_result, status) = match first_result {
+                Err(HomeReleaseFailure::Permanent(error))
+                    if matches!(case, ProviderCase::ReplacedMember) =>
+                {
+                    assert_eq!(error, AttemptError::AuthorityMismatch);
+                    (
+                        AttemptResult::DeadLetter { error },
+                        OutboxStatus::DeadLetter,
+                    )
+                }
+                Err(HomeReleaseFailure::Retry(error))
+                    if !matches!(case, ProviderCase::ReplacedMember) =>
+                {
+                    assert_eq!(error, AttemptError::Unavailable);
+                    (
+                        AttemptResult::Retry {
+                            next_attempt_at_ms: retry_at,
+                            error,
+                        },
+                        OutboxStatus::Pending,
+                    )
+                }
+                other => {
+                    panic!("first attempt must record the expected provider refusal: {other:?}")
+                }
+            };
+            let outbox = fixture.store.outbox_debts();
+            assert_eq!(
+                outbox
+                    .finish_claim(&first_claim, failed_result, now)
+                    .await
+                    .unwrap(),
+                WriteDisposition::Applied(status)
+            );
+            assert_retirement_pending(&fixture, &target, now).await;
+            let held = fixture.snapshot().await;
+            assert_eq!(held.parent, sealed.parent);
+            let [pending] = held.debts.as_slice() else {
+                panic!("one original home debt must survive the first attempt");
+            };
+            assert_eq!(pending.get_str("_id").unwrap(), home.debt_key);
+            assert_eq!(pending.get_str("status").unwrap(), status.as_str());
+            assert_eq!(pending.get_i64("attempts").unwrap(), 1);
+            assert!(pending.get_document("settlement").is_err());
+            {
+                let state = native.api.state.lock().unwrap();
+                let deletes: Vec<_> = state.calls[before..]
+                    .iter()
+                    .filter_map(|(method, path)| (method == "DELETE").then_some(path.as_str()))
+                    .collect();
+                if matches!(case, ProviderCase::LostDeleteReply) {
+                    assert_eq!(deletes, [native.claim_path.as_str(), api::MEMBER]);
+                    assert!(!state.lose_member_delete);
+                    assert!(provider
+                        .original
+                        .iter()
+                        .all(|(path, _)| !state.rows.contains_key(path)));
+                } else {
+                    assert!(deletes.is_empty());
+                    assert_eq!(state.rows, before_attempt);
+                    if matches!(case, ProviderCase::RetainedPod) {
+                        let pods = api::POD.rsplit_once('/').unwrap().0;
+                        let volumes = api::VOLUME.rsplit_once('/').unwrap().0;
+                        assert!(state.calls[before..]
+                            .iter()
+                            .any(|(method, path)| method == "GET" && path == pods));
+                        assert!(!state.calls[before..]
+                            .iter()
+                            .any(|(method, path)| method == "GET" && path == volumes));
+                    }
+                }
+            }
+            if matches!(
+                case,
+                ProviderCase::ReplacedMember | ProviderCase::TerminatingMember
+            ) {
+                fixture.database.drop().await.unwrap();
+                return;
+            }
+            if matches!(case, ProviderCase::RetainedPod) {
+                let removed = native.api.state.lock().unwrap().rows.remove(api::POD);
+                assert!(removed.is_some());
+            }
+            let after_failed_attempt = native.api.state.lock().unwrap().calls.len();
+            let retry = due_home(&fixture, retry_at).await;
+            assert_eq!(retry.debt_key, home.debt_key);
+            assert_eq!(retry.payload, home.payload);
+            let (claim, result, retry_now) = attempt_home(&fixture, &release, &retry).await;
+            (claim, result, after_failed_attempt, 2, retry_now)
+        }
+    };
+    let result = result.expect("fresh provider absence must settle the original debt");
+    let AttemptResult::Settled { evidence_id } = &result else {
+        panic!("confirmed native home must return exact finality");
+    };
+    let evidence_id = evidence_id.clone();
+    assert!(!evidence_id.is_empty());
+    assert_eq!(
+        fixture
             .store
-            .claim_sandbox_work(
-                &active.id,
-                "restart",
-                rfc3339_at(now),
-                rfc3339_at(now + Duration::from_secs(60)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(
-            restarted_service
-                .finalize(&claimed, "restart")
-                .await
-                .unwrap(),
-            crate::sandbox::native_retirement_finalizer::RetirementOutcome::Settled
-        ));
-        // Never advance the stale claimed parent after aggregate commit.
-        assert!(matches!(
-            restarted_service
-                .finalize(&claimed, "restart")
-                .await
-                .unwrap(),
-            crate::sandbox::native_retirement_finalizer::RetirementOutcome::Superseded
-        ));
-        for _ in 0..10 {
-            now += Duration::from_secs(6);
-            *clock.lock().unwrap() = now + Duration::from_secs(1);
-            worker.run_one(&active.id, now).await.unwrap();
-            if f.harness.stored(&active.id).await.status == SandboxStatus::Retired {
-                break;
-            }
-        }
-        assert!(now < abandoned_until);
-        assert_eq!(
-            f.harness.stored(&active.id).await.status,
-            SandboxStatus::Retired
-        );
-        for child in &children {
-            let after = f.harness.store.get_agent(&child.id).await.unwrap().unwrap();
-            assert_eq!(after.status, AgentStatus::Stopped);
-            assert!(after.work.lease.is_none());
-        }
-        receiver.server.abort();
-        owners.cleanup().await;
-    }
-}
-
-pub(super) async fn retirement_case6_refuses_external_debt_and_active_parent_control() {
-    let (f, active, children, mut now, owners, receiver) = failed_close().await;
-    let mut child = f
-        .harness
-        .store
-        .get_agent(&children[0].id)
-        .await
-        .unwrap()
-        .unwrap();
-    let revision = child.revision;
-    child
-        .work
-        .cleanup_debt
-        .push(layer2_core::sandbox::AgentCleanupDebt {
-            step: AgentWorkStep::DispatchFirstMessage,
-            operation_id: "external-pending".into(),
-            request_sha256: "a".repeat(64),
-        });
-    child.revision += 1;
-    f.harness
-        .store
-        .save_agent(revision, child.clone())
-        .await
-        .unwrap();
-    let clock = Arc::new(Mutex::new(now));
-    let worker = finalizing_parent_worker(&f, clock.clone());
-    for _ in 0..3 {
-        now += Duration::from_secs(6);
-        *clock.lock().unwrap() = now + Duration::from_secs(1);
-        worker.run_one(&active.id, now).await.unwrap();
-    }
-    blocked(&f, &active, &children).await;
-    assert_eq!(
-        f.harness.store.get_agent(&child.id).await.unwrap(),
-        Some(child)
-    );
-    let service = crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::new(
-        f.harness.store.clone(),
-        f.harness.adapter.clone(),
-        "test".into(),
-        f.backend.retirement_records.clone(),
-        true,
-    );
-    let mut ordinary = active.clone();
-    ordinary.work.attempts = 10;
-    assert!(matches!(
-        service.finalize(&ordinary, "unrelated").await.unwrap(),
-        crate::sandbox::native_retirement_finalizer::RetirementOutcome::Superseded
-    ));
-    assert!(!f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-    receiver.server.abort();
-    owners.cleanup().await;
-}
-
-pub(super) async fn provider_retirement_refuses_a_child_writer_that_wins_admission() {
-    use crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer;
-    use crate::store::native_retirement_action::RetirementRecords;
-    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-
-    for attach in [false, true] {
-        let (f, active, children, _, owners, receiver) = failed_close().await;
-        let (client, database, child_store) = database().await;
-        let parent_store = crate::store::MongoSandboxStore::open(&client, &database)
-            .await
-            .unwrap();
-        let mut parent = f.harness.stored(&active.id).await;
-        parent.work.lease = None;
-        parent.revision = 1;
-        parent.updated_at = rfc3339_at(SystemTime::now());
-        parent.work.ready_at = parent.updated_at.clone();
-        child_store.create_sandbox(parent.clone()).await.unwrap();
-        for mut child in children {
-            child.revision = 1;
-            child.conversation.last_seq = 0;
-            child_store.create_agent(child).await.unwrap();
-        }
-        let observation = f
-            .backend
-            .retirement_records
-            .observation(&parent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .0;
-        child_store.note(&parent, &observation).await.unwrap();
-        let now = SystemTime::now();
-        let claimed = parent_store
-            .claim_sandbox_work(
-                &parent.id,
-                "acting-replica",
-                rfc3339_at(now),
-                rfc3339_at(now + Duration::from_secs(180)),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(claimed.work.attempts >= 3);
-        assert!(parent_store.action(&parent.id).await.unwrap().is_none());
-
-        let pause = Arc::new(super::super::backend::RetirementProbePause::default());
-        *f.backend.retirement_probe_pause.lock().unwrap() = Some(pause.clone());
-        let parent_store = Arc::new(parent_store);
-        let finalizer = NativeRetirementFinalizer::new(
-            parent_store.clone(),
-            f.harness.adapter.clone(),
-            "test".into(),
-            parent_store.clone(),
-            true,
-        );
-        let pending =
-            tokio::spawn(async move { finalizer.finalize(&claimed, "acting-replica").await });
-        tokio::time::timeout(Duration::from_secs(8), pause.entered.notified())
-            .await
-            .expect("acting replica reached the fresh receiver exchange");
-        let original_id = layer2_core::AgentId(observation.receiver.owner.agent_id);
-        let mut child = child_store.get_agent(&original_id).await.unwrap().unwrap();
-        if attach {
-            child.id = layer2_core::AgentId("agt_late_retirement_child".into());
-            child.worktree_id = layer2_core::WorktreeId("wkt_late_retirement_child".into());
-            child.creation_key = "late-retirement-child".into();
-            child_store.create_agent(child).await.unwrap();
-        } else {
-            let revision = child.revision;
-            child.revision += 1;
-            child
-                .work
-                .cleanup_debt
-                .push(layer2_core::sandbox::AgentCleanupDebt {
-                    step: AgentWorkStep::DispatchFirstMessage,
-                    operation_id: "new-external-obligation".into(),
-                    request_sha256: "c".repeat(64),
-                });
-            child_store.save_agent(revision, child).await.unwrap();
-        }
-
-        pause.release.notify_one();
-        assert!(matches!(
-            pending.await.unwrap(),
-            Err(layer2_core::sandbox::store::SandboxStoreError::Conflict)
-        ));
-        assert_eq!(parent_store.action(&parent.id).await.unwrap(), None);
-        assert!(!f
-            .backend
-            .calls
-            .snapshot()
-            .contains(&"retire-alternative".into()));
-        assert!(f
-            .harness
-            .adapter
-            .runtime_inventory()
-            .await
-            .unwrap()
-            .iter()
-            .any(|runtime| runtime.handle.as_str() == parent.runtime.as_ref().unwrap().runtime_id));
-        client.database(&database).drop().await.unwrap();
-        receiver.server.abort();
-        owners.cleanup().await;
-    }
-}
-
-pub(super) async fn disabled_admission_preserves_legacy_absent_runtime_retirement() {
-    use crate::store::native_retirement_action::RetirementRecords;
-    let (f, active, _, mut now) = active_siblings().await;
-    admit(&f, &active).await;
-    f.backend.lose_object().await;
-    now += Duration::from_secs(6);
-    let clock = Arc::new(Mutex::new(now + Duration::from_secs(1)));
-    let worker = parent_worker_with_retirement_admission(&f, clock, false);
-    worker.run_one(&active.id, now).await.unwrap();
-    assert!(f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"delete-retained".into()));
-    assert!(f
-        .backend
-        .retirement_records
-        .action(&active.id)
-        .await
-        .unwrap()
-        .is_none());
-}
-
-pub(super) async fn recovered_dispatch_resumes_graceful_stop(
-    capture_enabled: bool,
-    credential_hold: bool,
-) {
-    use crate::store::native_retirement_action::{RetirementPhase, RetirementRecords};
-    let (f, active, children, mut now, owners, receiver) = failed_close().await;
-    let clock = Arc::new(Mutex::new(now + Duration::from_secs(7)));
-    let original = finalizing_parent_worker(&f, clock.clone());
-    f.backend
-        .retirement_records
-        .lose_dispatch_acknowledgement
-        .store(true, Ordering::SeqCst);
-    now += Duration::from_secs(6);
-    assert!(matches!(
-        original.run_one(&active.id, now).await,
-        Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
-            _
-        ))
-    ));
-    let action = f
-        .backend
-        .retirement_records
-        .action(&active.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(action.phase, RetirementPhase::Dispatching);
-    assert!(!f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-
-    // The next replica cannot infer that the older call was unsent.
-    // It closes the original Agents while the same action stays durable.
-    receiver.recover_after.store(0, Ordering::SeqCst);
-    *f.backend.close_transport.lock().unwrap() = None;
-    *f.backend.gc_credentials.lock().unwrap() = Some(f.harness.credentials.clone());
-    let capture = Arc::new(super::records::UnavailableCapture::default());
-    let successor = parent_worker_with_capture(
-        &f,
-        clock.clone(),
-        capture_enabled,
-        capture_enabled.then(|| capture.clone() as Arc<_>),
-    );
-    let child = child_worker(&f, None, "recovered-child");
-    now += Duration::from_secs(1200);
-    *clock.lock().unwrap() = now + Duration::from_secs(1);
-    successor.run_one(&active.id, now).await.unwrap();
-    assert!(!f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-    assert_eq!(
-        f.backend
-            .retirement_records
-            .action(&active.id)
+            .outbox_debts()
+            .finish_claim(&claim, result, finished_at)
             .await
             .unwrap(),
-        Some(action.clone())
+        WriteDisposition::Applied(OutboxStatus::Settled)
     );
+    let settled = fixture.snapshot().await;
+    let [paid] = settled.debts.as_slice() else {
+        panic!("one original home debt must survive settlement");
+    };
+    assert_eq!(paid.get_str("_id").unwrap(), home.debt_key);
+    assert_eq!(paid.get_i64("attempts").unwrap(), attempts);
+    assert_eq!(paid.get_str("status").unwrap(), "settled");
+    assert_eq!(
+        paid.get_document("settlement")
+            .unwrap()
+            .get_str("evidence_id")
+            .unwrap(),
+        evidence_id,
+    );
+    assert_final_provider_reads(&provider, successful_start);
 
-    for _ in 0..6 {
-        now += Duration::from_secs(6);
-        for agent in &children {
-            child.run_one(&agent.id, now).await.unwrap();
-        }
-    }
-    for agent in &children {
-        let stopped = f.harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(stopped.status, AgentStatus::Stopped);
-        assert!(stopped
-            .work
-            .receipts
-            .iter()
-            .any(|receipt| receipt.step == AgentWorkStep::CloseProcess));
-    }
-    assert!(!f
-        .backend
-        .calls
-        .snapshot()
-        .contains(&"retire-alternative".into()));
-    if credential_hold {
-        now = credential_hold::resume(&f, &active, now, &clock, &successor, action).await;
-    }
-    for _ in 0..10 {
-        now += Duration::from_secs(6);
-        *clock.lock().unwrap() = now + Duration::from_secs(1);
-        successor.run_one(&active.id, now).await.unwrap();
-        if f.harness.stored(&active.id).await.status == SandboxStatus::Retired {
-            break;
-        }
-    }
-    let retired = f.harness.stored(&active.id).await;
-    assert_eq!(retired.status, SandboxStatus::Retired);
-    assert!(retired.runtime.is_none());
-    assert!(retired.credential.current.is_none());
-    assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    assert!(f
-        .backend
-        .retirement_records
-        .action(&active.id)
+    let published = fixture
+        .store
+        .publish_retirement(&target, finished_at, Duration::from_secs(60))
         .await
-        .unwrap()
-        .is_none());
-    let calls = f.backend.calls.snapshot();
+        .unwrap();
+    let RetirementPublication::Retired { purge_after } = published else {
+        panic!("exact provider absence must allow retirement");
+    };
     assert_eq!(
-        calls
-            .iter()
-            .filter(|call| call.as_str() == "retire-alternative")
-            .count(),
-        1
+        fixture
+            .store
+            .seal_retirement(&fixture.request("fixture-fresh-manager"))
+            .await
+            .unwrap(),
+        RetirementOutcome::Retired {
+            receipt,
+            purge_after
+        }
     );
-    assert_eq!(capture.0.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.snapshot().await.hierarchy, sealed.hierarchy);
     assert_eq!(
-        calls
-            .iter()
-            .filter(|call| call.as_str() == "retire-suspended")
-            .count(),
-        usize::from(credential_hold)
+        native.transport.responses.load(Ordering::SeqCst),
+        before_runtime
     );
-    receiver.server.abort();
-    owners.cleanup().await;
+    fixture.database.drop().await.unwrap();
+}
+
+async fn assert_retirement_pending(fixture: &SealedFixture, target: &RetireTarget<'_>, now: i64) {
+    assert_eq!(
+        fixture
+            .store
+            .publish_retirement(target, now, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    assert_eq!(
+        fixture
+            .store
+            .get_sandbox(&fixture.parent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Retiring
+    );
+}
+
+async fn due_home(fixture: &SealedFixture, now: i64) -> DebtCandidate {
+    let due = fixture
+        .store
+        .outbox_debts()
+        .due_in(&[sandbox_shard_id(fixture.parent.id.as_str())], now, 2)
+        .await
+        .unwrap();
+    let [home]: [DebtCandidate; 1] = due.try_into().unwrap();
+    assert_eq!(home.kind, CompensationDebtKind::HomeStorageRelease);
+    home
+}
+
+async fn attempt_home(
+    fixture: &SealedFixture,
+    release: &HomeRelease,
+    home: &DebtCandidate,
+) -> (ClaimToken, Result<AttemptResult, HomeReleaseFailure>, i64) {
+    let outbox = fixture.store.outbox_debts();
+    let claim = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let now = DateTime::now().timestamp_millis();
+            if now >= home.next_attempt_at_ms {
+                match outbox
+                    .claim_in(home, "fixture-home-worker", now, now + 60_000)
+                    .await
+                    .unwrap()
+                {
+                    ClaimOutcome::Claimed(claim) => return claim,
+                    ClaimOutcome::Superseded => {}
+                    ClaimOutcome::Isolated(error) => {
+                        panic!("original home was isolated: {error:?}")
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("MongoDB must grant the original home claim within the deadline");
+    let result = settle_claimed_home(release, home, &claim, &|| true).await;
+    (claim, result, DateTime::now().timestamp_millis())
+}
+
+fn assert_final_provider_reads(provider: &RecordingRetirementProvider, start: usize) {
+    let state = provider.native.api.state.lock().unwrap();
+    assert!(provider
+        .original
+        .iter()
+        .all(|(path, _)| !state.rows.contains_key(path)));
+    let calls = &state.calls[start..];
+    assert!(calls.iter().all(|(method, _)| method == "GET"));
+    let members = api::MEMBER.rsplit_once('/').unwrap().0;
+    let pods = api::POD.rsplit_once('/').unwrap().0;
+    let volumes = api::VOLUME.rsplit_once('/').unwrap().0;
+    // This final contiguous sequence starts with the exact allocation lookup.
+    // The earlier planning reads cannot fill in a missing final observation.
+    let final_reads = [
+        provider.native.claim_path.as_str(),
+        api::MEMBER,
+        api::VOLUME,
+        pods,
+        api::POD,
+        members,
+        pods,
+        volumes,
+    ];
+    let observed: Vec<_> = calls.iter().map(|(_, path)| path.as_str()).collect();
+    assert!(
+        observed.ends_with(&final_reads),
+        "incomplete fresh observations before the PVC census: {observed:?}"
+    );
+}
+
+struct FixtureHomeAuthority {
+    debt_key: String,
+    original: HomeReleaseTarget,
+    retained: Mutex<Option<(String, NativePoolCleanup)>>,
+}
+
+#[async_trait::async_trait]
+impl HomeRetirementAuthority for FixtureHomeAuthority {
+    async fn fence_allocator(
+        &self,
+        debt: &DebtCandidate,
+        target: &HomeReleaseTarget,
+        effect: &str,
+        current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), HomeReleaseFailure> {
+        if !current() {
+            return Err(HomeReleaseFailure::CustodyLost);
+        }
+        if debt.debt_key != self.debt_key || target != &self.original || effect.is_empty() {
+            return Err(HomeReleaseFailure::Permanent(
+                AttemptError::AuthorityMismatch,
+            ));
+        }
+        Ok(())
+    }
+
+    async fn recover_migrated(
+        &self,
+        _: &DebtCandidate,
+        _: &Document,
+    ) -> Result<RecoveredHome, HomeReleaseFailure> {
+        Err(HomeReleaseFailure::Permanent(
+            AttemptError::AuthorityMismatch,
+        ))
+    }
+
+    async fn checkpoint_cleanup(
+        &self,
+        claim: &ClaimToken,
+        effect: &str,
+        prior: &NativePoolCleanup,
+        observed: &NativePoolCleanup,
+    ) -> Result<NativePoolCleanup, HomeReleaseFailure> {
+        if claim.debt_key != self.debt_key || prior.request != observed.request {
+            return Err(HomeReleaseFailure::Permanent(
+                AttemptError::AuthorityMismatch,
+            ));
+        }
+        let mut state = self.retained.lock().unwrap();
+        if let Some((stored_effect, stored_plan)) = state.as_ref() {
+            if stored_effect != effect {
+                return Err(HomeReleaseFailure::Permanent(
+                    AttemptError::AuthorityMismatch,
+                ));
+            }
+            if prior != stored_plan {
+                return Ok(stored_plan.clone());
+            }
+        }
+        *state = Some((effect.into(), observed.clone()));
+        Ok(observed.clone())
+    }
 }

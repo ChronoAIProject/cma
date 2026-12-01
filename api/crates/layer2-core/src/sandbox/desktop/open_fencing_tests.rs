@@ -262,7 +262,7 @@ async fn setup(
     a.status = AgentStatus::Ready;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.step = AgentWorkStep::None;
+    a.work.settle(a.work.ready_at.clone());
     store.create_agent(a).await.unwrap();
 
     let sessions = Arc::new(SessionTracker::default());

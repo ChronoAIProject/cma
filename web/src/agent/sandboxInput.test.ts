@@ -10,12 +10,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const saving = (phase: 'capture' | 'resume_writers'): SandboxDetail => ({
+const busy = (): SandboxDetail => ({
   ...sandboxFixture(),
   lifecycle: {
-    pause: { allowed: false, reason: 'checkpoint_in_progress' },
+    pause: { allowed: false, reason: 'work_in_progress' },
     revive: { allowed: false, reason: 'not_paused' },
-    checkpoint: { phase, startedAt: '2026-09-08T00:00:00Z', epoch: 8 },
   },
 });
 
@@ -23,8 +22,6 @@ it.each([
   ['active', 'runtime-one', 'live'],
   ['active', undefined, 'inactive'],
   ['active', ' ', 'inactive'],
-  ['credential_rotating', 'runtime-one', 'live'],
-  ['credential_rotating', undefined, 'inactive'],
   ['paused', undefined, 'paused'],
   ['paused', 'runtime-one', 'paused'],
   ['reviving', 'runtime-one', 'inactive'],
@@ -43,11 +40,11 @@ it.each([
   },
 );
 
-it('keeps live resource eligibility separate from checkpoint input holds and expires stale observations', async () => {
+it('keeps live resource eligibility separate from input holds and expires stale observations', async () => {
   vi.useFakeTimers();
   const readSandbox = vi
     .fn()
-    .mockResolvedValueOnce(saving('capture'))
+    .mockResolvedValueOnce(busy())
     .mockImplementation(() => new Promise(() => {}));
   const client = agentClient({ readSandbox });
   const { result } = renderHook(() => useSandboxInput(client, 'agt_1', 'sbx_1'));
@@ -59,13 +56,19 @@ it('keeps live resource eligibility separate from checkpoint input holds and exp
   expect(readSandbox).toHaveBeenCalledTimes(2);
 });
 
-it('holds new input until a matching read, detects capture while Active and clears only after saving ends', async () => {
+it('holds new input until a matching read, detects reported work while Active and clears only after it ends', async () => {
   vi.useFakeTimers();
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockResolvedValueOnce(saving('capture'))
-    .mockResolvedValueOnce(saving('resume_writers'))
+    .mockResolvedValueOnce(busy())
+    .mockResolvedValueOnce({
+      ...busy(),
+      lifecycle: {
+        ...busy().lifecycle!,
+        operation: { opId: 'pause-operation', opKind: 'pause_sandbox', phase: 'executing' },
+      },
+    })
     .mockResolvedValue(sandboxFixture());
   const client = agentClient({ readSandbox });
   const { result, unmount } = renderHook(
@@ -77,13 +80,12 @@ it('holds new input until a matching read, detects capture while Active and clea
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(result.current).toMatchObject({
     allowed: false,
-    notice: expect.stringContaining('Saving progress'),
-    savingStartedAt: '2026-09-08T00:00:00Z',
+    notice: expect.stringContaining('Sandbox work is in progress'),
   });
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(result.current).toMatchObject({
     allowed: false,
-    notice: expect.stringContaining('Finishing save'),
+    notice: expect.stringContaining('Pausing'),
   });
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(result.current).toEqual({ allowed: true });
@@ -127,12 +129,12 @@ it('does not reuse Pause eligibility and preserves normal paused-message revival
   expect(result.current.allowed).toBe(true);
 });
 
-it('retains the recorded save time on a failed refresh but holds input until a fresh response', async () => {
+it('retains the recorded work hold on a failed refresh but holds input until a fresh response', async () => {
   vi.useFakeTimers();
   const client = agentClient({
     readSandbox: vi
       .fn()
-      .mockResolvedValueOnce(saving('capture'))
+      .mockResolvedValueOnce(busy())
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValue(sandboxFixture()),
   });
@@ -141,8 +143,7 @@ it('retains the recorded save time on a failed refresh but holds input until a f
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(result.current).toEqual({
     allowed: false,
-    notice: 'Saving progress. Messages will be available when saving finishes.',
-    savingStartedAt: '2026-09-08T00:00:00Z',
+    notice: 'Sandbox work is in progress. Messages will be available when it finishes.',
   });
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(result.current).toEqual({ allowed: true });
@@ -181,7 +182,7 @@ it('aborts a stalled refresh, recovers on a fresh read and refuses the timed-out
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(readSandbox).toHaveBeenCalledTimes(3);
   expect(result.current.allowed).toBe(true);
-  await act(async () => late?.(saving('capture')));
+  await act(async () => late?.(busy()));
   expect(result.current.allowed).toBe(true);
   unmount();
 });
@@ -239,7 +240,7 @@ it('ignores late reads from another Agent and never overlaps or continues after 
           resolveRead = resolve;
         }),
     )
-    .mockResolvedValue(saving('capture'));
+    .mockResolvedValue(busy());
   const client = agentClient({ readSandbox });
   const { result, rerender, unmount } = renderHook(
     ({ agentId }) => useSandboxInput(client, agentId, 'sbx_1').inputAvailability,
@@ -252,7 +253,7 @@ it('ignores late reads from another Agent and never overlaps or continues after 
     resolveRead(sandboxFixture());
   });
   expect(result.current.allowed).toBe(false);
-  expect(result.current.notice).toContain('Saving progress');
+  expect(result.current.notice).toContain('Sandbox work is in progress');
   expect(readSandbox.mock.calls[0]?.[1].signal.aborted).toBe(true);
   unmount();
   await act(() => vi.advanceTimersByTimeAsync(20000));

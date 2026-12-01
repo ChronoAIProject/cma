@@ -15,6 +15,8 @@ use layer2_core::sandbox::{
     AgentService, AgentStatus, FixedSandboxCredentialPrerequisite, WorkspaceService, WorktreeStatus,
 };
 use layer2_core::CoreError;
+use layer3_adapter::wire::{v4::RuntimeIdentity, FencedRequest};
+use layer3_adapter::RuntimeCredential;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -153,9 +155,41 @@ async fn call(
     }
 }
 
+fn assert_runtime_requests<T: PartialEq>(
+    requests: &[(RuntimeHandle, FencedRequest<T>)],
+    handle: &RuntimeHandle,
+    receiver: &RuntimeIdentity,
+    operation_id: &str,
+) {
+    assert_eq!(operation_id.len(), 64);
+    assert!(operation_id
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    let (_, first) = requests.first().expect("expected a v4 runtime request");
+    let provenance = first.provenance.as_ref().expect("expected v4 provenance");
+    assert_eq!(&provenance.runtime, receiver);
+    assert_eq!(provenance.workspace_id, None);
+    assert!(provenance.originating_fence > 0);
+    let mut fence = provenance.originating_fence;
+    for (observed_handle, request) in requests {
+        assert_eq!(observed_handle, handle);
+        assert!(
+            request.request == first.request,
+            "runtime replay changed the payload"
+        );
+        assert_eq!(request.provenance, first.provenance);
+        assert!(
+            request.authority_fence >= fence,
+            "runtime replay regressed the fence"
+        );
+        fence = request.authority_fence;
+    }
+}
+
 #[tokio::test]
 async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources() {
     let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    h.backend.record_credential_requests();
     let profiles = Arc::new(InMemoryProfileStore::default());
     let bindings = service(&h, profiles.clone());
     let app = layer1_public::rest::binding_router(bindings.clone());
@@ -218,7 +252,33 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
         initial_authority.provider_key_id,
         format!("provided-{}", key.sha256())
     );
-    assert!(h.backend.requests().await.iter().any(|(_,request)|matches!(request,RequestFrame::Credential(frame) if frame.value.expose()==key.expose())));
+    let bootstraps = h.backend.bootstrap_requests();
+    let (_, bootstrap) = bootstraps.first().expect("expected v4 bootstrap");
+    let runtime = provisioned
+        .runtime
+        .as_ref()
+        .expect("expected a bound runtime");
+    let handle = RuntimeHandle::new(&runtime.runtime_id);
+    let status = h.adapter.runtime_status(&handle).await.unwrap();
+    assert_eq!(status.sandbox_id, sandbox_id.as_str());
+    assert_eq!(runtime.provision_generation, Some(status.generation));
+    assert_eq!(runtime.boot_id.as_deref(), Some(status.boot_id.as_str()));
+    let receiver = RuntimeIdentity {
+        sandbox_id: status.sandbox_id,
+        generation: status.generation,
+        home_identity: status.home_identity,
+        boot_id: status.boot_id,
+    };
+    assert_runtime_requests(&bootstraps, &handle, &receiver, &bootstrap.request.rt_op_id);
+    assert_eq!(
+        bootstrap.request.credential.value,
+        RuntimeCredential::new(key.expose())
+    );
+    assert_eq!(
+        bootstrap.request.credential.custody_generation,
+        Some(initial_authority.generation)
+    );
+    assert!(h.backend.rotate_credential_requests().is_empty());
     let conversation_path = format!("{path}/conversations/conversation_runtime");
     let conversation = call(
         &app,
@@ -272,6 +332,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
         1
     );
     let before = h.stored(&sandbox_id).await;
+    assert_eq!(before.runtime, provisioned.runtime);
     let rotated_key =
         ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
     let mut rotation_body = body;
@@ -295,10 +356,18 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
         format!("provided-{}", rotated_key.sha256())
     );
     assert_eq!(
-        call(&app, "PUT", path, Some(rotation_body), StatusCode::OK).await,
+        call(
+            &app,
+            "PUT",
+            path,
+            Some(rotation_body.clone()),
+            StatusCode::OK
+        )
+        .await,
         rotation
     );
     assert_eq!(h.stored(&sandbox_id).await, admitted);
+    assert!(h.backend.rotate_credential_requests().is_empty());
     for tick in 70..85 {
         h.worker
             .run_due(start + Duration::from_secs(tick))
@@ -309,10 +378,8 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
             break;
         }
     }
-    assert_eq!(
-        call(&app, "GET", path, None, StatusCode::OK).await["state"],
-        "ready"
-    );
+    let ready = call(&app, "GET", path, None, StatusCode::OK).await;
+    assert_eq!(ready["state"], "ready");
     let after = h.stored(&sandbox_id).await;
     assert_eq!(after.status, SandboxStatus::Active);
     assert_eq!(after.runtime, before.runtime);
@@ -338,7 +405,35 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
             .generation,
         1
     );
-    assert!(h.backend.requests().await.iter().any(|(_,request)| matches!(request, RequestFrame::Credential(frame) if frame.value.expose() == rotated_key.expose() && frame.custody_generation == Some(2))));
+    let rotations = h.backend.rotate_credential_requests();
+    let (_, sent_rotation) = rotations.first().expect("expected v4 credential rotation");
+    assert_runtime_requests(
+        &rotations,
+        &handle,
+        &receiver,
+        &sent_rotation.request.rt_op_id,
+    );
+    assert_ne!(sent_rotation.request.rt_op_id, bootstrap.request.rt_op_id);
+    assert_eq!(
+        sent_rotation.request.credential.value,
+        RuntimeCredential::new(rotated_key.expose())
+    );
+    assert_eq!(
+        sent_rotation.request.credential.custody_generation,
+        Some(replacement.generation)
+    );
+    assert_eq!(
+        call(&app, "PUT", path, Some(rotation_body), StatusCode::OK).await,
+        ready
+    );
+    h.worker
+        .run_due(start + Duration::from_secs(85))
+        .await
+        .unwrap();
+    bindings.reconcile(20).await.unwrap();
+    assert_eq!(h.stored(&sandbox_id).await, after);
+    assert_eq!(h.backend.bootstrap_requests(), bootstraps);
+    assert_eq!(h.backend.rotate_credential_requests(), rotations);
     call(
         &app,
         "DELETE",

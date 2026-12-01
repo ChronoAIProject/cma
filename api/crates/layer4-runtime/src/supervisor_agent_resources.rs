@@ -1,68 +1,427 @@
 //! Ordered preparation under the supervisor's existing mutation critical section.
-use layer3_adapter::wire::{
-    AgentResourcesPlan, AgentResourcesReceipt, FencedReceipt, FencedRequest, ResponseFrame,
+use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, SlotBinding};
+use super::agent_validation::publish_worktree;
+use super::Supervisor;
+use crate::failure::{Result, RuntimeError};
+use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
+use crate::workspace_removal_paths::{self, Presence};
+use layer3_adapter::wire::v4::{
+    AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, OpenAgentCompletePayload,
+    OpenAgentCompleteReceipt, PreparedAgentResources, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
 };
 
-use super::{agent_validation, Supervisor};
-use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::Operation;
-
 impl Supervisor {
-    pub(super) async fn authorize_agent_resources(
+    pub(crate) async fn validate_open_agent_receipt(
         &self,
-        request: &FencedRequest<AgentResourcesPlan>,
+        permit: &MutationPermit,
+        receipt: &OpenAgentCompleteReceipt,
     ) -> Result<()> {
-        // This path is for an owned runtime. Unowned preparation retains its
-        // existing individual requests and installation/credential gates.
-        self.require_credentialed().await?;
-        crate::worktree::validate_add_request(&request.request.worktree)?;
-        agent_validation::materialize_home(&request.request.home)?;
-        // Both original journals and per-resource fences remain authoritative.
-        // A partial admission or effect is recoverable only with the same two
-        // persisted intents; it does not authorize a fallback or blind replay.
-        self.mutations
-            .admit(
-                request.authority_fence,
-                &[
-                    Operation::add_worktree(&request.request.worktree),
-                    Operation::create_agent_home(&request.request.home),
-                ],
+        let resources = &receipt.resources;
+        let workspace = slot_workspace(permit, &resources.agent_id)?;
+        let not_live = || {
+            RuntimeError::unavailable(
+                "agent_process_not_live",
+                "the original OpenAgentComplete writer is no longer live",
             )
+        };
+        let binding = SlotBinding::read(&self.config, &resources.agent_id)?.ok_or_else(not_live)?;
+        binding.require_workspace(workspace)?;
+        if binding.operation != receipt.rt_op_id
+            || binding.resources.as_ref() != Some(resources)
+            || binding.conversation.as_ref() != Some(&receipt.conversation_id)
+            || binding.writer.as_ref().is_none_or(|writer| {
+                writer.boot != self.boot_id || writer.operation != receipt.rt_op_id
+            })
+        {
+            return Err(not_live());
+        }
+        let agents = self.agents.read().await;
+        let process = agents
+            .get(&resources.agent_id)
+            .and_then(|process| process.slot.as_ref())
+            .ok_or_else(not_live)?;
+        if process.attachment_launch_key(&receipt.rt_op_id).as_deref()
+            != Some(receipt.rt_op_id.as_str())
+            || !process.confirms_conversation(&receipt.conversation_id)
+        {
+            return Err(not_live());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn install_skill_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: InstallSkillPayload,
+    ) -> Fenced<InstallSkillReceipt> {
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        self.require_credentialed().await?;
+        let slot = &request.install.agent_id;
+        let workspace = slot_workspace(permit, slot)?;
+        let binding = SlotBinding::read(&self.config, slot)?.ok_or_else(invalid_slot_record)?;
+        binding.require_workspace(workspace)?;
+        let expected_home = binding.home_identity.ok_or_else(invalid_slot_record)?;
+        let check = || {
+            let current = SlotBinding::read(&self.config, slot)?.ok_or_else(invalid_slot_record)?;
+            if !current.same_writer_lineage(&binding)
+                || current.home_adoption.is_some()
+                || workspace_removal_paths::inspect_live(
+                    &self.config.home,
+                    workspace,
+                    &binding.worktree.workspace,
+                )? != Presence::Original
+            {
+                return Err(invalid_slot_record());
+            }
+            expected_home.require(&self.config.agent_home(slot.as_str()))
+        };
+        let installed = crate::agent_skill_install::install_guarded(
+            &self.config,
+            &self.http,
+            &request.install,
+            &check,
+        )
+        .await?;
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        Ok(Ok(InstallSkillReceipt {
+            rt_op_id: request.rt_op_id,
+            installed,
+        }))
+    }
+
+    pub(crate) async fn purge_agent_slot_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: PurgeAgentSlotPayload,
+    ) -> Fenced<PurgeAgentSlotReceipt> {
+        let workspace = slot_workspace(permit, &request.slot)?;
+        let binding = SlotBinding::read(&self.config, &request.slot)?;
+        if let Some(binding) = &binding {
+            binding.require_workspace(workspace)?;
+            if request
+                .worktree
+                .as_ref()
+                .is_some_and(|target| target != &binding.worktree)
+            {
+                return Err(invalid_slot_record());
+            }
+        } else if let Some(target) = &request.worktree {
+            crate::paths::safe_component(&target.workspace, "workspace name")?;
+            crate::paths::safe_component(&target.name, "worktree name")?;
+            let path =
+                crate::worktree::expected_path(&self.config.home, &target.workspace, &target.name);
+            if DirectoryIdentity::inspect(&path)?.is_some() {
+                return Err(invalid_slot_record());
+            }
+        }
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
+            return Ok(Err(refusal));
+        }
+        if let Some(mut binding) = binding {
+            binding.writer = None;
+            if let Err(refusal) = self
+                .trash_slot_artifacts(permit, &request.rt_op_id, binding)
+                .await?
+            {
+                return Ok(Err(refusal));
+            }
+        } else if DirectoryIdentity::inspect(&self.config.agent_home(request.slot.as_str()))?
+            .is_some()
+        {
+            return Err(invalid_slot_record());
+        }
+        tracing::info!(
+            event = "agent_slot_operation",
+            action = "purge",
+            boot = self.boot_id,
+            slot = request.slot.as_str(),
+            rt_op_id = request.rt_op_id,
+            live_processes = 0,
+        );
+        Ok(Ok(PurgeAgentSlotReceipt {
+            rt_op_id: request.rt_op_id,
+            slot: request.slot,
+        }))
+    }
+
+    pub(crate) async fn open_agent_complete_effect(
+        &self,
+        permit: &MutationPermit,
+        _started: bool,
+        request: OpenAgentCompletePayload,
+    ) -> Fenced<OpenAgentCompleteReceipt> {
+        self.require_preparation().await?;
+        self.validate_slot_launch_plan(&request.launch)?;
+        let binding = match self
+            .prepare_slot_artifacts(permit, &request.rt_op_id, request.resources)
+            .await?
+        {
+            Ok(binding) => binding,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
+        let conversation = match self
+            .confirm_slot_process(permit, &request.rt_op_id, &resources, request.launch, None)
+            .await
+        {
+            Ok(Ok(conversation)) => conversation,
+            Ok(Err(refusal)) => return Ok(Err(refusal)),
+            Err(error) if !error.retryable => {
+                let mut binding = binding;
+                binding.writer = None;
+                match self
+                    .trash_slot_artifacts(permit, &request.rt_op_id, binding)
+                    .await?
+                {
+                    Ok(()) => return Err(error),
+                    Err(refusal) => return Ok(Err(refusal)),
+                }
+            }
+            Err(error) => return Err(error),
+        };
+        tracing::info!(
+            event = "agent_slot_operation",
+            action = "open_complete",
+            boot = self.boot_id,
+            slot = resources.agent_id.as_str(),
+            rt_op_id = request.rt_op_id,
+            outcome = "conversation_confirmed",
+        );
+        let receipt = OpenAgentCompleteReceipt {
+            rt_op_id: request.rt_op_id,
+            resources,
+            conversation_id: conversation,
+        };
+        self.validate_open_agent_receipt(permit, &receipt).await?;
+        Ok(Ok(receipt))
+    }
+
+    async fn prepare_slot_artifacts(
+        &self,
+        permit: &MutationPermit,
+        operation: &str,
+        request: AgentResourcePlan,
+    ) -> Fenced<SlotBinding> {
+        let MutationScope::AgentSlot { workspace, slot } = permit.scope() else {
+            return Err(invalid_slot_record());
+        };
+        if request.agent_id.as_str() != slot {
+            return Err(invalid_slot_record());
+        }
+        let home = self.config.agent_home(slot);
+        crate::paths::safe_component(&request.worktree.name, "worktree name")?;
+        crate::paths::safe_component(&request.worktree.workspace, "workspace name")?;
+        if workspace_removal_paths::inspect_live(
+            &self.config.home,
+            workspace,
+            &request.worktree.workspace,
+        )? != Presence::Original
+        {
+            return Err(invalid_slot_record());
+        }
+        let worktree = crate::worktree::expected_path(
+            &self.config.home,
+            &request.worktree.workspace,
+            &request.worktree.name,
+        );
+        let mut binding = match SlotBinding::read(&self.config, &request.agent_id)? {
+            Some(binding)
+                if binding.operation == operation
+                    && binding.workspace == *workspace
+                    && binding.worktree == request.worktree =>
+            {
+                binding
+            }
+            Some(_) => return Err(invalid_slot_record()),
+            None => {
+                if DirectoryIdentity::inspect(&home)?.is_some()
+                    || DirectoryIdentity::inspect(&worktree)?.is_some()
+                {
+                    return Err(invalid_slot_record());
+                }
+                let git = crate::git::GitRunner::new(self.config.allow_local_git);
+                let repository = self.config.home.join(&request.worktree.workspace);
+                crate::paths::validate_selector(&request.base, "worktree base")?;
+                let base_commit =
+                    crate::workspace_source::resolve_commit(&repository, &git, &request.base)
+                        .await?;
+                let branch = crate::worktree::slot_branch(&request.worktree.name, operation);
+                let binding = SlotBinding {
+                    slot: request.agent_id.clone(),
+                    workspace: workspace.clone(),
+                    worktree: request.worktree.clone(),
+                    operation: operation.to_owned(),
+                    resources: Some(PreparedAgentResources {
+                        agent_id: request.agent_id.clone(),
+                        worktree_path: worktree.to_string_lossy().into_owned(),
+                        branch,
+                        base_commit,
+                        home: home.to_string_lossy().into_owned(),
+                    }),
+                    home_identity: None,
+                    home_plan_digest: None,
+                    home_adoption: None,
+                    worktree_identity: None,
+                    worktree_stage_attempt: 0,
+                    registration: None,
+                    conversation: None,
+                    writer: None,
+                };
+                if let Err(refusal) = self.write_slot_binding(permit, binding.clone()).await? {
+                    return Ok(Err(refusal));
+                }
+                binding
+            }
+        };
+        if binding.registration.is_none() {
+            binding = match self.prepare_worktree_stage(permit, binding).await? {
+                Ok(binding) => binding,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        }
+        if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {
+            return Ok(Err(refusal));
+        }
+        if binding.home_identity.is_none() {
+            let plan = slot_home_plan(operation, request);
+            if binding
+                .home_adoption
+                .as_ref()
+                .is_none_or(|adoption| !adoption.populated)
+            {
+                let (mut claimed, stage) = match self
+                    .reserve_slot_home_stage(permit, binding, &plan, false)
+                    .await?
+                {
+                    Ok(claimed) => claimed,
+                    Err(refusal) => return Ok(Err(refusal)),
+                };
+                crate::agent_home::populate_home_stage(&self.config, &self.http, &plan, &stage)
+                    .await?;
+                let adoption = claimed
+                    .home_adoption
+                    .as_mut()
+                    .ok_or_else(invalid_slot_record)?;
+                adoption.replacement.require(&stage.staging)?;
+                adoption.populated = true;
+                if let Err(refusal) = self.write_slot_binding(permit, claimed.clone()).await? {
+                    return Ok(Err(refusal));
+                }
+                binding = claimed;
+            }
+            let config = self.config.clone();
+            let checkpoint = binding;
+            binding = match self
+                .mutations
+                .mutation_ledger()?
+                .publish_mutation(permit, move || {
+                    checkpoint.publish_initial_home(&config, &plan)
+                })
+                .await?
+            {
+                Ok(binding) => binding,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        } else if let Some(expected) = binding.home_identity {
+            if DirectoryIdentity::inspect(&home)?.is_none() {
+                let staged = crate::agent_home::StagedHome {
+                    staging: crate::agent_home::staging_path(
+                        &self.config,
+                        binding.slot.as_str(),
+                        operation,
+                    ),
+                    target: home,
+                };
+                if let Err(refusal) = self
+                    .mutations
+                    .mutation_ledger()?
+                    .publish_mutation(permit, move || {
+                        expected.require(&staged.staging)?;
+                        staged.publish().map(|_| ())
+                    })
+                    .await?
+                {
+                    return Ok(Err(refusal));
+                }
+            } else {
+                expected.require(&home)?;
+            }
+        }
+        if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {
+            return Ok(Err(refusal));
+        }
+        Ok(Ok(binding))
+    }
+
+    async fn publish_slot_worktree(
+        &self,
+        permit: &MutationPermit,
+        binding: &SlotBinding,
+    ) -> Fenced<()> {
+        let config = self.config.clone();
+        let expected = binding.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                let current =
+                    SlotBinding::read(&config, &expected.slot)?.ok_or_else(invalid_slot_record)?;
+                if !current.same_writer_lineage(&expected) {
+                    return Err(invalid_slot_record());
+                }
+                let worktree = crate::worktree::expected_path(
+                    &config.home,
+                    &current.worktree.workspace,
+                    &current.worktree.name,
+                );
+                publish_worktree(&config, &current, &worktree)
+            })
             .await
     }
 
-    pub(super) async fn prepare_agent_resources(
+    pub(in crate::supervisor) async fn write_slot_binding(
         &self,
-        fence: u64,
-        plan: AgentResourcesPlan,
-    ) -> Result<ResponseFrame> {
-        // dispatch holds the operation gate across both effects, with the
-        // original persistent-home, checkpoint and writer authority checks.
-        let ResponseFrame::AddWorktree(worktree) = self.add_worktree(fence, plan.worktree).await?
-        else {
-            return Err(invalid_receipt());
-        };
-        let ResponseFrame::MaterializeAgentHome(home) =
-            self.materialize_agent_home(fence, plan.home).await?
-        else {
-            return Err(invalid_receipt());
-        };
-        if worktree.authority_fence != fence || home.authority_fence != fence {
-            return Err(invalid_receipt());
-        }
-        Ok(ResponseFrame::PrepareAgentResources(FencedReceipt::new(
-            fence,
-            AgentResourcesReceipt {
-                worktree: worktree.receipt,
-                home: home.receipt,
-            },
-        )))
+        permit: &MutationPermit,
+        binding: SlotBinding,
+    ) -> Fenced<()> {
+        let config = self.config.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || binding.write(&config))
+            .await
     }
 }
 
-fn invalid_receipt() -> RuntimeError {
-    RuntimeError::rejected(
-        "agent_resources_receipt",
-        "Agent resource receipt does not match its operation",
-    )
+pub(super) fn slot_workspace<'a>(
+    permit: &'a MutationPermit,
+    agent: &layer3_adapter::AgentSlot,
+) -> Result<&'a str> {
+    match permit.scope() {
+        MutationScope::AgentSlot { workspace, slot } if slot == agent.as_str() => Ok(workspace),
+        _ => Err(invalid_slot_record()),
+    }
+}
+
+pub(super) fn slot_home_plan(
+    operation: &str,
+    request: AgentResourcePlan,
+) -> layer3_adapter::AgentHomePlan {
+    let mut plan = layer3_adapter::AgentHomePlan {
+        operation_id: operation.to_owned(),
+        request_sha256: String::new(),
+        agent_id: request.agent_id,
+        files: request.files,
+        symlinks: request.symlinks,
+        skills: request.skills,
+    };
+    plan.request_sha256 = plan.payload_sha256();
+    plan
 }

@@ -35,9 +35,7 @@ impl ProviderFundingAdapter {
             debug_assert!(
                 state.current.is_none() && state.pending.is_none() && state.windows.is_empty()
             );
-            state.runtime_generation = target_generation;
-            state.operation_id = uuid::Uuid::new_v4().to_string();
-            state.source_operation = source_operation(sandbox);
+            state.start_generation(sandbox, target_generation);
             state.unbilled_generation = None;
             state.stopped = false;
             state.quote = None;
@@ -64,9 +62,7 @@ impl ProviderFundingAdapter {
                     "prior coverage and retained evidence must finish before replacement".into(),
                 ));
             }
-            state.runtime_generation = target_generation;
-            state.operation_id = uuid::Uuid::new_v4().to_string();
-            state.source_operation = source_operation(sandbox);
+            state.start_generation(sandbox, target_generation);
             state.quote = None;
             state.stopped = false;
             self.state.save(state).await?;
@@ -146,8 +142,9 @@ impl ProviderFundingAdapter {
             .expect("persisted quote")
             .quote_id
             .clone();
+        let request_id = state.reserve_window_id()?;
         state.pending = Some(ReserveRequest {
-            request_id: uuid::Uuid::new_v4().to_string(),
+            request_id,
             quote_id,
             owner_id: state.owner_id.clone(),
             sandbox_id: state.sandbox_id.clone(),

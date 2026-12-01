@@ -6,7 +6,8 @@ use mongodb::bson::Bson;
 #[test]
 fn projected_authority_preserves_absence_and_refuses_inconsistent_envelopes() {
     let sandbox = active_sandbox("sbx_projection");
-    let root = sandbox_document(&sandbox, 0).unwrap();
+    let mut root = sandbox_document(&sandbox, 0).unwrap();
+    root.insert("work_pending", false);
     let first = records::aggregate(&root, &sandbox.id, false).unwrap();
     assert!(!first.active);
     assert_eq!(first.counters[&RuntimeActivityCounter::Desktop], None);
@@ -15,9 +16,16 @@ fn projected_authority_preserves_absence_and_refuses_inconsistent_envelopes() {
     let zero = records::aggregate(&changed, &sandbox.id, false).unwrap();
     assert_ne!(first, zero);
     assert_eq!(zero.counters[&RuntimeActivityCounter::Desktop], Some(0));
+    let mut pending = root.clone();
+    pending.insert("work_pending", true);
+    assert!(
+        records::aggregate(&pending, &sandbox.id, false)
+            .unwrap()
+            .active
+    );
     for (key, value) in [
         ("revision", Bson::Int64(2)),
-        ("work_pending", Bson::Boolean(false)),
+        ("work_pending", Bson::Null),
         (
             "work_lease_expires_at",
             Bson::String("2026-11-15T00:00:00Z".into()),
@@ -35,65 +43,93 @@ fn projected_authority_preserves_absence_and_refuses_inconsistent_envelopes() {
 }
 
 #[test]
-fn parked_update_requires_failed_exact_target_and_no_work_or_lease() {
+fn active_sandbox_is_quiet_only_after_exact_update_settlement_and_no_pending_work() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
     let sandbox = active_sandbox("sbx_parked_projection");
     let mut root = sandbox_document(&sandbox, 0).unwrap();
-    root.insert("status", "rotating");
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "fixture-image-update".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "fixture-member".into(),
+        1_000,
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    let fence = i64::try_from(lease.op_fence).unwrap();
+    let origin = i64::try_from(lease.originating_fence()).unwrap();
     root.insert("work_pending", false);
-    let record = root.get_document_mut("record").unwrap();
-    record.insert("status", "rotating");
-    record
-        .get_document_mut("work")
-        .unwrap()
-        .insert("step", doc! {"kind":"none"});
-    let lifecycle = record.get_document_mut("lifecycle").unwrap();
-    lifecycle.insert("operation", doc! {"purpose":"image_rotation", "phase":"runtime_provisioning", "target_runtime_version":"image-next"});
-    lifecycle.insert("runtime_update", doc! {"request":{"target_version":"image-next", "started_at":"2026-11-15T00:00:00Z", "failure":{"class":"runtime_update_failed"}}});
+    assert_eq!(root.get_str("status").unwrap(), "active");
+    root.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&lease).unwrap(),
+    );
+    root.insert(
+        "op_committed_phase",
+        mongodb::bson::serialize_to_bson(&lease.phase).unwrap(),
+    );
+    root.insert("op_terminal_result", doc! {"op_fence": fence});
+    root.insert(
+        "op_image_update_target",
+        doc! {"operation_id": &lease.op_id, "origin_fence": origin, "target_image": "image-next"},
+    );
+    root.insert(
+        "op_image_update_result",
+        doc! {"origin_fence": origin, "target_image": "image-next", "rollback": true},
+    );
     assert!(
         !records::aggregate(&root, &sandbox.id, false)
             .unwrap()
             .active
     );
+
     let mut changed = root.clone();
     changed
-        .get_document_mut("record")
+        .get_document_mut("op_image_update_target")
         .unwrap()
-        .get_document_mut("lifecycle")
-        .unwrap()
-        .get_document_mut("operation")
-        .unwrap()
-        .insert("target_runtime_version", "other");
+        .insert("target_image", "other");
     assert!(
         records::aggregate(&changed, &sandbox.id, false)
             .unwrap()
             .active
     );
+
     let mut changed = root.clone();
-    changed
-        .get_document_mut("record")
-        .unwrap()
-        .get_document_mut("lifecycle")
-        .unwrap()
-        .get_document_mut("runtime_update")
-        .unwrap()
-        .get_document_mut("request")
-        .unwrap()
-        .remove("failure");
+    changed.remove("op_image_update_result");
     assert!(
         records::aggregate(&changed, &sandbox.id, false)
             .unwrap()
             .active
     );
-    let mut changed = root;
-    changed.insert("work_pending", true);
+
+    let mut changed = root.clone();
     changed
-        .get_document_mut("record")
+        .get_document_mut("op_terminal_result")
         .unwrap()
-        .get_document_mut("work")
-        .unwrap()
-        .insert("step", doc! {"kind":"run_lifecycle_operation"});
+        .insert("op_fence", fence + 1);
     assert!(
         records::aggregate(&changed, &sandbox.id, false)
+            .unwrap()
+            .active
+    );
+
+    let mut changed = root.clone();
+    let mut executing = lease;
+    executing.phase = OpExecPhase::Executing;
+    changed.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&executing).unwrap(),
+    );
+    assert!(
+        records::aggregate(&changed, &sandbox.id, false)
+            .unwrap()
+            .active
+    );
+
+    root.insert("work_pending", true);
+    assert!(
+        records::aggregate(&root, &sandbox.id, false)
             .unwrap()
             .active
     );

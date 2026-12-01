@@ -1,28 +1,20 @@
-//! Read-only proof of the retained process before owner Stop settlement or restart.
+//! Qualify the recorded Stop of the retained Agent before accepting Restart.
+
+use std::sync::Arc;
+
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::store::{AgentRestartSource, AgentStopReceipt, SandboxStoreError};
 use layer2_core::sandbox::{
-    store::AgentRestartSource, Agent, AgentWorkReceipt, AgentWorkStep, Sandbox, SandboxStatus,
-    Workspace, WorkspaceStatus, Worktree,
+    Agent, AgentRestartObservation, AgentServiceError, Sandbox, SandboxStatus, Workspace,
+    WorkspaceStatus, Worktree,
 };
-use layer2_core::seconds_from_rfc3339;
-use layer3_adapter::wire::AgentProcessCloseProof;
-use layer3_adapter::{AdapterError, RuntimeHandle, SandboxAdapter};
+
+pub(crate) use super::live_agent_stopper::DurableAgentControlReceipt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CloseProofPurpose {
     SettleStop,
     AdmitRestart,
-}
-
-#[derive(Debug)]
-pub(super) enum CloseProofError {
-    Unproved,
-    Adapter(AdapterError),
-}
-
-impl From<AdapterError> for CloseProofError {
-    fn from(error: AdapterError) -> Self {
-        Self::Adapter(error)
-    }
 }
 
 pub(super) fn parents_permit_close_proof(
@@ -42,7 +34,7 @@ pub(super) fn parents_permit_close_proof(
     sandbox.id == agent.sandbox_id
         && sandbox.owner == agent.owner
         && sandbox.status == SandboxStatus::Active
-        && sandbox.lifecycle.operation.is_none()
+        && sandbox.in_flight_operation().is_none()
         && sandbox.runtime.is_some()
         && workspace_allowed
         && workspace.id == agent.workspace_id
@@ -51,147 +43,68 @@ pub(super) fn parents_permit_close_proof(
         && agent.validate_prerequisites(worktree).is_ok()
 }
 
-pub(super) async fn prove_closed(
-    adapter: &dyn SandboxAdapter,
-    agent: &Agent,
-    sandbox: &Sandbox,
-    workspace: &Workspace,
-    worktree: &Worktree,
-    runtime: &RuntimeHandle,
-    purpose: CloseProofPurpose,
-) -> Result<AgentRestartSource, CloseProofError> {
-    if !parents_permit_close_proof(agent, sandbox, workspace, worktree, purpose)
-        || sandbox
-            .runtime
+pub(crate) fn stop_matches_runtime(stop: &AgentStopReceipt, sandbox: &Sandbox) -> bool {
+    sandbox.id == stop.runtime.sandbox_id
+        && sandbox.runtime.as_ref().is_some_and(|binding| {
+            binding.provision_generation == Some(stop.runtime.generation)
+                && binding.boot_id.as_deref() == Some(stop.runtime.boot_id.as_str())
+        })
+        && sandbox
+            .lifecycle
+            .home
             .as_ref()
-            .is_none_or(|binding| binding.runtime_id != runtime.0)
-    {
-        return Err(AdapterError::Rejected(
-            "Agent lineage does not permit Close verification".into(),
-        )
-        .into());
-    }
-    let conversation_id = agent
-        .conversation
-        .conversation_id
-        .clone()
-        .ok_or(CloseProofError::Unproved)?;
-    let (open, closed, request) = matching_receipts(agent).ok_or(CloseProofError::Unproved)?;
-    let native = adapter.runtime_recovery().ok_or_else(|| {
-        AdapterError::Unsupported("native Agent Close proof is unavailable".into())
-    })?;
-    let status = adapter.runtime_status(runtime).await?;
-    if sandbox
-        .runtime
-        .as_ref()
-        .and_then(|binding| binding.boot_id.as_ref())
-        != Some(&status.boot_id)
-        || sandbox.runtime_process_matches(&status) != Ok(true)
-    {
-        return Err(AdapterError::Rejected(
-            "Agent runtime changed before Close verification".into(),
-        )
-        .into());
-    }
-    let identity = match purpose {
-        CloseProofPurpose::SettleStop => status.ready_process_identity()?,
-        CloseProofPurpose::AdmitRestart => status.restart_runtime()?,
-    };
-    let proof = AgentProcessCloseProof {
-        runtime: identity,
-        close: request,
-        open_request_sha256: open.request_sha256.clone(),
-        worktree_path: worktree.path.clone(),
-    };
-    if !native.prove_agent_process_closed(runtime, &proof).await? {
-        return Err(CloseProofError::Unproved);
-    }
-    Ok(AgentRestartSource {
-        conversation_id,
-        predecessor_open: open.clone(),
-        predecessor_close: closed.clone(),
-        runtime: proof.runtime,
-        worktree_revision: worktree.revision,
-        workspace_revision: workspace.revision,
-        sandbox_revision: sandbox.revision,
-    })
-}
-
-fn matching_receipts(
-    agent: &Agent,
-) -> Option<(
-    &AgentWorkReceipt,
-    &AgentWorkReceipt,
-    layer3_adapter::AgentCloseRequest,
-)> {
-    if !agent.work.cleanup_debt.is_empty() {
-        return None;
-    }
-    let open = agent
-        .work
-        .receipts
-        .iter()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)?;
-    let close_request = agent.close_process_request().ok()?;
-    let mut closes = agent
-        .work
-        .receipts
-        .iter()
-        .filter(|receipt| receipt.step == AgentWorkStep::CloseProcess);
-    let closed = closes.next()?;
-    if closes.next().is_some()
-        || closed.operation_id != close_request.operation_id
-        || closed.request_sha256 != close_request.request_sha256
-        || seconds_from_rfc3339(&closed.completed_at)? < seconds_from_rfc3339(&open.completed_at)?
-    {
-        return None;
-    }
-    Some((open, closed, close_request))
+            .and_then(|home| home.attachment())
+            .and_then(|attachment| attachment.identity().ok())
+            .as_deref()
+            == Some(stop.runtime.home_identity.as_str())
 }
 
 pub(crate) struct RestartObservation {
-    pub adapter: std::sync::Arc<dyn SandboxAdapter>,
-    pub deployment_id: String,
+    pub store: Arc<MongoSandboxStore>,
 }
 
 #[async_trait::async_trait]
-impl layer2_core::sandbox::AgentRestartObservation for RestartObservation {
+impl AgentRestartObservation for RestartObservation {
     async fn prove_closed(
         &self,
         agent: &Agent,
         sandbox: &Sandbox,
         workspace: &Workspace,
         worktree: &Worktree,
-    ) -> Result<AgentRestartSource, layer2_core::sandbox::AgentServiceError> {
-        use layer2_core::sandbox::AgentServiceError;
-        let runtime = crate::sandbox::runtime_attachment::adopt_bound_runtime(
-            self.adapter.as_ref(),
-            sandbox,
-            &self.deployment_id,
-        )
-        .await
-        .map_err(|error| AgentServiceError::Unavailable(error.to_string()))?;
-        prove_closed(
-            self.adapter.as_ref(),
+    ) -> Result<AgentRestartSource, AgentServiceError> {
+        if !parents_permit_close_proof(
             agent,
             sandbox,
             workspace,
             worktree,
-            &runtime,
             CloseProofPurpose::AdmitRestart,
-        )
-        .await
-        .map_err(|error| match error {
-            CloseProofError::Unproved if agent.conversation.active_turn.is_some() => {
+        ) {
+            return Err(AgentServiceError::ControlConflict);
+        }
+        let unsettled_turn = agent.conversation.active_turn.is_some()
+            || agent.owner_restart_first_message_turn().is_some();
+        let acknowledgement = self
+            .store
+            .read_owner_stop_acknowledgement(agent)
+            .await
+            .map_err(|error| match error {
+                SandboxStoreError::Conflict => AgentServiceError::ControlConflict,
+                other => AgentServiceError::Unavailable(other.to_string()),
+            })?
+            .ok_or(if unsettled_turn {
                 AgentServiceError::RestartTurnUnsettled
-            }
-            CloseProofError::Unproved | CloseProofError::Adapter(AdapterError::Rejected(_)) => {
+            } else {
                 AgentServiceError::ControlConflict
-            }
-            CloseProofError::Adapter(AdapterError::Unsupported(_)) => {
-                AgentServiceError::RestartRuntimeUnsupported
-            }
-            CloseProofError::Adapter(other) => AgentServiceError::Unavailable(other.to_string()),
+            })?;
+        if !stop_matches_runtime(&acknowledgement.stop, sandbox) {
+            return Err(AgentServiceError::ControlConflict);
+        }
+        Ok(AgentRestartSource {
+            conversation_id: acknowledgement.conversation_id,
+            stop: acknowledgement.stop,
+            worktree_revision: worktree.revision,
+            workspace_revision: workspace.revision,
+            sandbox_revision: sandbox.revision,
         })
     }
 }

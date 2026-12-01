@@ -135,16 +135,6 @@ async fn publish_validated(
         current.revision,
     )
     .await?;
-    let event = append_in_transaction(
-        store,
-        session,
-        &current.id,
-        mutation.appended_at.clone(),
-        SandboxEventKind::CheckpointSealed {
-            object_reference: mutation.checkpoint.object_reference.clone(),
-        },
-    )
-    .await?;
     // Archive reclamation shares this transaction so metadata and object
     // authority cannot disagree after a retry or ambiguous commit.
     for evicted in evicted_archives(
@@ -162,6 +152,5 @@ async fn publish_validated(
     Ok(PublicationReceipt {
         sandbox: mutation.sandbox.clone(),
         checkpoint: mutation.checkpoint.clone(),
-        event,
     })
 }

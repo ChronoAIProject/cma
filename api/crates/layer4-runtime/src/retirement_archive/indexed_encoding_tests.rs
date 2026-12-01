@@ -2,6 +2,237 @@ use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
+use crate::mutation_ledger::{
+    Descendants, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
+};
+use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+
+fn purge(slot: &str, fence: u64) -> Mutation {
+    Mutation {
+        scope: MutationScope::AgentSlot {
+            workspace: "workspace".into(),
+            slot: slot.into(),
+        },
+        action: "purge_agent_slot",
+        rt_op_id: format!("{:x}", Sha256::digest(format!("purge-{slot}-{fence}"))),
+        originating_fence: fence,
+        fingerprint: Sha256::digest(format!("purge-request-{slot}-{fence}")).into(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Home,
+        historical_workspace: Some("workspace".into()),
+        historical_worktree: Some(slot.into()),
+    }
+}
+
+async fn complete_purge(source: &Ledger, slot: &str, fence: u64) {
+    let mutation = purge(slot, fence);
+    let receipt = PurgeAgentSlotReceipt {
+        rt_op_id: mutation.rt_op_id.clone(),
+        slot: AgentSlot::new(slot),
+    };
+    let permit = source
+        .admit_mutation(fence, mutation)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        source.begin_mutation(&permit).await.unwrap().unwrap(),
+        MutationEntry::New
+    ));
+    source
+        .finish_mutation(
+            &permit,
+            MutationOutcome::Completed {
+                receipt: serde_json::to_value(receipt).unwrap(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
+    let fixture = Fixture::new();
+    let source_path = fixture.root.join("bounded-source");
+    let source = Ledger::open(source_path.clone(), fixture.config.clone(), true, 32_768)
+        .await
+        .unwrap();
+    let store = source.store_id().await.unwrap();
+    complete_purge(&source, "retired-slot", 1).await;
+    let original = source
+        .read_bounded_retirement_evidence(store.clone(), purge("retired-slot", 1))
+        .await
+        .unwrap();
+    let original_bytes = original.encode().unwrap();
+    source.close().await.unwrap();
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "retirement_archive::tests::indexed_tests::encoding_tests::bounded_publication_crash_helper", "--ignored"])
+        .env("CMA_TEST_BOUNDED_ROOT", &fixture.root)
+        .env("CMA_TEST_BOUNDED_ARCHIVE", &fixture.id)
+        .output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(80),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let reference: BoundedReceiptReference =
+        serde_json::from_slice(&std::fs::read(fixture.root.join("pinned-receipt.json")).unwrap())
+            .unwrap();
+    assert_eq!(reference.archive_id, fixture.id);
+    assert_eq!(reference.store_id, store);
+    assert_eq!(reference.operation_id, purge("retired-slot", 1).rt_op_id);
+    assert_eq!(reference.active_revision, original.active_revision());
+    assert_eq!(reference.sha256, digest_bytes(&original_bytes));
+
+    let source = Ledger::open(source_path, fixture.config.clone(), false, 32_768)
+        .await
+        .unwrap();
+    let archive = Archive::open_version(
+        fixture.path.clone(),
+        fixture.config.clone(),
+        fixture.id.clone(),
+        false,
+        256,
+        Version::Bounded,
+    )
+    .await
+    .unwrap();
+    complete_purge(&source, "unrelated-slot", 1).await;
+    let fresh = source
+        .read_bounded_retirement_evidence(store.clone(), purge("retired-slot", 1))
+        .await
+        .unwrap();
+    assert!(fresh.active_revision() > reference.active_revision);
+    assert_ne!(fresh.encode().unwrap(), original_bytes);
+    let conflicting = archive
+        .prepare_bounded_retirement_evidence(&source, store.clone(), purge("retired-slot", 1))
+        .await
+        .unwrap();
+    assert!(archive
+        .publish_bounded_retirement_evidence(conflicting)
+        .await
+        .is_err());
+    assert_eq!(
+        archive
+            .read_bounded_retirement_evidence(reference.clone(), purge("retired-slot", 1))
+            .await
+            .unwrap()
+            .encode()
+            .unwrap(),
+        original_bytes
+    );
+    assert!(archive
+        .prepare_bounded_retirement_evidence(&source, store.clone(), purge("retired-slot", 999))
+        .await
+        .is_err());
+    for fence in 2..=257 {
+        complete_purge(&source, "retired-slot", fence).await;
+    }
+    assert!(source
+        .read_bounded_retirement_evidence(store, purge("retired-slot", 1))
+        .await
+        .is_err());
+    source.close().await.unwrap();
+    archive.close().await.unwrap();
+
+    let archive = Archive::open_version(
+        fixture.path.clone(),
+        fixture.config.clone(),
+        fixture.id.clone(),
+        false,
+        256,
+        Version::Bounded,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        archive
+            .read_bounded_retirement_evidence(reference.clone(), purge("retired-slot", 1))
+            .await
+            .unwrap(),
+        original
+    );
+    let mut changed = reference.clone();
+    changed.sha256 = "f".repeat(64);
+    assert!(archive
+        .read_bounded_retirement_evidence(changed, purge("retired-slot", 1))
+        .await
+        .is_err());
+    let mut changed = reference.clone();
+    changed.archive_id = uuid::Uuid::new_v4().to_string();
+    assert!(archive
+        .read_bounded_retirement_evidence(changed, purge("retired-slot", 1))
+        .await
+        .is_err());
+    assert!(archive
+        .read_bounded_retirement_evidence(reference, purge("retired-slot", 2))
+        .await
+        .is_err());
+    archive.close().await.unwrap();
+}
+
+fn digest_bytes(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+#[test]
+#[ignore = "invoked by the parent process-exit test"]
+fn bounded_publication_crash_helper() {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+
+    let root = PathBuf::from(std::env::var("CMA_TEST_BOUNDED_ROOT").unwrap());
+    let id = std::env::var("CMA_TEST_BOUNDED_ARCHIVE").unwrap();
+    let mut config = RuntimeConfig::for_test(root.join("runtime"));
+    config.home_identity = Some("a".repeat(43));
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async move {
+            let source = Ledger::open(root.join("bounded-source"), config.clone(), false, 32_768)
+                .await
+                .unwrap();
+            let archive = Archive::open_version(
+                root.join("archive"),
+                config,
+                id,
+                true,
+                256,
+                Version::Bounded,
+            )
+            .await
+            .unwrap();
+            let prepared = archive
+                .prepare_bounded_retirement_evidence(
+                    &source,
+                    source.store_id().await.unwrap(),
+                    purge("retired-slot", 1),
+                )
+                .await
+                .unwrap();
+            let mut pin = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(root.join("pinned-receipt.json"))
+                .unwrap();
+            pin.write_all(&serde_json::to_vec(prepared.reference()).unwrap())
+                .unwrap();
+            pin.sync_all().unwrap();
+            std::fs::File::open(&root).unwrap().sync_all().unwrap();
+            archive
+                .publish_bounded_retirement_evidence(prepared)
+                .await
+                .unwrap();
+            // Exit before delivering a publication reply to the parent process.
+            std::process::exit(80);
+        });
+}
+
 fn legacy(row: &SourceRow, config: &RuntimeConfig) -> Vec<u8> {
     let mut value: Value = serde_json::from_slice(&row.encode(config).unwrap()).unwrap();
     match row {

@@ -1,8 +1,8 @@
 //! Bounded indexed projections; no log, message, identity or credential reads.
-use crate::sandbox::work_retry::{agent_class, has_probe_delay, sandbox_step, sandbox_step_class};
+use crate::sandbox::work_retry::has_probe_delay;
 use futures_util::TryStreamExt;
-use layer2_core::sandbox::work_retry::{WorkRetryClass, WORK_RETRY_EXTERNAL_BUDGET};
-use layer2_core::sandbox::{AgentWorkStep, SandboxWorkStep};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::work_retry::WORK_RETRY_EXTERNAL_BUDGET;
 use mongodb::{
     bson::{self, doc, Document},
     Database,
@@ -55,15 +55,19 @@ impl ParkedObserver {
                 "work_pending": 1, "work_ready_at": 1, "work_lease_expires_at": 1
             })
         };
-        let mut rows = crate::store::durability::majority_collection::<Document>(&self.database, worker)
-            .find(doc! { "work_pending": true })
-            .hint(hint)
-            .projection(doc! { "_id": 0, "record.work.step": 1, "record.work.attempts": 1,
-                "record.work.ready_at": 1, "record.updated_at": 1, "record.lifecycle.operation.purpose": 1 })
-            .limit(ROW_LIMIT + 1)
-            .batch_size(100)
-            .max_time(Duration::from_secs(1))
-            .await.map_err(|_| ())?;
+        let mut rows =
+            crate::store::durability::majority_collection::<Document>(&self.database, worker)
+                .find(doc! { "work_pending": true })
+                .hint(hint)
+                .projection(
+                    doc! { "_id": 0, "op_lease.op_kind": 1, "record.work.attempts": 1,
+                    "work_ready_at": 1, "record.updated_at": 1 },
+                )
+                .limit(ROW_LIMIT + 1)
+                .batch_size(100)
+                .max_time(Duration::from_secs(1))
+                .await
+                .map_err(|_| ())?;
         let mut counts = Counts::new();
         let mut count = 0;
         while let Some(row) = rows.try_next().await.map_err(|_| ())? {
@@ -86,27 +90,31 @@ fn parked_step(worker: &str, row: &Document) -> Result<Option<&'static str>, ()>
     let attempts: u32 =
         bson::deserialize_from_bson(work.get("attempts").ok_or(())?.clone()).map_err(|_| ())?;
     let updated = record.get_str("updated_at").map_err(|_| ())?;
-    let ready = work.get_str("ready_at").map_err(|_| ())?;
+    let ready = row.get_str("work_ready_at").map_err(|_| ())?;
     layer2_core::seconds_from_rfc3339(updated).ok_or(())?;
     layer2_core::seconds_from_rfc3339(ready).ok_or(())?;
     if attempts <= WORK_RETRY_EXTERNAL_BUDGET || !has_probe_delay(updated, ready) {
         return Ok(None);
     }
-    let value = work.get("step").ok_or(())?.clone();
-    let (label, class) = if worker == "agents" {
-        let step: AgentWorkStep = bson::deserialize_from_bson(value).map_err(|_| ())?;
-        (step.operation_name(), agent_class(step))
-    } else {
-        let step: SandboxWorkStep = bson::deserialize_from_bson(value).map_err(|_| ())?;
-        let reviving = record
-            .get_document("lifecycle")
-            .ok()
-            .and_then(|lifecycle| lifecycle.get_document("operation").ok())
-            .and_then(|operation| operation.get_str("purpose").ok())
-            == Some("revive");
-        (sandbox_step(step), sandbox_step_class(step, reviving))
-    };
-    Ok((class == WorkRetryClass::Maintenance).then_some(label))
+    let value = row
+        .get_document("op_lease")
+        .map_err(|_| ())?
+        .get("op_kind")
+        .ok_or(())?;
+    use MajorOpKind::*;
+    match (
+        worker,
+        bson::deserialize_from_bson(value.clone()).map_err(|_| ())?,
+    ) {
+        ("agents", StopAgent) => Ok(Some("stop_agent")),
+        ("agents", DeleteAgent) => Ok(Some("delete_agent")),
+        ("sandboxes", PauseSandbox) => Ok(Some("pause_sandbox")),
+        ("sandboxes", UpdateSandboxImage) => Ok(Some("update_sandbox_image")),
+        ("sandboxes", RetireSandbox) => Ok(Some("retire_sandbox")),
+        ("agents", StartAgent | Turn | RestartAgent)
+        | ("sandboxes", ClaimPreparedSandbox | ProvisionSandbox | ReviveSandbox) => Ok(None),
+        _ => Err(()),
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use sha2::{Digest, Sha256};
 
+pub use super::deployment_request::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
 use crate::provider::{ProviderImage, ProviderSandboxRequest};
 use crate::{
     AdapterCapabilities, AdapterError, RuntimeContract, RuntimeImage, SandboxSpec,
@@ -162,12 +163,8 @@ impl HostedDeployment {
                 "CHRONO_PLATFORM_PROXY_BIND".to_string(),
                 NYXID_PROXY_BIND.to_string(),
             ),
-            ("NYXID_URL".to_string(), NYXID_PROXY_BASE_URL.to_string()),
-            (
-                "NYXID_ACCESS_TOKEN".to_string(),
-                PLACEHOLDER_CREDENTIAL.to_string(),
-            ),
         ]);
+        env.extend(super::deployment_request::service_credential_environment());
         if spec.home_volume.is_some() {
             env.insert("TMPDIR".into(), super::home::TRANSFER_ROOT.into());
         }
@@ -326,9 +323,12 @@ pub(crate) fn provider_request_fingerprint(
         }
         None => digest.update([0]),
     }
-    let stable_metadata = metadata
-        .iter()
-        .filter(|(name, _)| name.as_str() != CONTROL_PLANE_METADATA);
+    let stable_metadata = metadata.iter().filter(|(name, _)| {
+        !matches!(
+            name.as_str(),
+            CONTROL_PLANE_METADATA | ProviderSandboxRequest::NATIVE_ALLOCATION_KEY
+        )
+    });
     hash_length(&mut digest, stable_metadata.clone().count());
     for (name, value) in stable_metadata {
         hash_string(&mut digest, name);

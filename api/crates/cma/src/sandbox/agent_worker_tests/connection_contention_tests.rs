@@ -1,7 +1,12 @@
 //! Exercise normal worker reconnection after a definitively aborted publication.
+use super::first_message_contention_tests::scoped_startup::Fixture;
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_scheduler::AgentScheduler;
-use crate::store::MongoSandboxStore;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::live_agents::LiveAgentRegistryError;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::{agent_io::AgentCommandStore, AgentOperationDelivery};
 use mongodb::bson::doc;
 use tokio::sync::{watch, Notify};
 
@@ -10,72 +15,69 @@ use tokio::sync::{watch, Notify};
 async fn idle_due_work_discovery_wake_reaches_mongo_before_fallback() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
-    for paced in [false, true] {
-        let database = format!("cma_due_wake_{}", uuid::Uuid::new_v4().simple());
-        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let harness =
-            Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-        let metrics = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
-        let discoveries = metrics::counter!(
-            "cma_worker_operations_total",
-            "worker" => "agents",
-            "phase" => "discovery",
-            "outcome" => "ok"
-        );
-        // Register the series before the scheduler starts.
-        discoveries.absolute(0);
-        let wait_for_scan = |count: u64| {
-            let metrics = metrics.clone();
-            async move {
-                tokio::time::timeout(Duration::from_secs(2), async {
-                    loop {
-                        if metrics.render().lines().any(|line| {
-                            line.starts_with("cma_worker_operations_total{")
-                                && line.contains("worker=\"agents\"")
-                                && line.contains("phase=\"discovery\"")
-                                && line.contains("outcome=\"ok\"")
-                                && line.rsplit_once(' ').is_some_and(|(_, value)| {
-                                    value.parse::<u64>().is_ok_and(|value| value >= count)
-                                })
-                        }) {
-                            break;
-                        }
-                        tokio::time::sleep(Duration::from_millis(1)).await;
+    let fixture = Fixture::new(client).await;
+    let harness = &fixture.harness;
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let discoveries = metrics::counter!(
+        "cma_worker_discovery_total",
+        "worker" => "agent",
+        "outcome" => "ok"
+    );
+    // Register the series before the scheduler starts.
+    discoveries.absolute(0);
+    let wait_for_scan = |count: u64| {
+        let metrics = metrics.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if metrics.render().lines().any(|line| {
+                        line.starts_with("cma_worker_discovery_total{")
+                            && line.contains("worker=\"agent\"")
+                            && line.contains("outcome=\"ok\"")
+                            && line.rsplit_once(' ').is_some_and(|(_, value)| {
+                                value.parse::<u64>().is_ok_and(|value| value >= count)
+                            })
+                    }) {
+                        break;
                     }
-                })
-                .await
-                .expect("successful Agent discovery");
-            }
-        };
-        let (shutdown, signal) = watch::channel(false);
-        let scheduler = AgentScheduler::new(harness.worker.clone(), store.agent_admitted.clone())
-            .with_idle_discovery_pacing(paced)
-            .spawn(signal);
-        wait_for_scan(1).await;
-        let agent = harness.admit("due-work-wake", vec![]).await;
-        let committed = tokio::time::Instant::now();
-        wait_for_scan(2).await;
-        println!(
-            "DUE_DISCOVERY paced={paced} wake_ms={:.3}",
-            committed.elapsed().as_secs_f64() * 1e3
-        );
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let stored = harness.stored(&agent.id).await;
-                if stored.work.lease.is_some() || stored.revision != agent.revision {
-                    break;
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(5)).await;
+            })
+            .await
+            .expect("successful Agent discovery");
+        }
+    };
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = AgentScheduler::new(
+        harness.worker.clone(),
+        harness.store.agent_admitted.clone(),
+        DispatchRouting::fixture(),
+    )
+    .spawn(signal);
+    wait_for_scan(1).await;
+    let agent = harness.admit("due-work-wake", vec![]).await;
+    let committed = tokio::time::Instant::now();
+    wait_for_scan(2).await;
+    println!(
+        "DUE_DISCOVERY wake_ms={:.3}",
+        committed.elapsed().as_secs_f64() * 1e3
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let stored = harness.stored(&agent.id).await;
+            if stored.status == AgentStatus::Ready {
+                break;
             }
-        })
-        .await
-        .expect("Agent scheduler advanced the admitted work");
-        shutdown.send(true).unwrap();
-        scheduler.await.unwrap();
-        client.database(&database).drop().await.unwrap();
-    }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("Agent scheduler advanced the admitted work");
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -87,19 +89,25 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
         let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
         let metrics = recorder.handle();
         let _recording = metrics::set_default_local_recorder(&recorder);
-        let database = format!("cma_idle_reconcile_{}", uuid::Uuid::new_v4().simple());
-        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
+        let fixture = Fixture::new(client.clone()).await;
+        let harness = &fixture.harness;
         let admitted = harness.admit("connection-recovery", vec![]).await;
-        let agent = harness.drive_ready(&admitted.id).await;
+        fixture.run_startup(&admitted.id).await;
+        let agent = harness.stored(&admitted.id).await;
+        assert_eq!(agent.status, AgentStatus::Ready);
+        let authority = fixture.authority(&agent).await;
         let target = Harness::target(&agent);
         let history = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
         let parent_ready = Arc::new(Notify::new());
         let (shutdown, signal) = watch::channel(false);
-        let scheduler = AgentScheduler::new(harness.worker.clone(), Arc::new(Notify::new()))
-            .with_event_driven_reconciliation(parent_ready.clone(), false)
-            .with_idle_reconciliation_pacing(paced)
-            .spawn(signal);
+        let scheduler = AgentScheduler::new(
+            harness.worker.clone(),
+            Arc::new(Notify::new()),
+            DispatchRouting::fixture(),
+        )
+        .with_event_driven_reconciliation(parent_ready.clone(), false)
+        .with_idle_reconciliation_pacing(paced)
+        .spawn(signal);
         // Start immediately after the first successful sweep. A missed wake
         // then exercises the full healthy fallback interval.
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -115,11 +123,7 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
         .expect("initial reconciliation completed");
         assert!(harness.registry.resolve(&target).is_some());
         let started = tokio::time::Instant::now();
-        harness.registry.fence(
-            &agent.id,
-            agent.conversation.runtime_generation,
-            agent.work.next_fence - 1,
-        );
+        harness.registry.detach_owner(&authority.token);
         assert!(harness.registry.resolve(&target).is_none());
         if wake {
             parent_ready.notify_waiters();
@@ -136,7 +140,7 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
         scheduler.await.unwrap();
         let recovered = harness.stored(&agent.id).await;
         assert_eq!(recovered.status, AgentStatus::Ready);
-        assert_eq!(recovered.work.step, AgentWorkStep::None);
+        assert!(recovered.operation_lease().is_none());
         assert_eq!(Harness::target(&recovered), target);
         assert!(harness
             .store
@@ -145,7 +149,7 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
             .unwrap()
             .starts_with(&history));
         println!("IDLE_RECONCILIATION paced={paced} parent_wake={wake} reconnect_ms={elapsed_ms}");
-        client.database(&database).drop().await.unwrap();
+        fixture.database.drop().await.unwrap();
     }
 }
 
@@ -153,136 +157,168 @@ async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_withou
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]
 async fn connection_contention_recovers_through_normal_worker_and_sends_input_once() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let app = format!("cma-connection-contention-{suffix}");
-    let database = format!("cma_connection_contention_{suffix}");
-    let admin = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let app = format!(
+        "cma-connection-contention-{}",
+        uuid::Uuid::new_v4().simple()
+    );
+    let admin = mongodb::Client::with_uri_str(&uri)
+        .await
+        .unwrap()
+        .database("admin");
     let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
-    let client = mongodb::Client::with_options(options).unwrap();
-    let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-    let mut harness =
-        Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-    harness.now = SystemTime::now();
+    let fixture = Fixture::new(mongodb::Client::with_options(options).unwrap()).await;
+    let harness = &fixture.harness;
     let agent = harness
         .admit_with_first_message("connection-conflict", vec![], Some("Run exactly once"))
         .await;
-    for _ in 0..4 {
-        // Each step publishes ready_at using its execution time, which can pass
-        // harness.now on a slow claim. Match the scheduler's fresh claim clock
-        // (api/crates/cma/src/sandbox/agent_scheduler.rs:296).
-        // 250 polls allow 5 s of 20 ms sleeps per step before asserting failure.
-        for attempt in 0..250 {
-            if harness
-                .worker
-                .run_one(&agent.id, SystemTime::now())
-                .await
-                .unwrap()
-            {
-                break;
-            }
-            assert!(attempt < 249, "startup work did not become claimable");
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    let original_command = fixture.command(&agent).await.unwrap();
+    let id = AgentCommandId(original_command.get_str("_id").unwrap().to_owned());
+    let admitted = fixture.admitted_lease(&agent.id).await;
+    let key = admitted
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = harness
+        .backend
+        .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
+    let failed = tokio::time::timeout(Duration::from_secs(15), async {
+        let attempt = fixture.try_run_startup_if_due(&agent.id);
+        tokio::pin!(attempt);
+        tokio::select! {
+            settled = settled => settled.expect("runtime committed the admitted Open"),
+            result = &mut attempt => panic!("startup finished before Open reply: {result:?}"),
         }
-    }
-    let pending = harness.stored(&agent.id).await;
-    assert_eq!(pending.work.step, AgentWorkStep::PublishConnection);
-    let now = SystemTime::now();
-    let claimed = store
-        .claim_agent_work(
-            &agent.id,
-            "agent-worker",
-            rfc3339_at(now),
-            rfc3339_at(now + Duration::from_secs(18 * 60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let target = Harness::target(&claimed);
-    let attachment = harness
-        .registry
-        .staged_attachment(&target, claimed.work.lease.as_ref().unwrap().fence)
-        .unwrap()
-        .unwrap();
-    harness.registry.publish_and_activate(&attachment).unwrap();
+        admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": 64_i32},
+                "data": {"failCommands": ["update"], "appName": &app,
+                    "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"]},
+            })
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        attempt.await
+    })
+    .await;
     admin
-        .database("admin")
-        .run_command(doc! {
-            "configureFailPoint": "failCommand", "mode": {"times": 40_i32},
-            "data": {"failCommands": ["update"], "appName": app,
-                "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"]},
-        })
-        .await
-        .unwrap();
-    let outcome = harness
-        .worker
-        .finish_connection_publication(claimed.clone(), &attachment, None, now)
-        .await;
-    admin
-        .database("admin")
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
-    outcome.unwrap();
-    let retrying = harness.stored(&agent.id).await;
-    assert_eq!(retrying.work.step, AgentWorkStep::PublishConnection);
-    assert!(retrying.work.lease.is_none());
+    assert!(failed.expect("bounded publication attempt").is_err());
+    let unpublished = harness.stored(&agent.id).await;
+    assert_eq!(unpublished.status, AgentStatus::Starting);
+    assert!(unpublished.conversation.conversation_id.is_none());
+    let preserved = fixture.admitted_lease(&agent.id).await;
+    assert_eq!(preserved.op_id, admitted.op_id);
+    assert_eq!(preserved.originating_fence(), admitted.originating_fence());
+    assert_eq!(fixture.command(&agent).await.unwrap(), original_command);
+    assert!(harness.backend.prompt_acceptances().is_empty());
+    let native = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+    let conversation = native.agents[&slot].to_string();
+    let open_observations = harness.backend.open_agent_complete_observations();
+    let [original_open] = open_observations.as_slice() else {
+        panic!("expected one Open before recovery")
+    };
+    assert_eq!(original_open.request.request.rt_op_id, key.as_str());
+    let recovered = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(outcome) = fixture.try_run_startup_if_due(&agent.id).await.unwrap() {
+                if outcome == ScheduleOutcome::Completed {
+                    break harness.stored(&agent.id).await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("normal startup worker recovered the original Open");
+    assert_eq!(recovered.status, AgentStatus::Ready);
+    assert!(recovered.operation_lease().is_none());
     assert_eq!(
-        retrying.conversation.first_message,
-        claimed.conversation.first_message
+        recovered.conversation.conversation_id.as_deref(),
+        Some(conversation.as_str())
     );
-    let retry_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&retrying.work.ready_at).unwrap());
-    // This enters publish_connection, performs runtime adoption/reconnect,
-    // transfers the live channel to fresh authority and commits the next step.
-    assert!(harness.worker.run_one(&agent.id, retry_at).await.unwrap());
-    let connected = harness.stored(&agent.id).await;
-    assert_eq!(connected.work.step, AgentWorkStep::DispatchFirstMessage);
-    assert_eq!(
-        connected.conversation.first_message,
-        claimed.conversation.first_message
-    );
-    let rebound = harness
-        .registry
-        .attachment(&target, connected.work.next_fence - 1)
+    let open_observations = harness.backend.open_agent_complete_observations();
+    assert!(open_observations.iter().all(|open| {
+        open.handle == harness.runtime && open.request.request.rt_op_id == key.as_str()
+    }));
+    let authority = fixture.authority(&recovered).await;
+    let target = Harness::target(&recovered);
+    let displaced = harness.registry.published_attachment(&target).unwrap();
+    harness.registry.detach_owner(&authority.token);
+    assert!(harness.registry.resolve(&target).is_none());
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    let rebound = harness.registry.published_attachment(&target).unwrap();
+    let witness = harness
+        .store
+        .read_runtime_attachment(&authority.token, None)
+        .await
         .unwrap()
-        .unwrap();
+        .expect("the durable receiver attachment for the current owner");
+    let identity = rebound.identity();
+    assert_eq!(identity.agent_id, recovered.id);
+    assert_eq!(identity.authority_fence, witness.attachment.authority_fence);
     assert_eq!(
-        rebound.identity().authority_fence,
-        connected.work.next_fence - 1
+        identity.runtime_generation,
+        witness.attachment.conversation_generation
     );
-    assert!(rebound.identity().authority_fence > attachment.identity().authority_fence);
-    // Connection publication advances ready_at beyond retry_at by its elapsed
-    // execution time. Keep the simulated retry clock, but let it advance while
-    // polling, with the same 250-poll / 20 ms bound as startup.
-    let dispatch_started = tokio::time::Instant::now();
-    for attempt in 0..250 {
-        if harness
-            .worker
-            .run_one(&agent.id, retry_at + dispatch_started.elapsed())
+    assert_eq!(identity.conversation_id, witness.attachment.conversation_id);
+    assert!(harness
+        .registry
+        .owned_target_is_recording(&target, &authority.token));
+    assert_ne!(identity.nonce, displaced.identity().nonce);
+    assert_eq!(
+        harness.registry.publish_and_activate(&displaced),
+        Err(LiveAgentRegistryError::NotAttached)
+    );
+    for holder in ["original-command-worker", "replacement-command-worker"] {
+        let worker =
+            super::sdk_conformance_tests::command_worker_for_startup(harness, holder).await;
+        authority
+            .run(worker.run_scheduled(&id))
             .await
             .unwrap()
-        {
-            break;
-        }
-        assert!(attempt < 249, "first message work did not become claimable");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+            .unwrap();
     }
-    let done = harness.stored(&agent.id).await;
-    assert_eq!(done.work.step, AgentWorkStep::None);
+    let prompts = harness.backend.prompt_acceptances();
+    let [accepted] = prompts.as_slice() else {
+        panic!("expected one native prompt");
+    };
+    assert_eq!(accepted.slot, slot);
     assert_eq!(
-        done.conversation.conversation_id,
-        claimed.conversation.conversation_id
+        accepted.conversation_id,
+        layer3_adapter::ConversationId::new(conversation.as_str())
+    );
+    assert!(matches!(accepted.content.as_slice(),
+        [layer3_adapter::ContentBlock::Text(text)] if text.text == "Run exactly once"));
+    let command = harness.store.get_command(&id).await.unwrap().unwrap();
+    let dispatch = command.work.dispatch.as_ref().expect("a durable dispatch");
+    let running = harness.stored(&agent.id).await;
+    let operation = running.conversation.operation.as_ref().unwrap();
+    assert_eq!(command.receipt.envelope.command_id, id);
+    assert_eq!(dispatch.claim.command_id, id);
+    assert_eq!(dispatch.claim.agent_id, agent.id);
+    assert_eq!(dispatch.claim.holder, "original-command-worker");
+    assert_eq!(dispatch.claim.fence, 1);
+    assert_eq!(dispatch.operation_sequence, operation.sequence);
+    assert_eq!(
+        Some(dispatch.turn_sequence),
+        running.conversation.active_turn
+    );
+    assert_eq!(dispatch.runtime_generation, identity.runtime_generation);
+    assert_eq!(
+        accepted.prompt_id,
+        layer3_adapter::PromptIdentity::new(
+            &conversation,
+            dispatch.runtime_generation,
+            dispatch.turn_sequence
+        )
     );
     assert_eq!(
-        done.conversation.runtime_generation,
-        claimed.conversation.runtime_generation
+        command.work.observation.as_ref().unwrap().delivery,
+        AgentOperationDelivery::WriteConfirmed
     );
-    assert_eq!(
-        done.conversation.first_message.as_ref().unwrap().state,
-        FirstMessageDelivery::WriteConfirmed
-    );
-    assert_eq!(done.conversation.first_message.as_ref().unwrap().attempt, 1);
     assert_eq!(
         harness
             .store
@@ -294,10 +330,22 @@ async fn connection_contention_recovers_through_normal_worker_and_sends_input_on
             .count(),
         1
     );
-    assert!(!harness
-        .worker
-        .run_one(&agent.id, retry_at + Duration::from_secs(1))
+    assert!(fixture
+        .try_run_startup_if_due(&agent.id)
         .await
-        .unwrap());
-    client.database(&database).drop().await.unwrap();
+        .unwrap()
+        .is_none());
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]
+async fn c3e_recovery_reuses_admitted_key_after_lost_commit() {
+    super::first_message_publication_tests::ready_commit_reply_loss(true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn c3e_parked_observation_cannot_publish_over_successor() {
+    super::connection_recovery_cases::c3e_parked_observation_cannot_publish_over_successor().await;
 }

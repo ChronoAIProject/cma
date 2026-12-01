@@ -14,14 +14,17 @@ mod maintenance;
 pub(crate) mod relay;
 mod renewal;
 mod retirement;
+pub(crate) mod shard_router;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
+#[cfg(test)]
+use layer2_core::AgentId;
 use layer2_core::{
     agent_ownership::{MaintenancePolicy, Member, OwnershipCoordinator, PROTOCOL_VERSION},
     sandbox::store::AgentStore,
-    AgentId,
 };
+#[cfg(test)]
+use std::collections::BTreeMap;
 use std::{
-    collections::BTreeMap,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock,
@@ -39,10 +42,8 @@ pub(crate) struct AgentManager {
     failed_by_expiry: AtomicBool,
     retired_cursor: std::sync::atomic::AtomicUsize,
     unconfirmed_cursor: std::sync::atomic::AtomicUsize,
-    retired_since: Mutex<BTreeMap<AgentId, Instant>>,
     drain: tokio::sync::Mutex<bool>,
     drain_episode: OnceLock<drain_episode::DrainEpisode>,
-    handoffs: Mutex<BTreeMap<AgentId, Instant>>,
     contained: receiver_containment::ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
     retirement_capture: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
@@ -134,10 +135,8 @@ impl AgentManager {
             failed_by_expiry: AtomicBool::new(false),
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
             unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
-            retired_since: Mutex::default(),
             drain: tokio::sync::Mutex::new(false),
             drain_episode: OnceLock::new(),
-            handoffs: Mutex::new(BTreeMap::new()),
             contained: Default::default(),
             lifecycle: OnceLock::new(),
             retirement_capture: OnceLock::new(),
@@ -164,10 +163,8 @@ impl AgentManager {
             registry,
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
             unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
-            retired_since: Mutex::default(),
             drain: tokio::sync::Mutex::new(false),
             drain_episode: OnceLock::new(),
-            handoffs: Mutex::new(BTreeMap::new()),
             contained: Default::default(),
             lifecycle: OnceLock::new(),
             retirement_capture: OnceLock::new(),

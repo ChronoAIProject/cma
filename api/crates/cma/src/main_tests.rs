@@ -227,7 +227,7 @@ fn composed_rest_router() -> Router {
         profile_store.clone(),
         Arc::new(LiveAgentRegistry::default()),
         Arc::new(UnavailableSandboxResources),
-        runtime_capabilities(layer3_adapter::RuntimeContract::V3.capabilities()),
+        runtime_capabilities(layer3_adapter::RuntimeContract::V4.capabilities()),
     );
     let hierarchy = HierarchyState::new(
         sandboxes,

@@ -1,0 +1,152 @@
+//! Explicit Agent Manager migration for the atomic lifecycle cutover.
+//! Importing the domain crate here would add a dependency from Event Gateway.
+
+use mongodb::{
+    bson::{doc, Document},
+    Database,
+};
+
+use crate::{Manifest, Release, Result, Runner};
+
+mod backfill;
+mod convergence;
+mod debts;
+mod schema;
+#[cfg(test)]
+mod tests;
+mod wave_one;
+
+pub use debts::{debt_key, sandbox_shard_id, OUTBOX_DEBTS};
+pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
+
+pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";
+pub const SERVICE: &str = "cma-agent-manager";
+const MIGRATOR_ROLE: &str = "cma_am_lifecycle_migrator";
+/// The older Agent Manager ledger uses a different receipt and lock format.
+pub const LEDGER: &str = "agent_manager_lifecycle_migrations";
+
+pub fn role(database: &str, apply: bool) -> Document {
+    let mut privileges = vec![
+        doc! {"resource": {"db": database, "collection": ""}, "actions": ["listCollections"]},
+        doc! {"resource": {"db": database, "collection": LEDGER}, "actions":
+        if apply { vec!["find", "insert", "update", "createCollection"] } else { vec!["find"] }},
+    ];
+    let collections = [
+        ("sandboxes", &["find"][..], &["update"][..]),
+        ("workspaces", &["find"][..], &["update"][..]),
+        ("agents", &["find"][..], &["update"][..]),
+        ("agent_commands", &["find"][..], &["update"][..]),
+        ("sandbox_credentials", &["find"][..], &[][..]),
+        ("sandbox_credential_issuance", &["find"][..], &[][..]),
+        ("sandbox_credential_revocations", &["find"][..], &[][..]),
+        ("agent_log", &["listIndexes"][..], &["createIndex"][..]),
+        (
+            OUTBOX_DEBTS,
+            &["find", "listIndexes"][..],
+            &["insert", "update", "createIndex", "createCollection"][..],
+        ),
+    ];
+    privileges.extend(collections.map(|(collection, read, write)| {
+        let mut actions = read.to_vec();
+        if apply {
+            actions.extend_from_slice(write);
+        }
+        doc! {"resource": {"db": database, "collection": collection}, "actions": actions}
+    }));
+    doc! {"createRole": MIGRATOR_ROLE, "privileges": privileges, "roles": []}
+}
+
+pub async fn runner(db: &Database) -> Result<Runner> {
+    let manifest = manifest(db).await?;
+    Ok(Runner::new(
+        db,
+        LEDGER,
+        SERVICE,
+        &[
+            wave_one::MANIFEST,
+            manifest,
+            wave_one::owner_index::manifest(db).await?,
+        ],
+    ))
+}
+
+/// The preflight and application paths share the same schema and data filters.
+pub async fn manifest(db: &Database) -> Result<Manifest> {
+    Ok(Manifest {
+        id: MIGRATION_ID,
+        prerequisites: &[],
+        definition: "register outbox and stream sequence indexes; converge legacy creation, credential rotation and revive; backfill CRC-32 shard buckets",
+        schema_fingerprint: crate::describe(async {
+            schema::register(db).await?;
+            crate::schema::record(doc! {
+                "convergence_version": 2,
+                "debt_key": debts::KEY_NAMESPACE,
+                "shard_algorithm": "crc32-ieee-utf8",
+                "shard_bucket_count": i32::from(debts::SHARD_BUCKET_COUNT),
+            })
+            .map_err(crate::database_error)?;
+            convergence::inspect(db, false).await?;
+            wave_one::inspect(db).await?;
+            backfill::inspect(db).await
+        })
+        .await?,
+    })
+}
+
+/// Apply once under the Agent Manager's explicit migration ledger. Run at
+/// cutover after the legacy lifecycle writers and in-flight effects drain.
+pub async fn apply(
+    runner: &Runner,
+    checksum: &str,
+    release: Release<'_>,
+) -> Result<serde_json::Value> {
+    let manifest = registered_manifest(runner).await?;
+    runner
+        .apply(
+            manifest,
+            checksum,
+            release,
+            || inspect(runner, manifest),
+            || async {
+                let db = &runner.db;
+                schema::register(db).await?;
+                if runner.completed(wave_one::MANIFEST).await? {
+                    wave_one::apply(db).await?;
+                }
+                convergence::apply(db).await?;
+                backfill::apply(db).await
+            },
+        )
+        .await
+}
+
+pub async fn plan(runner: &Runner) -> Result<serde_json::Value> {
+    let manifest = registered_manifest(runner).await?;
+    runner
+        .plan(manifest, inspect(runner, manifest).await?)
+        .await
+}
+
+async fn registered_manifest(runner: &Runner) -> Result<Manifest> {
+    if runner.service != SERVICE {
+        return Err("atomic lifecycle migration requires the Agent Manager ledger");
+    }
+    manifest(&runner.db).await
+}
+
+async fn inspect(runner: &Runner, manifest: Manifest) -> Result<bool> {
+    let db = &runner.db;
+    let completed = runner.completed(manifest).await?;
+    crate::inspect(async {
+        schema::register(db).await?;
+        convergence::inspect(db, completed).await?;
+        if !completed {
+            if runner.completed(wave_one::MANIFEST).await? {
+                wave_one::inspect(db).await?;
+            }
+            backfill::inspect(db).await?;
+        }
+        Ok(())
+    })
+    .await
+}

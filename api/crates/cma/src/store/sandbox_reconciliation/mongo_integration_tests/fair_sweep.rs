@@ -29,7 +29,7 @@ async fn held_binding_preserves_authority_and_later_recovery_commits_once() {
         class: "fixture".into(),
         detail: "fixture".into(),
     });
-    early.work = SandboxWorkState::new(SandboxWorkStep::None, BEFORE.into());
+    early.work = SandboxWorkState::settled(BEFORE.into());
     early.validate().unwrap();
     store.create_sandbox(early.clone()).await.unwrap();
     let (later, agent) = checkpoint_fixture(&store, "sbx_999_replaced").await;

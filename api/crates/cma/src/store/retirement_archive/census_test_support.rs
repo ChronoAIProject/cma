@@ -1,3 +1,4 @@
+use super::super::begin_fixture_retirement;
 use super::*;
 use futures_util::TryStreamExt;
 use std::collections::BTreeMap;
@@ -16,13 +17,8 @@ pub(in crate::store) async fn prepare_source(
         .unwrap()
         .unwrap();
     let mut parent = read_sandbox(&source).unwrap();
-    if parent.status == SandboxStatus::Reviving {
-        parent.begin_retirement(layer2_core::now_rfc3339()).unwrap();
-    } else {
-        parent.status = SandboxStatus::Retiring;
-        parent.work.step = SandboxWorkStep::StopAgents;
-        parent.work.lease = None;
-    }
+    let previous_status = parent.status;
+    let lease = begin_fixture_retirement(&mut parent, &request.operation_id);
     let mut home = SandboxHome::reserve(
         &parent.id,
         HomeVolumePolicy {
@@ -47,12 +43,17 @@ pub(in crate::store) async fn prepare_source(
     parent.validate().unwrap();
     let seq = source.get_i64("last_seq").unwrap() as u64 + 1;
     source.extend(crate::store::sandboxes::sandbox_document(&parent, seq).unwrap());
+    source.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    source.insert("owner_slot_released", true);
     let intent = crate::store::sandbox_events::event_document(&SandboxEvent {
         sandbox_id: parent.id.clone(),
         seq,
-        appended_at: layer2_core::now_rfc3339(),
+        appended_at: parent.updated_at.clone(),
         kind: SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Active,
+            from: previous_status,
             to: SandboxStatus::Retiring,
         },
     })
@@ -74,6 +75,56 @@ pub(in crate::store) async fn prepare_source(
         .unwrap();
     let bytes = serde_json::to_vec(&request).unwrap();
     (temp, ArchiveStore { client, database }, request, bytes)
+}
+
+pub(in crate::store::retirement_archive::tests) async fn prepare_document_source() -> (
+    (Temp, ArchiveStore, Request, Vec<u8>),
+    std::sync::Arc<layer2_core::document_artifacts::memory::MemoryDocumentBlobs>,
+) {
+    use layer2_core::document_artifacts::{memory, CreateDocument, DocumentService};
+    use layer2_core::sandbox::store::{AgentAdmissionStore, WorkspaceStore};
+    use layer2_core::{Authorization, Caller, Capability};
+    use std::sync::Arc;
+
+    let (client, name, sandbox_store, access) =
+        crate::store::agent_access_requests::tests::approved_fixture().await;
+    let database = client.database(&name);
+    let workspace = sandbox_store
+        .get_workspace(&access.requester.creation.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut admission =
+        crate::store::agent_access_tools::fixtures::admission(&workspace, "archive-debt");
+    admission.agent_id = layer2_core::AgentId(format!("agt_{}", uuid::Uuid::new_v4().simple()));
+    let origin = admission.agent_id.to_string();
+    sandbox_store.admit_agent(admission).await.unwrap();
+    let fixture = prepare_source(
+        client,
+        database.clone(),
+        access.requester.sandbox_id.as_str(),
+    )
+    .await;
+    let documents = Arc::new(crate::document_artifacts::MongoDocumentStore::new(database));
+    let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
+    let service = DocumentService::new(documents, blobs.clone());
+    let owner = Caller::new(
+        access.requester.owner,
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    service
+        .create(
+            &owner,
+            "debt-census-source",
+            CreateDocument {
+                title: "Retained source".into(),
+                markdown: "# Retained source bytes".into(),
+                origin_agent_id: Some(origin),
+            },
+        )
+        .await
+        .unwrap();
+    (fixture, blobs)
 }
 
 // This inventory reads entire fixture collections, never the archive selector.
@@ -123,6 +174,16 @@ pub(super) async fn roundtrip_with_blobs(
     let manifest = export::publish(&store, &request, &bytes, &custody, blobs)
         .await
         .unwrap();
+    let frozen = verify::load(&custody, &manifest, &request, &bytes)
+        .await
+        .unwrap();
+    let (database, external) = super::super::super::export::read_census(
+        &store, &request, &bytes, &custody, blobs, &frozen,
+    )
+    .await
+    .unwrap();
+    assert_eq!(database, frozen.database);
+    assert_eq!(external, frozen.external);
     let restored = verify::restore(
         &custody,
         &manifest,

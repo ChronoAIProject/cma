@@ -1,10 +1,57 @@
 use super::{
-    AgentStopReason, AgentWorkState, AgentWorkStep, FirstMessageDelivery, FirstMessageFailure,
-    FirstMessageRecord, QueuedAgentMessage,
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    AgentStopReason, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
+    QueuedAgentMessage,
 };
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const LATER: &str = "2026-09-05T00:00:01Z";
+
+#[test]
+fn lifecycle_interruption_settles_the_original_task_once() {
+    use super::task_acceptance::{
+        TaskAcceptance, TaskAcceptanceAction, TaskAcceptanceIntent, TaskAcceptanceReason,
+        TaskAcceptanceVerdict, TaskRequirement, TaskRequirementEvidence,
+    };
+    use super::AgentLogKind;
+    use crate::ids::AgentCommandId;
+
+    let mut agent = super::tests::agent();
+    let turn = 7;
+    let command = AgentCommandId("cmd_interrupted".into());
+    let intent = TaskAcceptanceIntent {
+        version: 1,
+        action: TaskAcceptanceAction::Declare {
+            requirements: vec![TaskRequirement {
+                id: "summary".into(),
+                required: true,
+                evidence: TaskRequirementEvidence::PlanStep {
+                    title: "Write summary".into(),
+                },
+            }],
+        },
+    };
+    let conversation = &mut agent.conversation;
+    conversation.active_turn = Some(turn);
+    conversation.observations.task_acceptance =
+        Some(TaskAcceptance::bind(None, &intent, &command, turn).unwrap());
+
+    assert!(matches!(
+        conversation.interrupt_active_turn(),
+        Some(AgentLogKind::TurnInterrupted { turn_sequence }) if turn_sequence == turn
+    ));
+    assert_eq!(conversation.active_turn, None);
+    let task = conversation.observations.task_acceptance.as_ref().unwrap();
+    assert_eq!(task.task_id, command);
+    assert_eq!(task.turn_sequence, turn);
+    assert_eq!(
+        task.verdict,
+        TaskAcceptanceVerdict::NeedsAttention(TaskAcceptanceReason::Interrupted)
+    );
+    let settled = conversation.clone();
+    assert!(conversation.interrupt_active_turn().is_none());
+    assert_eq!(*conversation, settled);
+}
 
 fn failure(retryable: bool) -> FirstMessageFailure {
     FirstMessageFailure::new(
@@ -88,96 +135,85 @@ fn first_message_and_paused_queue_validate_content_digests() {
 }
 
 #[test]
-fn agent_work_lease_takeover_fences_the_stale_holder() {
-    let mut work = AgentWorkState::new(AgentWorkStep::AddWorktree, NOW.into());
-    let first = work.claim("worker-a".into(), NOW, LATER.into()).unwrap();
-    assert!(work.owns("worker-a", first));
-    assert!(work
-        .advance(
-            "worker-b",
-            first,
-            AgentWorkStep::MaterializeHome,
-            LATER.into(),
-        )
-        .is_err());
-    work.advance(
-        "worker-a",
-        first,
-        AgentWorkStep::MaterializeHome,
-        LATER.into(),
+fn agent_operation_takeover_fences_the_stale_holder_and_keeps_effect_identity() {
+    let mut agent = super::tests::agent();
+    let initial = ActiveOpLease::successor(
+        None,
+        "start-operation".into(),
+        MajorOpKind::StartAgent,
+        "worker-a".into(),
+        0,
     )
     .unwrap();
-    assert_eq!(work.step, AgentWorkStep::MaterializeHome);
+    agent.hydrate_operation_lease(Some(initial.clone()));
+    assert_eq!(agent.operation_fence(), initial.op_fence);
+    assert!(initial
+        .take_over("worker-a".into(), initial.lease_until_ms)
+        .is_none());
+    assert!(initial
+        .reacquire_expired(initial.lease_until_ms - 1)
+        .is_none());
+
+    let next = initial
+        .take_over("worker-b".into(), initial.lease_until_ms)
+        .unwrap();
+    agent.hydrate_operation_lease(Some(next.clone()));
+    assert_eq!(agent.operation_lease(), Some(&next));
+    assert_ne!(agent.operation_lease(), Some(&initial));
+    assert!(next.op_fence > initial.op_fence);
+    assert_eq!(next.originating_fence(), initial.op_fence);
+    assert_eq!(
+        next.effect_keys(agent.id.as_str()),
+        initial.effect_keys(agent.id.as_str())
+    );
+    agent.work.settle(LATER.into());
+    assert!(agent.operation_lease().is_none());
+    assert_eq!(agent.operation_fence(), next.op_fence);
 }
 
 #[test]
-fn invalid_agent_work_advance_preserves_delayed_cleanup_state() {
-    let mut work = AgentWorkState::new(AgentWorkStep::FenceInteraction, NOW.into());
-    work.cleanup_not_before = Some(LATER.into());
-    let fence = work.claim("stop-worker".into(), NOW, LATER.into()).unwrap();
-    let original = work.clone();
-
-    assert!(work
-        .advance(
-            "stop-worker",
-            fence,
-            AgentWorkStep::PublishStopped,
-            NOW.into(),
-        )
-        .is_err());
-    assert_eq!(work, original);
+fn rollback_custody_remains_unsettled_after_lease_expiry() {
+    let mut agent = super::tests::agent();
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "stop-operation".into(),
+        MajorOpKind::StopAgent,
+        "stop-worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    agent.hydrate_operation_lease(Some(lease.clone()));
+    assert!(!agent.work.is_settled());
+    assert!(lease.renew(lease.lease_until_ms).is_none());
+    assert_eq!(agent.operation_lease(), Some(&lease));
+    let next = lease
+        .take_over("successor".into(), lease.lease_until_ms)
+        .unwrap();
+    assert_eq!(next.phase, OpExecPhase::FencingRollback);
+    assert_eq!(next.deadline_at_ms, lease.deadline_at_ms);
 }
 
 #[test]
-fn only_workspace_wait_claims_have_a_shorter_maximum_lease() {
-    let standard_expiry = "2026-09-05T00:18:00Z";
-    let wait_expiry = "2026-09-05T00:00:30Z";
-    let mut waiting = AgentWorkState::new(AgentWorkStep::WaitForWorkspace, NOW.into());
-    let first = waiting
-        .claim("worker-a".into(), NOW, standard_expiry.into())
-        .unwrap();
-    assert_eq!(waiting.lease.as_ref().unwrap().expires_at, wait_expiry);
-    assert!(!waiting.is_due("2026-09-05T00:00:29Z"));
-    assert!(waiting.is_due(wait_expiry));
-    let second = waiting
-        .claim("worker-b".into(), wait_expiry, standard_expiry.into())
-        .unwrap();
-    assert!(second > first);
-    assert!(!waiting.owns("worker-a", first));
-
-    let mut short_wait = AgentWorkState::new(AgentWorkStep::WaitForWorkspace, NOW.into());
-    short_wait
-        .claim("worker-a".into(), NOW, LATER.into())
-        .unwrap();
-    assert_eq!(short_wait.lease.unwrap().expires_at, LATER);
-
-    let mut add = AgentWorkState::new(AgentWorkStep::AddWorktree, NOW.into());
-    add.claim("worker-a".into(), NOW, standard_expiry.into())
-        .unwrap();
-    assert_eq!(add.lease.unwrap().expires_at, standard_expiry);
-
-    let mut fence = AgentWorkState::new(AgentWorkStep::FenceInteraction, NOW.into());
-    fence
-        .claim("worker-a".into(), NOW, standard_expiry.into())
-        .unwrap();
-    assert_eq!(fence.lease.as_ref().unwrap().expires_at, wait_expiry);
-
-    let interaction_expiry = "2026-09-05T00:02:30Z";
-    for step in [
-        AgentWorkStep::PublishConnection,
-        AgentWorkStep::DispatchFirstMessage,
+fn agent_start_and_controls_renew_under_their_admitted_deadline() {
+    for (kind, deadline) in [
+        (MajorOpKind::StartAgent, 60_000),
+        (MajorOpKind::StopAgent, 45_000),
+        (MajorOpKind::RestartAgent, 45_000),
+        (MajorOpKind::DeleteAgent, 45_000),
     ] {
-        let mut bounded = AgentWorkState::new(step, NOW.into());
-        bounded
-            .claim("worker-a".into(), NOW, standard_expiry.into())
-            .unwrap();
-        assert_eq!(
-            bounded.lease.as_ref().unwrap().expires_at,
-            interaction_expiry,
-            "{step:?} must cap leases at 150s"
-        );
-        let mut shorter = AgentWorkState::new(step, NOW.into());
-        shorter.claim("worker-a".into(), NOW, LATER.into()).unwrap();
-        assert_eq!(shorter.lease.unwrap().expires_at, LATER);
+        let initial =
+            ActiveOpLease::successor(None, "agent-operation".into(), kind, "worker".into(), 0)
+                .unwrap();
+        assert_eq!(initial.lease_until_ms, 5_000);
+        assert_eq!(initial.deadline_at_ms, deadline);
+        assert!(initial.reacquire_expired(4_999).is_none());
+        let renewed = initial.renew(4_999).unwrap();
+        assert_eq!(renewed.lease_until_ms, 9_999);
+        assert_eq!(renewed.op_fence, initial.op_fence);
+        assert_eq!(renewed.deadline_at_ms, deadline);
+        let next = initial.reacquire_expired(5_000).unwrap();
+        assert!(next.op_fence > initial.op_fence);
+        assert_eq!(next.deadline_at_ms, deadline);
     }
 }

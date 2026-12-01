@@ -289,7 +289,11 @@ pub(super) fn verify_stored_identity(row: &Document) -> Result<(), WriterError> 
         origin.debt_key(debt_kind)
     } else {
         // A historical row has a defined debt key but no admitted operation ID.
-        cma_service_migrations::lifecycle_v2::debt_key(sandbox, debt_kind.as_str(), origin_fence)
+        cma_service_migrations::atomic_lifecycle::debt_key(
+            sandbox,
+            debt_kind.as_str(),
+            origin_fence,
+        )
     };
     if string(row, "_id")? != key
         || string(row, "debt_key")? != key

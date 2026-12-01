@@ -109,6 +109,7 @@ impl Fixture {
         let now = std::time::SystemTime::now();
         let at = layer2_core::rfc3339_at(now);
         let original_runtime = sandbox.runtime.clone();
+        let original_high_water = sandbox.lifecycle.runtime_generation_high_water;
         let runtime = sandbox.runtime.get_or_insert_with(|| RuntimeBinding {
             boot_id: None,
             runtime_id: "trigger-fixture-runtime".into(),
@@ -117,7 +118,10 @@ impl Fixture {
             bound_at: at.clone(),
         });
         runtime.boot_id.get_or_insert_with(|| "c".repeat(32));
-        runtime.provision_generation.get_or_insert(1);
+        let generation = *runtime
+            .provision_generation
+            .get_or_insert(original_high_water.max(1));
+        sandbox.lifecycle.runtime_generation_high_water = original_high_water.max(generation);
         let needs_home = sandbox
             .lifecycle
             .home
@@ -128,7 +132,7 @@ impl Fixture {
             use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
             sandbox.lifecycle.home = Some(Box::new(native_home(&sandbox.id)));
         }
-        if needs_home || sandbox.runtime != original_runtime {
+        if needs_home || sandbox.runtime != original_runtime || generation > original_high_water {
             let revision = sandbox.revision;
             sandbox.revision += 1;
             self.resources

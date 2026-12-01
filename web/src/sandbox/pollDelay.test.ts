@@ -24,7 +24,7 @@ it.each([0, 0.5, 1])('preserves composer jitter and the 5.5-second ceiling (%s)'
 it('resets page backoff for lifecycle or runtime progress and explicit refresh', () => {
   vi.useFakeTimers();
   const delay = createPagePollDelay();
-  const sandbox = sandboxFixture('credential_rotating');
+  const sandbox = sandboxFixture('pausing');
   const key = sandboxPollKey(sandbox);
   expect(delay.next(key, 1500)).toBe(1500);
   vi.advanceTimersByTime(120_000);

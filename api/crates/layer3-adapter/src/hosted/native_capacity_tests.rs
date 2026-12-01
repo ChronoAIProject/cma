@@ -70,16 +70,16 @@ async fn session_reserve_does_not_bypass_a_busy_control_lane_for_authorized_clos
 
     let (fixture, handles, mut held) = session_reserve::busy_fixture(2).await;
     let authority = TestAuthority::new(7);
-    let request = RequestFrame::CloseAgent(crate::wire::FencedRequest::new(
-        7,
-        crate::AgentCloseRequest::new("close-held-native-agent", crate::AgentSlot::new("agent-1")),
-    ));
+    let runtime = &handles[0];
+    let binding = fixture.transport.binding(runtime).await.unwrap();
+    let request = close_lane::close_request(7, &binding.sandbox_id);
+    let (_, operation, _) = request.authority();
     let mut close = Box::pin(scope(
         authority.clone(),
-        fixture.transport.exchange(&handles[0], request),
+        fixture.transport.exchange_mutation(runtime, &request),
     ));
-    // This records a pre-existing activation limit, not a control-SLO pass:
-    // ownership negotiation succeeds, but CloseAgent still waits on Control.
+    // Without the dedicated close lane, the ownership reserve admits
+    // negotiation while StopAgent still waits for a Control connection.
     assert!(tokio::time::timeout(Duration::from_secs(1), close.as_mut())
         .await
         .is_err());
@@ -92,7 +92,7 @@ async fn session_reserve_does_not_bypass_a_busy_control_lane_for_authorized_clos
         .lock()
         .unwrap()
         .iter()
-        .any(|request| request.contains("close-held-native-agent")));
+        .any(|request| request.contains(operation)));
     drop(close);
     assert_eq!(fixture.transport.runtime_capacity.available_requests(), 18);
     session_reserve::finish(&fixture, handles, held).await;

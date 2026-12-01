@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::agent_access_requests::grant::tests::{
-    hot_notifying_fixture, hot_notifying_fixture_with_lease,
+    hot_notifying_fixture, hot_notifying_fixture_with_lease, pause_access_fixture,
+    put_access_fixture_sandbox,
 };
 use crate::store::sandbox_mongo::record_bson;
 use crate::store::sandboxes::sandbox_replacement_fields;
@@ -10,7 +11,6 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStore};
-use layer2_core::sandbox::SandboxWorkState;
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn notification_reservation_for_test(
@@ -235,14 +235,8 @@ async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_re
     active.credential.reaches.push(ServiceId::new("api-github"));
     active.credential.reaches.sort();
     let mut paused = active.clone();
-    paused
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
-    paused.lifecycle.operation = None;
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
-    put_sandbox(&store, &paused).await;
+    pause_access_fixture(&mut paused);
+    put_access_fixture_sandbox(&store, &paused).await;
 
     let failed = store.prepare_access_notification(lease).await.unwrap();
     assert_eq!(failed.phase, AgentAccessPhase::Failed);
@@ -269,10 +263,18 @@ async fn mongo_notification_pause_before_intent_releases_scope_lock_for_later_re
 
     // A later owner resume has advanced the lifecycle authority. The old
     // callback remains failed and cannot block a fresh optional-scope removal.
-    active.lifecycle.next_authority = paused.lifecycle.next_authority + 1;
+    let revive = ActiveOpLease::successor(
+        paused.operation_lease(),
+        "notification-owner-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "notification-operation-holder".into(),
+        now_millis(),
+    )
+    .unwrap();
+    active.hydrate_operation_lease(Some(revive));
     active.revision = paused.revision + 1;
     active.updated_at = layer2_core::now_rfc3339();
-    put_sandbox(&reopened, &active).await;
+    put_access_fixture_sandbox(&reopened, &active).await;
     let Some(AgentAccessDecision::Approved { authorization, .. }) = &record.decision else {
         panic!()
     };
@@ -480,4 +482,143 @@ async fn mongo_notification_ordinary_rotation_remains_retryable() {
     assert_eq!(selected.phase, AgentAccessPhase::Notifying);
     assert!(selected.progress.notification_intent.is_some());
     client.database(&name).drop().await.unwrap();
+}
+
+struct AdvanceFenceOnLookup {
+    store: std::sync::Arc<MongoSandboxStore>,
+    record: AgentAccessRecord,
+    drift: bool,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl layer2_core::sandbox::agent_io::AgentCommandAdmissionAuthority for AdvanceFenceOnLookup {
+    async fn command_admission_authority(
+        &self,
+        _: &layer2_core::resource_access::CallerContext,
+        _: &str,
+        _: &layer2_core::resource_access::ResourceOwner,
+    ) -> Result<AgentAuthorizationRevision, layer2_core::sandbox::agent_io::CommandAuthorizationError>
+    {
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 && self.drift {
+            // Lookup runs after the worker's notification preparation. Fresh
+            // command authorization now sees the newer Sandbox fence.
+            install_new_operation_fence(&self.store, &self.record).await;
+        }
+        let AgentAccessDecision::Approved { authorization, .. } =
+            self.record.decision.as_ref().unwrap()
+        else {
+            panic!("fixture grant is approved");
+        };
+        Ok(authorization.clone())
+    }
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn run_access_notification_for_test(
+        self: &std::sync::Arc<Self>,
+        prepared: &AgentAccessRecord,
+        drift: bool,
+    ) {
+        use crate::agent_access_worker::AgentAccessWorker;
+        use crate::auth::{AuthMode, AuthState};
+        use crate::trigger::CmaServiceConnectionBroker;
+        use layer2_core::resource_access::{
+            CallerContext, CredentialContext, CredentialSource, ResourceAccessService,
+            ResourceActor,
+        };
+        use layer2_core::sandbox::agent_io::AgentCommandService;
+        use layer2_core::{Authorization, Caller, Capability};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let (agent, sandbox) = self.verify_access_request_lineage(prepared).await.unwrap();
+
+        let lease = prepared.lease.as_ref().unwrap();
+        let subject = prepared.requester.owner.clone();
+        let mode = AuthMode::Trusted {
+            subject: subject.to_string(),
+        };
+        let auth = AuthState::in_memory(mode.clone(), None);
+        let broker = Arc::new(
+            CmaServiceConnectionBroker::from_auth_config(&mode, None, auth.clone()).unwrap(),
+        );
+        let access = Arc::new(ResourceAccessService::new(self.clone(), auth.clone()));
+        let authority = Arc::new(AdvanceFenceOnLookup {
+            store: self.clone(),
+            record: prepared.clone(),
+            drift,
+            calls: AtomicUsize::new(0),
+        });
+        let commands = AgentCommandService::new(self.clone(), access, authority.clone());
+        let worker =
+            AgentAccessWorker::new(self.clone(), auth, broker, commands, lease.holder.clone());
+        let context = CallerContext {
+            caller: Caller::new(
+                subject.clone(),
+                Authorization::new([Capability::UseOwnSandboxes]),
+            ),
+            actor: ResourceActor::Human {
+                subject: subject.clone(),
+            },
+            credential_source: CredentialSource::Retained,
+            credential: CredentialContext {
+                issuer: "synthetic".into(),
+                subject,
+                credential_id: "notification-worker-fixture".into(),
+            },
+            memberships: Vec::new(),
+        };
+
+        worker
+            .notify(prepared, &context, "fixture-caller", &agent, &sandbox)
+            .await
+            .unwrap();
+        assert_eq!(authority.calls.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_worker_uses_prepared_fence_at_command_reservation() {
+    for drift in [false, true] {
+        let (client, name, store, record) = hot_notifying_fixture().await;
+        let lease = record.lease.as_ref().unwrap();
+        let prepared = store.prepare_access_notification(lease).await.unwrap();
+        assert!(prepared.progress.notification_intent.is_some());
+        assert_eq!(prepared.progress.sandbox_operation_fence, Some(0));
+        store
+            .run_access_notification_for_test(&prepared, drift)
+            .await;
+        let result = store
+            .agent_access_request(&record.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.notification_key(), prepared.notification_key());
+        assert_eq!(
+            store.agent_commands.count_documents(doc! {}).await.unwrap(),
+            u64::from(!drift)
+        );
+        if drift {
+            assert_eq!(result.phase, AgentAccessPhase::Failed);
+            assert_eq!(
+                result.error.as_deref(),
+                Some("agent_notification_runtime_changed")
+            );
+            assert!(result.lease.is_none());
+            assert!(result.progress.notification_command_id.is_none());
+        } else {
+            assert_eq!(result.phase, AgentAccessPhase::Notifying);
+            let id = result.progress.notification_command_id.as_ref().unwrap();
+            let command = store.get_command(id).await.unwrap().unwrap();
+            assert_eq!(
+                command.receipt.envelope.command,
+                prepared.notification_command().unwrap()
+            );
+        }
+        client.database(&name).drop().await.unwrap();
+    }
 }

@@ -4,7 +4,7 @@ use domain::{
     capacity_prefix,
     checkpoint::{read, replay, replay_at_anchor, write, write_from_row, Authority},
 };
-use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
+use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 
 pub(in crate::store) async fn apply_turn_policy(
     store: &MongoSandboxStore,
@@ -113,7 +113,7 @@ pub(in crate::store) async fn apply(
             scope.session(),
         ))
         .await?;
-    } else if actual_agent.work.step.fences_conversation_output()
+    } else if actual_agent.status == AgentStatus::Restarting
         || actual.as_ref().is_some_and(|checkpoint| {
             Some(checkpoint.runtime_generation) > current.conversation.runtime_generation
         })

@@ -219,7 +219,7 @@ async fn admitted_binding_background_hierarchy_continues_after_operator_stop() {
     store.admit_sandbox(admission).await.unwrap();
     let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.revision += 1;
     store.save_sandbox(1, parent.clone()).await.unwrap();
     advance(
@@ -260,7 +260,7 @@ async fn admitted_binding_conversation_provisions_once_and_remains_observable_af
     let value = ready(&store).await;
     let mut parent = sandbox(&value);
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent).await.unwrap();
     let mut child = workspace(&value);
     child.status = WorkspaceStatus::Ready;

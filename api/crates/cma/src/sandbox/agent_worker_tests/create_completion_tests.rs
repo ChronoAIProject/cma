@@ -38,43 +38,47 @@ impl EventCapture {
     }
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat() {
+pub(super) async fn ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat() {
     let capture = EventCapture(Arc::new(Mutex::new(Vec::new())));
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_writer(capture.clone())
         .finish();
     let _subscriber = tracing::subscriber::set_default(subscriber);
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let admitted = harness.admit("create-completion-test", vec![]).await;
-    for _ in 0..6 {
-        let current = harness.stored(&admitted.id).await;
-        if current.work.step == AgentWorkStep::PublishReady {
-            break;
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let fixture = super::first_message_contention_tests::scoped_startup::Fixture::new(
+        mongodb::Client::with_uri_str(&uri).await.unwrap(),
+    )
+    .await;
+    let h = &fixture.harness;
+    let admitted = h.admit("create-completion-test", vec![]).await;
+    let lease = fixture.admitted_lease(&admitted.id).await;
+    let key = lease
+        .effect_keys(admitted.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = h
+        .backend
+        .pause_open_agent_complete_reply(&h.runtime, key.as_str());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let startup = fixture.run_startup(&admitted.id);
+        tokio::pin!(startup);
+        tokio::select! {
+            settled = settled => settled.expect("receiver Open settled"),
+            result = &mut startup => panic!("startup completed before the Open reply: {result:?}"),
         }
-        assert_eq!(current.status, AgentStatus::Starting);
-        assert!(harness
-            .worker
-            .run_one(&admitted.id, harness.now)
-            .await
-            .unwrap());
-    }
-    let before = harness.stored(&admitted.id).await;
-    assert_eq!(before.status, AgentStatus::Starting);
-    assert_eq!(before.work.step, AgentWorkStep::PublishReady);
-    tokio::task::yield_now().await;
-    assert!(capture.events().is_empty());
-
-    assert!(harness
-        .worker
-        .run_one(&admitted.id, harness.now)
-        .await
-        .unwrap());
-    assert_eq!(
-        harness.stored(&admitted.id).await.status,
-        AgentStatus::Ready
-    );
+        let before = h.stored(&admitted.id).await;
+        assert_eq!(before.status, AgentStatus::Starting);
+        assert!(before.conversation.conversation_id.is_none());
+        assert!(capture.events().is_empty());
+        release.send(()).unwrap();
+        assert!(matches!(
+            startup.await,
+            super::super::agent_worker::ScheduleOutcome::Completed
+        ));
+    })
+    .await
+    .expect("bounded Ready publication");
+    assert_eq!(h.stored(&admitted.id).await.status, AgentStatus::Ready);
     tokio::time::timeout(Duration::from_secs(2), async {
         while capture.events().is_empty() {
             tokio::task::yield_now().await;
@@ -92,17 +96,11 @@ async fn ordinary_completion_is_after_ready_has_open_phases_and_does_not_repeat(
     assert!(event.contains("timing_valid=false"));
     assert!(!event.contains("total_ms="));
 
-    harness
-        .worker
-        .run_scheduled(&admitted.id, harness.now)
-        .await
-        .unwrap();
+    assert!(fixture.run_startup_if_due(&admitted.id).await.is_none());
+    fixture.reconcile_connections().await;
     tokio::task::yield_now().await;
-    assert_eq!(
-        capture.events().len(),
-        1,
-        "connection continuation is not another create"
-    );
+    assert_eq!(capture.events().len(), 1);
+    fixture.database.drop().await.unwrap();
 }
 
 struct PendingAdmissions {

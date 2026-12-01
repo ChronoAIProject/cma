@@ -77,9 +77,7 @@ async fn audit_detects_middle_damage_and_quarantines_across_restart() {
         .append_agent_log(
             &agent.id,
             NOW.into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None
-            }
+            AgentLogKind::AvailableCommandsSet { commands: vec![] }
         )
         .await
         .is_err());
@@ -102,9 +100,7 @@ async fn abort_and_concurrent_appends_keep_metadata_atomic() {
         .unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
+    let kind = AgentLogKind::AvailableCommandsSet { commands: vec![] };
     assert!(crate::store::agent_log::append_in_transaction(
         &store,
         &mut session,
@@ -170,9 +166,7 @@ async fn successful_last_normal_append_and_full_capacity_refusal_stay_bounded() 
     let (legacy, agent, _) = fixture(&name, &client).await;
     let (store, agent) = prepare_history(legacy, agent, 9999).await;
     isolated(async {
-        let kind = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
-        };
+        let kind = AgentLogKind::AvailableCommandsSet { commands: vec![] };
         assert_eq!(
             store
                 .append_agent_log(&agent.id, NOW.into(), kind.clone())
@@ -216,9 +210,7 @@ async fn tail_tamper_cannot_be_repaired_by_a_successful_structural_scan() {
             .append_agent_log(
                 &agent.id,
                 NOW.into(),
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::None,
-                }
+                AgentLogKind::AvailableCommandsSet { commands: vec![] }
             )
             .await
             .is_err());
@@ -283,9 +275,7 @@ async fn revision_carry_never_promotes_an_old_writer_checkpoint() {
             .append_agent_log(
                 &agent.id,
                 NOW.into(),
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::None,
-                },
+                AgentLogKind::AvailableCommandsSet { commands: vec![] },
             )
             .await
             .unwrap();
@@ -294,9 +284,7 @@ async fn revision_carry_never_promotes_an_old_writer_checkpoint() {
             .append_agent_log(
                 &agent.id,
                 NOW.into(),
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::None,
-                },
+                AgentLogKind::AvailableCommandsSet { commands: vec![] },
             )
             .await
             .unwrap();
@@ -334,9 +322,7 @@ async fn insert_failure_after_staged_metadata_aborts_the_entire_append() {
         })
         .await
         .unwrap();
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
+    let kind = AgentLogKind::AvailableCommandsSet { commands: vec![] };
     let result = store
         .append_agent_log(&agent.id, NOW.into(), kind.clone())
         .await;

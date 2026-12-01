@@ -85,7 +85,18 @@ async fn check_owner_stop_fences(
         client = Client::with_options(options).unwrap();
     }
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut agent = ready_conversation_fixture(&store, "stop_settlement").await;
+    let mut startup = claim_startup_fixture(&store, "stop_settlement").await;
+    super::ensure_startup_runtime(&store, &mut startup.sandbox).await;
+    let ready =
+        super::prepare_startup_ready(&store, &startup, "conversation-stop-settlement").await;
+    assert_eq!(
+        store
+            .publish_startup_ready(&startup, &ready, NOW)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed,
+    );
+    let mut agent = store.get_agent(&startup.agent.id).await.unwrap().unwrap();
     store
         .agent_log
         .delete_many(doc! {"agent_id": agent.id.as_str()})
@@ -139,7 +150,7 @@ async fn check_owner_stop_fences(
         .await
         .unwrap();
     agent.status = AgentStatus::Working;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
     agent.conversation.active_turn = Some(3);
     agent.conversation.last_seq = history.len() as u64;
     agent.revision += 1;
@@ -157,9 +168,7 @@ async fn check_owner_stop_fences(
         };
 
         enable_segments(&store, &agent).await;
-        let adopted = AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::None,
-        };
+        let adopted = AgentLogKind::ConversationGap { frames: 1 };
         store
             .append_agent_log_keyed(
                 &agent.id,
@@ -230,26 +239,26 @@ async fn check_owner_stop_fences(
         .await
         .unwrap()
         .into_agent();
-    stopping
-        .work
-        .schedule(AgentWorkStep::PublishStopped, NOW.into());
-    stopping.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
-        operation_id: format!("agent:{}:close:v1", agent.id),
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    });
-    replace_agent_fixture(&store, &stopping).await;
     let started_at = SystemTime::now();
     let claimed_at = layer2_core::rfc3339_at(started_at);
     let lease_duration = Duration::from_secs(if expire { 2 } else { 60 });
     let expires_at = layer2_core::rfc3339_at(started_at + lease_duration);
-    let claimed = store
-        .claim_agent_work(&agent.id, "worker", claimed_at.clone(), expires_at)
+    let lease = super::claim_fixture_operation(
+        &store,
+        &mut stopping,
+        MajorOpKind::StopAgent,
+        "worker",
+        &expires_at,
+    )
+    .await;
+    let claimed = stopping;
+    let fence = lease.op_fence;
+    let sandbox = store
+        .get_sandbox(&claimed.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    seed_stop_acknowledgement(&store, &claimed, &lease, &sandbox, &claimed_at).await;
     assert!(store.has_owner_stop_receipt(&claimed).await.unwrap());
 
     let mut stopped = claimed.clone();
@@ -257,10 +266,8 @@ async fn check_owner_stop_fences(
     terminal_logs.push(AgentLogKind::Stopped {
         reason: "owner".into(),
     });
-    stopped
-        .work
-        .advance("worker", fence, AgentWorkStep::None, claimed_at.clone())
-        .unwrap();
+    stopped.work.settle(claimed_at.clone());
+    stopped.hydrate_operation_lease(Some(lease));
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -278,7 +285,7 @@ async fn check_owner_stop_fences(
         appended_at: claimed_at,
         sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
             agent_id: agent.id.clone(),
-            from: AgentStatus::Working,
+            from: claimed.status,
             to: AgentStatus::Stopped,
         }),
         agent_logs: terminal_logs,
@@ -426,4 +433,81 @@ async fn check_owner_stop_fences(
         );
     }
     client.database(&name).drop().await.unwrap();
+}
+
+async fn seed_stop_acknowledgement(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    lease: &ActiveOpLease,
+    sandbox: &Sandbox,
+    at: &str,
+) {
+    use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+    use layer2_core::sandbox::store::{AgentRuntimeLineage, AgentStopReceipt};
+    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentReceipt};
+    use layer3_adapter::wire::FencedReceipt;
+    use layer3_adapter::AgentSlot;
+
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let lineage = AgentRuntimeLineage {
+        sandbox_id: sandbox.id.clone(),
+        generation: binding.provision_generation.unwrap(),
+        home_identity: home.identity().unwrap(),
+        boot_id: binding.boot_id.clone().unwrap(),
+    };
+    let receipt = DurableAgentControlReceipt::Stop {
+        provenance: MutationProvenance {
+            originating_fence: lease.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: lineage.sandbox_id.to_string(),
+                generation: lineage.generation,
+                home_identity: lineage.home_identity.clone(),
+                boot_id: lineage.boot_id.clone(),
+            },
+            workspace_id: Some(agent.workspace_id.to_string()),
+        },
+        response: FencedReceipt::new(
+            lease.op_fence,
+            StopAgentReceipt {
+                rt_op_id: lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("stop_agent")
+                    .to_string(),
+                slot: AgentSlot::new(agent.id.as_str()),
+                live_processes: 0,
+            },
+        ),
+    };
+    let stop = AgentStopReceipt {
+        agent_id: agent.id.clone(),
+        workspace_id: agent.workspace_id.clone(),
+        runtime: lineage,
+        operation_id: lease.op_id.clone(),
+        originating_fence: lease.originating_fence(),
+        completed_at: at.into(),
+    };
+    assert_eq!(
+        store
+            .agents
+            .update_one(
+                doc! {"_id": agent.id.as_str(), "op_lease.op_id": &lease.op_id},
+                doc! {"$set": {"owner_stop_acknowledgement": {
+                    "stop": mongodb::bson::serialize_to_bson(&stop).unwrap(),
+                    "worktree_id": agent.worktree_id.as_str(),
+                    "conversation_id": agent.conversation.conversation_id.as_ref().unwrap(),
+                    "receipt": mongodb::bson::serialize_to_bson(&receipt).unwrap(),
+                }}},
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
 }

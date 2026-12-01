@@ -7,7 +7,12 @@ use rusqlite::ffi;
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
+use std::os::unix::fs::MetadataExt;
+use std::sync::{Arc, Mutex};
+
+// SQLite serializes individual registry calls. Keep the lookup and insertion
+// together so two registrations cannot publish the same retained directory.
+static REGISTRY: Mutex<()> = Mutex::new(());
 
 #[repr(C)]
 struct Registration {
@@ -20,6 +25,14 @@ pub(in crate::ledger_storage) struct Vfs {
 }
 impl Vfs {
     pub(super) fn new(directory: Arc<File>) -> Result<Self> {
+        let metadata = directory.metadata().map_err(|_| storage_error())?;
+        let name = CString::new(format!(
+            "held-import-{:x}-{:x}",
+            metadata.dev(),
+            metadata.ino()
+        ))
+        .map_err(|_| storage_error())?;
+        let _registry = REGISTRY.lock().map_err(|_| storage_error())?;
         unsafe {
             if ffi::sqlite3_initialize() != ffi::SQLITE_OK {
                 return Err(storage_error());
@@ -28,8 +41,9 @@ impl Vfs {
             if parent.is_null() {
                 return Err(storage_error());
             }
-            let name = CString::new(format!("held-import-{}", uuid::Uuid::new_v4()))
-                .map_err(|_| storage_error())?;
+            if !ffi::sqlite3_vfs_find(name.as_ptr()).is_null() {
+                return Err(storage_error());
+            }
             let mut raw = *parent;
             raw.zName = name.as_ptr();
             raw.szOsFile = std::mem::size_of::<super::io::Handle>() as c_int;
@@ -51,6 +65,16 @@ impl Vfs {
 impl Drop for Vfs {
     fn drop(&mut self) {
         // The worker closes its connection and every handle before unregistering.
+        let _registry = match REGISTRY.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                tracing::error!(
+                    phase = "held_import_vfs_registry",
+                    "ledger registry poisoned"
+                );
+                poisoned.into_inner()
+            }
+        };
         if unsafe { ffi::sqlite3_vfs_unregister(&mut self.registration.raw) } != ffi::SQLITE_OK {
             tracing::error!(
                 phase = "unregister_held_import_vfs",

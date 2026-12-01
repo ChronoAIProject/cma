@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use crate::{config::Config, store::MongoStores};
 
-pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String> {
+pub(super) async fn connect(
+    config: &Config,
+    worker_holder: &str,
+) -> Result<Arc<MongoStores>, String> {
     // The one released-default authority, shared by every consumer of new work
     // and by every store copy handed out while the stores open.
     let released: Arc<dyn layer3_adapter::ReleasedRuntimeSource> =
@@ -58,7 +61,6 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
     let mut sandbox_model = (*stores.sandbox_model).clone();
-    sandbox_model.retirement_stop_wake_enabled = config.features.retirement_reauthorization;
     sandbox_model.missing_runtime_stop_enabled = config.features.native_retirement_finality_enabled;
     sandbox_model.suggestion_control = config.runtime.suggestion_control.clone().map(|target| {
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
@@ -117,7 +119,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             (*stores.sandbox_model)
                 .clone()
                 .enable_agent_ownership_with_admission(
-                    uuid::Uuid::new_v4().to_string(),
+                    worker_holder.to_owned(),
                     config.features.am_member_write_admission,
                 )
                 .await

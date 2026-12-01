@@ -377,6 +377,27 @@ impl SandboxTransactionStore for RacingStore {
         }
         self.inner.commit(transaction).await
     }
+
+    async fn commit_sandbox_lifecycle_command(
+        &self,
+        current: &Sandbox,
+        command: &store::SandboxLifecycleCommand,
+    ) -> Result<store::SandboxLifecycleCommandResult, SandboxStoreError> {
+        self.inner
+            .commit_sandbox_lifecycle_command(current, command)
+            .await
+    }
+
+    async fn launch_grant_repair_lease(
+        &self,
+        current: &Sandbox,
+        launch_id: &str,
+        requested_at: &str,
+    ) -> Result<crate::sandbox::lifecycle::ActiveOpLease, SandboxStoreError> {
+        self.inner
+            .launch_grant_repair_lease(current, launch_id, requested_at)
+            .await
+    }
 }
 
 fn bounds() -> ProfileCapacityBounds {
@@ -409,7 +430,7 @@ fn profile(
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            nyxid_services: vec![ServiceId::new("profile-service")],
+            service_scopes: vec![ServiceId::new("profile-service")],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -869,7 +890,7 @@ async fn trigger_replay_precedes_zero_quota_and_changed_security_input_conflicts
         ProfileVisibility::Private,
         false,
     );
-    second_profile.draft.nyxid_services = vec![ServiceId::new("changed-security-reach")];
+    second_profile.draft.service_scopes = vec![ServiceId::new("changed-security-reach")];
     let second_reference = publish(&profiles, second_profile).await;
     let store = Arc::new(InMemorySandboxStore::default());
     let source = Arc::new(MutablePolicy(Mutex::new(policy(3, 1))));
@@ -1483,7 +1504,9 @@ async fn admission_atomically_starts_with_created_and_snapshots_the_revision() {
     let sandbox = service.create(&owner, request(reference)).await.unwrap();
 
     assert_eq!(sandbox.status, SandboxStatus::Provisioning);
-    assert_eq!(sandbox.work.step, SandboxWorkStep::ProvisionRuntime);
+    let creation = sandbox.in_flight_operation().unwrap();
+    assert_eq!(creation.op_kind, lifecycle::MajorOpKind::ProvisionSandbox);
+    assert_eq!(creation.op_id, format!("create:{}", sandbox.id));
     assert_eq!(sandbox.revision, 1);
     assert_eq!(
         sandbox
@@ -1514,7 +1537,7 @@ async fn own_account_profiles_store_only_the_required_sign_in_state() {
     own_account.draft.model_access = ModelAccess::OwnCredentials;
     own_account
         .draft
-        .nyxid_services
+        .service_scopes
         .push(ServiceId::new("chrono-llm"));
     let reference = publish(&profiles, own_account).await;
     let mut subscription_policy = policy(3, 1);
@@ -1601,17 +1624,23 @@ async fn reads_require_capability_and_hide_another_owner() {
 #[tokio::test]
 async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
     let statuses = [
-        SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
-        SandboxStatus::Active,
-        SandboxStatus::Pausing,
-        SandboxStatus::Paused,
-        SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
-        SandboxStatus::Rotating,
-        SandboxStatus::Failed,
+        (SandboxStatus::Provisioning, None),
+        (
+            SandboxStatus::Provisioning,
+            Some(lifecycle::MajorOpKind::ProvisionSandbox),
+        ),
+        (SandboxStatus::Active, None),
+        (SandboxStatus::Pausing, None),
+        (SandboxStatus::Paused, None),
+        (SandboxStatus::Reviving, None),
+        (
+            SandboxStatus::Active,
+            Some(lifecycle::MajorOpKind::UpdateSandboxImage),
+        ),
+        (SandboxStatus::Rotating, None),
+        (SandboxStatus::Failed, None),
     ];
-    for (index, status) in statuses.into_iter().enumerate() {
+    for (index, (status, operation)) in statuses.into_iter().enumerate() {
         let profiles = Arc::new(InMemoryProfileStore::default());
         let store = Arc::new(InMemorySandboxStore::default());
         let reference = publish(
@@ -1633,9 +1662,17 @@ async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
         );
         let creator = caller("owner", [Capability::CreateSandbox]);
         let mut sandbox = service.create(&creator, request(reference)).await.unwrap();
-        if status != SandboxStatus::Provisioning {
+        if status != SandboxStatus::Provisioning || operation.is_some() {
             let expected = sandbox.revision;
             sandbox.status = status;
+            if let Some(kind) = operation {
+                sandbox.hydrate_operation_lease(Some(super::lifecycle_tests::lease(
+                    sandbox.operation_lease(),
+                    "previous-operation",
+                    kind,
+                    NOW,
+                )));
+            }
             sandbox.failure = (status == SandboxStatus::Failed).then(|| TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "fixture".into(),
@@ -1646,7 +1683,10 @@ async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
         let deleter = caller("owner", [Capability::DeleteOwnSandbox]);
         let retiring = service.delete(&deleter, &sandbox.id).await.unwrap();
         assert_eq!(retiring.status, SandboxStatus::Retiring, "from {status:?}");
-        assert_eq!(retiring.work.step, SandboxWorkStep::StopAgents);
+        let lease = retiring.in_flight_operation().unwrap();
+        sandbox
+            .validate_operation_successor(lease, lifecycle::MajorOpKind::RetireSandbox)
+            .unwrap();
         assert!(retiring.work.lease.is_none());
         assert_eq!(
             service.delete(&deleter, &sandbox.id).await.unwrap(),
@@ -1703,8 +1743,8 @@ async fn concurrent_delete_returns_the_winning_retirement_state() {
 #[tokio::test]
 async fn lease_takeover_fences_a_stale_worker_commit() {
     const CLAIM_AT: &str = "2099-01-01T00:00:00Z";
-    const TAKEOVER_AT: &str = "2099-01-01T00:01:00Z";
-    const TAKEOVER_END: &str = "2099-01-01T00:02:00Z";
+    const CLAIM_END: &str = "2099-01-01T00:00:05Z";
+    const LATER_AFTER_CLAIM: &str = "2099-01-01T00:00:10Z";
 
     let profiles = Arc::new(InMemoryProfileStore::default());
     let store = Arc::new(InMemorySandboxStore::default());
@@ -1729,38 +1769,56 @@ async fn lease_takeover_fences_a_stale_worker_commit() {
     let sandbox = service.create(&owner, request(reference)).await.unwrap();
 
     let mut first = store
-        .claim_sandbox_work(&sandbox.id, "worker-a", CLAIM_AT.into(), TAKEOVER_AT.into())
+        .claim_sandbox_work(&sandbox.id, "worker-a", CLAIM_AT.into(), CLAIM_END.into())
         .await
         .unwrap()
         .unwrap();
     assert!(store
-        .claim_sandbox_work(&sandbox.id, "worker-b", CLAIM_AT.into(), TAKEOVER_AT.into(),)
+        .claim_sandbox_work(&sandbox.id, "worker-b", CLAIM_AT.into(), CLAIM_END.into())
         .await
         .unwrap()
         .is_none());
-    let second = store
+    let predecessor = super::lifecycle_tests::lease(
+        None,
+        "create-fenced-sandbox",
+        lifecycle::MajorOpKind::ProvisionSandbox,
+        CLAIM_AT,
+    );
+    let claimed_revision = first.revision;
+    first.hydrate_operation_lease(Some(predecessor.clone()));
+    first.revision += 1;
+    store
+        .save_sandbox(claimed_revision, first.clone())
+        .await
+        .unwrap();
+    assert!(predecessor
+        .reacquire_expired(predecessor.lease_until_ms - 1)
+        .is_none());
+    let takeover = predecessor
+        .take_over("worker-b".into(), predecessor.lease_until_ms)
+        .unwrap();
+    assert!(takeover.op_fence > predecessor.op_fence);
+    assert_eq!(takeover.op_id, predecessor.op_id);
+    assert_eq!(takeover.deadline_at_ms, predecessor.deadline_at_ms);
+    let mut second = store
         .claim_sandbox_work(
             &sandbox.id,
             "worker-b",
-            TAKEOVER_AT.into(),
-            TAKEOVER_END.into(),
+            CLAIM_END.into(),
+            LATER_AFTER_CLAIM.into(),
         )
         .await
         .unwrap()
         .unwrap();
     assert!(second.work.lease.as_ref().unwrap().fence > first.work.lease.as_ref().unwrap().fence);
-
-    let stale_revision = first.revision;
-    let stale_fence = first.work.lease.as_ref().unwrap().fence;
-    first
-        .work
-        .advance(
-            "worker-a",
-            stale_fence,
-            SandboxWorkStep::RunInstall,
-            LATER.into(),
-        )
+    let successor_revision = second.revision;
+    second.hydrate_operation_lease(Some(takeover));
+    second.revision += 1;
+    store
+        .save_sandbox(successor_revision, second.clone())
+        .await
         .unwrap();
+    let stale_revision = first.revision;
     first.revision += 1;
     assert_eq!(
         store
@@ -1771,8 +1829,9 @@ async fn lease_takeover_fences_a_stale_worker_commit() {
                     expected_revision: stale_revision,
                     sandbox: Box::new(first),
                     event_at: LATER.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::ProvisionRuntime,
+                    event: SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Provisioning,
+                        to: SandboxStatus::Active,
                     },
                 }
             )

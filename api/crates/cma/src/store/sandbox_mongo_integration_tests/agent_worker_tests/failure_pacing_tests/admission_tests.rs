@@ -6,7 +6,11 @@ use layer2_core::sandbox::agent_io::{
     AgentCommandStore, CommandLedgerError, CommandReservation, CommandReservationResult,
 };
 
-async fn admission(store: &MongoSandboxStore, id: &AgentId, seconds: u64) -> CommandReservation {
+async fn admit_command(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    seconds: u64,
+) -> CommandReservation {
     let agent = store.get_agent(id).await.unwrap().unwrap();
     let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let mut reservation = request(&agent, &parent, "pacing-wake");
@@ -23,21 +27,14 @@ async fn admission(store: &MongoSandboxStore, id: &AgentId, seconds: u64) -> Com
 }
 
 async fn establish_hold(store: &MongoSandboxStore, agent: &Agent) {
-    let observed = observation(store, agent).await;
     for seconds in [0, 30, 90, 210, 450] {
-        fail(store, &agent.id, seconds, Some(observed.clone()), CLASS).await;
+        fail(store, &agent.id, seconds, REFUSAL).await;
     }
     assert_eq!(until(store, &agent.id).await, stamp(750));
-    assert!(store
-        .due_agent_work(&stamp(451), 1)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(store
-        .claim_agent_work(&agent.id, "worker", stamp(451), stamp(1051))
-        .await
-        .unwrap()
-        .is_none());
+    assert!(matches!(
+        helpers::connection_retry_admission(store, &agent.id, 451).await,
+        ConnectionRetryAdmission::Held
+    ));
 }
 
 #[tokio::test]
@@ -45,18 +42,23 @@ async fn establish_hold(store: &MongoSandboxStore, agent: &Agent) {
 async fn failure_pacing_new_command_wakes_maximum_hold_and_resets_after_restart() {
     let (client, name) = database("failure_pacing_admission").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let agent = ready_conversation_fixture(&store, "admission").await;
+    let agent = idle_connection_fixture(&store, "admission", AgentStatus::Ready).await;
     establish_hold(&store, &agent).await;
-    let reservation = admission(&store, &agent.id, 451).await;
+    let reservation = admit_command(&store, &agent.id, 451).await;
     drop(store);
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert!(matches!(
+        helpers::connection_retry_admission(&reopened, &agent.id, 451).await,
+        ConnectionRetryAdmission::Due(_)
+    ));
     assert_eq!(
-        reopened.due_agent_work(&stamp(451), 1).await.unwrap(),
-        vec![agent.id.clone()]
+        reopened
+            .agent_command_admission_generation(&agent.id)
+            .await
+            .unwrap(),
+        Some(1)
     );
-    let changed = observation(&reopened, &agent).await;
-    assert_eq!(changed.command_admission_generation, 1);
-    fail(&reopened, &agent.id, 451, Some(changed), CLASS).await;
+    fail(&reopened, &agent.id, 451, REFUSAL).await;
     assert_eq!(until(&reopened, &agent.id).await, stamp(481));
     // Idempotent replay is not new work and cannot continually defeat pacing.
     assert!(matches!(
@@ -82,16 +84,10 @@ async fn failure_pacing_new_command_wakes_maximum_hold_and_resets_after_restart(
             .unwrap(),
         Some(1)
     );
-    assert!(reopened
-        .due_agent_work(&stamp(452), 1)
-        .await
-        .unwrap()
-        .is_empty());
-    assert!(reopened
-        .claim_agent_work(&agent.id, "worker", stamp(452), stamp(1052))
-        .await
-        .unwrap()
-        .is_none());
+    assert!(matches!(
+        helpers::connection_retry_admission(&reopened, &agent.id, 452).await,
+        ConnectionRetryAdmission::Held
+    ));
     assert_eq!(
         reopened
             .agent_commands
@@ -109,43 +105,19 @@ async fn failure_pacing_admission_racing_publication_cannot_reinstall_old_hold()
     let (client, name) = database("failure_pacing_admission_race").await;
     for before_publication in [true, false] {
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let agent = ready_conversation_fixture(&store, "admission_race").await;
+        let agent = idle_connection_fixture(&store, "admission_race", AgentStatus::Ready).await;
         establish_hold(&store, &agent).await;
-        let claimed = store
-            .claim_agent_work(&agent.id, "worker", stamp(750), stamp(1350))
-            .await
-            .unwrap()
-            .unwrap();
-        let mut observed = observation(&store, &claimed).await;
-        observed.agent_revision = claimed.revision;
-        let mutation = retry_mutation(&claimed, 750, CLASS);
+        let observed = observation(&store, &agent.id, 750).await;
         if before_publication {
-            // Command commits after inspection, before transactional publication.
-            admission(&store, &agent.id, 750).await;
-            store
-                .commit_agent_work_retry(mutation.clone(), observed.clone())
-                .await
-                .unwrap();
+            admit_command(&store, &agent.id, 750).await;
+            assert!(!record(&store, &observed, 750, REFUSAL).await);
         } else {
-            // The other ordering: failure commits, then admission, then the
-            // delayed optional hint writer. It must preserve observed generation 0.
-            store.commit_agent_work(mutation.clone()).await.unwrap();
-            admission(&store, &agent.id, 750).await;
-            crate::store::agent_failure_pacing::record(&store, &mutation, &observed)
-                .await
-                .unwrap();
+            assert!(record(&store, &observed, 750, REFUSAL).await);
+            admit_command(&store, &agent.id, 750).await;
         }
-        // A duplicate late hint write cannot acknowledge the unobserved command.
-        crate::store::agent_failure_pacing::record(&store, &mutation, &observed)
-            .await
-            .unwrap();
+        assert!(!record(&store, &observed, 750, REFUSAL).await);
         let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
-        assert_eq!(
-            reopened.due_agent_work(&stamp(751), 1).await.unwrap(),
-            vec![agent.id.clone()]
-        );
-        let current = observation(&reopened, &agent).await;
-        fail(&reopened, &agent.id, 751, Some(current), CLASS).await;
+        fail(&reopened, &agent.id, 751, REFUSAL).await;
         assert_eq!(until(&reopened, &agent.id).await, stamp(781));
         assert_eq!(
             reopened

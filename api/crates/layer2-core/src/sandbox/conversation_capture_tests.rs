@@ -1,7 +1,7 @@
 use crate::profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort};
 use crate::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState,
-    AgentWorkStep, ConversationState, RecordedToolOutput, TypedFailure,
+    ConversationState, RecordedToolOutput, TypedFailure,
 };
 use crate::{
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId, SubjectId,
@@ -53,7 +53,7 @@ fn working_agent() -> Agent {
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, T0.into()),
+        work: AgentWorkState::settled(T0.into()),
         failure: None,
         title: None,
         created_at: T0.into(),

@@ -7,8 +7,9 @@ use layer2_core::sandbox::binding::{
     BindingConversationState, BindingCredentialCustody, BindingState, BindingWork,
     ProvidedCredential,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
-use layer2_core::sandbox::{RuntimeBinding, SandboxStatus, SandboxWorkStep, WorkspaceStatus};
+use layer2_core::sandbox::{AgentStatus, RuntimeBinding, SandboxStatus, WorkspaceStatus};
 use ring::rand::{SecureRandom, SystemRandom};
 use std::sync::Arc;
 
@@ -52,7 +53,7 @@ async fn mongo_failed_binding_retry_preserves_generation_and_fences_original_cus
         .unwrap();
     let mut sandbox = super::admission_tests::sandbox(&binding);
     sandbox.status = SandboxStatus::Active;
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
     sandbox.runtime = Some(RuntimeBinding {
         boot_id: None,
         runtime_id: "original-runtime".into(),
@@ -91,7 +92,7 @@ async fn mongo_failed_binding_retry_preserves_generation_and_fences_original_cus
         "capabilities":[],"status":"deleted",
         "conversation":{"conversation_id":"original-retired-conversation","runtime_generation":2,
             "last_seq":47,"first_message":null,"active_turn":null,"operation":null,"queued_messages":[]},
-        "work":layer2_core::sandbox::AgentWorkState::new(layer2_core::sandbox::AgentWorkStep::None,NOW.into()),
+        "work":layer2_core::sandbox::AgentWorkState::settled(NOW.into()),
         "failure":null,"title":null,"created_at":NOW,"updated_at":NOW,"ready_at":NOW,
         "stopped_at":NOW,"requested_stop_reason":null,"stop_reason":"owner","deleted_at":NOW,
         "origin":{"type":"manual"},"revision":5
@@ -136,7 +137,14 @@ async fn mongo_failed_binding_retry_preserves_generation_and_fences_original_cus
     assert!(custody.get(&sandbox.id, 1).await.unwrap().is_none());
     custody.insert(material).await.unwrap();
     let mut busy = sandbox.clone();
-    busy.work.schedule(SandboxWorkStep::Activate, NOW.into());
+    busy.status = SandboxStatus::Provisioning;
+    busy.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "binding-retry-provision".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    ));
     busy.revision += 1;
     store
         .save_sandbox(sandbox.revision, busy.clone())
@@ -181,12 +189,15 @@ async fn mongo_failed_binding_retry_preserves_generation_and_fences_original_cus
         Some(binding.clone())
     );
     let mut deleting = deleted.clone();
-    deleting.status = layer2_core::sandbox::AgentStatus::Stopped;
+    deleting.status = AgentStatus::Deleting;
     deleting.deleted_at = None;
-    deleting.work.schedule(
-        layer2_core::sandbox::AgentWorkStep::CloseProcess,
-        NOW.into(),
-    );
+    deleting.hydrate_operation_lease(ActiveOpLease::successor(
+        None,
+        "binding-retry-delete".into(),
+        MajorOpKind::DeleteAgent,
+        "fixture-worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    ));
     deleting.revision += 1;
     store
         .agents

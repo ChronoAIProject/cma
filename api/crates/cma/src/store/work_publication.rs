@@ -2,7 +2,7 @@
 
 use layer2_core::sandbox::store::{ClaimedWork, SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::Workspace;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use tokio::time::Instant;
 
 use super::sandbox_mongo::MongoSandboxStore;
@@ -19,7 +19,7 @@ pub(super) fn workspace_deadline(
             if claimed.id == workspace.id
                 && claimed.owner == workspace.owner
                 && claimed.sandbox_id == workspace.sandbox_id
-                && claimed.work.step == workspace.work.step
+                && claimed.status == workspace.status
                 && claimed.work.lease.as_ref().is_some_and(|lease| workspace.work.owns(&lease.holder, lease.fence)))
     }) {
         return Ok(None);
@@ -121,7 +121,7 @@ pub(super) fn parent(filter: Document, id: &str) -> Result<Document, SandboxStor
             mongodb::bson::serialize_to_bson(value)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
         };
-        conditions.push(doc! {
+        let mut parent_filter = doc! {
             "_id":id, "owner":parent.owner.as_str(), "record.owner":parent.owner.as_str(),
             "record.runtime":bson(&parent.runtime)?,
             "record.status":mongodb::bson::serialize_to_bson(&parent.status)
@@ -129,12 +129,25 @@ pub(super) fn parent(filter: Document, id: &str) -> Result<Document, SandboxStor
             "record.credential.key_generation":i64::try_from(parent.credential.key_generation)
                 .map_err(|_| SandboxStoreError::Conflict)?,
             "record.credential.delivered":parent.credential.delivered,
-            "record.lifecycle.operation.authority.operation_id":parent.lifecycle.operation.as_ref()
-                .map(|operation| mongodb::bson::Bson::String(operation.authority().operation_id.clone()))
-                .unwrap_or(mongodb::bson::Bson::Null),
             "record.lifecycle.runtime_generation_high_water":i64::try_from(parent.lifecycle.runtime_generation_high_water)
                 .map_err(|_| SandboxStoreError::Conflict)?,
-        });
+        };
+        if let Some(lease) = parent.operation_lease() {
+            parent_filter.extend(doc! {
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_kind": super::sandbox_mongo::record_bson(&lease.op_kind)
+                    .map_err(SandboxStoreError::Corrupt)?,
+                "op_lease.op_fence": super::sandbox_mongo::signed(lease.op_fence, "Workspace parent operation fence")
+                    .map_err(|_| SandboxStoreError::Conflict)?,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.phase": super::sandbox_mongo::record_bson(&lease.phase)
+                    .map_err(SandboxStoreError::Corrupt)?,
+                "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            });
+        } else {
+            parent_filter.insert("op_lease", Bson::Null);
+        }
+        conditions.push(parent_filter);
     }
     Ok(if conditions.len() == 1 {
         conditions.remove(0)

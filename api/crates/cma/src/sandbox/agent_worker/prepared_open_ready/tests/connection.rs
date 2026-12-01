@@ -1,8 +1,29 @@
 //! Exercise the handoff after the atomic Ready commit, including races and recovery.
 use super::*;
-use layer2_core::sandbox::store::{AgentWorkerStore, SandboxStore};
+use layer2_core::sandbox::store::SandboxStore;
+use mongodb::bson;
 
 mod capacity_tests;
+
+async fn ready_connection(
+    prompt: Option<&str>,
+) -> (Arc<ScopedStartupFixture>, Agent, LiveAgentTarget) {
+    let fixture = scoped_startup().await;
+    let agent = fixture.admit("prepared-connection", prompt).await;
+    assert_eq!(
+        fixture.run_startup(&agent.id).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = fixture.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let target = LiveAgentTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: ready.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: ready.conversation.runtime_generation.unwrap(),
+    };
+    assert!(fixture.is_attached(&target));
+    (fixture, ready, target)
+}
 
 fn at() -> SystemTime {
     SystemTime::UNIX_EPOCH
@@ -11,361 +32,351 @@ fn at() -> SystemTime {
         )
 }
 
-async fn finish(fixture: &Fixture, context: &AgentContext) {
-    fixture
-        .worker
-        .publish_prepared_connection(&fixture.agent, context, &fixture.attachment, at())
-        .await
-        .unwrap();
-}
-
-fn target(fixture: &Fixture) -> LiveAgentTarget {
-    let identity = fixture.attachment.identity();
-    LiveAgentTarget {
-        agent_id: identity.agent_id,
-        conversation_id: identity.conversation_id,
-        runtime_generation: identity.runtime_generation,
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_claims_new_authority_and_preserves_queued_first_message() {
-    let fixture = Fixture::new().await;
-    assert!(fixture.publish().await.unwrap());
-    let mut ready = fixture
-        .store
-        .get_agent(&fixture.agent.id)
+    let (fixture, ready, target) = ready_connection(Some("first prompt")).await;
+    let command = fixture.command(&ready).await.unwrap();
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    let authority = fixture.authority(&ready).await;
+    let original = fixture
+        .store()
+        .read_runtime_attachment(&authority.token, None)
         .await
         .unwrap()
-        .unwrap();
-    let revision = ready.revision;
-    ready.conversation.first_message = Some(
-        FirstMessageRecord::new(&ready.creation_key, "first prompt", "2026-09-05T00:00:00Z")
-            .unwrap(),
-    );
-    ready.revision += 1;
-    fixture
-        .store
-        .save_agent(revision, ready.clone())
-        .await
-        .unwrap();
-    finish(&fixture, &fixture.context).await;
-    let done = fixture
-        .store
-        .get_agent(&fixture.agent.id)
-        .await
         .unwrap()
-        .unwrap();
-    assert_eq!(done.work.step, AgentWorkStep::DispatchFirstMessage);
+        .attachment;
+    fixture.detach(&authority);
+    assert!(!fixture.is_attached(&target));
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(fixture.is_attached(&target));
+
+    let current = fixture.stored(&ready.id).await;
+    assert!(current.operation_lease().is_none());
+    assert_eq!(current, ready);
+    assert_eq!(fixture.command(&ready).await.unwrap(), command);
     assert_eq!(
-        done.conversation.first_message,
-        ready.conversation.first_message
+        fixture
+            .store()
+            .read_runtime_attachment(&authority.token, None)
+            .await
+            .unwrap()
+            .unwrap()
+            .attachment,
+        original
     );
-    assert!(done.work.lease.is_none());
-    assert_eq!(done.work.next_fence, fixture.agent.work.next_fence + 1);
-    let attachment = fixture
-        .worker
-        .dependencies
-        .registry
-        .attachment(&target(&fixture), done.work.next_fence - 1)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        attachment.identity().nonce,
-        fixture.attachment.identity().nonce
-    );
-    assert!(fixture
-        .worker
-        .dependencies
-        .registry
-        .published_target_is_attached(&target(&fixture)));
-    fixture.cleanup().await;
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_changed_observation_cannot_publish_staged_channel() {
-    for case in 0..6 {
-        let fixture = Fixture::new().await;
-        assert!(fixture.publish().await.unwrap());
-        let mut observed = AgentContext {
-            agent_resource_preparation: false,
-            sandbox: fixture.context.sandbox.clone(),
-            workspace: fixture.context.workspace.clone(),
-            worktree: fixture.context.worktree.clone(),
-            runtime: fixture.context.runtime.clone(),
-        };
-        match case {
-            0 => observed.sandbox.runtime.as_mut().unwrap().boot_id = Some("d".repeat(32)),
-            1 => {
-                observed
-                    .sandbox
-                    .lifecycle
-                    .home
-                    .as_mut()
-                    .unwrap()
-                    .request
-                    .volume_id = "other".into()
-            }
-            2 => observed.sandbox.credential.delivered = false,
-            3 => observed.sandbox.owner = layer2_core::SubjectId::new("other"),
-            4 => observed.workspace.revision += 1,
-            _ => observed.worktree.revision += 1,
-        }
-        finish(&fixture, &observed).await;
-        // The fixture has no adopted runtime: only a full fallback is allowed
-        // to fail/retry here; the staged connection must not become public.
-        let current = fixture
-            .store
-            .get_agent(&fixture.agent.id)
-            .await
-            .unwrap()
-            .unwrap();
+    let (fixture, ready, target) = ready_connection(None).await;
+    let authority = fixture.authority(&ready).await;
+    fixture.detach(&authority);
+    let row = startup_row(&fixture, &ready.id).await;
+    let original = row.get_document("runtime_attachment").unwrap();
+    let collection = fixture.database.collection::<Document>("agents");
+    let filter = doc! { "_id": ready.id.as_str() };
+    let different_boot = if original.get_str("boot_id").unwrap() == "d".repeat(32) {
+        "a".repeat(32)
+    } else {
+        "d".repeat(32)
+    };
+    for (field, value) in [
+        (
+            "runtime_attachment.boot_id",
+            bson::Bson::String(different_boot),
+        ),
+        (
+            "runtime_attachment.provision_generation",
+            bson::Bson::Int64(99),
+        ),
+        (
+            "runtime_attachment.conversation_id",
+            bson::Bson::String("another-conversation".into()),
+        ),
+    ] {
         assert_eq!(
-            current.work.step,
-            AgentWorkStep::PublishConnection,
-            "case {case}"
+            collection
+                .update_one(filter.clone(), doc! { "$set": { field: value } })
+                .await
+                .unwrap()
+                .modified_count,
+            1
         );
-        assert!(current.work.lease.is_none(), "case {case}");
-        assert!(!fixture
-            .worker
-            .dependencies
-            .registry
-            .published_target_is_attached(&target(&fixture)));
-        fixture.cleanup().await;
+        assert!(
+            fixture
+                .store()
+                .read_runtime_attachment(&authority.token, None)
+                .await
+                .unwrap()
+                .is_none(),
+            "{field}"
+        );
+        assert_eq!(fixture.reconcile_connections().await, 0, "{field}");
+        assert!(!fixture.is_attached(&target), "{field}");
+        assert_eq!(fixture.stored(&ready.id).await, ready);
+        collection
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "runtime_attachment": original } },
+            )
+            .await
+            .unwrap();
     }
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(fixture.is_attached(&target));
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_does_not_steal_another_workers_claim() {
-    let fixture = Fixture::new().await;
-    assert!(fixture.publish().await.unwrap());
-    let claimed = fixture
-        .store
-        .claim_agent_work(
-            &fixture.agent.id,
-            "other-worker",
-            rfc3339_at(at()),
-            rfc3339_at(at() + std::time::Duration::from_secs(60)),
-        )
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use layer2_core::agent_ownership::{
+        AgentPlacementTarget, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    };
+
+    let (fixture, ready, target) = ready_connection(None).await;
+    let incumbent = fixture.authority(&ready).await;
+    fixture.detach(&incumbent);
+    let owners = Arc::new(
+        MongoAgentOwnership::open(fixture.database.client(), fixture.database.name())
+            .await
+            .unwrap(),
+    );
+    let competitor = OwnershipCoordinator::register(
+        owners,
+        Member {
+            instance_id: "fixture-competitor".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://competitor.invalid".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 1,
+        },
+    )
+    .await
+    .unwrap();
+    let placement = AgentPlacementTarget {
+        agent_id: ready.id.clone(),
+        sandbox_id: ready.sandbox_id.clone(),
+    };
+    assert!(competitor
+        .acquire_target(&placement)
         .await
         .unwrap()
-        .unwrap();
-    finish(&fixture, &fixture.context).await;
-    assert_eq!(
-        fixture
-            .store
-            .get_agent(&fixture.agent.id)
-            .await
-            .unwrap()
-            .unwrap(),
-        claimed
-    );
-    assert!(!fixture
-        .worker
-        .dependencies
-        .registry
-        .published_target_is_attached(&target(&fixture)));
-    fixture.cleanup().await;
+        .is_none());
+    assert!(incumbent.is_current());
+    assert!(!fixture.is_attached(&target));
+    assert_eq!(fixture.stored(&ready.id).await, ready);
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(fixture.is_attached(&target));
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_parent_pause_keeps_full_inspection_pending() {
-    let fixture = Fixture::new().await;
-    assert!(fixture.publish().await.unwrap());
-    let mut parent = fixture.context.sandbox.clone();
-    parent
-        .begin_pause("2026-09-05T00:00:00Z".into(), None)
-        .unwrap();
+    use layer2_core::sandbox::store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore};
+
+    let (fixture, ready, target) = ready_connection(None).await;
+    let authority = fixture.authority(&ready).await;
+    fixture.detach(&authority);
     fixture
-        .store
-        .save_sandbox(fixture.context.sandbox.revision, parent)
+        .store()
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            ready.sandbox_id.clone(),
+            ready.owner.clone(),
+            layer2_core::now_rfc3339(),
+            None,
+        ))
         .await
         .unwrap();
-    finish(&fixture, &fixture.context).await;
-    assert!(!fixture
-        .worker
-        .dependencies
-        .registry
-        .published_target_is_attached(&target(&fixture)));
-    let current = fixture
-        .store
-        .get_agent(&fixture.agent.id)
+    assert_eq!(fixture.reconcile_connections().await, 0);
+    assert!(!fixture.is_attached(&target));
+    let current = fixture.stored(&ready.id).await;
+    assert_eq!(
+        current.conversation.conversation_id,
+        ready.conversation.conversation_id
+    );
+    assert_eq!(
+        current.conversation.runtime_generation,
+        ready.conversation.runtime_generation
+    );
+    assert!(current.operation_lease().is_none());
+    assert!(fixture
+        .store()
+        .read_runtime_attachment(&authority.token, None)
         .await
         .unwrap()
-        .unwrap();
-    assert_eq!(current.work.step, AgentWorkStep::PublishConnection);
-    assert!(current.work.lease.is_none());
-    fixture.cleanup().await;
+        .is_none());
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_missing_local_stream_uses_normal_recovery() {
-    let fixture = Fixture::new().await;
-    assert!(fixture.publish().await.unwrap());
-    fixture
-        .worker
-        .dependencies
-        .registry
-        .rollback(&fixture.attachment);
-    finish(&fixture, &fixture.context).await;
-    let current = fixture
-        .store
-        .get_agent(&fixture.agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(current.work.step, AgentWorkStep::PublishConnection);
-    assert!(current.work.lease.is_none());
-    assert!(!fixture
-        .worker
-        .dependencies
-        .registry
-        .published_target_is_attached(&target(&fixture)));
-    fixture.cleanup().await;
+    let (fixture, ready, target) = ready_connection(None).await;
+    let authority = fixture.authority(&ready).await;
+    let before = startup_row(&fixture, &ready.id).await;
+    fixture.detach(&authority);
+    assert!(!fixture.is_attached(&target));
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(fixture.is_attached(&target));
+    let after = startup_row(&fixture, &ready.id).await;
+    assert_eq!(
+        after.get("runtime_attachment"),
+        before.get("runtime_attachment")
+    );
+    assert_eq!(
+        after.get("startup_ready_receipt"),
+        before.get("startup_ready_receipt")
+    );
+    assert_eq!(fixture.stored(&ready.id).await, ready);
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_changed_settings_or_open_receipt_uses_fresh_recovery() {
-    for settings in [false, true] {
-        let fixture = Fixture::new().await;
-        assert!(fixture.publish().await.unwrap());
-        let mut agent = fixture
-            .store
-            .get_agent(&fixture.agent.id)
-            .await
-            .unwrap()
-            .unwrap();
-        if settings {
-            agent.conversation.settings = Some(agent.settings());
-        } else {
-            agent.work.receipts.last_mut().unwrap().request_sha256 = "d".repeat(64);
-        }
-        agent.revision += 1;
-        // Inject the race at the storage boundary. Generic save_agent correctly
-        // refuses edits to the immutable receipt and owner-controlled settings.
-        fixture
-            .client
-            .database(&fixture.name)
-            .collection::<mongodb::bson::Document>("agents")
+    let (fixture, ready, target) = ready_connection(None).await;
+    let authority = fixture.authority(&ready).await;
+    fixture.detach(&authority);
+
+    let mut edited = ready.clone();
+    edited.conversation.settings = Some(ready.settings());
+    edited.revision += 1;
+    // Preserve the authenticated Open while replacing the stored conversation settings.
+    let collection = fixture.database.collection::<Document>("agents");
+    let filter = doc! { "_id": ready.id.as_str() };
+    assert_eq!(
+        collection
             .update_one(
-                mongodb::bson::doc! {"_id": agent.id.as_str()},
-                mongodb::bson::doc! {"$set": {
-                    "record": mongodb::bson::serialize_to_bson(&agent).unwrap(),
-                    "revision": i64::try_from(agent.revision).unwrap(),
-                }},
+                filter.clone(),
+                doc! { "$set": {
+                    "record": mongodb::bson::serialize_to_document(&edited).unwrap(),
+                    "revision": i64::try_from(edited.revision).unwrap(),
+                }}
             )
             .await
-            .unwrap();
-        finish(&fixture, &fixture.context).await;
-        let current = fixture
-            .store
-            .get_agent(&fixture.agent.id)
+            .unwrap()
+            .modified_count,
+        1
+    );
+    let inspections = fixture.runtime_status_calls().await;
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert_eq!(fixture.runtime_status_calls().await, inspections + 1);
+    assert!(fixture.is_attached(&target));
+    assert_eq!(fixture.stored(&ready.id).await, edited);
+
+    fixture.detach(&authority);
+    let attachment = startup_row(&fixture, &ready.id).await;
+    let original = attachment.get_document("runtime_attachment").unwrap();
+    let fake_key = if original.get_str("rt_op_id").unwrap() == "d".repeat(64) {
+        "c".repeat(64)
+    } else {
+        "d".repeat(64)
+    };
+    assert_eq!(
+        collection
+            .update_one(
+                filter.clone(),
+                doc! { "$set": {
+                    "runtime_attachment.rt_op_id": fake_key,
+                }}
+            )
             .await
             .unwrap()
-            .unwrap();
-        assert_eq!(current.work.step, AgentWorkStep::PublishConnection);
-        assert!(current.work.lease.is_none());
-        assert!(!fixture
-            .worker
-            .dependencies
-            .registry
-            .published_target_is_attached(&target(&fixture)));
-        fixture.cleanup().await;
-    }
+            .modified_count,
+        1
+    );
+    assert_eq!(fixture.reconcile_connections().await, 0);
+    assert!(!fixture.is_attached(&target));
+    assert_eq!(fixture.stored(&ready.id).await, edited);
+    assert_eq!(fixture.open_calls(), 1);
+    collection
+        .update_one(filter, doc! { "$set": { "runtime_attachment": original } })
+        .await
+        .unwrap();
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert!(fixture.is_attached(&target));
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_replaced_channel_nonce_cannot_reuse_original_observation() {
-    let fixture = Fixture::new().await;
-    assert!(fixture.publish().await.unwrap());
-    fixture
-        .worker
-        .dependencies
-        .registry
-        .rollback(&fixture.attachment);
-    let (_, receiver) = tokio::sync::mpsc::channel(4);
-    let replacement = fixture
-        .worker
-        .dependencies
-        .registry
-        .attach(
-            fixture.agent.id.clone(),
-            fixture.attachment.identity().conversation_id,
-            1,
-            fixture.attachment.identity().authority_fence,
-            fixture.agent.capabilities.clone(),
-            ConversationInputSender::spawn(4, |_| async { Ok(()) }),
-            receiver,
-            fixture.worker.dependencies.updates.clone(),
-        )
-        .unwrap();
-    assert_ne!(
-        replacement.identity().nonce,
-        fixture.attachment.identity().nonce
-    );
-    finish(&fixture, &fixture.context).await;
-    let current = fixture
-        .store
-        .get_agent(&fixture.agent.id)
+    let (fixture, ready, target) = ready_connection(None).await;
+    let authority = fixture.authority(&ready).await;
+    let witness = fixture
+        .store()
+        .read_runtime_attachment(&authority.token, None)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(current.work.step, AgentWorkStep::PublishConnection);
-    assert!(current.work.lease.is_none());
-    assert!(!fixture
-        .worker
-        .dependencies
-        .registry
-        .published_target_is_attached(&target(&fixture)));
-    fixture.cleanup().await;
+    let staged = Arc::new(LiveAgentRegistry::default());
+    let updates = DurableAgentUpdateRecorder::new(Arc::new(fixture.store().clone()));
+    let stage = || {
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        let attachment = staged
+            .attach(
+                ready.id.clone(),
+                target.conversation_id.clone(),
+                target.runtime_generation,
+                witness.attachment.authority_fence,
+                ready.capabilities.clone(),
+                ConversationInputSender::spawn(4, |_| async { Ok(()) }),
+                receiver,
+                updates.clone(),
+            )
+            .unwrap();
+        (sender, attachment)
+    };
+    let (_original_updates, original) = stage();
+    staged.rollback(&original);
+    let (_replacement_updates, replacement) = stage();
+    assert_ne!(replacement.identity().nonce, original.identity().nonce);
+    assert!(staged.publish_and_activate(&original).is_err());
+    assert!(!staged.target_is_attached(&target));
+    staged.publish_and_activate(&replacement).unwrap();
+    assert!(staged.target_is_attached(&target));
+    assert_eq!(fixture.stored(&ready.id).await, ready);
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_connection_executes_concurrent_stop_instead_of_stranding_its_lease() {
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
-    let fixture = Fixture::new().await;
-    assert!(fixture.publish().await.unwrap());
-    let ready = fixture
-        .store
-        .get_agent(&fixture.agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    let now = SystemTime::now();
+
+    let (fixture, ready, target) = ready_connection(Some("retained input")).await;
+    let authority = fixture.authority(&ready).await;
+    fixture.detach(&authority);
     fixture
-        .store
+        .store()
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&ready),
             reason: layer2_core::sandbox::AgentStopReason::Owner,
-            requested_at: rfc3339_at(now),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    fixture
-        .worker
-        .publish_prepared_connection(&fixture.agent, &fixture.context, &fixture.attachment, now)
-        .await
-        .unwrap();
-    let current = fixture
-        .store
-        .get_agent(&fixture.agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(current.work.step, AgentWorkStep::CloseProcess);
-    assert!(current.work.lease.is_none());
-    assert!(!fixture
-        .worker
-        .dependencies
-        .registry
-        .target_is_attached(&target(&fixture)));
-    fixture.cleanup().await;
+    let stopping = fixture.stored(&ready.id).await;
+    let pending = fixture.admitted_lease(&ready.id).await;
+    assert_eq!(pending.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(fixture.reconcile_connections().await, 0);
+    assert!(!fixture.is_attached(&target));
+    assert_eq!(fixture.stored(&ready.id).await, stopping);
+    assert_eq!(fixture.admitted_lease(&ready.id).await, pending);
+    assert_eq!(fixture.open_calls(), 1);
+    fixture.database.clone().drop().await.unwrap();
 }

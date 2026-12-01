@@ -1,56 +1,53 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::lifecycle_test_support::{retained_launch_home, sandbox as lifecycle_sandbox};
 use crate::sandbox::store::{validate_agent_conversation_admission, AgentConversationMutation};
+use crate::sandbox::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
 
 async fn publishing_parent(store: &InMemorySandboxStore, agent: &Agent, rotation: bool) -> Sandbox {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
     let stamp = crate::now_rfc3339();
-    let runtime = crate::sandbox::lifecycle_test_support::sandbox()
-        .runtime
-        .unwrap();
-    parent.lifecycle.checkpoints.latest = Some(crate::sandbox::lifecycle_test_support::checkpoint(
-        1, &stamp,
-    ));
-    if rotation {
-        parent.runtime = Some(runtime);
-        let identity =
-            SandboxRotationIdentity::capture(&parent, std::slice::from_ref(agent)).unwrap();
-        parent
-            .begin_image_rotation("image-v2".into(), identity, stamp.clone())
-            .unwrap();
-        let Some(SandboxLifecycleOperation::ImageRotation {
-            phase,
-            checkpoint_epoch,
-            ..
-        }) = parent.lifecycle.operation.as_mut()
-        else {
-            unreachable!()
-        };
-        *phase = SandboxImageRotationPhase::PublishActive;
-        *checkpoint_epoch = Some(1);
-        parent.runtime.as_mut().unwrap().runtime_version = "image-v2".into();
+    let generation = agent.conversation.runtime_generation.unwrap();
+    let mut runtime = lifecycle_sandbox().runtime.unwrap();
+    runtime.provision_generation = Some(generation);
+    parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+    parent.lifecycle.runtime_generation_high_water = generation - 1;
+    parent.lifecycle.home_recovery = parent.lifecycle.select_home_recovery().unwrap();
+    parent.lifecycle.runtime_generation_high_water = generation;
+    let (status, kind) = if rotation {
+        let target = "image-v2".to_owned();
+        parent.lifecycle.rollback_image = Some(runtime.runtime_version.clone());
+        runtime.runtime_version = target.clone();
+        parent.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
+            checked_at: stamp.clone(),
+            observed_version: target.clone(),
+            request: Some(SandboxRuntimeUpdateRequest {
+                target_version: target,
+                requested_at: stamp.clone(),
+                automatic: false,
+                started_at: Some(stamp.clone()),
+                completed_at: None,
+                failure: None,
+                retained_transition: None,
+            }),
+        });
+        (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
     } else {
-        parent.status = SandboxStatus::Paused;
-        parent.runtime = None;
-        parent
-            .begin_revive(SandboxReviveCause::AgentMessage, stamp.clone())
-            .unwrap();
-        let Some(SandboxLifecycleOperation::Revive { phase, .. }) =
-            parent.lifecycle.operation.as_mut()
-        else {
-            unreachable!()
-        };
-        *phase = SandboxRevivePhase::PublishActive;
-        parent.runtime = Some(runtime);
-    }
-    parent
-        .work
-        .claim(
-            "lifecycle-worker".into(),
-            &stamp,
-            crate::rfc3339_at(SystemTime::now() + Duration::from_secs(30)),
-        )
-        .unwrap();
+        (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
+    };
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&stamp).unwrap()).unwrap() * 1_000;
+    let lease = ActiveOpLease::successor(
+        None,
+        "prepared-parent".into(),
+        kind,
+        "lifecycle-worker".into(),
+        now_ms,
+    )
+    .unwrap();
+    parent.runtime = Some(runtime);
+    parent.transition(status, stamp, None).unwrap();
+    parent.hydrate_operation_lease(Some(lease));
     parent.validate().unwrap();
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     parent
@@ -95,15 +92,18 @@ async fn claimed_message_waits_for_published_active_before_fencing_or_starting_a
         assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), history);
 
         let revision = parent.revision;
-        let lease = parent.work.lease.clone().unwrap();
+        let operation = parent.operation_lease().unwrap();
+        assert_eq!(operation.op_fence, 1);
+        let published_at = crate::now_rfc3339();
+        if let Some(update) = &mut parent.lifecycle.runtime_update {
+            update.request.as_mut().unwrap().completed_at = Some(published_at.clone());
+            parent.lifecycle.rollback_image = None;
+        }
+        parent.lifecycle.cancel_operation();
         parent
-            .publish_lifecycle_active(
-                crate::rfc3339_at(SystemTime::now() + Duration::from_secs(300)),
-                &lease.holder,
-                lease.fence,
-                crate::now_rfc3339(),
-            )
+            .transition(SandboxStatus::Active, published_at, None)
             .unwrap();
+        parent.validate().unwrap();
         store.save_sandbox(revision, parent).await.unwrap();
         operations
             .execute_resource_claim(&authorization, &command)

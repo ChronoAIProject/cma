@@ -3,9 +3,10 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{SandboxId, SubjectId};
 use crate::profiles::SandboxProfileSnapshot;
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{
-    SandboxCredentialState, SandboxLifecycleState, SandboxModelError, SandboxOrigin,
-    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
+    SandboxReviveCause, SandboxStatus, SandboxWorkState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ pub struct Sandbox {
     pub work: SandboxWorkState,
     pub limits: SandboxLimits,
     #[serde(default)]
-    pub lifecycle: SandboxLifecycleState,
+    pub lifecycle: SandboxLifecycleMetadata,
     pub last_activity_at: String,
     pub created_at: String,
     pub updated_at: String,
@@ -73,6 +74,63 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    /// Read the stored operation identity and fence, including after settlement.
+    pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
+        self.lifecycle.op_lease.as_ref()
+    }
+
+    /// Attach the lease verified against this Sandbox by the persistence adapter.
+    pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
+        self.lifecycle.op_lease = lease;
+    }
+
+    /// The lease is retained at settlement. The aggregate status identifies
+    /// whether this operation can still own work, including after expiry.
+    pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
+        let lease = self.operation_lease()?;
+        let owns_work = match self.status {
+            SandboxStatus::Provisioning => matches!(
+                lease.op_kind,
+                MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+            ),
+            SandboxStatus::Pausing => lease.op_kind == MajorOpKind::PauseSandbox,
+            SandboxStatus::Reviving => lease.op_kind == MajorOpKind::ReviveSandbox,
+            SandboxStatus::Rotating => lease.op_kind == MajorOpKind::UpdateSandboxImage,
+            SandboxStatus::Retiring => lease.op_kind == MajorOpKind::RetireSandbox,
+            SandboxStatus::Active
+            | SandboxStatus::Paused
+            | SandboxStatus::Failed
+            | SandboxStatus::Retired => false,
+        };
+        owns_work.then_some(lease)
+    }
+
+    /// Check the exact next fence and the original execution deadline.
+    pub fn validate_operation_successor(
+        &self,
+        lease: &ActiveOpLease,
+        kind: MajorOpKind,
+    ) -> Result<(), SandboxModelError> {
+        // Admission uses the store clock and a fresh five-second lease. This
+        // reconstructs the successor without changing its original deadline.
+        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+            .expect("the fixed lease duration fits in i64");
+        let admitted_at = lease.lease_until_ms.checked_sub(lease_ms);
+        let expected = admitted_at.filter(|time| *time >= 0).and_then(|time| {
+            ActiveOpLease::successor(
+                self.operation_lease(),
+                lease.op_id.clone(),
+                kind,
+                lease.owner_member.clone(),
+                time,
+            )
+        });
+        if expected.as_ref() != Some(lease) {
+            return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
+        }
+        Ok(())
+    }
+
     /// The pinned image to apply after the current same-image revival.
     pub fn pending_followup_update(&self) -> Option<&str> {
         self.lifecycle
@@ -176,17 +234,28 @@ impl Sandbox {
         Ok(())
     }
 
-    pub fn begin_retirement(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if self.admitted_retained_runtime_transition().is_some() {
-            return Err(SandboxModelError::invalid_value(
-                "sandbox.retained_runtime_transition",
-            ));
+    pub fn begin_retirement(
+        &mut self,
+        at: String,
+        lease: ActiveOpLease,
+    ) -> Result<(), SandboxModelError> {
+        use super::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+
+        if !matches!(
+            admit(AdmissionState::new(self.status), AdmissionRequest::Retire),
+            AdmissionDecision::Admit | AdmissionDecision::Preempt
+        ) || self.admitted_retained_runtime_transition().is_some()
+        {
+            return Err(SandboxModelError::invalid_value("sandbox.retirement"));
         }
+        self.validate_operation_successor(&lease, MajorOpKind::RetireSandbox)?;
         let mut next = self.clone();
-        next.preserve_lifecycle_checkpoint_debt(at.clone())?;
         next.lifecycle.cancel_operation();
-        next.transition(SandboxStatus::Retiring, at.clone(), None)?;
-        next.work.schedule(SandboxWorkStep::StopAgents, at);
+        next.hydrate_pending_followup_update(None)?;
+        next.work.settle(at.clone());
+        next.transition(SandboxStatus::Retiring, at, None)?;
+        next.hydrate_operation_lease(Some(lease));
+        next.validate()?;
         *self = next;
         Ok(())
     }
@@ -194,7 +263,7 @@ impl Sandbox {
     /// The owner can restore revocation authority at any credential-bearing retirement step.
     pub fn allows_retirement_credential_recovery(&self) -> bool {
         self.status == SandboxStatus::Retiring
-            && self.work.step.is_retirement()
+            && self.in_flight_operation().is_some()
             && self.credential.source.is_managed()
     }
 
@@ -202,7 +271,7 @@ impl Sandbox {
     /// The terminal work event records the exact step and its last failure.
     pub fn retirement_retry_exhausted(&self) -> bool {
         self.status == SandboxStatus::Retiring
-            && self.work.step.is_retirement()
+            && self.in_flight_operation().is_some()
             && self.work.lease.is_none()
             && self.work.ready_at == super::provision::RETIREMENT_STOPPED
     }
@@ -225,78 +294,78 @@ impl Sandbox {
             .checked_add(1)
             .ok_or_else(|| SandboxModelError::invalid_value("sandbox.revision"))?;
         self.work.retirement_credential_recovery = None;
-        self.work.schedule(self.work.step, at.clone());
+        self.work.ready_at = at.clone();
+        self.work.attempts = 0;
         self.updated_at = at;
         Ok(())
     }
 
-    /// MarkRetired follows fenced teardown. Require positive evidence of
-    /// native allocation cleanup or durable home release before freeing quota.
+    /// The store records release atomically with the retirement seal.
     pub fn retirement_released_owner_slot(&self) -> bool {
         self.status == SandboxStatus::Retiring
-            && self.work.step == SandboxWorkStep::MarkRetired
-            && self.runtime.is_none()
-            && self.lifecycle.suspended_runtime.is_none()
-            && self.credential.current.is_none()
-            && self.credential.pending.is_none()
-            && !self.credential.delivered
-            && self.credential.revoke_debt.is_empty()
-            && self.lifecycle.home.as_ref().is_some_and(|home| {
-                home.released
-                    || home
-                        .native_pool
-                        .as_ref()
-                        .is_some_and(|native| native.cleaned)
-            })
+            && self.in_flight_operation().is_some()
+            && self.lifecycle.owner_slot_released
+    }
+
+    pub fn hydrate_owner_slot_released(&mut self, released: bool) {
+        self.lifecycle.owner_slot_released = released;
     }
 
     pub fn begin_pause(
         &mut self,
         at: String,
         notice: Option<String>,
+        lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if self.pause_eligibility().is_err() {
-            return Err(SandboxModelError::invalid_value("sandbox.pause"));
-        }
+        self.pause_eligibility()
+            .map_err(|_| SandboxModelError::invalid_value("sandbox.pause"))?;
+        self.validate_operation_successor(&lease, MajorOpKind::PauseSandbox)?;
         let mut next = self.clone();
-        next.lifecycle.start_pause(&next.id, at.clone(), notice)?;
-        next.transition(SandboxStatus::Pausing, at.clone(), None)?;
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at);
+        next.lifecycle.home_recovery = next.lifecycle.select_home_recovery()?;
+        if next.lifecycle.home_recovery.is_none() {
+            return Err(SandboxModelError::invalid_value("sandbox.pause.home"));
+        }
+        next.lifecycle.paused_notice = notice;
+        next.work.settle(at.clone());
+        next.transition(SandboxStatus::Pausing, at, None)?;
+        next.hydrate_operation_lease(Some(lease));
+        next.validate()?;
         *self = next;
         Ok(())
     }
 
     pub fn begin_revive(
         &mut self,
-        cause: SandboxReviveCause,
+        _cause: SandboxReviveCause,
         at: String,
+        lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if self.revive_eligibility().is_err() {
-            return Err(SandboxModelError::invalid_value("sandbox.revive"));
-        }
+        self.revive_eligibility()
+            .map_err(|_| SandboxModelError::invalid_value("sandbox.revive"))?;
+        self.validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)?;
         let mut next = self.clone();
-        next.lifecycle.start_revive(&next.id, at.clone(), cause)?;
-        next.transition(SandboxStatus::Reviving, at.clone(), None)?;
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at);
+        next.lifecycle.home_recovery = next.lifecycle.select_home_recovery()?;
+        if next.lifecycle.home_recovery.is_none() {
+            return Err(SandboxModelError::invalid_value("sandbox.revive.home"));
+        }
+        next.work.settle(at.clone());
+        next.transition(SandboxStatus::Reviving, at, None)?;
+        next.hydrate_operation_lease(Some(lease));
+        next.validate()?;
         *self = next;
         Ok(())
     }
 
-    /// Teardown is irreversible once admitted. A restarted capture authority
-    /// may already have parked agents, so it must finish pausing and revive.
+    /// A cancellation races physical suspension under the same lease. The
+    /// store must fence dispatch and commit the rollback phase atomically.
     pub fn can_cancel_pause(&self) -> bool {
         self.status == SandboxStatus::Pausing
             && self.runtime.is_some()
-            && matches!(
-                self.lifecycle.operation.as_ref(),
-                Some(super::SandboxLifecycleOperation::Pause { phase: super::SandboxPausePhase::CaptureAndPublishCheckpoint | super::SandboxPausePhase::PauseAgents, authority, .. })
-                    if authority.writer_resume_generation == 0
-            )
+            && self
+                .in_flight_operation()
+                .is_some_and(|lease| lease.phase == OpExecPhase::Executing)
     }
 
-    /// Fence the old pause worker before releasing its exact writer hold.
     pub fn request_pause_cancellation(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
         if !self.can_cancel_pause() || crate::seconds_from_rfc3339(&at).is_none() {
@@ -305,24 +374,13 @@ impl Sandbox {
             ));
         }
         let mut next = self.clone();
-        match next.lifecycle.operation.as_mut() {
-            Some(super::SandboxLifecycleOperation::Pause { phase, .. })
-                if matches!(
-                    *phase,
-                    super::SandboxPausePhase::CaptureAndPublishCheckpoint
-                        | super::SandboxPausePhase::PauseAgents
-                ) =>
-            {
-                *phase = super::SandboxPausePhase::ResumeWriters;
-            }
-            _ => {
-                return Err(SandboxModelError::invalid_value(
-                    "sandbox.pause_cancellation",
-                ))
-            }
-        }
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at.clone());
+        let lease = next
+            .lifecycle
+            .op_lease
+            .as_mut()
+            .ok_or_else(|| SandboxModelError::invalid_value("sandbox.pause_cancellation"))?;
+        lease.phase = OpExecPhase::FencingRollback;
+        next.work.reset_schedule(at.clone());
         next.revision = next
             .revision
             .checked_add(1)
@@ -335,16 +393,11 @@ impl Sandbox {
 
     /// Eligibility to begin a new pause, independent of command replay.
     pub fn pause_eligibility(&self) -> Result<(), SandboxLifecycleBlocker> {
-        if self.status != SandboxStatus::Active {
+        if self.status != SandboxStatus::Active || self.runtime.is_none() {
             Err(SandboxLifecycleBlocker::NotActive)
         } else if self.lifecycle.checkpoint_capture.is_some() {
             Err(SandboxLifecycleBlocker::CheckpointInProgress)
-        } else if self.work.lease.is_some()
-            || !matches!(
-                self.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
-        {
+        } else if self.credential.pending.is_some() || self.work.lease.is_some() {
             Err(SandboxLifecycleBlocker::WorkInProgress)
         } else {
             Ok(())
@@ -355,7 +408,7 @@ impl Sandbox {
     pub fn revive_eligibility(&self) -> Result<(), SandboxLifecycleBlocker> {
         if self.status != SandboxStatus::Paused {
             Err(SandboxLifecycleBlocker::NotPaused)
-        } else if self.work.lease.is_some() || self.work.step != SandboxWorkStep::None {
+        } else if self.work.lease.is_some() || self.credential.pending.is_some() {
             Err(SandboxLifecycleBlocker::WorkInProgress)
         } else {
             Ok(())
@@ -365,60 +418,47 @@ impl Sandbox {
     pub fn begin_image_rotation(
         &mut self,
         target_runtime_version: String,
-        identity: SandboxRotationIdentity,
         at: String,
+        lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
         self.validate_custom_rotation(&target_runtime_version)?;
-        let was_paused = self.status == SandboxStatus::Paused;
-        if !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
-            || (was_paused && self.lifecycle.suspended_runtime.is_none())
+        let invalid = || SandboxModelError::invalid_value("sandbox.image_rotation");
+        if self.status != SandboxStatus::Active
             || self.lifecycle.checkpoint_capture.is_some()
+            || self.credential.pending.is_some()
             || self.work.lease.is_some()
-            || !matches!(
-                self.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-            )
         {
-            return Err(SandboxModelError::invalid_value("sandbox.image_rotation"));
+            return Err(invalid());
         }
+        self.validate_operation_successor(&lease, MajorOpKind::UpdateSandboxImage)?;
         let mut next = self.clone();
-        next.lifecycle.start_image_rotation(
-            &next.id,
-            at.clone(),
-            target_runtime_version.clone(),
-            identity,
-        )?;
-        if was_paused {
-            if let Some(super::SandboxLifecycleOperation::ImageRotation { phase, .. }) =
-                &mut next.lifecycle.operation
-            {
-                *phase = super::SandboxImageRotationPhase::CheckpointVerification;
-            }
-            next.lifecycle
-                .home_recovery
-                .as_mut()
-                .ok_or_else(|| SandboxModelError::invalid_value("sandbox.runtime_update.home"))?
-                .resume_pause = Some(super::SandboxRecoveryPause {
-                notice: self.lifecycle.paused_notice.clone(),
-            });
+        next.lifecycle.home_recovery = next.lifecycle.select_home_recovery()?;
+        if next.lifecycle.home_recovery.is_none() {
+            return Err(invalid());
         }
-        if let Some(request) = next
+        let original = self
+            .runtime
+            .as_ref()
+            .ok_or_else(invalid)?
+            .runtime_version
+            .clone();
+        let request = next
             .lifecycle
             .runtime_update
             .as_mut()
             .and_then(|state| state.request.as_mut())
-            .filter(|r| r.completed_at.is_none())
-        {
-            if request.target_version != target_runtime_version {
-                return Err(SandboxModelError::invalid_value(
-                    "sandbox.runtime_update.target",
-                ));
-            }
-            request.started_at = Some(at.clone());
+            .filter(|request| request.completed_at.is_none())
+            .ok_or_else(invalid)?;
+        if request.target_version != target_runtime_version {
+            return Err(invalid());
         }
-        next.transition(SandboxStatus::Rotating, at.clone(), None)?;
-        next.work
-            .schedule(SandboxWorkStep::RunLifecycleOperation, at);
+        request.started_at = Some(at.clone());
+        next.lifecycle.rollback_image = Some(original);
+        next.hydrate_pending_followup_update(None)?;
+        next.work.settle(at.clone());
+        next.transition(SandboxStatus::Rotating, at, None)?;
+        next.hydrate_operation_lease(Some(lease));
+        next.validate()?;
         *self = next;
         Ok(())
     }

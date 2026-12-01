@@ -1,103 +1,312 @@
+use super::reopen_deadline_tests::{disable_commit_failpoint, lose_commit_acknowledgement};
 use super::*;
-use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+};
+use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+use layer2_core::sandbox::store::{
+    SandboxLifecycleCommandDisposition, SandboxLifecycleCommandOutcome,
+    SandboxLifecycleCommandResult,
+};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn lifecycle_commands_are_owner_bound_gap_free_and_concurrently_idempotent() {
     let (client, name) = database("lifecycle_command").await;
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-    let active = sandbox("sbx_lifecycle_command");
-    store.create_sandbox(active.clone()).await.unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let (active, agents) = active_pause_fixture(&store, "command").await;
 
-    let results = futures_util::future::join_all((0..16).map(|_| {
-        let store = store.clone();
-        let active = active.clone();
-        async move {
-            store
-                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                    active.id,
-                    active.owner,
-                    NOW.into(),
-                    None,
-                ))
-                .await
-        }
-    }))
-    .await;
-    let mut scheduled = 0;
-    let mut replayed = 0;
-    for result in results {
-        let SandboxLifecycleCommandResult::Accepted(outcome) = result.unwrap() else {
-            panic!("eligible pause was refused");
-        };
-        match outcome.disposition {
-            SandboxLifecycleCommandDisposition::Scheduled => scheduled += 1,
-            SandboxLifecycleCommandDisposition::AlreadyScheduled => replayed += 1,
-            SandboxLifecycleCommandDisposition::AlreadySatisfied => {
-                panic!("no worker completed the pause")
-            }
-        }
-    }
-    assert_eq!((scheduled, replayed), (1, 15));
-    let stored = store.get_sandbox(&active.id).await.unwrap().unwrap();
-    assert_eq!(stored.revision, 2);
-    assert_eq!(stored.status, SandboxStatus::Pausing);
-    assert_eq!(stored.lifecycle.next_authority, 2);
-    assert!(matches!(
-        stored.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause { .. })
-    ));
-    let events = store.sandbox_events(&active.id, 0, 10).await.unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].seq, 1);
+    let command =
+        SandboxLifecycleCommand::pause(active.id.clone(), active.owner.clone(), NOW.into(), None);
+    let mut foreign = command.clone();
+    foreign.owner = SubjectId("stranger".into());
     assert_eq!(
-        store
-            .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-                active.id.clone(),
-                SubjectId("stranger".into()),
-                MINUTE.into(),
-                None,
-            ))
-            .await,
+        store.schedule_sandbox_lifecycle(foreign).await,
         Err(SandboxStoreError::NotFound)
     );
 
-    let mut paused = sandbox("sbx_lifecycle_revive");
-    paused.name = "lifecycle-revive".into();
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
-    paused.lifecycle.checkpoints.latest = Some(checkpoint(7));
-    store.create_sandbox(paused.clone()).await.unwrap();
-    let SandboxLifecycleCommandResult::Accepted(revived) = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-            paused.id.clone(),
-            paused.owner.clone(),
-            MINUTE.into(),
-            SandboxReviveCause::ExplicitRequest,
-        ))
+    let results = futures_util::future::join_all(
+        (0..16).map(|_| store.schedule_sandbox_lifecycle(command.clone())),
+    )
+    .await;
+    let outcomes: Vec<_> = results
+        .into_iter()
+        .map(|result| match result.unwrap() {
+            SandboxLifecycleCommandResult::Accepted(outcome) => outcome,
+            outcome => panic!("identical Pause request was refused: {outcome:?}"),
+        })
+        .collect();
+    let (scheduled, replayed): (Vec<_>, Vec<_>) = outcomes
+        .iter()
+        .partition(|outcome| outcome.disposition == SandboxLifecycleCommandDisposition::Scheduled);
+    assert_eq!((scheduled.len(), replayed.len()), (1, 15));
+    let pausing = scheduled[0].sandbox.clone();
+    let replay = SandboxLifecycleCommandOutcome {
+        sandbox: pausing.clone(),
+        disposition: SandboxLifecycleCommandDisposition::AlreadyScheduled,
+    };
+    assert!(replayed.into_iter().all(|outcome| outcome == &replay));
+    let lease = pausing.in_flight_operation().unwrap().clone();
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(pausing.clone())
+    );
+    let previous_fence = active.operation_lease().map_or(0, |lease| lease.op_fence);
+    assert_eq!(lease.op_fence, previous_fence + 1);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    let operation_id =
+        layer2_core::DeterministicKeyTree::new(active.id.as_str(), "lifecycle", active.revision)
+            .supervisor_operation_key("pause.admit");
+    assert_eq!(lease.op_id, operation_id.as_str());
+    assert_eq!(pausing.revision, active.revision + 1);
+    assert_parked_cohort(&store, &agents, &lease).await;
+    let events = store.sandbox_events(&active.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].seq, 1);
+    let admission_receipt = pause_admission_receipt(&store, &pausing, &events[0]).await;
+    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(
+        reopened.schedule_sandbox_lifecycle(command).await.unwrap(),
+        SandboxLifecycleCommandResult::Accepted(replay)
+    );
+    assert_eq!(
+        reopened.sandbox_events(&active.id, 0, 10).await.unwrap(),
+        events
+    );
+    assert_eq!(
+        pause_admission_receipt(&reopened, &pausing, &events[0]).await,
+        admission_receipt
+    );
+    let ctx = pause_context(&pausing, lease.clone());
+    let digest = "a".repeat(64);
+    assert_eq!(
+        publish_pause(&store, &ctx, &pausing, &digest)
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    assert_eq!(
+        publish_pause(&store, &ctx, &pausing, &digest)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    );
+
+    let paused = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    let paused_binding = paused.retained_runtime_binding().unwrap();
+    let mut session = client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut session)
+        .await
+        .unwrap();
+    let (reviving, next) = store
+        .admit_same_image_revive(
+            &mut session,
+            &paused,
+            SameImageRevive {
+                operation_id: "revive-command",
+                owner_member: "fixture-worker",
+                owner_epoch: 1,
+                cause: SandboxReviveCause::ExplicitRequest,
+                at: MINUTE,
+                pending_followup_update: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    assert_eq!(reviving.in_flight_operation(), Some(&next));
+    assert_eq!(next.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(next.phase, OpExecPhase::Executing);
+    assert_eq!(next.op_fence, lease.op_fence + 1);
+    assert_eq!(
+        reviving.lifecycle.runtime_generation_high_water,
+        paused_binding.provision_generation.unwrap() + 1
+    );
+    assert_eq!(reviving.retained_runtime_binding(), Some(paused_binding));
+    assert_eq!(reviving.lifecycle.home, paused.lifecycle.home);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn lifecycle_checkpoint_and_all_agent_phase_commit_atomically() {
+    let (client, name) = database("lifecycle_execution").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (parent, agents) = active_pause_fixture(&store, "execution").await;
+    let (_, export) = ready_offline_publication(&store, &parent, &agents, NOW).await;
+    store
+        .publish_sandbox_checkpoint(export.clone())
+        .await
+        .unwrap();
+
+    let mut session = client.start_session().await.unwrap();
+    let (session, pausing, lease) = stage_pause(
+        &store,
+        &mut session,
+        &export.sandbox,
+        "atomic-pause",
+        MINUTE,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(export.sandbox)
+    );
+    for original in &agents {
+        assert_eq!(
+            store.get_agent(&original.id).await.unwrap(),
+            Some(original.clone())
+        );
+        assert_eq!(
+            store.agent_log(&original.id, 0, 10).await.unwrap().len() as u64,
+            original.conversation.last_seq
+        );
+    }
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(pausing.in_flight_operation(), Some(&lease));
+    assert_eq!(
+        pausing.lifecycle.checkpoints.latest,
+        Some(export.checkpoint)
+    );
+    assert_eq!(pausing.runtime, parent.runtime);
+    assert_eq!(pausing.lifecycle.home, parent.lifecycle.home);
+    assert_parked_cohort(&store, &agents, &lease).await;
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(
+        events.iter().map(|event| event.seq).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn one_stale_agent_aborts_the_entire_lifecycle_phase() {
+    let (client, name) = database("lifecycle_atomic_conflict").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (parent, agents) = active_pause_fixture(&store, "atomic").await;
+    let mut session = client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    scope
+        .find_one(&store.agents, doc! {"_id": agents[1].id.as_str()})
         .await
         .unwrap()
-    else {
-        panic!("eligible revive was refused");
-    };
+        .unwrap();
+    let mut changed = agents[1].clone();
+    changed.revision += 1;
+    changed.updated_at = MINUTE.into();
+    store
+        .save_agent(agents[1].revision, changed.clone())
+        .await
+        .unwrap();
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+
+    let result = stage_pause_in_scope(&store, scope, &parent, "pause-stale-child", MINUTE).await;
+    match result {
+        Err(ApplyError::Domain(SandboxStoreError::Conflict)) => {}
+        Err(ApplyError::Driver(error)) if crate::store::sandbox_mongo::is_transient(&error) => {}
+        _ => panic!("stale child must abort the entire Pause transaction"),
+    }
+    session.abort_transaction().await.unwrap();
     assert_eq!(
-        revived.disposition,
-        SandboxLifecycleCommandDisposition::Scheduled
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(parent.clone())
     );
-    assert!(matches!(
-        revived.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            checkpoint_epoch: Some(7),
-            ..
-        })
-    ));
+    for original in [&agents[0], &changed] {
+        assert_eq!(
+            store.get_agent(&original.id).await.unwrap(),
+            Some(original.clone())
+        );
+        assert_eq!(
+            store.agent_log(&original.id, 0, 10).await.unwrap().len() as u64,
+            original.conversation.last_seq
+        );
+    }
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        events
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn offline_checkpoint_rejects_stale_runtime_and_missing_export_evidence() {
+    let (client, name) = database("checkpoint_capture_guard").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    for stale_runtime in [false, true] {
+        let suffix = if stale_runtime {
+            "stale_runtime"
+        } else {
+            "missing_export"
+        };
+        let (parent, agents) = active_pause_fixture(&store, suffix).await;
+        let (claimed, publication) = ready_offline_publication(&store, &parent, &agents, NOW).await;
+        let mut current = claimed.clone();
+        current.revision += 1;
+        if stale_runtime {
+            current.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
+        } else {
+            current
+                .lifecycle
+                .background_checkpoint
+                .as_mut()
+                .unwrap()
+                .progress
+                .uploaded = None;
+        }
+        store
+            .save_sandbox(claimed.revision, current.clone())
+            .await
+            .unwrap();
+        let mut stale = publication.clone();
+        stale.guard = SandboxMutationGuard::capture(&current);
+        stale.sandbox.revision = current.revision + 1;
+        let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+        assert!(matches!(
+            store.publish_sandbox_checkpoint(stale).await,
+            Err(SandboxStoreError::InvalidTransaction(_))
+        ));
+        assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(current));
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+            events
+        );
+        assert_eq!(
+            store
+                .checkpoints
+                .count_documents(doc! {"sandbox_id": parent.id.as_str()})
+                .await
+                .unwrap(),
+            0
+        );
+        for original in &agents {
+            assert_eq!(
+                store.get_agent(&original.id).await.unwrap(),
+                Some(original.clone())
+            );
+            assert_eq!(
+                store.agent_log(&original.id, 0, 10).await.unwrap().len() as u64,
+                original.conversation.last_seq
+            );
+        }
+    }
     client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
-async fn lifecycle_command_reconciles_an_ambiguous_transaction_commit_once() {
+async fn lifecycle_phase_reconciles_an_ambiguous_commit_without_duplicate_logs() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
         .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a failpoint-enabled replica set");
     let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -108,306 +317,164 @@ async fn lifecycle_command_reconciles_an_ambiguous_transaction_commit_once() {
     options.app_name = Some(app_name.clone());
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let active = sandbox("sbx_lifecycle_ambiguous");
-    store.create_sandbox(active.clone()).await.unwrap();
-
-    admin
-        .database("admin")
-        .run_command(doc! {
-            "configureFailPoint": "failCommand",
-            "mode": { "times": 5_i32 },
-            "data": {
-                "failCommands": ["commitTransaction"],
-                "appName": &app_name,
-                "writeConcernError": {
-                    "code": 50_i32,
-                    "codeName": "MaxTimeMSExpired",
-                    "errmsg": "injected ambiguous lifecycle commit",
-                },
-            },
-        })
-        .await
-        .unwrap();
-    let result = store
-        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
-            active.id.clone(),
-            active.owner.clone(),
-            NOW.into(),
-            None,
-        ))
-        .await;
-    admin
-        .database("admin")
-        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
-        .await
-        .expect("commit failpoint must be disabled before assertions");
-
-    let SandboxLifecycleCommandResult::Accepted(outcome) = result.unwrap() else {
-        panic!("ambiguous commit did not reconcile");
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let (parent, agents) = active_pause_fixture(&store, "ambiguous").await;
+    let command =
+        SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner.clone(), NOW.into(), None);
+    let admin = admin.database("admin");
+    let before_admission = lose_commit_acknowledgement(&admin, &app_name).await;
+    let admission = store.schedule_sandbox_lifecycle(command.clone()).await;
+    assert!(disable_commit_failpoint(&admin).await > before_admission);
+    let SandboxLifecycleCommandResult::Accepted(admitted) = admission.unwrap() else {
+        panic!("the admission commit must be recovered");
     };
     assert_eq!(
-        outcome.disposition,
+        admitted.disposition,
         SandboxLifecycleCommandDisposition::Scheduled
     );
+    let pausing = admitted.sandbox;
+    let lease = pausing.in_flight_operation().unwrap().clone();
     assert_eq!(
-        store
-            .get_sandbox(&active.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .revision,
-        2
+        lease.op_fence,
+        parent.operation_lease().map_or(0, |lease| lease.op_fence) + 1
     );
+    assert_eq!(pausing.revision, parent.revision + 1);
+    assert_parked_cohort(&store, &agents, &lease).await;
+    let events_before = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    let [event] = events_before.as_slice() else {
+        panic!("admission must publish exactly one event");
+    };
+    let receipt_before = pause_admission_receipt(&store, &pausing, event).await;
+    let reopened = MongoSandboxStore::open(&client, &database).await.unwrap();
     assert_eq!(
-        store.sandbox_events(&active.id, 0, 10).await.unwrap().len(),
-        1
-    );
-    client.database(&database).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn lifecycle_checkpoint_and_all_agent_phase_commit_atomically() {
-    let (client, name) = database("lifecycle_execution").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (claimed, agents) = claimed_pause_fixture(&store, "execution").await;
-    let checkpoint = checkpoint_for_agents(&agents, 1);
-
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(&claimed, &agents, checkpoint.clone()))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", MINUTE.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
-    store
-        .commit_sandbox_lifecycle(pause_agents_mutation(&claimed, &agents))
-        .await
-        .unwrap();
-
-    let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
-    assert_eq!(stored.lifecycle.checkpoints.latest, Some(checkpoint));
-    assert!(matches!(
-        stored.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::TeardownRuntime,
-            checkpoint_epoch: Some(1),
-            ..
+        reopened.schedule_sandbox_lifecycle(command).await.unwrap(),
+        SandboxLifecycleCommandResult::Accepted(SandboxLifecycleCommandOutcome {
+            sandbox: pausing.clone(),
+            disposition: SandboxLifecycleCommandDisposition::AlreadyScheduled,
         })
-    ));
-    for original in agents {
-        let parked = store.get_agent(&original.id).await.unwrap().unwrap();
-        assert_eq!(parked.status, AgentStatus::Paused);
-        assert_eq!(parked.revision, original.revision + 1);
-        let log = store.agent_log(&parked.id, 0, 10).await.unwrap();
-        assert_eq!(log.len(), 1);
-        assert!(matches!(
-            log[0].kind,
-            AgentLogKind::StatusChanged {
-                from: AgentStatus::Ready,
-                to: AgentStatus::Paused,
-            }
-        ));
-    }
-    let events = store.sandbox_events(&stored.id, 0, 20).await.unwrap();
-    assert_eq!(events.len(), 5);
-    client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn one_stale_agent_aborts_the_entire_lifecycle_phase() {
-    let (client, name) = database("lifecycle_atomic_conflict").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (claimed, agents) = claimed_pause_fixture(&store, "atomic").await;
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for_agents(&agents, 1),
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", MINUTE.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut mutation = pause_agents_mutation(&claimed, &agents);
-    mutation.agents[1].expected_revision += 1;
-    let events_before = store.sandbox_events(&claimed.id, 0, 20).await.unwrap();
-
-    assert_eq!(
-        store.commit_sandbox_lifecycle(mutation).await,
-        Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
-        store.get_sandbox(&claimed.id).await.unwrap(),
-        Some(claimed.clone())
-    );
-    for agent in agents {
-        assert_eq!(
-            store.get_agent(&agent.id).await.unwrap().unwrap().status,
-            AgentStatus::Ready
-        );
-        assert!(store.agent_log(&agent.id, 0, 10).await.unwrap().is_empty());
-    }
-    assert_eq!(
-        store.sandbox_events(&claimed.id, 0, 20).await.unwrap(),
+        reopened.sandbox_events(&parent.id, 0, 20).await.unwrap(),
         events_before
     );
-    client.database(&name).drop().await.unwrap();
-}
+    assert_eq!(
+        pause_admission_receipt(&reopened, &pausing, event).await,
+        receipt_before
+    );
+    let ctx = pause_context(&pausing, lease.clone());
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_rejects_agent_and_log_changes_after_capture() {
-    let (client, name) = database("checkpoint_capture_guard").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    for change_log in [false, true] {
-        let suffix = if change_log { "log" } else { "revision" };
-        let (claimed, agents) = claimed_pause_fixture(&store, suffix).await;
-        let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for_agents(&agents, 1));
-        if change_log {
-            store
-                .append_agent_log(
-                    &agents[0].id,
-                    MINUTE.into(),
-                    AgentLogKind::AgentMessage {
-                        content: "output completed after capture".into(),
-                    },
-                )
-                .await
-                .unwrap();
-        } else {
-            let mut next = agents[0].clone();
-            next.revision += 1;
-            next.updated_at = MINUTE.into();
-            store.save_agent(agents[0].revision, next).await.unwrap();
-        }
-        let events = store.sandbox_events(&claimed.id, 0, 20).await.unwrap();
-        assert_eq!(
-            store.publish_sandbox_checkpoint(mutation).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        assert_eq!(
-            store.get_sandbox(&claimed.id).await.unwrap(),
-            Some(claimed.clone())
-        );
-        assert_eq!(
-            store.sandbox_events(&claimed.id, 0, 20).await.unwrap(),
-            events
-        );
-        assert_eq!(
-            store
-                .checkpoints
-                .count_documents(doc! { "sandbox_id": claimed.id.as_str() })
-                .await
-                .unwrap(),
-            0
-        );
-    }
-    client.database(&name).drop().await.unwrap();
-}
+    let before_publication = lose_commit_acknowledgement(&admin, &app_name).await;
+    let receipt = "a".repeat(64);
+    let outcome = publish_pause(&store, &ctx, &pausing, &receipt).await;
+    assert!(disable_commit_failpoint(&admin).await > before_publication);
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_refuses_missing_persisted_agent_log_evidence() {
-    let (client, name) = database("checkpoint_log_corruption").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (claimed, mut agents) = claimed_pause_fixture(&store, "corrupt").await;
-    store
-        .append_agent_log(
-            &agents[0].id,
-            NOW.into(),
-            AgentLogKind::AgentMessage {
-                content: "output included in capture".into(),
-            },
-        )
-        .await
-        .unwrap();
-    agents[0] = store.get_agent(&agents[0].id).await.unwrap().unwrap();
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for_agents(&agents, 1));
-    store
-        .agent_log
-        .delete_many(doc! { "agent_id": agents[0].id.as_str() })
-        .await
-        .unwrap();
     assert!(matches!(
-        store.publish_sandbox_checkpoint(mutation).await,
-        Err(SandboxStoreError::Corrupt(_))
+        outcome.unwrap(),
+        Confirmed::Applied(()) | Confirmed::Replayed(())
     ));
-    assert_eq!(store.get_sandbox(&claimed.id).await.unwrap(), Some(claimed));
-    client.database(&name).drop().await.unwrap();
+    assert_eq!(
+        publish_pause(&store, &ctx, &pausing, &receipt)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    );
+    assert_eq!(
+        publish_pause(&store, &ctx, &pausing, &"b".repeat(64))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    assert_parked_cohort(&store, &agents, &lease).await;
+    let stored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(stored.status, SandboxStatus::Paused);
+    assert_eq!(stored.revision, pausing.revision + 1);
+    assert_eq!(stored.retained_runtime_binding(), parent.runtime.as_ref());
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(&events[..events_before.len()], events_before.as_slice());
+    assert_eq!(events.len(), events_before.len() + 1);
+    assert!(matches!(
+        events.last().unwrap().kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Pausing,
+            to: SandboxStatus::Paused,
+        }
+    ));
+    client.database(&database).drop().await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
-async fn lifecycle_phase_reconciles_an_ambiguous_commit_without_duplicate_logs() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
-        .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a failpoint-enabled replica set");
-    let suffix = uuid::Uuid::new_v4().simple().to_string();
-    let app_name = format!("cma-sandbox-lifecycle-phase-{suffix}");
-    let database = format!("cma_812_lifecycle_phase_{suffix}");
-    let admin = Client::with_uri_str(&uri).await.unwrap();
-    let mut options = ClientOptions::parse(&uri).await.unwrap();
-    options.app_name = Some(app_name.clone());
-    let client = Client::with_options(options).unwrap();
-    let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let (claimed, agents) = claimed_pause_fixture(&store, "ambiguous_phase").await;
-    store
-        .publish_sandbox_checkpoint(checkpoint_mutation(
-            &claimed,
-            &agents,
-            checkpoint_for_agents(&agents, 1),
-        ))
-        .await
-        .unwrap();
-    let claimed = store
-        .claim_sandbox_work(&claimed.id, "worker", MINUTE.into(), work_lease_deadline())
+async fn pause_admission_receipt(
+    store: &MongoSandboxStore,
+    pausing: &Sandbox,
+    event: &SandboxEvent,
+) -> String {
+    let expected = SandboxEvent {
+        sandbox_id: pausing.id.clone(),
+        seq: 1,
+        appended_at: NOW.into(),
+        kind: SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Active,
+            to: SandboxStatus::Pausing,
+        },
+    };
+    assert_eq!(*event, expected);
+    let expected_digest =
+        layer2_core::profiles::content_digest(&(pausing, pausing.operation_lease(), &expected))
+            .unwrap();
+    let id = crate::store::sandbox_events::event_id(&event.sandbox_id, event.seq);
+    let row = store
+        .sandbox_events
+        .find_one(doc! {"_id": id})
         .await
         .unwrap()
         .unwrap();
+    let digest = row.get_str("lifecycle_command_receipt").unwrap();
+    assert_eq!(digest, expected_digest);
+    assert_eq!(
+        crate::store::sandbox_events::read_event(&row).unwrap(),
+        *event
+    );
+    digest.to_owned()
+}
 
-    admin
-        .database("admin")
-        .run_command(doc! {
-            "configureFailPoint": "failCommand",
-            "mode": { "times": 5_i32 },
-            "data": {
-                "failCommands": ["commitTransaction"],
-                "appName": &app_name,
-                "writeConcernError": {
-                    "code": 50_i32,
-                    "codeName": "MaxTimeMSExpired",
-                    "errmsg": "injected ambiguous lifecycle phase commit",
-                },
-            },
+fn pause_context(pausing: &Sandbox, lease: ActiveOpLease) -> OperationContext {
+    let runtime = pausing.runtime.as_ref().unwrap();
+    OperationContext {
+        resource: OperationResource::Sandbox,
+        sandbox_id: pausing.id.clone(),
+        lease,
+        owner_epoch: 1,
+        attempt: 0,
+        runtime_generation: runtime.provision_generation.unwrap(),
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: runtime.runtime_id.clone(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+            home_identity: pausing
+                .retained_home_recovery()
+                .unwrap()
+                .home_identity
+                .clone(),
+        },
+    }
+}
+
+async fn publish_pause(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    expected: &Sandbox,
+    receipt: &str,
+) -> Result<Confirmed<()>, SandboxStoreError> {
+    store
+        .publish_retained_pause(ctx, receipt, |current| {
+            assert_eq!(current.runtime, expected.runtime);
+            assert_eq!(
+                current.retained_home_recovery(),
+                expected.retained_home_recovery()
+            );
+            let mut next = current.clone();
+            next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
+            next.transition(SandboxStatus::Paused, MINUTE.into(), None)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            Ok(next)
         })
         .await
-        .unwrap();
-    let result = store
-        .commit_sandbox_lifecycle(pause_agents_mutation(&claimed, &agents))
-        .await;
-    admin
-        .database("admin")
-        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
-        .await
-        .expect("commit failpoint must be disabled before assertions");
-
-    result.unwrap();
-    for agent in agents {
-        assert_eq!(store.agent_log(&agent.id, 0, 10).await.unwrap().len(), 1);
-    }
-    assert_eq!(
-        store
-            .sandbox_events(&claimed.id, 0, 20)
-            .await
-            .unwrap()
-            .len(),
-        5
-    );
-    client.database(&database).drop().await.unwrap();
 }

@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     store::{SandboxStore, SandboxStoreError},
-    Agent, AgentStatus, RetainedReopenService, RuntimeBinding, Sandbox, SandboxStatus,
-    SandboxWorkStep, Workspace,
+    Agent, AgentStatus, RetainedReopenService, RuntimeBinding, Sandbox, SandboxStatus, Workspace,
 };
 use crate::{Caller, Capability, SandboxId};
 
@@ -86,9 +85,9 @@ impl RetainedRecoverySnapshot {
             return Err(D::TerminalFailure);
         }
         if sandbox.work.lease.is_some()
-            || sandbox.work.step != SandboxWorkStep::None
-            || sandbox.lifecycle.operation.is_some()
+            || sandbox.in_flight_operation().is_some()
             || sandbox.lifecycle.checkpoint_capture.is_some()
+            || sandbox.lifecycle.background_checkpoint.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
             || sandbox.lifecycle.unpublished_recovery.is_some()
         {
@@ -164,9 +163,8 @@ impl RetainedRecoverySnapshot {
             }
             // Live-child settlement is a distinct admission. A read-only
             // assessment never retires a turn or clears dispatch authority.
-            if agent.work.step.is_pending()
+            if !agent.work.is_settled()
                 || agent.work.lease.is_some()
-                || !agent.work.cleanup_debt.is_empty()
                 || agent.requested_stop_reason.is_some()
                 || agent.conversation.active_turn.is_some()
                 || !agent.conversation.queued_messages.is_empty()
@@ -209,7 +207,7 @@ impl RetainedRecoverySnapshot {
             if workspace.status == super::WorkspaceStatus::Failed {
                 return Err(D::TerminalFailure);
             }
-            if workspace.work.lease.is_some() || workspace.work.step.is_pending() {
+            if !workspace.work_is_settled() {
                 return Err(D::ChildActivity);
             }
         }

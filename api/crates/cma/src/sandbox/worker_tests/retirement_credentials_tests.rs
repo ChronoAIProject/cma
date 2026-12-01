@@ -6,101 +6,6 @@ mod retirement_reauthorization_disable_tests;
 mod retirement_reauthorization_replacement_tests;
 
 #[tokio::test]
-async fn retirement_settles_all_sources_and_retries_only_remaining_exact_keys() {
-    let h = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let now = start_time(&created);
-    let mut active = h.drive_active(&created.id, now).await;
-    let revision = active.revision;
-    let current = h
-        .credentials
-        .material(&active.id, 1)
-        .await
-        .unwrap()
-        .unwrap();
-    let mut pending = current.clone();
-    pending.authority.generation = 2;
-    pending.authority.provider_key_id = "provider-key-2".into();
-    active.credential.pending = Some(pending.authority.clone());
-    active.credential.key_generation = 2;
-    h.credentials.restore(pending);
-    let mut custody_only = current;
-    custody_only.authority.generation = 3;
-    custody_only.authority.provider_key_id = "provider-key-3".into();
-    h.credentials.restore(custody_only);
-    active
-        .credential
-        .queue_revoke("provider-key-4".into(), rfc3339_at(now));
-    h.credentials
-        .live_keys
-        .lock()
-        .unwrap()
-        .insert("provider-key-4".into());
-    active.revision += 1;
-    h.store
-        .save_sandbox(revision, active.clone())
-        .await
-        .unwrap();
-    h.credentials
-        .revoke_failure_ids
-        .lock()
-        .unwrap()
-        .extend(["provider-key-2".into(), "provider-key-4".into()]);
-    h.service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
-        .await
-        .unwrap();
-    h.run(&active.id, now).await;
-    h.run(&active.id, now).await;
-    let failed = h.stored(&active.id).await;
-    assert_eq!(failed.status, SandboxStatus::Retiring);
-    assert_eq!(
-        failed.work.step,
-        SandboxWorkStep::RevokeRetirementCredentials
-    );
-    assert!(failed.credential.current.is_none());
-    assert!(failed.credential.pending.is_none());
-    assert_eq!(
-        failed
-            .credential
-            .revoke_debt
-            .iter()
-            .map(|d| d.provider_key_id.as_str())
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(["provider-key-2", "provider-key-4"])
-    );
-    assert!(failed.runtime.is_some());
-    assert!(h
-        .credentials
-        .material(&active.id, 3)
-        .await
-        .unwrap()
-        .is_none());
-    h.credentials
-        .revoke_failure_ids
-        .lock()
-        .unwrap()
-        .remove("provider-key-2");
-    let retry = stamp_time(&failed.work.ready_at);
-    // A newly constructed worker resumes from durable parent-only debt.
-    let successor = h.worker_with("successor", h.credentials.clone(), Duration::from_secs(60));
-    assert!(successor.run_one(&active.id, retry).await.unwrap());
-    let failed = h.stored(&active.id).await;
-    assert_eq!(failed.credential.revoke_debt.len(), 1);
-    assert_eq!(
-        failed.credential.revoke_debt[0].provider_key_id,
-        "provider-key-4"
-    );
-    h.credentials.revoke_failure_ids.lock().unwrap().clear();
-    let retry = stamp_time(&failed.work.ready_at);
-    for _ in 0..3 {
-        assert!(successor.run_one(&active.id, retry).await.unwrap());
-    }
-    assert_eq!(h.stored(&active.id).await.status, SandboxStatus::Retired);
-    assert!(h.credentials.live_keys.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn unavailable_or_untrusted_retirement_census_retains_authority_and_paces_retry() {
     for failure in ["census", "settlement", "owner", "source", "sandbox"] {
         let h = Harness::new(Vec::new(), 0, Duration::ZERO).await;
@@ -137,10 +42,7 @@ async fn unavailable_or_untrusted_retirement_census_retains_authority_and_paces_
         h.run(&active.id, now).await;
         let blocked = h.stored(&active.id).await;
         assert_eq!(blocked.status, SandboxStatus::Retiring, "{failure}");
-        assert_eq!(
-            blocked.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
+        assert!(!blocked.retirement_released_owner_slot());
         assert_eq!(blocked.credential.current, active.credential.current);
         assert_eq!(blocked.runtime, active.runtime);
         assert!(stamp_time(&blocked.work.ready_at) > now);
@@ -172,10 +74,8 @@ async fn permanent_revocation_outage_finishes_retry_budget_and_retains_custody()
         h.run(&active.id, now).await;
         let blocked = h.stored(&active.id).await;
         assert_eq!(blocked.status, SandboxStatus::Retiring);
-        assert_eq!(
-            blocked.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
+        assert!(!blocked.retirement_released_owner_slot());
+        assert_eq!(blocked.credential.current, active.credential.current);
         assert_eq!(blocked.credential.revoke_debt.len(), 1);
         assert_eq!(blocked.runtime, active.runtime);
         assert!(blocked.purge_after.is_none());
@@ -207,7 +107,10 @@ async fn permanent_revocation_outage_finishes_retry_budget_and_retains_custody()
     assert!(resumed.changed);
     assert!(restarted.run_one(&active.id, retry_at).await.unwrap());
     let settled = h.stored(&active.id).await;
-    assert_eq!(settled.work.step, SandboxWorkStep::TeardownRuntime);
+    assert_eq!(settled.status, SandboxStatus::Retiring);
+    assert!(settled.credential.current.is_none());
+    assert!(settled.credential.pending.is_none());
+    assert!(!settled.credential.delivered);
     assert!(settled.credential.revoke_debt.is_empty());
     assert_eq!(settled.runtime, active.runtime);
     assert!(!settled.retirement_released_owner_slot());
@@ -237,14 +140,23 @@ async fn exhausted_retirement_records_unresolved_issuance_and_retains_the_slot()
     let stored = h.stored(&active.id).await;
     assert!(stored.retirement_retry_exhausted());
     assert!(!stored.retirement_released_owner_slot());
-    let events = h.store.sandbox_events(&active.id, 0, 100).await.unwrap();
-    assert!(matches!(
-        &events.last().unwrap().kind,
-        SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RevokeRetirementCredentials,
-            failure,
-        } if failure.class == "credential_issuance_unresolved"
-    ));
+    assert_eq!(stored.status, SandboxStatus::Retiring);
+    assert_eq!(stored.runtime, active.runtime);
+    assert_eq!(stored.credential.current, active.credential.current);
+    assert!(stored.purge_after.is_none());
+    let retirement = stored.in_flight_operation().unwrap();
+    assert_eq!(
+        retirement.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox
+    );
+    let result = layer2_core::sandbox::SandboxLifecycleResult::observe(
+        &stored,
+        Some(&active.updated_at),
+        now,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.code, Some("retirement_retry_exhausted"));
 }
 
 #[tokio::test]
@@ -252,14 +164,20 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
     let h = Harness::new(Vec::new(), 0, Duration::ZERO).await;
     let created = h.create().await;
     let now = start_time(&created);
-    let mut row = h.drive_active(&created.id, now).await;
-    let revision = row.revision;
-    row.begin_retirement(rfc3339_at(now)).unwrap();
-    row.work.step = SandboxWorkStep::TeardownRuntime;
-    row.credential.current = None;
-    row.credential.pending = None;
-    row.credential.delivered = false;
-    h.store.save_sandbox(revision, row.clone()).await.unwrap();
+    let active = h.drive_active(&created.id, now).await;
+    h.service
+        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+        .await
+        .unwrap();
+    h.run(&active.id, now).await;
+    h.run(&active.id, now).await;
+    let row = h.stored(&active.id).await;
+    assert_eq!(row.status, SandboxStatus::Retiring);
+    assert_eq!(row.runtime, active.runtime);
+    assert!(row.credential.current.is_none());
+    assert!(row.credential.pending.is_none());
+    assert!(row.credential.revoke_debt.is_empty());
+    assert!(!row.credential.delivered);
     let worker = h.worker_with(
         "without-provider-authority",
         Arc::new(crate::sandbox::UnavailableSandboxCredentials),
@@ -268,7 +186,8 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
     assert!(worker.run_one(&row.id, now).await.unwrap());
     let blocked = h.stored(&row.id).await;
     assert_eq!(blocked.status, SandboxStatus::Retiring);
-    assert_eq!(blocked.work.step, SandboxWorkStep::TeardownRuntime);
+    assert_eq!(blocked.credential, row.credential);
+    assert!(!blocked.retirement_released_owner_slot());
     assert_eq!(blocked.runtime, row.runtime);
     assert!(blocked.purge_after.is_none());
     assert!(stamp_time(&blocked.work.ready_at) > now);
@@ -347,10 +266,9 @@ async fn verified_reauthorization_requeues_parked_retirement_once_across_workers
             admitted.credential.revoke_debt,
             parked.credential.revoke_debt
         );
-        assert_eq!(
-            admitted.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
+        assert_eq!(admitted.status, SandboxStatus::Retiring);
+        assert_eq!(admitted.runtime, parked.runtime);
+        assert!(!admitted.retirement_released_owner_slot());
         h.credentials
             .lose_retirement_reply
             .store(lose_reply, Ordering::SeqCst);

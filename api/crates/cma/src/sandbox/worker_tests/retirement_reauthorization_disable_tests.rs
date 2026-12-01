@@ -20,7 +20,10 @@ async fn disabling_reauthorization_restores_stopped_retirement() {
         stopped.credential.revoke_debt,
         parked.credential.revoke_debt
     );
-    assert_eq!(stopped.work.step, parked.work.step);
+    let parked_lease = parked
+        .in_flight_operation()
+        .expect("parked retirement lease");
+    assert_eq!(stopped.in_flight_operation(), Some(parked_lease));
     assert!(!stopped.retirement_released_owner_slot());
     let later = due + WORK_RETRY_PROBE_INTERVAL;
     assert!(!h.worker.run_one(&parked.id, later).await.unwrap());

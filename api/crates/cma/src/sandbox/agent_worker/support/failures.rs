@@ -3,6 +3,9 @@ use super::*;
 
 pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> WorkerFailure {
     match error {
+        stale @ AdapterError::StaleFence { .. } => {
+            WorkerFailure::terminal("stale_fence", stale.to_string())
+        }
         AdapterError::AccessRevoked => WorkerFailure::terminal(
             "agent_access_revoked",
             "current runtime authority was revoked",
@@ -43,6 +46,10 @@ pub(in crate::sandbox::agent_worker) fn adapter_failure(error: AdapterError) -> 
         AdapterError::Rejected(detail) | AdapterError::OperationIdentityConflict(detail) => {
             WorkerFailure::terminal("agent_runtime_rejected", detail)
         }
+        AdapterError::InitializeWorkspaceDiscarded(_) => WorkerFailure::terminal(
+            "agent_runtime_rejected",
+            "runtime returned a Workspace initialization refusal",
+        ),
         error @ (AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::AdmittedSandboxSpecDrift
@@ -68,7 +75,9 @@ pub(in crate::sandbox::agent_worker) fn cleanup_failure(
 ) -> WorkerFailure {
     if matches!(
         error,
-        layer3_adapter::AdapterError::RuntimeLedgerHold(_) | AdapterError::RuntimeStartupHold(_)
+        AdapterError::StaleFence { .. }
+            | AdapterError::RuntimeLedgerHold(_)
+            | AdapterError::RuntimeStartupHold(_)
     ) {
         adapter_failure(error)
     } else {

@@ -244,9 +244,22 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         .grant_live_access_request_services(claimed.lease.as_ref().unwrap())
         .await
         .unwrap();
-    let pending = store.get_sandbox(&before.id).await.unwrap().unwrap();
+    let mut pending = store.get_sandbox(&before.id).await.unwrap().unwrap();
     assert!(pending.needs_service_access_credential());
     assert_eq!(pending.status, SandboxStatus::Active);
+    let mut credential = pending.credential.current.clone().unwrap();
+    credential.generation = pending.credential.next_generation().unwrap();
+    pending.credential.key_generation = credential.generation;
+    pending.credential.pending = Some(credential);
+    pending.validate().unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id":pending.id.as_str()},
+            doc! {"$set":crate::store::sandboxes::sandbox_replacement_fields(&pending).unwrap()},
+        )
+        .await
+        .unwrap();
     assert_eq!(
         store
             .replace_agent_service_access(
@@ -278,6 +291,7 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         .await
         .unwrap();
     assert_eq!(renewed.phase, AgentAccessPhase::Updating);
+    assert_eq!(renewed.progress.sandbox_operation_fence, Some(0));
     assert_eq!(
         renewed.progress.renewed_from.as_deref(),
         Some(failed.id.as_str())

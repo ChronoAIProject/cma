@@ -23,7 +23,7 @@ async fn ready_admission(store: &MongoSandboxStore) -> (ProviderBinding, AgentAd
     store.save_binding(Some(1), value.clone()).await.unwrap();
     let mut parent = sandbox(&value);
     parent.status = SandboxStatus::Active;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent).await.unwrap();
     let mut child = workspace(&value);
     child.status = WorkspaceStatus::Ready;

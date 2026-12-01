@@ -126,6 +126,12 @@ pub(super) fn home_capacity() -> Response {
 pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
     if matches!(
         value,
+        CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)
+    ) {
+        return message_key_reused();
+    }
+    if matches!(
+        value,
         CommandAdmissionError::Ledger(CommandLedgerError::NotFound)
             | CommandAdmissionError::Access(ResourceAccessError::Access(AccessError::NotFound))
             | CommandAdmissionError::Access(ResourceAccessError::Store(
@@ -170,6 +176,59 @@ pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
         admission(value)
     }
 }
+
+pub(super) fn message_key_reused() -> Response {
+    field(
+        "Idempotency-Key",
+        "agent_command_key_conflict",
+        "This idempotency key already identifies different input.",
+    )
+}
+
+pub(super) fn retained_message_conflict(
+    retained: Result<Option<layer2_core::sandbox::agent_io::AgentCommand>, CommandAdmissionError>,
+) -> Response {
+    match retained {
+        Ok(Some(_)) => message_key_reused(),
+        Ok(None) => admission(CommandLedgerError::IdempotencyConflict.into()),
+        Err(value) => binding_admission(value),
+    }
+}
+#[cfg(test)]
+#[tokio::test]
+async fn create_response_preserves_unavailable_sender_readback() {
+    use super::{binding_tests, event_context_tests};
+    use axum::body::to_bytes;
+    use layer2_core::sandbox::binding::BindingConversationState;
+    use tower::ServiceExt;
+    let (app, _, _, principal) = binding_tests::fixture_for_owner_with_unavailable_context(
+        BindingConversationState::Ready,
+        "human",
+    )
+    .await;
+    let mut body = serde_json::json!({
+        "conversation": "conversation-external", "stream": true,
+        "input": "Hello", "event_context": event_context_tests::context(),
+    });
+    let path = "/api/v2/responses";
+    let first = app
+        .clone()
+        .oneshot(binding_tests::request(path, &principal, body.clone()))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    body["input"] = "Different".into();
+    let refused = app
+        .oneshot(binding_tests::request(path, &principal, body))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.headers()["retry-after"], "1");
+    let bytes = to_bytes(refused.into_body(), 4096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["error"]["code"], "response_unavailable");
+}
+
 pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {

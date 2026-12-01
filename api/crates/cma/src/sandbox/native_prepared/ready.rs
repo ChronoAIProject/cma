@@ -1,6 +1,6 @@
 //! Verify an unowned Ready reservation while the worker holds its original claim.
 
-use super::{hierarchy, verify_runtime};
+use super::{hierarchy, verify_runtime, PreparationAuthority};
 use layer2_core::sandbox::WarmSandbox;
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 use layer3_adapter::{AdapterError, Result, SandboxAdapter, SandboxSpec};
@@ -19,9 +19,10 @@ pub(super) async fn verify(
     adapter: &dyn SandboxAdapter,
     record: &WarmSandbox,
     spec: &SandboxSpec,
+    authority: PreparationAuthority<'_>,
 ) -> Result<bool> {
     let mut stage = Stage::Runtime;
-    let error = match probe(adapter, record, spec, &mut stage).await {
+    let error = match probe(adapter, record, spec, authority, &mut stage).await {
         Ok(verified) => return Ok(verified),
         Err(error) => error,
     };
@@ -34,7 +35,11 @@ pub(super) async fn verify(
     // Keep admission fenced by the worker's lease until both checks complete.
     // The worker continues to renew the claim and owns the only publication.
     tokio::time::sleep(RETRY_DELAY).await;
-    let result = tokio::time::timeout(RETRY_BUDGET, probe(adapter, record, spec, &mut stage)).await;
+    let result = tokio::time::timeout(
+        RETRY_BUDGET,
+        probe(adapter, record, spec, authority, &mut stage),
+    )
+    .await;
     match result {
         Ok(Ok(verified)) => Ok(verified),
         Ok(Err(error)) => {
@@ -54,6 +59,7 @@ async fn probe(
     adapter: &dyn SandboxAdapter,
     record: &WarmSandbox,
     spec: &SandboxSpec,
+    authority: PreparationAuthority<'_>,
     stage: &mut Stage,
 ) -> Result<bool> {
     *stage = Stage::Runtime;
@@ -61,7 +67,7 @@ async fn probe(
         return Ok(false);
     };
     *stage = Stage::Session;
-    hierarchy::verify_session(adapter, record, &handle).await?;
+    hierarchy::verify_session(adapter, record, &handle, authority).await?;
     Ok(true)
 }
 
@@ -109,6 +115,7 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::DesktopFailed => "desktop_failed",
         AdapterError::NativeClaimNotReady(_) => "native_claim_not_ready",
         AdapterError::Rejected(_) => "rejected",
+        AdapterError::InitializeWorkspaceDiscarded(_) => "initialize_workspace_discarded",
         AdapterError::AdmittedSandboxSpecDrift => "admitted_sandbox_spec_drift",
         AdapterError::NativePoolTargetWatermarkDrift => "target_watermark_drift",
         AdapterError::NativePoolTargetSuperseded => "target_superseded",
@@ -118,6 +125,7 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         AdapterError::NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",
         AdapterError::AccessRevoked => "access_revoked",
+        AdapterError::StaleFence { .. } => "stale_fence",
         AdapterError::SkillUpgradeRefused(_) => "skill_upgrade_refused",
         AdapterError::OperationIdentityConflict(_) => "operation_identity_conflict",
         AdapterError::RuntimeLedgerHold(_) => "runtime_ledger_hold",

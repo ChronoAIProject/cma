@@ -47,13 +47,113 @@ fn guarded_errors() -> [AdapterError; 4] {
 }
 
 #[tokio::test]
+async fn prepared_startup_preserves_the_original_conversation_across_takeover() {
+    use crate::sandbox::native_prepared::{
+        prepared_create_request, prepared_worktree_branch, verify_prepared_create_receipt,
+    };
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::DeterministicKeyTree;
+    use layer3_adapter::wire::v4::{
+        CredentialPlan, PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse,
+        PreparedAgentResources,
+    };
+
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let pools = pools(&harness, &[]);
+    let (mut prepared, _) = completed(&harness, &pools).await;
+    let mut parent = harness.stored(&prepared.id).await;
+    parent.runtime = prepared.runtime.clone();
+    parent.profile = prepared.plan.profile.clone();
+    parent.lifecycle.home = prepared.home.clone();
+    parent.work.prepared_installation_digest = prepared.installed_request_sha256.clone();
+    prepared.state = WarmSandboxState::Claimed;
+    let mut ctx = OperationContext {
+        resource: OperationResource::Sandbox,
+        sandbox_id: parent.id.clone(),
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-create".into(),
+            MajorOpKind::ClaimPreparedSandbox,
+            "original".into(),
+            0,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            claim: None,
+            controller: None,
+        },
+    };
+    let credential = CredentialPlan {
+        value: layer3_adapter::RuntimeCredential::new("fixture-key"),
+        custody_generation: Some(1),
+        github_route: None,
+    };
+    let original = prepared_create_request(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    let original_agent = &prepared.workspaces[0].agents[0];
+    assert_eq!(
+        original.request.resources.agent_id.as_str(),
+        original_agent.id.as_str()
+    );
+    assert_eq!(
+        original.request.conversation_id.to_string(),
+        original_agent.conversation_id.as_deref().unwrap()
+    );
+    ctx.lease = ctx.lease.take_over("successor".into(), 6_000).unwrap();
+    ctx.owner_epoch += 1;
+    let successor = prepared_create_request(&parent, &prepared, &ctx, credential.clone()).unwrap();
+    assert_eq!(original.authority_fence + 1, successor.authority_fence);
+    assert_eq!(original.request, successor.request);
+    assert_eq!(original.provenance, successor.provenance);
+
+    let branch = prepared_worktree_branch(parent.id.as_str());
+    let slot = &successor.request.resources.agent_id;
+    let resource_receipt = PreparedAgentResources {
+        agent_id: slot.clone(),
+        worktree_path: "/home/cma/workspace/.worktrees/wt-1".into(),
+        branch: branch.clone(),
+        base_commit: successor.request.resources.base.clone(),
+        home: format!("/home/cma/.cma/agents/{}/home", slot.as_str()),
+    };
+    let response = PrepareAgentResourcesResponse::new(
+        successor.authority_fence,
+        PrepareAgentResourcesReceipt {
+            rt_op_id: successor.request.rt_op_id.clone(),
+            resources: resource_receipt,
+            conversation_id: successor.request.conversation_id.clone(),
+            output_stream_id: uuid::Uuid::from_u128(1),
+        },
+    );
+    verify_prepared_create_receipt(&successor, &response, &branch).unwrap();
+    assert!(verify_prepared_create_receipt(&original, &response, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.resources.worktree_path.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.resources.branch.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response;
+    other.receipt.resources.home.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+
+    parent.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
+    assert!(prepared_create_request(&parent, &prepared, &ctx, credential).is_err());
+}
+
+#[tokio::test]
 async fn native_prepared_claim_guard_retains_exact_authority_and_workspace_proof() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
     let (completed, proof) = completed(&harness, &pools).await;
     let calls = pools.calls.lock().unwrap().clone();
     let requests = harness.backend.requests().await.len();
-    for state in [WarmSandboxState::Preparing, WarmSandboxState::Installing] {
+    for state in [WarmSandboxState::Preparing, WarmSandboxState::Bootstrapping] {
         let mut original = completed.clone();
         original.state = state;
         original.validate().unwrap();
@@ -110,7 +210,7 @@ async fn native_prepared_claim_guard_keeps_ready_and_retiring_maintenance_policy
             assert_eq!(next, original);
         }
     }
-    for state in [WarmSandboxState::Preparing, WarmSandboxState::Installing] {
+    for state in [WarmSandboxState::Preparing, WarmSandboxState::Bootstrapping] {
         let mut original = original.clone();
         original.state = state;
         let (next, retained, delay) = complete_step(
@@ -131,7 +231,7 @@ async fn native_prepared_claim_guard_success_keeps_completed_effect_and_schedule
     let pools = pools(&harness, &[]);
     let (original, proof) = completed(&harness, &pools).await;
     for (state, expected_delay) in [
-        (WarmSandboxState::Installing, 0),
+        (WarmSandboxState::Bootstrapping, 0),
         (WarmSandboxState::Ready, 5),
     ] {
         let mut completed = original.clone();
@@ -144,5 +244,232 @@ async fn native_prepared_claim_guard_success_keeps_completed_effect_and_schedule
         assert_eq!(next, completed);
         assert_eq!(retained, Some(proof.clone()));
         assert_eq!(delay, expected_delay);
+    }
+}
+
+pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transactions(
+    client: &mongodb::Client,
+    prefix: &str,
+) {
+    use crate::sandbox::credential::tests::RoutedCredentialProvider;
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
+        TimeoutPersistence,
+    };
+    use crate::sandbox::worker::native_create::{CreateRollbackReceipt, PreparedCreateReceipt};
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::lifecycle::OpExecPhase;
+    use layer3_adapter::wire::v4::{
+        PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse, PreparedAgentResources,
+    };
+    use mongodb::bson::{doc, Document};
+
+    for rollback in [false, true] {
+        let name = format!("{prefix}_prepared_{rollback}");
+        let database = client.database(&name);
+        let store = MongoSandboxStore::open(client, &name).await.unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let custody = Arc::new(store.create_credential_custody_fixture().await);
+        let provider = RoutedCredentialProvider::new(custody.clone()).await;
+        let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+        let parent = store
+            .claimed_prepared_create_fixture(harness.create().await)
+            .await;
+        let at = layer2_core::now_rfc3339();
+        let mut ctx = store
+            .stage_prepared_create_fixture(&parent, &at, true)
+            .await;
+        let lineage = store
+            .read_owned_prepared_create(&parent)
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = &lineage.reserved.workspaces[0];
+        let member = &workspace.agents[0];
+        let rows = [
+            ("workspaces", workspace.id.as_str()),
+            ("worktrees", member.worktree_id.as_str()),
+            ("agents", member.id.as_str()),
+        ];
+        let parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
+        let authority = provider
+            .controller
+            .issue_for_create(&custody, &parent, &ctx, SystemTime::now())
+            .await
+            .unwrap()
+            .authority;
+        if rollback {
+            assert_eq!(
+                store
+                    .sandbox_phases("provisioning")
+                    .mark_fencing_rollback(&ctx, Some(RollbackCause::EffectRefused))
+                    .await
+                    .unwrap(),
+                Confirmed::Applied(RollbackCause::EffectRefused)
+            );
+            ctx.lease.phase = OpExecPhase::FencingRollback;
+        }
+        let success = || PreparedCreateReceipt {
+            parent: parent.clone(),
+            lineage: lineage.clone(),
+            credential: authority.clone(),
+            resources: PrepareAgentResourcesResponse::new(
+                ctx.lease.op_fence,
+                PrepareAgentResourcesReceipt {
+                    rt_op_id: ctx
+                        .keys()
+                        .supervisor_operation_key("prepare_agent_resources")
+                        .to_string(),
+                    resources: PreparedAgentResources {
+                        agent_id: layer3_adapter::AgentSlot::new(member.id.as_str()),
+                        worktree_path: "/home/cma/workspace/.worktrees/wt-1".into(),
+                        branch: crate::sandbox::native_prepared::prepared_worktree_branch(
+                            parent.id.as_str(),
+                        ),
+                        base_commit: workspace.resolved_commit.clone().unwrap(),
+                        home: format!("/home/cma/.cma/agents/{}/home", member.id),
+                    },
+                    conversation_id: layer3_adapter::ConversationId::new(
+                        member.conversation_id.as_deref().unwrap(),
+                    ),
+                    output_stream_id: uuid::Uuid::from_u128(1),
+                },
+            ),
+        };
+        let proof = || {
+            QuiescenceProof::confirm(
+                &ctx,
+                QuiescenceEvidence::Allocation {
+                    authority: QuiescenceAuthority {
+                        action_key: ctx.quiescence_key().to_string(),
+                        runtime_generation: ctx.runtime_generation,
+                        owner_member: ctx.lease.owner_member.clone(),
+                        owner_epoch: ctx.owner_epoch,
+                    },
+                    target: ctx.quiescence_target.clone(),
+                    late_requests_fenced: true,
+                    inventory_complete: true,
+                    surviving_pods: 0,
+                },
+            )
+            .unwrap()
+        };
+        let startup = if rollback {
+            Some(store.read_rollback_startup(&parent).await.unwrap())
+        } else {
+            None
+        };
+        let failed = || CreateRollbackReceipt {
+            parent: parent.clone(),
+            startup: startup.as_ref().map(|startup| {
+                crate::sandbox::worker::native_create::CreateStartup {
+                    agent: startup.agent.clone(),
+                    lease: startup.lease.clone(),
+                    receipt: startup.receipt.clone(),
+                    hold: startup.hold.clone(),
+                }
+            }),
+            observed_home: None,
+        };
+        let parent_row = database.collection::<Document>("sandboxes");
+        let filter = doc! {"_id": parent.id.as_str()};
+        let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+        for (collection, id) in rows {
+            let child = database.collection::<Document>(collection);
+            let query = doc! {"_id": id};
+            let original = child.find_one(query.clone()).await.unwrap().unwrap();
+            child
+                .update_one(
+                    query.clone(),
+                    doc! {"$set": {"op_lease.op_id": "foreign-child-operation"}},
+                )
+                .await
+                .unwrap();
+            let rejected = if rollback {
+                store
+                    .commit_create_rollback(
+                        &ctx,
+                        proof(),
+                        RollbackCause::EffectRefused,
+                        failed(),
+                        &at,
+                    )
+                    .await
+            } else {
+                store
+                    .commit_prepared_create(&ctx, &custody, success(), &at)
+                    .await
+            };
+            assert_eq!(rejected, Err(SandboxStoreError::Conflict), "{collection}");
+            assert_eq!(
+                parent_row
+                    .find_one(filter.clone())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .get_str("status")
+                    .unwrap(),
+                "provisioning"
+            );
+            assert_eq!(
+                store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+                events_before
+            );
+            child.replace_one(query, original).await.unwrap();
+        }
+        let applied = if rollback {
+            store
+                .commit_create_rollback(&ctx, proof(), RollbackCause::EffectRefused, failed(), &at)
+                .await
+        } else {
+            store
+                .commit_prepared_create(&ctx, &custody, success(), &at)
+                .await
+        };
+        assert_eq!(applied.unwrap(), Confirmed::Applied(()));
+        let snapshot = async || {
+            let mut snapshots = Vec::new();
+            for (collection, id) in rows {
+                snapshots.push(
+                    database
+                        .collection::<Document>(collection)
+                        .find_one(doc! {"_id": id})
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                );
+            }
+            let debts = database
+                .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
+                .count_documents(doc! {"sandbox_id": parent.id.as_str()})
+                .await
+                .unwrap();
+            (
+                snapshots,
+                store.sandbox_events(&parent.id, 0, 100).await.unwrap(),
+                debts,
+            )
+        };
+        let committed = snapshot().await;
+        let fresh = MongoSandboxStore::open(client, &name).await.unwrap();
+        let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(60));
+        let replay = if rollback {
+            fresh
+                .commit_create_rollback(
+                    &ctx,
+                    proof(),
+                    RollbackCause::EffectRefused,
+                    failed(),
+                    &later,
+                )
+                .await
+        } else {
+            fresh
+                .commit_prepared_create(&ctx, &custody, success(), &later)
+                .await
+        };
+        assert_eq!(replay.unwrap(), Confirmed::Replayed(()));
+        assert_eq!(snapshot().await, committed);
+        database.drop().await.unwrap();
     }
 }

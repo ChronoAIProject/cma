@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance,
     SandboxCustomRuntimeMigrationAdmission, SandboxMaintenanceStore,
@@ -66,6 +67,9 @@ async fn custom_runtime_supported_paused_migration_preserves_home_and_conversati
         .await
         .unwrap();
     assert_eq!(admitted.status, SandboxStatus::Rotating);
+    let update = admitted.in_flight_operation().unwrap().clone();
+    assert_eq!(update.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(update.phase, OpExecPhase::Executing);
     assert_eq!(admitted.profile, active.profile);
     assert_eq!(admitted.lifecycle.home, active.lifecycle.home);
     assert_eq!(
@@ -100,10 +104,11 @@ async fn custom_runtime_supported_paused_migration_preserves_home_and_conversati
         let migration = current.lifecycle.custom_runtime.as_ref().unwrap();
         if current.status == SandboxStatus::Pausing {
             // Publication restores the original pause intent as a new operation.
-            assert!(matches!(
-                current.lifecycle.operation,
-                Some(layer2_core::sandbox::SandboxLifecycleOperation::Pause { .. })
-            ));
+            let pause = current.in_flight_operation().unwrap();
+            assert_eq!(pause.op_kind, MajorOpKind::PauseSandbox);
+            assert_eq!(pause.phase, OpExecPhase::Executing);
+            assert_ne!(pause.op_id, update.op_id);
+            assert!(pause.op_fence > update.op_fence);
             assert!(migration.completed_at.is_some());
             assert!(current.failure.is_none(), "{:?}", current.failure);
             assert_eq!(
@@ -333,7 +338,7 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
         .admit_custom_runtime_migration(retry)
         .await
         .unwrap();
-    assert_eq!(restarted.lifecycle.operation, failed.lifecycle.operation);
+    assert_eq!(restarted.operation_lease(), failed.operation_lease());
     assert_eq!(restarted.profile, active.profile);
     let restored = drive_current(&f, &active.id, &mut now, SandboxStatus::Active).await;
     assert_eq!(

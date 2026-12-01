@@ -9,7 +9,10 @@ use super::super::{
     SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError,
 };
 use super::InMemorySandboxStore;
-use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, IDLE_AT, NOW};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle_test_support::{
+    agent, checkpoint, retained_launch_home, sandbox, IDLE_AT, NOW,
+};
 use crate::sandbox::*;
 use crate::{AgentId, SandboxId, SubjectId};
 
@@ -26,12 +29,10 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
     let store = InMemorySandboxStore::default();
     let statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
@@ -43,20 +44,42 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
         value.owner = SubjectId(format!("owner-{index}"));
         value.name = value.id.to_string();
         value.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
+        if matches!(
+            status,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
+        ) {
+            value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+            value.lifecycle.runtime_generation_high_water = 1;
+            value.runtime.as_mut().unwrap().provision_generation = Some(1);
+        }
         match status {
-            SandboxStatus::Pausing => value.begin_pause(NOW.into(), None).unwrap(),
+            SandboxStatus::Pausing => {
+                let lease = operation(&value, MajorOpKind::PauseSandbox);
+                value.begin_pause(NOW.into(), None, lease).unwrap();
+            }
             SandboxStatus::Reviving => {
                 value.status = SandboxStatus::Paused;
                 value.runtime = None;
+                let lease = operation(&value, MajorOpKind::ReviveSandbox);
                 value
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+                    .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
                     .unwrap();
             }
             SandboxStatus::Rotating => {
-                let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
+                queue_fixture_image_update(&mut value);
+                let lease = operation(&value, MajorOpKind::UpdateSandboxImage);
                 value
-                    .begin_image_rotation("image-v2".into(), identity, NOW.into())
+                    .begin_image_rotation("image-v2".into(), NOW.into(), lease)
                     .unwrap();
+            }
+            SandboxStatus::Provisioning | SandboxStatus::Retiring => {
+                value.status = status;
+                let kind = if status == SandboxStatus::Provisioning {
+                    MajorOpKind::ProvisionSandbox
+                } else {
+                    MajorOpKind::RetireSandbox
+                };
+                value.hydrate_operation_lease(Some(operation(&value, kind)));
             }
             _ => value.status = status,
         }
@@ -100,7 +123,7 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
             .iter()
             .map(|sandbox| sandbox.id.as_str())
             .collect::<Vec<_>>(),
-        (0..11)
+        (0..statuses.len())
             .map(|index| format!("sbx_{index:02}"))
             .collect::<Vec<_>>()
     );
@@ -136,11 +159,16 @@ async fn active_loss_fences_every_agent_and_preserves_checkpoint_lineage_and_own
         )
         .unwrap(),
     );
-    live.work
-        .schedule(AgentWorkStep::PublishConnection, IDLE_AT.into());
-    live.work
-        .claim("old-worker".into(), IDLE_AT, NOW.into())
-        .unwrap();
+    live.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            "old-turn".into(),
+            MajorOpKind::Turn,
+            "old-worker".into(),
+            i64::try_from(crate::seconds_from_rfc3339(IDLE_AT).unwrap()).unwrap() * 1000,
+        )
+        .unwrap(),
+    ));
     let mut attempted = QueuedAgentMessage::new(1, "owner work".into(), IDLE_AT.into()).unwrap();
     attempted.fence_dispatch(IDLE_AT.into()).unwrap();
     live.conversation.queued_messages = vec![
@@ -170,23 +198,24 @@ async fn active_loss_fences_every_agent_and_preserves_checkpoint_lineage_and_own
     );
     assert_eq!(recovered.profile, original.profile);
     assert_eq!(recovered.credential, original.credential);
-    assert_eq!(recovered.work.step, SandboxWorkStep::RunLifecycleOperation);
-    assert_eq!(recovered.work.lease, None);
-    assert!(matches!(
-        recovered.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::CheckpointVerification,
-            cause: SandboxReviveCause::RuntimeLost,
-            checkpoint_epoch: Some(1),
-            ..
-        })
-    ));
-    assert!(recovered
-        .lifecycle
-        .paused_notice
-        .as_ref()
-        .unwrap()
-        .contains(IDLE_AT));
+    let recovery = recovered.in_flight_operation().unwrap();
+    assert_eq!(recovery.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(recovery.phase, OpExecPhase::Executing);
+    let source = recovered.retained_home_recovery().unwrap();
+    assert_eq!(source.source_generation, 4);
+    assert_eq!(
+        source.home_identity,
+        original
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap()
+            .identity()
+            .unwrap()
+    );
+    assert!(recovered.lifecycle.paused_notice.is_some());
     let parked = store.get_agent(&live.id).await.unwrap().unwrap();
     assert_eq!(parked.status, AgentStatus::Paused);
     assert_eq!(parked.conversation.runtime_generation, Some(5));
@@ -195,9 +224,9 @@ async fn active_loss_fences_every_agent_and_preserves_checkpoint_lineage_and_own
         live.conversation.conversation_id
     );
     assert_eq!(parked.conversation.active_turn, None);
-    assert_eq!(parked.work.step, AgentWorkStep::None);
-    assert_eq!(parked.work.lease, None);
-    assert!(!parked.work.owns("old-worker", 1));
+    assert!(parked.work.is_settled());
+    assert_ne!(parked.operation_lease(), live.operation_lease());
+    assert!(parked.operation_fence() >= live.operation_fence());
     let operation = parked.conversation.operation.as_ref().unwrap();
     assert_eq!(operation.state, AgentOperationDelivery::RuntimeLost);
     assert_eq!(operation.write_confirmed_at, None);
@@ -261,7 +290,7 @@ async fn loss_without_checkpoint_fails_once_and_stops_every_live_agent() {
     assert_eq!(failed.status, SandboxStatus::Failed);
     assert_eq!(failed.failure.as_ref().unwrap().class, "runtime_lost");
     assert_eq!(failed.runtime, None);
-    assert_eq!(failed.work.step, SandboxWorkStep::None);
+    assert!(failed.in_flight_operation().is_none());
     assert_eq!(
         store.get_agent(&live.id).await.unwrap().unwrap().status,
         AgentStatus::Stopped
@@ -286,11 +315,11 @@ async fn recovery_preserves_unattempted_first_message_on_a_checkpoint_covered_ag
         parked.conversation.first_message,
         live.conversation.first_message
     );
-    assert_eq!(parked.work.step, AgentWorkStep::None);
+    assert!(parked.work.is_settled());
 }
 
 #[tokio::test]
-async fn covered_queued_first_message_reopen_requires_exact_fresh_dispatch_work() {
+async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input() {
     let mut live = agent("agt_a", "conversation-a", 1);
     live.conversation.first_message =
         Some(FirstMessageRecord::new("launch", "first work", NOW).unwrap());
@@ -300,18 +329,16 @@ async fn covered_queued_first_message_reopen_requires_exact_fresh_dispatch_work(
         .await
         .unwrap();
     let mut current = store.get_sandbox(&original.id).await.unwrap().unwrap();
-    current.runtime = original.runtime;
-    current.runtime.as_mut().unwrap().provision_generation = Some(6);
-    current.lifecycle.runtime_generation_high_water = 6;
-    if let Some(SandboxLifecycleOperation::Revive { phase, .. }) =
-        current.lifecycle.operation.as_mut()
-    {
-        *phase = SandboxRevivePhase::ConversationReopen;
-    }
-    let fence = current
-        .work
-        .claim("restorer".into(), NOW, "2026-09-05T01:00:00Z".into())
+    let lease = current.in_flight_operation().unwrap().clone();
+    let generation = current
+        .reserve_lifecycle_runtime_generation(6, &lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();
+    let binding = crate::sandbox::RuntimeBinding {
+        provision_generation: Some(generation),
+        boot_id: Some("b".repeat(32)),
+        bound_at: NOW.into(),
+        ..original.runtime.unwrap()
+    };
     store
         .lock()
         .sandboxes
@@ -320,22 +347,13 @@ async fn covered_queued_first_message_reopen_requires_exact_fresh_dispatch_work(
     let mut reopened = parked.clone();
     reopened.conversation.runtime_generation = Some(6);
     reopened
-        .work
-        .receipts
-        .push(crate::sandbox::AgentWorkReceipt {
-            step: AgentWorkStep::OpenConversation,
-            operation_id: format!("agent:{}:open:v1", reopened.id),
-            request_sha256: "a".repeat(64),
-            completed_at: NOW.into(),
-        });
-    reopened
         .transition(AgentStatus::Ready, NOW.into(), None)
         .unwrap();
     reopened.conversation.last_seq += 2;
     let mut next = current.clone();
-    next.complete_lifecycle_conversation_reopen("restorer", fence, NOW.into())
+    next.publish_same_image_revival(&lease, binding, NOW.into())
         .unwrap();
-    let mut mutation = SandboxLifecycleMutation {
+    let mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&current),
         sandbox: next,
         agents: vec![SandboxLifecycleAgentMutation {
@@ -355,29 +373,34 @@ async fn covered_queued_first_message_reopen_requires_exact_fresh_dispatch_work(
         agent_scope: SandboxLifecycleAgentScope::AllLive,
         appended_at: NOW.into(),
         events: vec![
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Reviving,
+                to: SandboxStatus::Active,
+            },
+            SandboxEventKind::Revived,
             SandboxEventKind::AgentStatusChanged {
                 agent_id: live.id.clone(),
                 from: AgentStatus::Paused,
                 to: AgentStatus::Ready,
             },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
         ],
     };
+    let mut forged = mutation.clone();
+    forged.agents[0].agent.conversation.first_message = None;
+    assert!(store.commit_sandbox_lifecycle(forged).await.is_err());
     assert_eq!(
-        store.commit_sandbox_lifecycle(mutation.clone()).await,
-        Err(SandboxStoreError::Conflict)
+        store.get_agent(&live.id).await.unwrap(),
+        Some(parked.clone())
     );
-    assert_eq!(store.get_agent(&live.id).await.unwrap(), Some(parked));
-    mutation.agents[0]
-        .agent
-        .work
-        .schedule(AgentWorkStep::DispatchFirstMessage, NOW.into());
     store.commit_sandbox_lifecycle(mutation).await.unwrap();
     let ready = store.get_agent(&live.id).await.unwrap().unwrap();
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::DispatchFirstMessage);
+    assert_eq!(ready.work, parked.work);
+    assert!(ready
+        .conversation
+        .first_message
+        .as_ref()
+        .is_some_and(|first| first.state == FirstMessageDelivery::Queued));
     assert_eq!(
         ready.conversation.first_message,
         live.conversation.first_message
@@ -399,7 +422,7 @@ async fn recovery_parks_two_captured_conversations_and_leaves_terminal_history_u
         )
         .unwrap();
     let agents = vec![first.clone(), second.clone(), terminal.clone()];
-    let (store, mut original) = fixture(agents.clone(), false);
+    let (store, mut original) = fixture(agents.clone(), true);
     let captures = agents
         .iter()
         .map(|agent| {
@@ -493,72 +516,39 @@ async fn lost_runtime_never_reopens_an_agent_with_prior_owner_stop_intent() {
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(stopped.requested_stop_reason, None);
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
+    assert!(stopped.work.is_settled());
 }
 
 #[tokio::test]
 async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotation_target() {
-    for rotating in [false, true] {
-        for phase in [
-            SandboxRevivePhase::CredentialDelivery,
-            SandboxRevivePhase::HomeRestore,
-            SandboxRevivePhase::ConversationReopen,
-            SandboxRevivePhase::QueuedMessageDelivery,
-            SandboxRevivePhase::PublishActive,
-        ] {
+    for kind in [MajorOpKind::ReviveSandbox, MajorOpKind::UpdateSandboxImage] {
+        for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
             let live = agent("agt_a", "conversation-a", 1);
-            let (store, mut original) = fixture(vec![live.clone()], true);
-            if rotating {
-                let identity = SandboxRotationIdentity::capture(&original, &[live]).unwrap();
+            let (store, mut original) = fixture(vec![live], true);
+            original.lifecycle.home_recovery = original.lifecycle.select_home_recovery().unwrap();
+            let mut lease = if kind == MajorOpKind::UpdateSandboxImage {
+                queue_fixture_image_update(&mut original);
+                let lease = operation(&original, kind);
                 original
-                    .begin_image_rotation("image-v2".into(), identity, IDLE_AT.into())
+                    .begin_image_rotation("image-v2".into(), IDLE_AT.into(), lease.clone())
                     .unwrap();
-                if let Some(SandboxLifecycleOperation::ImageRotation {
-                    phase: current,
-                    checkpoint_epoch,
-                    ..
-                }) = original.lifecycle.operation.as_mut()
-                {
-                    *checkpoint_epoch = Some(1);
-                    *current = match phase {
-                        SandboxRevivePhase::CredentialDelivery => {
-                            SandboxImageRotationPhase::CredentialDelivery
-                        }
-                        SandboxRevivePhase::HomeRestore => SandboxImageRotationPhase::HomeRestore,
-                        SandboxRevivePhase::ConversationReopen => {
-                            SandboxImageRotationPhase::ConversationReopen
-                        }
-                        SandboxRevivePhase::QueuedMessageDelivery => {
-                            SandboxImageRotationPhase::QueuedMessageDelivery
-                        }
-                        _ => SandboxImageRotationPhase::PublishActive,
-                    };
-                }
+                lease
             } else {
+                let lease = operation(&original, kind);
+                let runtime = original.runtime.take();
                 original.status = SandboxStatus::Paused;
-                original.runtime = None;
                 original
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into())
+                    .begin_revive(
+                        SandboxReviveCause::ExplicitRequest,
+                        IDLE_AT.into(),
+                        lease.clone(),
+                    )
                     .unwrap();
-                if let Some(SandboxLifecycleOperation::Revive { phase: current, .. }) =
-                    original.lifecycle.operation.as_mut()
-                {
-                    *current = phase;
-                }
-            }
-            original.runtime = sandbox().runtime;
-            original
-                .work
-                .claim("old-worker".into(), IDLE_AT, NOW.into())
-                .unwrap();
-            original.validate().unwrap();
-            let authority = original
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .clone();
+                original.runtime = runtime;
+                lease
+            };
+            lease.phase = phase;
+            original.hydrate_operation_lease(Some(lease.clone()));
             store
                 .lock()
                 .sandboxes
@@ -571,66 +561,41 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
                 SandboxRuntimeLossOutcome::RecoveryScheduled
             );
             let next = store.get_sandbox(&original.id).await.unwrap().unwrap();
-            let operation = next.lifecycle.operation.unwrap();
-            assert!(operation.authority().generation > authority.generation);
-            assert_ne!(operation.authority().operation_id, authority.operation_id);
+            let recovery = next.in_flight_operation().unwrap();
+            assert!(recovery.op_fence > lease.op_fence);
+            assert_ne!(recovery.op_id, lease.op_id);
+            assert_eq!(recovery.op_kind, kind);
             assert!(next.runtime.is_none());
-            assert!(next.work.lease.is_none());
-            if rotating {
-                assert!(
-                    matches!(operation, SandboxLifecycleOperation::ImageRotation {
-                    phase: SandboxImageRotationPhase::CheckpointVerification,
-                    target_runtime_version, checkpoint_epoch: Some(1), ..
-                } if target_runtime_version == "image-v2")
+            assert_eq!(
+                next.retained_home_recovery().unwrap().home_identity,
+                original.retained_home_recovery().unwrap().home_identity
+            );
+            if kind == MajorOpKind::UpdateSandboxImage {
+                assert_eq!(
+                    next.runtime_update_request().unwrap().target_version,
+                    "image-v2"
                 );
-                assert_eq!(next.lifecycle.rotation, original.lifecycle.rotation);
-            } else {
-                assert!(matches!(
-                    operation,
-                    SandboxLifecycleOperation::Revive {
-                        phase: SandboxRevivePhase::CheckpointVerification,
-                        cause: SandboxReviveCause::RuntimeLost,
-                        ..
-                    }
-                ));
+                assert_eq!(next.lifecycle.rollback_image.as_deref(), Some("image-v1"));
+                assert_eq!(
+                    next.lifecycle.rollback_image,
+                    original.lifecycle.rollback_image
+                );
             }
         }
     }
 }
 
 #[tokio::test]
-async fn runtime_loss_mid_pause_finishes_the_durable_pause_instead_of_reprovisioning() {
-    for phase in [
-        SandboxPausePhase::CaptureAndPublishCheckpoint,
-        SandboxPausePhase::PauseAgents,
-        SandboxPausePhase::TeardownRuntime,
-    ] {
+async fn runtime_loss_mid_pause_preserves_the_durable_pause_intent() {
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let live = agent("agt_a", "conversation-a", 1);
         let (store, mut original) = fixture(vec![live.clone()], true);
+        let mut lease = operation(&original, MajorOpKind::PauseSandbox);
         original
-            .begin_pause(IDLE_AT.into(), Some("idle notice".into()))
+            .begin_pause(IDLE_AT.into(), Some("idle notice".into()), lease.clone())
             .unwrap();
-        if let Some(SandboxLifecycleOperation::Pause {
-            phase: current,
-            checkpoint_epoch,
-            ..
-        }) = original.lifecycle.operation.as_mut()
-        {
-            *current = phase;
-            *checkpoint_epoch =
-                (phase != SandboxPausePhase::CaptureAndPublishCheckpoint).then_some(1);
-        }
-        original
-            .work
-            .claim("old-worker".into(), IDLE_AT, NOW.into())
-            .unwrap();
-        let old_authority = original
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority()
-            .generation;
+        lease.phase = phase;
+        original.hydrate_operation_lease(Some(lease.clone()));
         store
             .lock()
             .sandboxes
@@ -639,38 +604,26 @@ async fn runtime_loss_mid_pause_finishes_the_durable_pause_instead_of_reprovisio
             .recover_runtime_loss(loss_request(&original))
             .await
             .unwrap();
-        let mut next = store.get_sandbox(&original.id).await.unwrap().unwrap();
-        assert_eq!(next.status, SandboxStatus::Pausing);
-        assert!(matches!(
-            next.lifecycle.operation,
-            Some(SandboxLifecycleOperation::Pause {
-                phase: SandboxPausePhase::PublishPaused,
-                checkpoint_epoch: Some(1),
-                ..
-            })
-        ));
-        assert!(
-            next.lifecycle
-                .operation
+        let next = store.get_sandbox(&original.id).await.unwrap().unwrap();
+        assert_eq!(next.status, SandboxStatus::Reviving);
+        let recovery = next.in_flight_operation().unwrap();
+        assert_eq!(recovery.op_kind, MajorOpKind::ReviveSandbox);
+        assert!(recovery.op_fence > lease.op_fence);
+        assert_eq!(next.runtime, None);
+        assert_eq!(
+            next.retained_home_recovery()
+                .unwrap()
+                .resume_pause
                 .as_ref()
                 .unwrap()
-                .authority()
-                .generation
-                > old_authority
+                .notice
+                .as_deref(),
+            Some("idle notice")
         );
-        assert_eq!(next.lifecycle.paused_notice.as_deref(), Some("idle notice"));
         assert_eq!(
             store.get_agent(&live.id).await.unwrap().unwrap().status,
             AgentStatus::Paused
         );
-        let fence = next
-            .work
-            .claim("new-worker".into(), NOW, "2026-09-05T01:00:00Z".into())
-            .unwrap();
-        next.publish_lifecycle_paused("new-worker", fence, NOW.into())
-            .unwrap();
-        assert_eq!(next.status, SandboxStatus::Paused);
-        assert_eq!(next.runtime, None);
     }
 }
 
@@ -733,7 +686,8 @@ async fn delayed_pending_boundary_supersedes_newer_agent_progress_for_retained_h
     })
     .unwrap();
     original.lifecycle.home = Some(Box::new(home));
-    original.begin_pause(NOW.into(), None).unwrap();
+    let lease = operation(&original, MajorOpKind::PauseSandbox);
+    original.begin_pause(NOW.into(), None, lease).unwrap();
     original.validate().unwrap();
     store
         .lock()
@@ -790,7 +744,8 @@ async fn fresh_retained_home_loss_still_schedules_recovery_after_old_boundary() 
     })
     .unwrap();
     original.lifecycle.home = Some(Box::new(home));
-    original.begin_pause(NOW.into(), None).unwrap();
+    let lease = operation(&original, MajorOpKind::PauseSandbox);
+    original.begin_pause(NOW.into(), None, lease).unwrap();
     original.validate().unwrap();
     store
         .lock()
@@ -815,8 +770,9 @@ async fn unbound_recovery_steps_are_intentional_but_active_without_binding_is_lo
         original.runtime = None;
         if !active {
             original.status = SandboxStatus::Paused;
+            let lease = operation(&original, MajorOpKind::ReviveSandbox);
             original
-                .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into())
+                .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into(), lease)
                 .unwrap();
         }
         store
@@ -1069,7 +1025,7 @@ async fn unmatched_agent_keeps_never_attempted_owner_input_readable_without_sche
     let stopped = store.get_agent(&live.id).await.unwrap().unwrap();
     let logs = store.agent_log(&live.id, 0, 100).await.unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
+    assert!(stopped.work.is_settled());
     assert_eq!(
         stopped.conversation.queued_messages,
         live.conversation.queued_messages
@@ -1082,6 +1038,11 @@ fn fixture(agents: Vec<Agent>, with_checkpoint: bool) -> (InMemorySandboxStore, 
     let mut value = sandbox();
     if with_checkpoint {
         value.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
+        value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+        value.lifecycle.runtime_generation_high_water = 4;
+        let binding = value.runtime.as_mut().unwrap();
+        binding.provision_generation = Some(4);
+        binding.boot_id = Some("a".repeat(32));
     }
     {
         let mut state = store.lock();
@@ -1102,4 +1063,31 @@ fn fixture(agents: Vec<Agent>, with_checkpoint: bool) -> (InMemorySandboxStore, 
         }
     }
     (store, value)
+}
+
+fn queue_fixture_image_update(value: &mut Sandbox) {
+    value.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
+        checked_at: IDLE_AT.into(),
+        observed_version: "image-v2".into(),
+        request: Some(SandboxRuntimeUpdateRequest {
+            target_version: "image-v2".into(),
+            requested_at: IDLE_AT.into(),
+            automatic: false,
+            started_at: None,
+            completed_at: None,
+            failure: None,
+            retained_transition: None,
+        }),
+    });
+}
+
+fn operation(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        value.operation_lease(),
+        format!("{}-fixture", value.id),
+        kind,
+        "old-worker".into(),
+        i64::try_from(crate::seconds_from_rfc3339(IDLE_AT).unwrap()).unwrap() * 1000,
+    )
+    .unwrap()
 }
