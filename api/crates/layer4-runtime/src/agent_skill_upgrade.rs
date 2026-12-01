@@ -1,6 +1,6 @@
 //! Replace exactly one proved installation; the published directory is never absent.
 use crate::{
-    agent_skill_install::{MARKER, Stage, root},
+    agent_skill_install::{root, Stage, MARKER},
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };

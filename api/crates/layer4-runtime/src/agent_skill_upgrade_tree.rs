@@ -1,7 +1,8 @@
 //! Compare paths, entry types and bytes; remount policy and umask are not content identity.
 use super::{
-    MARKER, conflict, io,
+    conflict, io,
     preparation::{DirectoryIdentity, Stage},
+    MARKER,
 };
 use crate::{
     agent_filesystem::io as fd,
