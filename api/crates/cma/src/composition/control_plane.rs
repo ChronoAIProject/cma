@@ -106,7 +106,7 @@ impl ControlPlaneComposition {
         .with_response_logs(stores.sandbox_model.response_log_reader())
         .with_external_approval_review_origin(auth.approval_review_origin())
         .with_history_exporter(Arc::new(AdapterAgentHistoryExporter::new(adapter.clone())));
-        let projections = agent_manager::owner_restart(config, &stores, &adapter, projections);
+        let projections = agent_manager::owner_restart(config, &stores, projections);
         #[cfg(feature = "qualification-hooks")]
         let projections = projections.with_qualification(qualification);
         let (projections, observations) =
