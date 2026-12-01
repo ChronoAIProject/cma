@@ -104,13 +104,22 @@ impl RetainedReviveRollback {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         cause: crate::sandbox::worker::fenced_timeout::RollbackCause,
-        failure: layer2_core::sandbox::agent_io::CommandFailure,
+        at: &str,
     ) -> std::result::Result<Confirmed<()>, layer2_core::sandbox::store::SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::RollbackCause;
+        use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
         use layer2_core::sandbox::store::SandboxStoreError;
         use sha2::{Digest, Sha256};
 
         let Some(proof) = self.quiescence_proof(ctx) else {
             return Ok(Confirmed::StaleFence);
+        };
+        let failure = CommandFailure {
+            code: match cause {
+                RollbackCause::Deadline => CommandFailureCode::SandboxReviveTimeout,
+                RollbackCause::EffectRefused => CommandFailureCode::RuntimeUnavailable,
+            },
+            at: at.to_owned(),
         };
         let evidence = serde_json::to_vec(&(
             &self.source,
@@ -120,10 +129,9 @@ impl RetainedReviveRollback {
         ))
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let fingerprint = format!("{:x}", Sha256::digest(evidence));
-        let at = failure.at.clone();
         store
             .publish_rolled_back_revive(ctx, proof, cause, failure, &fingerprint, |current| {
-                self.prepare_publication(current, &at)
+                self.prepare_publication(current, at)
             })
             .await
     }
