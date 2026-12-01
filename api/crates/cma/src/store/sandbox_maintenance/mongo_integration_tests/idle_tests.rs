@@ -17,11 +17,11 @@ async fn ordinary_inactivity_fences_workspace_work_after_the_evidence_snapshot()
             .await
             .unwrap();
         let mut working = idle.clone();
+        working.status = WorkspaceStatus::Removing;
         working.work = WorkspaceWorkState::new(LATER.into());
         if leased {
             working
-                .work
-                .claim(
+                .claim_work(
                     "workspace-worker".into(),
                     LATER,
                     "2026-09-05T01:00:00Z".into(),
