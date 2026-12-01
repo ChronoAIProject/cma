@@ -10,7 +10,7 @@ use layer3_adapter::{CheckpointReceipt, WriterState};
 async fn pause(store: &MongoSandboxStore, mut sandbox: Sandbox) -> Sandbox {
     let revision = sandbox.revision;
     sandbox.status = SandboxStatus::Paused;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     sandbox.lifecycle.checkpoints.latest = Some(
         SandboxCheckpointRef::seal(
             &CheckpointReceipt {
@@ -130,7 +130,7 @@ async fn paused_workspace_name_conflict_does_not_revive_and_create_is_durable() 
     candidate.status = WorkspaceStatus::Preparing;
     candidate.resolved_commit = None;
     candidate.ready_at = None;
-    candidate.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    candidate.work = WorkspaceWorkState::pending(NOW.into());
     let mut request = WorkspaceAdmission {
         binding: None,
         workspace: candidate,

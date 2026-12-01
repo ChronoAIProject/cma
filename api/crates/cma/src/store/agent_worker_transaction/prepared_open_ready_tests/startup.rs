@@ -134,7 +134,7 @@ async fn startup_pause_rows(
     (rows, log, events)
 }
 
-pub(super) async fn startup_ready_proof(
+pub(in crate::store) async fn startup_ready_proof(
     store: &MongoSandboxStore,
     claim: &layer2_core::sandbox::store::AgentStartupClaim,
 ) -> layer2_core::sandbox::store::AgentStartupReady {
