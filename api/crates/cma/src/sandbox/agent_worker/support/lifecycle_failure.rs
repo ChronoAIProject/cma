@@ -21,7 +21,7 @@ use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{
     OpenAgentCompletePayload, PurgeAgentSlotPayload, PurgeAgentSlotRequest, PurgeAgentSlotResponse,
 };
-use mongodb::bson::{doc, serialize_to_bson, Document};
+use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Document};
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::{Client, ClientSession, Collection};
 
@@ -169,18 +169,25 @@ impl StartupTiming {
 
 impl ScopedTimeout<'_> {
     fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
-        let claim = self.claim;
         let phase = match timing {
             StartupTiming::Executing | StartupTiming::ExecutionExpired => OpExecPhase::Executing,
             StartupTiming::RollingBack => OpExecPhase::FencingRollback,
         };
         let phase = serialize_to_bson(&phase)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let mut predicate = self.identity_filter()?;
+        predicate.insert("op_lease.phase", phase);
+        predicate.extend(timing.clock_filter());
+        Ok(predicate)
+    }
+
+    fn identity_filter(&self) -> Result<Document, SandboxStoreError> {
+        let claim = self.claim;
         let epoch = serialize_to_bson(&claim.receiver_epoch)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let revision = i64::try_from(claim.agent.revision)
             .map_err(|_| SandboxStoreError::Corrupt("Invalid startup Agent revision".into()))?;
-        let mut predicate = doc! {
+        Ok(doc! {
             "_id": claim.agent.id.as_str(),
             "status": "starting",
             "owner": claim.agent.owner.as_str(),
@@ -193,12 +200,10 @@ impl ScopedTimeout<'_> {
             "op_lease.op_fence": i64::try_from(claim.lease.op_fence)
                 .map_err(|_| SandboxStoreError::Corrupt("Invalid startup fence".into()))?,
             "op_lease.owner_member": &claim.lease.owner_member,
-            "op_lease.phase": phase,
+            "op_lease.admitted_fence": startup_origin_predicate(&claim.lease)?,
             "op_lease.deadline_at_ms": claim.lease.deadline_at_ms,
             "startup_receiver_epoch": epoch,
-        };
-        predicate.extend(timing.clock_filter());
-        Ok(predicate)
+        })
     }
 
     async fn check(
@@ -321,17 +326,7 @@ impl ScopedTimeout<'_> {
             let observed = self
                 .writes
                 .agents
-                .find_one(doc! {"$and": [
-                    doc! {
-                        "_id": context.resource_id(),
-                        "status": "starting",
-                        "op_lease.op_id": &context.lease.op_id,
-                        "op_lease.owner_member": &context.lease.owner_member,
-                        "startup_receiver_epoch": serialize_to_bson(&self.claim.receiver_epoch)
-                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                    },
-                    witness,
-                ]})
+                .find_one(doc! {"$and": [self.identity_filter()?, witness]})
                 .projection(doc! {"_id": 1})
                 .session(&mut session)
                 .await
@@ -452,6 +447,16 @@ impl ScopedTimeout<'_> {
             .publish_failed_startup(self.claim, context, &proof, cause, self.scope_is_current)
             .await
     }
+}
+
+pub(in crate::sandbox) fn startup_origin_predicate(
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> Result<Bson, SandboxStoreError> {
+    let mut fields = serialize_to_document(lease)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(fields
+        .remove("admitted_fence")
+        .unwrap_or_else(|| Bson::Document(doc! {"$exists": false})))
 }
 
 fn unconfirmed_startup_write() -> SandboxStoreError {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
 use crate::sandbox::agent_worker::support::lifecycle_failure::{
-    confirm_startup_readback, purge_refusal,
+    confirm_startup_readback, purge_refusal, startup_origin_predicate,
 };
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, OperationResource, QuiescenceTarget,
@@ -14,6 +14,7 @@ use layer3_adapter::wire::v4::{
     WorktreeTarget,
 };
 use layer3_adapter::{AgentSlot, ConversationId};
+use mongodb::bson::{doc, Bson};
 
 #[test]
 fn startup_write_readback_requires_a_committed_witness_under_current_scope() {
@@ -51,6 +52,21 @@ fn startup_purge_distinguishes_lost_authority_from_missing_proof() {
         Some(Confirmed::Superseded)
     ));
     assert!(purge_refusal(AdapterError::Unavailable("fixture".into())).is_none());
+}
+
+#[test]
+fn startup_mutation_pins_the_origin_across_successive_custody_fences() {
+    let lease = scoped_start_claim().context.lease;
+    assert_eq!(
+        startup_origin_predicate(&lease).unwrap(),
+        Bson::Document(doc! {"$exists": false})
+    );
+    let first = lease.take_over("second-member".into(), 200).unwrap();
+    let second = first.take_over("third-member".into(), 300).unwrap();
+    let origin = startup_origin_predicate(&second).unwrap().as_i64();
+    assert_eq!(origin, Some(i64::try_from(lease.op_fence).unwrap()));
+    assert_ne!(origin, Some(i64::try_from(first.op_fence).unwrap()));
+    assert_ne!(origin, Some(i64::try_from(second.op_fence).unwrap()));
 }
 
 fn scoped_start_claim() -> AgentOperationClaim {
