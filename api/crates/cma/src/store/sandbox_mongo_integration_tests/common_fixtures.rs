@@ -268,7 +268,7 @@ pub(super) fn workspace(sandbox: &Sandbox, id: &str, name: &str) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: None,
         status: WorkspaceStatus::Preparing,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+        work: WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
@@ -291,7 +291,7 @@ pub(in crate::store) fn ready_workspace(parent: &Sandbox, id: &str, name: &str) 
     let mut workspace = workspace(parent, id, name);
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.ready_at = Some(NOW.into());
     workspace
 }
@@ -373,26 +373,28 @@ pub(super) async fn claimed_agent_work_fixture(
 }
 
 pub(super) fn ready_publication_claim(mut agent: Agent, conversation_id: &str) -> Agent {
+    use layer2_core::sandbox::AgentEffect;
+
     agent.work.step = AgentWorkStep::PublishReady;
     agent.conversation.conversation_id = Some(conversation_id.into());
     agent.conversation.runtime_generation = Some(1);
     agent.work.receipts = [
         (
-            AgentWorkStep::AddWorktree,
+            AgentEffect::AddWorktree,
             format!("worktree:{}:add:v1", agent.worktree_id),
         ),
         (
-            AgentWorkStep::MaterializeHome,
+            AgentEffect::MaterializeHome,
             format!("agent:{}:home:create:v1", agent.id),
         ),
         (
-            AgentWorkStep::OpenConversation,
+            AgentEffect::OpenConversation,
             format!("agent:{}:open:v1", agent.id),
         ),
     ]
     .into_iter()
-    .map(|(step, operation_id)| AgentWorkReceipt {
-        step,
+    .map(|(effect, operation_id)| AgentWorkReceipt {
+        effect,
         operation_id,
         request_sha256: "a".repeat(64),
         completed_at: NOW.into(),
