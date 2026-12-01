@@ -202,6 +202,7 @@ impl ControlPlaneComposition {
         )?;
         let agent_skills = credentials::agent_skills(config, sandbox_credentials.clone())?;
         let limits = crate::control_admission::limiters(config, stores.request_limits.clone());
+        let sandbox_receiver = adapter::sandbox_receiver(&stores, &routing, &adapter);
         let mut sandbox_lifecycle = SandboxLifecycleComposition::new(
             SandboxLifecycleDependencies {
                 store: stores.sandbox_model.clone(),
@@ -216,7 +217,7 @@ impl ControlPlaneComposition {
                 credentials: sandbox_credentials,
                 managed_credentials,
                 credential_store: stores.sandbox_credentials.clone(),
-                sandbox_receiver: None,
+                sandbox_receiver: Some(sandbox_receiver),
                 registry: Arc::clone(&live_agents),
                 workspaces: Arc::clone(&workspace_service),
                 agents: projections.agents(),
