@@ -418,7 +418,7 @@ async fn inactivity_pause_refuses_pending_and_expired_child_writer_work() {
     use layer2_core::sandbox::store::{
         SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
     };
-    use layer2_core::sandbox::InactivityPauseRefusal;
+    use layer2_core::sandbox::{InactivityPauseRefusal, WorkspaceWorkLease};
 
     for (agent_writer, expired) in [(true, false), (true, true), (false, false), (false, true)] {
         let (client, name) = database("pause_pending_writer").await;
@@ -454,13 +454,15 @@ async fn inactivity_pause_refuses_pending_and_expired_child_writer_work() {
             InactivityPauseRefusal::PendingAgentWork
         } else {
             let revision = workspace.revision;
-            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+            workspace.work = WorkspaceWorkState::new(NOW.into());
             workspace.status = WorkspaceStatus::Removing;
             if expired {
-                workspace
-                    .work
-                    .claim("old".into(), NOW, MINUTE.into())
-                    .unwrap();
+                workspace.work.lease = Some(WorkspaceWorkLease {
+                    holder: "old".into(),
+                    fence: workspace.work.next_fence,
+                    expires_at: MINUTE.into(),
+                });
+                workspace.work.next_fence += 1;
             }
             workspace.revision += 1;
             store

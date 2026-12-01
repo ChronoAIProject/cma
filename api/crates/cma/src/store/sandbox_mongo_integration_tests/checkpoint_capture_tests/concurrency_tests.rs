@@ -150,7 +150,7 @@ async fn child_writer_claims_invalidate_an_old_export_transaction_snapshot() {
         } else {
             let revision = workspace.revision;
             workspace.status = WorkspaceStatus::Removing;
-            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+            workspace.work = WorkspaceWorkState::new(NOW.into());
             workspace.revision += 1;
             store
                 .save_workspace(revision, workspace.clone())
@@ -258,7 +258,7 @@ async fn offline_export_and_child_writer_claims_reconcile_ambiguous_commits_once
         } else {
             let revision = workspace.revision;
             workspace.status = WorkspaceStatus::Removing;
-            workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+            workspace.work = WorkspaceWorkState::new(NOW.into());
             workspace.revision += 1;
             store
                 .save_workspace(revision, workspace.clone())

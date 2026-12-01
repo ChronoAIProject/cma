@@ -101,7 +101,7 @@ impl Fixture {
             .unwrap();
         let revision = workspace.revision;
         workspace.status = WorkspaceStatus::Removing;
-        workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Remove, NOW.into());
+        workspace.work = WorkspaceWorkState::new(NOW.into());
         workspace.revision += 1;
         self.store
             .save_workspace(revision, workspace.clone())
