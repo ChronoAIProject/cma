@@ -53,8 +53,6 @@ mod workspace_reconciliation;
 pub(crate) enum Phase {
     Provisioned,
     Installed,
-    RestorePending,
-    RestoreCredentialed,
     Credentialed,
 }
 
@@ -292,15 +290,7 @@ impl Supervisor {
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
-            Phase::RestorePending => {
-                let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(frame).await?;
-                proxies.start(self.credential.clone());
-                *self.phase.write().await = Phase::RestoreCredentialed;
-            }
-            Phase::RestoreCredentialed | Phase::Credentialed => {
-                self.credential.install(frame).await?
-            }
+            Phase::Credentialed => self.credential.install(frame).await?,
         }
         Ok(())
     }
