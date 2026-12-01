@@ -49,7 +49,7 @@ pub(super) fn scan(
             .map_err(|_| corrupt("runtime mutation journal filename is not UTF-8"))?;
         let kind = classify_name(&name)?;
         let path = entry.path();
-        let record = read_budgeted(&path, Some(budget))?
+        let record = read_record(&path)?
             .ok_or_else(|| corrupt("runtime mutation journal entry disappeared"))?;
         files.push(JournalFile { path, record, kind });
     }
@@ -187,13 +187,6 @@ pub(super) fn has_replacements(state_root: &Path, count: &mut usize, limit: usiz
 }
 
 pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
-    read_budgeted(path, None)
-}
-
-fn read_budgeted(
-    path: &Path,
-    budget: Option<&mut crate::mutation_recovery::ScanBudget>,
-) -> Result<Option<Record>> {
     let mut file = match open_no_follow(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -206,9 +199,6 @@ fn read_budgeted(
         return Err(corrupt(
             "runtime mutation journal entry is unsafe or oversized",
         ));
-    }
-    if let Some(budget) = budget {
-        budget.bytes(metadata.len())?;
     }
     let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     (&mut file)

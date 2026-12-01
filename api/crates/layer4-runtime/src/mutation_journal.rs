@@ -320,10 +320,7 @@ fn records(config: &RuntimeConfig) -> Result<Vec<Record>> {
 
 fn read_records(config: &RuntimeConfig, apply: bool) -> Result<Vec<Record>> {
     let mut files = Vec::new();
-    let mut budget = crate::mutation_recovery::ScanBudget::new(
-        config,
-        crate::mutation_recovery::journal_limit(config),
-    );
+    let mut budget = crate::mutation_recovery::ScanBudget::new(MAX_JOURNAL_ENTRIES);
     for root in crate::mutation_scope::roots(config)? {
         files.extend(io::scan(&root, &mut budget)?);
     }

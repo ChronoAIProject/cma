@@ -66,29 +66,6 @@ pub(crate) fn check_loaded(
     let proposed = occupancy(&journals, authority, incoming)?;
     let normal_journals = mutation_journal::MAX_JOURNAL_ENTRIES;
     let normal_authorities = mutation_authority::MAX_AUTHORITY_RECORDS;
-    if config.legacy_journal_recovery_enabled
-        && crate::mutation_recovery::eligible(&journals, authority, incoming)
-    {
-        baseline.require_headroom(
-            crate::mutation_recovery::JOURNALS,
-            crate::mutation_recovery::AUTHORITIES,
-        )?;
-        proposed.require_headroom(
-            crate::mutation_recovery::JOURNALS,
-            crate::mutation_recovery::AUTHORITIES,
-        )?;
-        if !baseline.fits(normal_journals, normal_authorities) {
-            tracing::info!(
-                journal_entries = baseline.journal_entries,
-                authority_records = baseline.authority_records,
-                missing_receipts = baseline.missing_receipts,
-                cleanup_receipts = baseline.cleanup_receipts,
-                incoming_operations = incoming.len(),
-                "runtime legacy ledger recovery envelope in use"
-            );
-        }
-        return Ok(());
-    }
     baseline.require_headroom(normal_journals, normal_authorities)?;
     proposed.require_headroom(normal_journals, normal_authorities)
 }
