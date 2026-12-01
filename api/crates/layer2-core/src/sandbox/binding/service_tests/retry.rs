@@ -177,9 +177,7 @@ async fn recovered_binding_retry_refuses_unsettled_or_changed_authority() {
                 })
             }
             3 => s.status = SandboxStatus::Failed,
-            4 => s
-                .work
-                .schedule(SandboxWorkStep::Activate, crate::now_rfc3339()),
+            4 => s.status = SandboxStatus::Provisioning,
             5 => s.owner = SubjectId::new("different-owner"),
             6 => s.credential.source = SandboxCredentialSource::Managed,
             7 => s.credential.key_generation += 1,
@@ -189,9 +187,7 @@ async fn recovered_binding_retry_refuses_unsettled_or_changed_authority() {
             }
             9 => s.credential.pending = s.credential.current.clone(),
             10 => w.status = WorkspaceStatus::Removed,
-            11 => w
-                .work
-                .schedule(WorkspaceWorkStep::Remove, crate::now_rfc3339()),
+            11 => w.status = WorkspaceStatus::Removing,
             _ => w.sandbox_id = SandboxId::generate(),
         }
         assert!(

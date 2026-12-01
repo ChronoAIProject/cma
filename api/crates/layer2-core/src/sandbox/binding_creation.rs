@@ -46,7 +46,7 @@ impl SandboxService {
                     ModelAccess::OwnCredentials => SandboxSignInState::Required,
                 },
             },
-            work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, at.clone()),
+            work: SandboxWorkState::settled(at.clone()),
             limits: SandboxLimits {
                 max_workspaces: content.max_workspaces,
                 max_agents_per_workspace: content.max_agents_per_workspace,
@@ -136,7 +136,7 @@ impl SandboxService {
         if !allowed {
             return Err(SandboxServiceError::InvalidState);
         }
-        let Some(mut sandbox) = self.store.get_sandbox(id).await.map_err(store_error)? else {
+        let Some(sandbox) = self.store.get_sandbox(id).await.map_err(store_error)? else {
             return Ok(true);
         };
         if sandbox.owner != binding.owner
@@ -150,26 +150,11 @@ impl SandboxService {
         if sandbox.status == SandboxStatus::Retiring {
             return Ok(false);
         }
-        let previous = sandbox.status;
-        let expected = sandbox.revision;
-        let at = crate::now_rfc3339();
-        sandbox
-            .begin_retirement(at.clone())
-            .map_err(|_| SandboxServiceError::InvalidState)?;
-        self.store
-            .commit(super::store::SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: expected,
-                sandbox: Box::new(sandbox),
-                event_at: at,
-                event: SandboxEventKind::StatusChanged {
-                    from: previous,
-                    to: SandboxStatus::Retiring,
-                },
-            })
+        let sealed = self
+            .store
+            .retire_owned_sandbox(&sandbox, &crate::now_rfc3339())
             .await
             .map_err(store_error)?;
-        Ok(false)
+        Ok(sealed.status == SandboxStatus::Retired)
     }
 }

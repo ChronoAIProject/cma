@@ -93,7 +93,7 @@ async fn eligibility_contract(reuse: bool) {
     paused.status = AgentStatus::Ready;
     paused.revision += 1;
     replace_agent_fixture(&store, &paused).await;
-    closing.work.schedule(AgentWorkStep::None, NOW.into());
+    closing.work.settle(NOW.into());
     closing.revision += 1;
     replace_agent_fixture(&store, &closing).await;
     reads.store(0, Ordering::SeqCst);
