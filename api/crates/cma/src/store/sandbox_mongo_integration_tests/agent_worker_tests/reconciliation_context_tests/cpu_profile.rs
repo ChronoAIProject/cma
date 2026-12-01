@@ -92,7 +92,7 @@ async fn production_shaped_idle_profile() {
     let mut senders = Vec::new();
     for agent in agents
         .iter()
-        .filter(|a| a.work.step == AgentWorkStep::None && a.status != AgentStatus::Paused)
+        .filter(|a| a.work.is_settled() && a.status != AgentStatus::Paused)
     {
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         senders.push(sender);
