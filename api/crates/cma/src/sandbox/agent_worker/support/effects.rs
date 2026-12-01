@@ -248,16 +248,14 @@ impl AgentOperationClaim {
         let sampling_started = tokio::time::Instant::now();
         let sample_deadline = sampling_started + ActiveOpLease::LEASE_DURATION / 2;
         let lease_reader = registered.startup_writes.scope(startup, scope_is_current);
-        let observe_custody = async {
-            if context.lease.phase == OpExecPhase::FencingRollback {
-                lease_reader.confirmed_rollback_lease(context).await
-            } else {
-                store.startup_custody(startup, None).await
-            }
-        };
-        let Some(incumbent) = tokio::time::timeout_at(sample_deadline, observe_custody)
-            .await
-            .map_err(|_| SandboxStoreError::Unavailable("Agent custody read expired".into()))??
+        // The timeout guard owns the execution cutoff. A current receiver
+        // still needs its live numbered lease to enter rollback at that cutoff.
+        let Some(incumbent) = tokio::time::timeout_at(
+            sample_deadline,
+            lease_reader.confirmed_timeout_lease(context),
+        )
+        .await
+        .map_err(|_| SandboxStoreError::Unavailable("Agent custody read expired".into()))??
         else {
             return Ok(Outcome::StaleFence);
         };
@@ -346,7 +344,7 @@ impl AgentOperationClaim {
                 if context.lease.phase == OpExecPhase::Executing {
                     let lease = tokio::time::timeout(
                         ActiveOpLease::LEASE_DURATION / 2,
-                        lease_reader.confirmed_rollback_lease(rollback),
+                        lease_reader.confirmed_timeout_lease(rollback),
                     )
                     .await
                     .map_err(|_| SandboxStoreError::Unavailable("Agent rollback custody read expired".into()))??;

@@ -80,7 +80,7 @@ pub(in crate::sandbox::agent_worker) trait StartupAttemptPersistence:
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
 
-    async fn confirmed_rollback_lease(
+    async fn confirmed_timeout_lease(
         &self,
         context: &OperationContext,
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError>;
