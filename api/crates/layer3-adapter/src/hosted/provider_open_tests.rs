@@ -73,6 +73,8 @@ async fn measure_open(
     let (request, control_response) = super::super::open::open_fixture();
     let expected_request = request.clone();
     let expected = control_response.clone();
+    let first_cursor = if resume { 3 } else { 1 };
+    let stream = uuid::Uuid::from_u128(1);
     let runtime = listener().await;
     let runtime_address = runtime.local_addr().expect("runtime address");
     let websocket_request = Arc::new(StdMutex::new(None));
@@ -139,16 +141,15 @@ async fn measure_open(
             "t": "ready", "wireVersion": 1,
             "lanes": ["ctl", "conv"], "agentId": "agent-1",
         });
-        let retained_wire = retained || owned || !resume;
-        if retained_wire {
-            ready["outputAcknowledgement"] = serde_json::json!({
-                "version": 1, "streamId": uuid::Uuid::from_u128(1),
-            });
+        ready["outputAcknowledgement"] = serde_json::json!({ "version": 1, "streamId": stream });
+        let mut boundary = super::super::open::fixture_ready_boundary(stream);
+        if resume {
+            boundary["boundary"]["acknowledged_through"] = (first_cursor - 1).into();
+            boundary["boundary"]["observed_through"] = (first_cursor - 1).into();
+            boundary["boundary"]["first_retained"] = first_cursor.into();
+            boundary["acknowledgedPayloadSha256"] = "b".repeat(64).into();
         }
-        if !resume {
-            ready["reattachedOutput"] =
-                super::super::open::fixture_ready_boundary(uuid::Uuid::from_u128(1));
-        }
+        ready["reattachedOutput"] = boundary;
         if owned {
             ready["managerOwnership"] = serde_json::json!({
                 "protocol": crate::owner_protocol::OWNER_PROTOCOL_VERSION,
@@ -161,12 +162,11 @@ async fn measure_open(
             .expect("Ready sends");
         let initialize = receive_websocket_json(&mut websocket).await;
         assert_eq!(initialize["method"], "initialize");
-        answer_policy(
+        reply_at(
             &mut websocket,
+            first_cursor,
             &initialize,
             serde_json::json!({}),
-            retained_wire,
-            1,
         )
         .await;
         let session = receive_websocket_json(&mut websocket).await;
@@ -176,16 +176,15 @@ async fn measure_open(
             session["params"]["cwd"],
             control_response.receipt.resources.worktree_path
         );
-        answer_policy(
+        reply_at(
             &mut websocket,
+            first_cursor + 1,
             &session,
             serde_json::json!({ "sessionId": "conversation-1" }),
-            retained_wire,
-            2,
         )
         .await;
         if retained {
-            retained_frame(&mut websocket, 3, serde_json::json!({
+            retained_frame(&mut websocket, first_cursor + 2, serde_json::json!({
                 "jsonrpc": "2.0", "method": "session/update", "params": {
                     "sessionId": "conversation-1", "update": {
                         "sessionUpdate": "agent_message_chunk", "content": {"type":"text", "text":"shared payload"},
@@ -225,7 +224,7 @@ async fn measure_open(
         let receipt = if resume {
             expected.clone()
         } else {
-            let mutation = crate::hosted::HostedMutation::OpenComplete(request);
+            let mutation = crate::hosted::HostedMutation::OpenComplete(request.clone());
             match transport.exchange_mutation(&handle, &mutation).await? {
                 crate::hosted::HostedMutationReceipt::OpenComplete(receipt) => receipt,
                 _ => panic!("expected OpenComplete receipt"),
@@ -235,17 +234,32 @@ async fn measure_open(
         let mut settings = super::super::open::attachment_settings();
         settings.output_json_budget = true;
         settings.shared_runtime_output = !shared;
-        transport
-            .attach_agent(
-                &handle,
-                &receipt.receipt.resources.agent_id,
-                receipt.authority_fence,
-                receipt.receipt.conversation_id.0.as_ref(),
-                &receipt.receipt.resources.worktree_path,
-                settings,
-                updates,
+        let attachment = transport.attach_agent(
+            &handle,
+            &receipt.receipt.resources.agent_id,
+            receipt.authority_fence,
+            receipt.receipt.conversation_id.0.as_ref(),
+            &receipt.receipt.resources.worktree_path,
+            settings,
+            updates,
+        );
+        if resume {
+            crate::hosted::with_hosted_attachment_identity(
+                crate::hosted::HostedAttachmentIdentity {
+                    runtime: handle.clone(),
+                    slot: receipt.receipt.resources.agent_id.clone(),
+                    authority_fence: receipt.authority_fence,
+                    boot_id: request.provenance.as_ref().unwrap().runtime.boot_id.clone(),
+                    rt_op_id: receipt.receipt.rt_op_id.clone(),
+                    conversation_id: receipt.receipt.conversation_id.clone(),
+                    stream_id: Some(stream),
+                },
+                attachment,
             )
             .await
+        } else {
+            attachment.await
+        }
     };
     let started = std::time::Instant::now();
     let result = if owned {
@@ -270,8 +284,9 @@ async fn measure_open(
             .is_some(),
         owned,
     );
-    if retained {
-        for cursor in 1..=3 {
+    if retained || resume {
+        let last_cursor = first_cursor + 1 + u64::from(retained);
+        for cursor in first_cursor..=last_cursor {
             let update = tokio::time::timeout(Duration::from_secs(2), received.recv())
                 .await
                 .unwrap()
@@ -280,7 +295,7 @@ async fn measure_open(
                 panic!("retained receipt required")
             };
             assert_eq!(receipt.source.cursor, cursor);
-            if cursor == 3 {
+            if retained && cursor == last_cursor {
                 let effect = update.expect("domain effect required");
                 assert_eq!(effect.is_shared(), shared);
                 assert_eq!(std::ptr::eq(&*effect, &*effect.clone()), shared);
@@ -315,24 +330,46 @@ async fn measure_open(
             0
         }
     );
+    let (observed, auth) = websocket_request
+        .lock()
+        .expect("WebSocket request record lock")
+        .take()
+        .unwrap();
+    let (path, query) = observed.split_once('?').unwrap();
+    assert_eq!(path, "/proxy/3001/runtime/agents/agent-1/conversation");
+    assert_eq!(auth.as_deref(), Some("provider-secret"));
+    let query: std::collections::BTreeMap<_, _> =
+        url::form_urlencoded::parse(query.as_bytes()).collect();
     assert_eq!(
-        websocket_request
-            .lock()
-            .expect("WebSocket request record lock")
-            .as_ref(),
-        Some(&(
-            format!(
-                "/proxy/3001/runtime/agents/agent-1/conversation?{}",
-                if resume {
-                    "outputAck=1".into()
-                } else {
-                    super::super::open::fixture_attachment_query(&"a".repeat(64))
-                },
-            ),
-            Some("provider-secret".into()),
-        ))
+        query.get("outputAck").map(|value| value.as_ref()),
+        Some("1")
+    );
+    assert_eq!(query.get("bootId").unwrap(), &"c".repeat(32));
+    assert_eq!(query.get("rtOpId").unwrap(), &"a".repeat(64));
+    assert_eq!(query.get("conversationId").unwrap(), "conversation-1");
+    assert_eq!(
+        query.get("streamId").map(|value| value.as_ref()),
+        resume.then_some(stream.to_string()).as_deref()
     );
     (elapsed, confirmations)
+}
+
+async fn reply_at(
+    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    cursor: u64,
+    request: &serde_json::Value,
+    result: serde_json::Value,
+) {
+    retained_frame(
+        socket,
+        cursor,
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "result": result,
+        }),
+    )
+    .await;
 }
 
 async fn retained_frame(
@@ -345,45 +382,6 @@ async fn retained_frame(
     frame.extend_from_slice(&cursor.to_be_bytes());
     frame.extend(serde_json::to_vec(&value).unwrap());
     socket.send(Message::Binary(frame)).await.unwrap();
-}
-
-async fn answer_policy(
-    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    request: &serde_json::Value,
-    result: serde_json::Value,
-    retained: bool,
-    cursor: u64,
-) {
-    if retained {
-        retained_frame(
-            socket,
-            cursor,
-            serde_json::json!({"jsonrpc":"2.0", "id":request["id"], "result":result}),
-        )
-        .await;
-    } else {
-        answer_websocket(socket, request, result).await;
-    }
-}
-
-async fn answer_websocket(
-    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    request: &serde_json::Value,
-    result: serde_json::Value,
-) {
-    let mut frame = vec![crate::hosted::acp::LANE_CONVERSATION];
-    frame.extend(
-        serde_json::to_vec(&serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": request["id"].clone(),
-            "result": result,
-        }))
-        .expect("ACP response serializes"),
-    );
-    socket
-        .send(Message::Binary(frame))
-        .await
-        .expect("ACP response sends");
 }
 
 pub(super) fn serve_endpoint_twice(
