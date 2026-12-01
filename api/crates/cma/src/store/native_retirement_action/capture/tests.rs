@@ -536,7 +536,7 @@ impl MongoSandboxStore {
         use layer2_core::bots::{BotChannel, BotState, BotStore};
         use layer2_core::profiles::{content_digest, AgentProvider, ProfileCapacityBounds};
         use layer2_core::sandbox::binding::{
-            map_profile, BindingState, BindingWork, ProviderBinding, ProviderBindingStore,
+            map_profile, BindingState, BindingStore, BindingWork, ProviderBinding,
         };
 
         let profile = serde_json::json!({

@@ -175,7 +175,7 @@ mod b5_mongo_contracts {
     async fn exercise_owned_route_retirement(check_rollback: bool) {
         use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
         use crate::store::outbox_debts::UnbindTarget;
-        use layer2_core::sandbox::binding::{BindingState, ProviderBindingStore};
+        use layer2_core::sandbox::binding::{BindingState, BindingStore};
         use layer2_core::sandbox::store::WorktreeStore;
         use layer2_core::sandbox::{AgentWorkStep, Worktree, WorktreeStatus};
 
