@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(test)]
 use std::path::PathBuf;
 
+#[cfg(test)]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +14,7 @@ mod codec;
 
 #[path = "mutation_journal_io.rs"]
 mod io;
+#[cfg(test)]
 #[path = "mutation_journal_lookup.rs"]
 mod lookup;
 #[path = "mutation_operation.rs"]
@@ -77,6 +80,7 @@ impl Record {
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 pub(crate) enum Begin<T> {
     New(Ticket),
     Started(Ticket),
@@ -86,25 +90,30 @@ pub(crate) enum Begin<T> {
 }
 
 #[derive(Debug, Clone)]
+#[cfg(test)]
 pub(crate) struct Ticket {
     path: PathBuf,
     record: Record,
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 pub(crate) struct Pending {
     pub operation: Operation,
     pub ticket: Ticket,
 }
 
+#[cfg(test)]
 pub(crate) fn admitted(config: &RuntimeConfig, operation: &Operation) -> Result<bool> {
     Ok(read_exact(config, operation)?.is_some())
 }
 
+#[cfg(test)]
 pub(crate) fn completed(config: &RuntimeConfig, operation: &Operation) -> Result<bool> {
     Ok(read_exact(config, operation)?.is_some_and(|record| record.status == Status::Completed))
 }
 
+#[cfg(test)]
 pub(crate) fn find_operation(
     config: &RuntimeConfig,
     operation_id: &str,
@@ -113,6 +122,7 @@ pub(crate) fn find_operation(
     lookup::find_by_id(config, operation_id, scope_subject)
 }
 
+#[cfg(test)]
 pub(crate) fn find_proof_record(
     config: &RuntimeConfig,
     operation_id: &str,
@@ -121,6 +131,7 @@ pub(crate) fn find_proof_record(
     lookup::find_for_proof(config, operation_id, scope_subject)
 }
 
+#[cfg(test)]
 fn read_exact(config: &RuntimeConfig, operation: &Operation) -> Result<Option<Record>> {
     validation::validate_operation(operation, config)?;
     let Some(record) = lookup::find(config, operation)? else {
@@ -134,6 +145,7 @@ pub(crate) fn validate_operation(config: &RuntimeConfig, operation: &Operation) 
     validation::validate_operation(operation, config)
 }
 
+#[cfg(test)]
 pub(crate) fn begin<T: DeserializeOwned>(
     config: &RuntimeConfig,
     operation: &Operation,
@@ -150,6 +162,7 @@ pub(crate) fn begin<T: DeserializeOwned>(
     create_started(config, operation)
 }
 
+#[cfg(test)]
 fn create_started<T: DeserializeOwned>(
     config: &RuntimeConfig,
     operation: &Operation,
@@ -181,6 +194,7 @@ fn create_started<T: DeserializeOwned>(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn started(config: &RuntimeConfig) -> Result<Vec<Pending>> {
     Ok(records(config)?
         .into_iter()
@@ -252,6 +266,7 @@ pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> 
     Ok(active.into_values().collect())
 }
 
+#[cfg(test)]
 impl Ticket {
     pub(crate) fn complete<T: Serialize>(mut self, receipt: &T) -> Result<()> {
         self.record.status = Status::Completed;
@@ -309,11 +324,13 @@ impl Ticket {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn inventory(config: &RuntimeConfig) -> Result<Vec<Operation>> {
     read_records(config, io::ReadMode::Inventory)
         .map(|records| records.iter().map(Record::operation).collect())
 }
 
+#[cfg(test)]
 fn records(config: &RuntimeConfig) -> Result<Vec<Record>> {
     crate::mutation_capacity::check_recovery(config)?;
     read_records(config, io::ReadMode::Recover)
@@ -352,6 +369,7 @@ fn read_records(config: &RuntimeConfig, mode: io::ReadMode) -> Result<Vec<Record
     Ok(records)
 }
 
+#[cfg(test)]
 fn resolve_existing<T: DeserializeOwned>(
     path: PathBuf,
     record: Record,
@@ -446,6 +464,7 @@ fn encode_record(record: &Record) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(test)]
 fn stored_failure(error: &RuntimeError) -> StoredFailure {
     StoredFailure {
         code: error.code.clone(),
@@ -454,6 +473,7 @@ fn stored_failure(error: &RuntimeError) -> StoredFailure {
     }
 }
 
+#[cfg(test)]
 fn stored_error(record: &Record) -> Result<RuntimeError> {
     record
         .failure

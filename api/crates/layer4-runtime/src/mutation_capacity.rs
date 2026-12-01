@@ -3,11 +3,17 @@
 //! Receipts never expire. An authority-only admission owns its missing journal
 //! slot, and every resource owns its eventual cleanup even after a failed or
 //! indeterminate create. No counter or new on-disk format is necessary.
+#[cfg(test)]
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 use crate::config::RuntimeConfig;
-use crate::failure::{Result, RuntimeError};
+#[cfg(test)]
+use crate::failure::Result;
+use crate::failure::RuntimeError;
+#[cfg(test)]
 use crate::mutation_authority::{self, Disposition, Record, ResourceKey};
+#[cfg(test)]
 use crate::mutation_journal::{self, Operation};
 
 pub(crate) const DETAIL: &str = "historical mutation journal exceeds its recovery limits";
@@ -17,6 +23,7 @@ pub(crate) fn exhausted() -> RuntimeError {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[cfg(test)]
 pub(crate) struct Occupancy {
     pub journal_entries: usize,
     pub missing_receipts: usize,
@@ -25,6 +32,7 @@ pub(crate) struct Occupancy {
     pub reserved_authority_records: usize,
 }
 
+#[cfg(test)]
 impl Occupancy {
     fn fits(&self, journals: usize, authorities: usize) -> bool {
         self.journal_entries + self.missing_receipts + self.cleanup_receipts < journals
@@ -51,11 +59,13 @@ impl Occupancy {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn check(config: &RuntimeConfig, incoming: &[Operation]) -> Result<()> {
     let authority = mutation_authority::records(config)?;
     check_loaded(config, &authority, incoming)
 }
 
+#[cfg(test)]
 pub(crate) fn check_loaded(
     config: &RuntimeConfig,
     authority: &[Record],
@@ -72,17 +82,20 @@ pub(crate) fn check_loaded(
 
 /// Recovery validates the same identities/reservations before reconciling any
 /// temporary or replaying effects, independently of normal admission headroom.
+#[cfg(test)]
 pub(crate) fn check_recovery(config: &RuntimeConfig) -> Result<()> {
     check(config, &[])
 }
 
 #[derive(Default)]
+#[cfg(test)]
 struct Resource {
     present: Option<Operation>,
     absent: Option<Operation>,
     cleanup: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn occupancy(
     journals: &[Operation],
     authority: &[Record],

@@ -1,12 +1,17 @@
 //! Async supervisor interface. Format selection happens once before serving.
+#[cfg(test)]
 mod ticket;
 pub(crate) use crate::mutation_ledger::ProcessFilter;
+#[cfg(test)]
 pub(crate) use ticket::Ticket;
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::{self as v1, Operation, Record, Status};
+use crate::mutation_journal as v1;
+#[cfg(test)]
+use crate::mutation_journal::{Operation, Record, Status};
 use crate::mutation_ledger::Ledger;
+#[cfg(test)]
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 
@@ -16,16 +21,19 @@ pub(crate) struct Store {
     retirement: Option<crate::retirement_format::Reader>,
 }
 #[derive(Default)]
+#[cfg(test)]
 pub(crate) struct Cursor {
     scope: u64,
     after: String,
     done: bool,
 }
+#[cfg(test)]
 pub(crate) struct Pending {
     pub(crate) operation: Operation,
     pub(crate) ticket: Ticket,
 }
 #[derive(Debug)]
+#[cfg(test)]
 pub(crate) enum Begin<T> {
     New(Ticket),
     Started(Ticket),
@@ -96,6 +104,7 @@ impl Store {
         })?;
         Ok(ledger)
     }
+    #[cfg(test)]
     pub(crate) async fn admit(&self, fence: u64, operations: &[Operation]) -> Result<()> {
         self.authorize_retirement(operations).await?;
         match &self.ledger {
@@ -109,6 +118,7 @@ impl Store {
             },
         }
     }
+    #[cfg(test)]
     pub(crate) async fn admitted(&self, operation: &Operation) -> Result<bool> {
         self.authorize_retirement(std::slice::from_ref(operation))
             .await?;
@@ -118,6 +128,7 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn completed(&self, operation: &Operation) -> Result<bool> {
         self.authorize_retirement(std::slice::from_ref(operation))
             .await?;
@@ -127,6 +138,7 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn find_operation(
         &self,
         operation_id: String,
@@ -143,6 +155,7 @@ impl Store {
             None => v1::find_operation(&self.config, &operation_id, &operation.subject),
         }
     }
+    #[cfg(test)]
     pub(crate) async fn find_process_proof_record(
         &self,
         operation_id: String,
@@ -160,6 +173,7 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn has_process_writer(
         &self,
         agent_id: &str,
@@ -176,6 +190,7 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn begin<T: DeserializeOwned>(
         &self,
         operation: &Operation,
@@ -206,6 +221,7 @@ impl Store {
             Status::Indeterminate => Begin::Indeterminate(entry.record.error()?),
         })
     }
+    #[cfg(test)]
     pub(crate) async fn recovery_fence(&self, operation: &Operation) -> Result<Option<u64>> {
         self.authorize_retirement(std::slice::from_ref(operation))
             .await?;
@@ -214,6 +230,7 @@ impl Store {
             None => crate::mutation_authority::recovery_fence(&self.config, operation),
         }
     }
+    #[cfg(test)]
     pub(crate) async fn started(&self, cursor: &mut Cursor) -> Result<Vec<Pending>> {
         self.require_serving().await?;
         if cursor.done {
@@ -272,6 +289,7 @@ impl Store {
             }))
     }
 
+    #[cfg(test)]
     async fn authorize_retirement(&self, operations: &[Operation]) -> Result<()> {
         self.verify()?;
         if let Some(retirement) = &self.retirement {

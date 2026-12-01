@@ -1,29 +1,41 @@
+#[cfg(test)]
 use std::fs::{File, OpenOptions};
+#[cfg(test)]
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
-use super::{corrupt, io_error, Disposition, Record, ResourceKey, MAX_AUTHORITY_BYTES};
+#[cfg(test)]
+use super::{corrupt, io_error, MAX_AUTHORITY_BYTES};
+use super::{Disposition, Record, ResourceKey};
+#[cfg(test)]
 use crate::failure::{Result, RuntimeError};
 
 const DIRECTORY: &str = "mutation-authority";
+#[cfg(test)]
 const TEMP_PREFIX: &str = ".authority-";
+#[cfg(test)]
 const TEMP_SUFFIX: &str = ".tmp";
+#[cfg(test)]
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(test)]
 pub(super) struct AuthorityFile {
     pub path: PathBuf,
     pub record: Record,
 }
 
 #[derive(Clone, Copy)]
+#[cfg(test)]
 pub(super) enum TemporaryFiles {
     Remove,
     Refuse,
 }
 
+#[cfg(test)]
 pub(super) fn scan(
     state_root: &Path,
     budget: &mut crate::mutation_recovery::ScanBudget,
@@ -82,6 +94,7 @@ pub(super) fn scan(
     Ok(files)
 }
 
+#[cfg(test)]
 pub(super) fn persist_new(state_root: &Path, record: &Record) -> Result<()> {
     let directory = prepare_directory(state_root)?;
     let canonical = record_path(state_root, record);
@@ -123,6 +136,7 @@ pub(super) fn persist_new(state_root: &Path, record: &Record) -> Result<()> {
         .map_err(|error| io_error("remove mutation authority temporary file", error))
 }
 
+#[cfg(test)]
 pub(super) fn sync_record(path: &Path) -> Result<()> {
     crate::fs_durability::sync_file(path)
         .map_err(|error| io_error("sync retained mutation authority", error))?;
@@ -133,6 +147,7 @@ pub(super) fn sync_record(path: &Path) -> Result<()> {
         .map_err(|error| io_error("sync retained mutation authority directory", error))
 }
 
+#[cfg(test)]
 fn read_record(path: &Path) -> Result<Record> {
     let mut file =
         open_no_follow(path).map_err(|error| io_error("open mutation authority record", error))?;
@@ -154,6 +169,7 @@ fn read_record(path: &Path) -> Result<Record> {
         .map_err(|error| corrupt(&format!("decode mutation authority record: {error}")))
 }
 
+#[cfg(test)]
 fn prepare_directory(state_root: &Path) -> Result<PathBuf> {
     let directory = state_root.join(DIRECTORY);
     crate::fs_durability::create_dir_all(&directory)
@@ -213,6 +229,7 @@ fn field(digest: &mut Sha256, value: &str) {
     digest.update(value.as_bytes());
 }
 
+#[cfg(test)]
 fn temporary_path(directory: &Path) -> PathBuf {
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     directory.join(format!(
@@ -221,6 +238,7 @@ fn temporary_path(directory: &Path) -> PathBuf {
     ))
 }
 
+#[cfg(test)]
 fn open_no_follow(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -232,11 +250,13 @@ fn open_no_follow(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+#[cfg(test)]
 fn canonical_name(name: &str) -> bool {
     name.strip_suffix(".json")
         .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(lower_hex))
 }
 
+#[cfg(test)]
 fn temporary_name(name: &str) -> bool {
     name.starts_with(TEMP_PREFIX)
         && name.ends_with(TEMP_SUFFIX)
@@ -246,6 +266,7 @@ fn temporary_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
 }
 
+#[cfg(test)]
 fn lower_hex(byte: u8) -> bool {
     byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }

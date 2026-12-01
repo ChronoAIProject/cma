@@ -1,3 +1,4 @@
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -8,6 +9,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_journal::{self, Operation, Subject};
 
+#[cfg(test)]
 #[path = "mutation_authority_fold.rs"]
 mod fold;
 #[path = "mutation_authority_io.rs"]
@@ -108,6 +110,7 @@ impl Record {
 }
 
 /// Durably admit mutation authority before recovery, preflight, or resource effects.
+#[cfg(test)]
 pub(crate) fn admit(
     config: &RuntimeConfig,
     authority_fence: u64,
@@ -117,6 +120,7 @@ pub(crate) fn admit(
 }
 
 /// Reserve the entire preparation pair before admitting either original intent.
+#[cfg(test)]
 pub(crate) fn admit_many(
     config: &RuntimeConfig,
     authority_fence: u64,
@@ -134,6 +138,7 @@ pub(crate) fn admit_many(
     admit_once(config, authority_fence, operations, true)
 }
 
+#[cfg(test)]
 fn admit_once(
     config: &RuntimeConfig,
     authority_fence: u64,
@@ -184,6 +189,7 @@ fn admit_once(
 }
 
 /// Return the current acknowledgement fence when a started operation still owns authority.
+#[cfg(test)]
 pub(crate) fn recovery_fence(config: &RuntimeConfig, operation: &Operation) -> Result<Option<u64>> {
     mutation_journal::validate_operation(config, operation)?;
     let (resource, _) = resource_operation(operation);
@@ -198,6 +204,7 @@ pub(crate) fn recovery_fence(config: &RuntimeConfig, operation: &Operation) -> R
     )
 }
 
+#[cfg(test)]
 pub(crate) fn has_process_writer(config: &RuntimeConfig, key: &ResourceKey) -> Result<bool> {
     Ok(
         files_with_temporary_policy(config, io::TemporaryFiles::Refuse)?
@@ -266,14 +273,17 @@ pub(super) fn current<'a>(records: impl Iterator<Item = &'a Record>) -> Option<&
     })
 }
 
+#[cfg(test)]
 pub(crate) fn records(config: &RuntimeConfig) -> Result<Vec<Record>> {
     files(config).map(|files| files.into_iter().map(|file| file.record).collect())
 }
 
+#[cfg(test)]
 fn files(config: &RuntimeConfig) -> Result<Vec<io::AuthorityFile>> {
     files_with_temporary_policy(config, io::TemporaryFiles::Remove)
 }
 
+#[cfg(test)]
 fn files_with_temporary_policy(
     config: &RuntimeConfig,
     temporary: io::TemporaryFiles,
@@ -433,6 +443,7 @@ pub(super) fn corrupt(detail: &str) -> RuntimeError {
     RuntimeError::rejected("mutation_authority_corrupt", detail)
 }
 
+#[cfg(test)]
 pub(super) fn io_error(operation: &'static str, error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable(
         "mutation_authority_unavailable",
