@@ -194,6 +194,31 @@ fn f32_valid_sample_shape_does_not_authorize_another_manifest_or_run() {
     }
 }
 
+#[test]
+fn a_changed_input_cannot_be_reindexed_as_verified() {
+    use crate::alv2::gate::checksums;
+
+    let frozen = FrozenInput::new();
+    let directory = frozen.refresh_checksums();
+    let index = directory.join("checksums.txt");
+    let original_index = fs::read(&index).unwrap();
+    let verified = checksums::verify(directory).unwrap();
+    assert!(verified.matches(&EvidenceBundle::read(directory).unwrap().input_digests));
+    let mut sample = frozen.sample.clone();
+    sample.reason_code = fixture::id("changed-after-verification");
+    fs::write(
+        directory.join("samples.jsonl"),
+        format!("{}\n", serde_json::to_string(&sample).unwrap()),
+    )
+    .unwrap();
+    assert!(!verified.matches(&EvidenceBundle::read(directory).unwrap().input_digests));
+    assert_eq!(
+        checksums::write_for_verified(directory, &verified),
+        Err(checksums::Error::DigestMismatch)
+    );
+    assert_eq!(fs::read(index).unwrap(), original_index);
+}
+
 fn review_packet(directory: &Path, report: &Report) -> Value {
     let decision = |role, name: &str| {
         let bytes = name.as_bytes();

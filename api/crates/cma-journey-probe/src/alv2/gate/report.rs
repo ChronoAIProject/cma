@@ -375,14 +375,20 @@ pub(super) fn missing(check_id: &str) -> Check {
     }
 }
 
-pub(super) fn write(directory: &Path, report: &Report, manifest: &Manifest) -> Result<()> {
+pub(super) fn write(
+    directory: &Path,
+    report: &Report,
+    manifest: &Manifest,
+    inputs: &super::checksums::FrozenInputs,
+) -> Result<()> {
     let mut json =
         serde_json::to_vec_pretty(report).map_err(|_| Error::Invalid("qualification report"))?;
     json.push(b'\n');
     write_if_new(&directory.join("summary.json"), &json)?;
     let markdown = super::human_report::render(report, manifest);
     write_if_new(&directory.join("summary.md"), markdown.as_bytes())?;
-    super::checksums::write(directory).map_err(|_| Error::Invalid("qualification checksum index"))
+    super::checksums::write_for_verified(directory, inputs)
+        .map_err(|_| Error::Invalid("qualification checksum index"))
 }
 
 fn write_if_new(path: &Path, bytes: &[u8]) -> Result<()> {

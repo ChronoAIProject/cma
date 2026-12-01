@@ -48,7 +48,7 @@ pub(super) fn plan(lane: &Path, scope: &Scope, evidence: &Path) -> Result<(), &'
 
 pub(super) fn verify(directory: &Path) -> Result<(), &'static str> {
     match checksums::verify(directory) {
-        Ok(()) => verify_frozen_bundle(directory),
+        Ok(inputs) => verify_frozen_bundle(directory, &inputs),
         Err(checksums::Error::Malformed) => Err("qualification evidence checksum index is invalid"),
         Err(checksums::Error::DigestMismatch) => Err("qualification evidence checksum mismatch"),
         Err(checksums::Error::Io(kind)) if kind == io::ErrorKind::NotFound => {
@@ -58,15 +58,23 @@ pub(super) fn verify(directory: &Path) -> Result<(), &'static str> {
     }
 }
 
-fn verify_frozen_bundle(directory: &Path) -> Result<(), &'static str> {
+fn verify_frozen_bundle(
+    directory: &Path,
+    inputs: &checksums::FrozenInputs,
+) -> Result<(), &'static str> {
     use crate::alv2::{
         evidence::{Error, EvidenceBundle},
         types::Verdict,
     };
     let verified = (|| {
         let bundle = EvidenceBundle::read(directory)?;
+        if !inputs.matches(&bundle.input_digests) {
+            return Err(Error::Invalid(
+                "qualification inputs changed during verification",
+            ));
+        }
         let report = report::compute(directory, &bundle)?;
-        report::write(directory, &report, &bundle.manifest)?;
+        report::write(directory, &report, &bundle.manifest, inputs)?;
         let review = review::verify(directory, &report, |decision, _| {
             tracing::debug!(
                 role = ?decision.role,

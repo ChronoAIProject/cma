@@ -63,7 +63,7 @@ fn diagnostic_cannot_authorize_full_gate() {
     let lane = root.path().join("lane.json");
     fs::write(&lane, b"{}").unwrap();
     frozen_inputs(root.path());
-    assert_eq!(checksums::verify(root.path()), Ok(()));
+    assert!(checksums::verify(root.path()).is_ok());
     assert!(verify(root.path()).is_err());
     assert!(!root.path().join("summary.json").exists());
 }

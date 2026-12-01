@@ -1,6 +1,7 @@
+use crate::alv2::types::FileDigest;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -30,11 +31,28 @@ impl From<io::Error> for Error {
     }
 }
 
-pub(super) fn verify(directory: &Path) -> Result<(), Error> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FrozenInputs(BTreeMap<String, String>);
+
+impl FrozenInputs {
+    pub(super) fn matches(&self, observed: &[FileDigest]) -> bool {
+        self.0.iter().all(|(path, digest)| {
+            let mut rows = observed
+                .iter()
+                .filter(|file| file.path.as_str() == path.as_str());
+            rows.next()
+                .is_some_and(|file| file.sha256.as_str() == digest.as_str())
+                && rows.next().is_none()
+        })
+    }
+}
+
+pub(super) fn verify(directory: &Path) -> Result<FrozenInputs, Error> {
     let root = directory.canonicalize()?;
     let index = bundle_file(&root, "checksums.txt")?;
     let mut names = BTreeSet::new();
     let mut paths = BTreeSet::from([index.clone()]);
+    let mut inputs = BTreeMap::new();
     let mut missing = false;
     let mut mismatched = false;
 
@@ -56,15 +74,18 @@ pub(super) fn verify(directory: &Path) -> Result<(), Error> {
             return Err(Error::Malformed);
         }
         mismatched |= hash_file(&path)? != digest;
+        if REQUIRED_INPUTS.contains(&name) {
+            inputs.insert(name.to_owned(), digest.to_owned());
+        }
     }
 
     if mismatched {
         return Err(Error::DigestMismatch);
     }
-    if missing || REQUIRED_INPUTS.iter().any(|path| !names.contains(*path)) {
+    if missing || inputs.len() != REQUIRED_INPUTS.len() {
         return Err(Error::Io(io::ErrorKind::NotFound));
     }
-    Ok(())
+    Ok(FrozenInputs(inputs))
 }
 
 fn parse(line: &str) -> Result<(&str, &str), Error> {
@@ -109,6 +130,14 @@ fn hash_file(path: &Path) -> io::Result<String> {
 }
 
 pub(super) fn write(directory: &Path) -> Result<(), Error> {
+    write_index(directory, None)
+}
+
+pub(super) fn write_for_verified(directory: &Path, inputs: &FrozenInputs) -> Result<(), Error> {
+    write_index(directory, Some(inputs))
+}
+
+fn write_index(directory: &Path, inputs: Option<&FrozenInputs>) -> Result<(), Error> {
     let root = directory.canonicalize()?;
     let index = root.join("checksums.txt");
     let mut files = Vec::new();
@@ -120,6 +149,7 @@ pub(super) fn write(directory: &Path) -> Result<(), Error> {
             .write(true)
             .create_new(true)
             .open(&pending)?;
+        let mut preserved = 0;
         for file in files {
             if file == index {
                 continue;
@@ -127,7 +157,17 @@ pub(super) fn write(directory: &Path) -> Result<(), Error> {
             let path = file.strip_prefix(&root).map_err(|_| Error::Malformed)?;
             let path = path.to_str().ok_or(Error::Malformed)?;
             bundle_file(&root, path)?;
-            writeln!(output, "{}  {path}", hash_file(&file)?)?;
+            let digest = hash_file(&file)?;
+            if let Some(expected) = inputs.and_then(|inputs| inputs.0.get(path)) {
+                if &digest != expected {
+                    return Err(Error::DigestMismatch);
+                }
+                preserved += 1;
+            }
+            writeln!(output, "{digest}  {path}")?;
+        }
+        if inputs.is_some_and(|inputs| preserved != inputs.0.len()) {
+            return Err(Error::Io(io::ErrorKind::NotFound));
         }
         output.sync_all()?;
         fs::rename(&pending, index)?;
