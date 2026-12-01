@@ -1,6 +1,8 @@
 use super::*;
 use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
-use crate::sandbox::agent_worker::support::lifecycle_failure::confirm_startup_readback;
+use crate::sandbox::agent_worker::support::lifecycle_failure::{
+    confirm_startup_readback, purge_refusal,
+};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, OperationResource, QuiescenceTarget,
 };
@@ -34,6 +36,21 @@ fn startup_write_readback_requires_a_committed_witness_under_current_scope() {
             Err(SandboxStoreError::Unavailable(_))
         ));
     }
+}
+
+#[test]
+fn startup_purge_distinguishes_lost_authority_from_missing_proof() {
+    use layer3_adapter::AdapterError;
+
+    assert!(matches!(
+        purge_refusal(AdapterError::StaleFence { current_fence: 3 }),
+        Some(Confirmed::StaleFence)
+    ));
+    assert!(matches!(
+        purge_refusal(AdapterError::AccessRevoked),
+        Some(Confirmed::Superseded)
+    ));
+    assert!(purge_refusal(AdapterError::Unavailable("fixture".into())).is_none());
 }
 
 fn scoped_start_claim() -> AgentOperationClaim {

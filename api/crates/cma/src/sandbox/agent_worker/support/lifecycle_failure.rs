@@ -924,7 +924,7 @@ impl AgentOperationClaim {
         worker: &AgentWorker,
         persistence: &ScopedTimeout<'_>,
         rollback: &OperationContext,
-    ) -> Result<Option<QuiescenceProof>, ExecError> {
+    ) -> Result<Option<Confirmed<QuiescenceProof>>, ExecError> {
         let QuiescenceTarget::AgentSlot {
             slot,
             authority_fence,
@@ -935,19 +935,19 @@ impl AgentOperationClaim {
         };
         let scope_is_current = persistence.scope_is_current;
         if !scope_is_current() {
-            return Ok(None);
+            return Ok(Some(Confirmed::Superseded));
         }
-        let Some(plan) = persistence
+        let plan = persistence
             .writes
             .custody
             .reserve_startup_purge(persistence.claim, rollback, scope_is_current)
-            .await?
-        else {
+            .await?;
+        if !scope_is_current() {
+            return Ok(Some(Confirmed::Superseded));
+        }
+        let Some(plan) = plan else {
             return Ok(None);
         };
-        if !scope_is_current() {
-            return Ok(None);
-        }
         if plan.authority_fence <= *authority_fence
             || !self.matches_provenance(&plan.provenance, plan.authority_fence)
         {
@@ -965,7 +965,7 @@ impl AgentOperationClaim {
         );
         let runtime = match self.inspect_claimed_runtime(worker).await {
             Ok(runtime) => runtime,
-            Err(_) => return Ok(None),
+            Err(error) => return Ok(purge_refusal(error)),
         };
         let Some(mut startup) = self.startup.as_deref().cloned() else {
             return Err(ExecError::MismatchedProof);
@@ -977,10 +977,10 @@ impl AgentOperationClaim {
             .startup_custody(&startup, None)
             .await?;
         if custody.is_none() {
-            return Ok(None);
+            return Ok(Some(Confirmed::StaleFence));
         }
         if !scope_is_current() {
-            return Ok(None);
+            return Ok(Some(Confirmed::Superseded));
         }
         let reply = match worker
             .dependencies
@@ -989,9 +989,11 @@ impl AgentOperationClaim {
             .await
         {
             Ok(reply) => reply,
-            Err(_) => return Ok(None),
+            Err(error) => return Ok(purge_refusal(error)),
         };
-        Self::verify_purge_reply(rollback, plan.authority_fence, reply).map(Some)
+        Self::verify_purge_reply(rollback, plan.authority_fence, reply)
+            .map(Confirmed::Applied)
+            .map(Some)
     }
 
     pub(in crate::sandbox) fn verify_purge_reply(
@@ -1031,5 +1033,13 @@ impl AgentOperationClaim {
             },
         )
         .ok_or(ExecError::MismatchedProof)
+    }
+}
+
+pub(in crate::sandbox) fn purge_refusal(error: AdapterError) -> Option<Confirmed<QuiescenceProof>> {
+    match error {
+        AdapterError::StaleFence { .. } => Some(Confirmed::StaleFence),
+        AdapterError::AccessRevoked => Some(Confirmed::Superseded),
+        _ => None,
     }
 }

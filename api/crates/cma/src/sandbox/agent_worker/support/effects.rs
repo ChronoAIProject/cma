@@ -315,7 +315,18 @@ impl AgentOperationClaim {
             },
             async |rollback| {
                 rolling_back.store(true, Ordering::Release);
-                self.purge(worker, &persistence, rollback).await
+                match self.purge(worker, &persistence, rollback).await? {
+                    None => Ok(None),
+                    Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => Ok(Some(proof)),
+                    Some(Confirmed::StaleFence) => {
+                        let _ = stopped.set(Ok(Outcome::StaleFence));
+                        Ok(None)
+                    }
+                    Some(Confirmed::Superseded) => {
+                        let _ = stopped.set(Ok(Outcome::Superseded));
+                        Ok(None)
+                    }
+                }
             },
             async |receipt: VerifiedAgentOpen| {
                 if !scope_is_current() {
