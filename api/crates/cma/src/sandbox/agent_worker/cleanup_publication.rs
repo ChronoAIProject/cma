@@ -2,8 +2,9 @@ use super::{
     support::{adapter_failure, bump_log_sequence, claimed_fence, WorkerFailure},
     AgentWorker,
 };
-use crate::sandbox::agent_process_proof::{prove_closed, CloseProofError, CloseProofPurpose};
+use crate::sandbox::live_agent_stopper::DurableAgentControlReceipt;
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationParents, SandboxStoreError,
     VersionedWorktree,
@@ -12,9 +13,80 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentStopReason, AgentWorkStep, SandboxEventKind,
     WorktreeStatus,
 };
+use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
+use layer3_adapter::wire::FencedRequest;
+use layer3_adapter::AgentSlot;
 use std::time::SystemTime;
 
 impl AgentWorker {
+    pub(in crate::sandbox::agent_worker) async fn dispatch_owner_stop(
+        &self,
+        agent: &Agent,
+        lease: &ActiveOpLease,
+    ) -> Result<(DurableAgentControlReceipt, AgentWorkPublicationParents), WorkerFailure> {
+        let invalid = || {
+            WorkerFailure::retryable(
+                "agent_stop_lineage_changed",
+                "owner Stop has no current retained runtime",
+            )
+        };
+        if lease.op_kind != MajorOpKind::StopAgent
+            || lease.phase != OpExecPhase::Executing
+            || agent.requested_stop_reason != Some(AgentStopReason::Owner)
+        {
+            return Err(invalid());
+        }
+        let context = self.owner_stop_context(agent).await?.ok_or_else(invalid)?;
+        let runtime = context.sandbox.runtime.as_ref().ok_or_else(invalid)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| *generation > 0)
+            .ok_or_else(invalid)?;
+        let boot_id = runtime
+            .boot_id
+            .clone()
+            .filter(|boot| !boot.is_empty())
+            .ok_or_else(invalid)?;
+        let home_identity = context
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or_else(invalid)?
+            .identity()
+            .map_err(adapter_failure)?;
+        let request = FencedRequest::new_v4(
+            lease.op_fence,
+            StopAgentPayload {
+                rt_op_id: lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("stop_agent")
+                    .to_string(),
+                slot: AgentSlot::new(agent.id.as_str()),
+            },
+            MutationProvenance {
+                originating_fence: lease.originating_fence(),
+                runtime: RuntimeIdentity {
+                    sandbox_id: context.sandbox.id.to_string(),
+                    generation,
+                    home_identity,
+                    boot_id,
+                },
+                workspace_id: Some(context.workspace.id.to_string()),
+            },
+        );
+        let response = self
+            .dependencies
+            .adapter
+            .stop_agent(&context.runtime, &request)
+            .await
+            .map_err(adapter_failure)?;
+        let acknowledgement =
+            DurableAgentControlReceipt::stop(&request, response).map_err(adapter_failure)?;
+        Ok((acknowledgement, context.publication_parents()))
+    }
+
     async fn prove_owner_stop(
         &self,
         agent: &Agent,
@@ -22,27 +94,8 @@ impl AgentWorker {
         if !self.config.owner_stop_settlement_enabled
             || agent.requested_stop_reason != Some(AgentStopReason::Owner)
             || agent.conversation.active_turn.is_none()
-            || !agent
-                .work
-                .receipts
-                .iter()
-                .any(|receipt| receipt.step == AgentWorkStep::CloseProcess)
         {
             return Ok(None);
-        }
-        match self.dependencies.store.has_owner_stop_receipt(agent).await {
-            Ok(true) => {}
-            Ok(false) => return Ok(None),
-            Err(SandboxStoreError::Unavailable(detail)) => {
-                return Err(WorkerFailure::retryable("agent_store_unavailable", detail));
-            }
-            Err(SandboxStoreError::Conflict) => {
-                return Err(WorkerFailure::retryable(
-                    "agent_store_unavailable",
-                    "owner stop receipt observation conflicted",
-                ));
-            }
-            Err(_) => return Ok(None),
         }
         let Some(context) = (match self.owner_stop_context(agent).await {
             Ok(context) => context,
@@ -51,27 +104,17 @@ impl AgentWorker {
         }) else {
             return Ok(None);
         };
-        match prove_closed(
-            self.dependencies.adapter.as_ref(),
-            agent,
-            &context.sandbox,
-            &context.workspace,
-            &context.worktree,
-            &context.runtime,
-            CloseProofPurpose::SettleStop,
-        )
-        .await
-        {
-            Ok(_) => Ok(Some(context.publication_parents())),
-            Err(CloseProofError::Unproved) => Ok(None),
-            Err(CloseProofError::Adapter(error)) => {
-                let failure = adapter_failure(error);
-                if failure.is_retryable() {
-                    Err(failure)
-                } else {
-                    Ok(None)
-                }
+        match self.dependencies.store.has_owner_stop_receipt(agent).await {
+            Ok(true) => Ok(Some(context.publication_parents())),
+            Ok(false) => Ok(None),
+            Err(SandboxStoreError::Unavailable(detail)) => {
+                Err(WorkerFailure::retryable("agent_store_unavailable", detail))
             }
+            Err(SandboxStoreError::Conflict) => Err(WorkerFailure::retryable(
+                "agent_store_unavailable",
+                "owner Stop acknowledgement changed during settlement",
+            )),
+            Err(_) => Ok(None),
         }
     }
 

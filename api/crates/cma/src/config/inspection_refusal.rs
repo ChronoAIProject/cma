@@ -10,8 +10,14 @@ const MAX_WINDOW: Duration = Duration::from_secs(45 * 60);
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct InspectionRefusalControl {
     sandbox_id: SandboxId,
-    step: AgentWorkStep,
+    target: InspectionRefusalTarget,
     expires_at: SystemTime,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InspectionRefusalTarget {
+    ProcessClose,
+    ConnectionPublication,
 }
 
 impl InspectionRefusalControl {
@@ -40,10 +46,10 @@ impl InspectionRefusalControl {
         {
             return None;
         }
-        let (step, expires_at) = rest.split_once(':')?;
-        let step = match step {
-            "CloseProcess" => AgentWorkStep::CloseProcess,
-            "PublishConnection" => AgentWorkStep::PublishConnection,
+        let (target, expires_at) = rest.split_once(':')?;
+        let target = match target {
+            "CloseProcess" => InspectionRefusalTarget::ProcessClose,
+            "PublishConnection" => InspectionRefusalTarget::ConnectionPublication,
             _ => return None,
         };
         let expires_at = UNIX_EPOCH.checked_add(Duration::from_secs(expires_at.parse().ok()?))?;
@@ -52,7 +58,7 @@ impl InspectionRefusalControl {
         }
         Some(Self {
             sandbox_id: SandboxId(sandbox_id.into()),
-            step,
+            target,
             expires_at,
         })
     }
@@ -62,7 +68,30 @@ impl InspectionRefusalControl {
         sandbox_id: &SandboxId,
         step: AgentWorkStep,
     ) -> Option<SystemTime> {
-        (&self.sandbox_id == sandbox_id && self.step == step).then_some(self.expires_at)
+        match step {
+            AgentWorkStep::CloseProcess => self.process_close_expiry(sandbox_id),
+            AgentWorkStep::PublishConnection => self.connection_publication_expiry(sandbox_id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn process_close_expiry(&self, sandbox_id: &SandboxId) -> Option<SystemTime> {
+        self.expiry_for_target(sandbox_id, InspectionRefusalTarget::ProcessClose)
+    }
+
+    pub(crate) fn connection_publication_expiry(
+        &self,
+        sandbox_id: &SandboxId,
+    ) -> Option<SystemTime> {
+        self.expiry_for_target(sandbox_id, InspectionRefusalTarget::ConnectionPublication)
+    }
+
+    fn expiry_for_target(
+        &self,
+        sandbox_id: &SandboxId,
+        target: InspectionRefusalTarget,
+    ) -> Option<SystemTime> {
+        (&self.sandbox_id == sandbox_id && self.target == target).then_some(self.expires_at)
     }
 }
 
