@@ -54,8 +54,8 @@ impl Fixture {
         let ambient = self.root.join(format!("ambient-{uid}"));
         let directory = ambient.join("cma-checkpoints/runtime-state");
         std::fs::create_dir_all(&directory).unwrap();
-        let request = InstallRequest::new("image-build-install", vec![]);
-        let receipt = InstallReceipt {
+        let request = layer3_adapter::InstallRequest::new("image-build-install", vec![]);
+        let receipt = layer3_adapter::InstallReceipt {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
             commands: vec![],
