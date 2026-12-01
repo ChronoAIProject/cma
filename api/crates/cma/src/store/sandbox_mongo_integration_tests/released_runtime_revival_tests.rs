@@ -65,11 +65,11 @@ impl MongoSandboxStore {
 
 async fn verify_op6_admission_keeps_the_running_generation_and_home() {
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
-    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
     use crate::store::sandbox_transactions::ApplyError;
+    use layer2_core::sandbox::SandboxStatus;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
-    use layer2_core::sandbox::SandboxStatus;
     use mongodb::bson::doc;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -160,7 +160,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     use crate::store::sandbox_controls::atomic_pause_revive::{
         ReviveBatchDispatch, SameImageRevive,
     };
-    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
     use crate::store::sandbox_transactions::ApplyError;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -245,6 +245,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
             .home_identity
             .clone(),
         payload_sha256: "c".repeat(64),
+        tombstones: Vec::new(),
     };
     for _ in 0..2 {
         start_transaction(&mut session).await.unwrap();
@@ -339,8 +340,8 @@ fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
         RUNTIME_BOOTSTRAP_VERSION_LABEL, RUNTIME_HOME_LAYOUT_VERSION,
     };
     use layer3_adapter::{
-        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
-        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
+        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION, RuntimeImage,
     };
 
     let mut sandbox = active_sandbox(id);

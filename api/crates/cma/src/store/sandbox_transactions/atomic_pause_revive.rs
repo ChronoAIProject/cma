@@ -14,8 +14,11 @@ use layer2_core::sandbox::lifecycle::{
     SandboxStatus, admit,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep};
+use layer2_core::sandbox::{
+    Agent, Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep, Worktree,
+};
 use layer3_adapter::RuntimeTransitionPermit;
+use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::ClientSession;
 use mongodb::bson::{self, Bson, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -54,6 +57,15 @@ pub(in crate::store) struct ReviveBatchDispatch {
     pub boot_id: String,
     pub home_identity: String,
     pub payload_sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tombstones: Vec<RetainedDirectoryTombstone>,
+}
+
+pub(crate) struct RetainedReviveInputs {
+    pub(crate) lease: ActiveOpLease,
+    pub(crate) sandbox: Sandbox,
+    pub(crate) slots: Vec<(Agent, Worktree)>,
+    pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
 }
 
 pub(crate) struct CurrentRevivePublication {
@@ -70,6 +82,127 @@ enum RetainedPermit {
 }
 
 impl MongoSandboxStore {
+    /// Build the batch from one fenced snapshot. A dispatched batch reuses
+    /// the original deletion set even if a removal has since queued another.
+    pub(crate) async fn read_retained_revive_inputs(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RetainedReviveInputs>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::OperationResource;
+        use crate::store::lifecycle_execution::{LifecycleLoadError, load_sandbox_agents};
+        use crate::store::sandbox_mongo::start_transaction;
+        use crate::store::sandboxes::sandbox_phase_filter;
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::worktrees::read_worktree;
+        use layer2_core::sandbox::{AgentStatus, WorktreeStatus};
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Ok(None);
+        }
+        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        start_transaction(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let captured = async {
+            if check_fence(
+                &self.sandboxes,
+                &mut session,
+                ctx.resource_id(),
+                ctx.lease.op_fence,
+            )
+            .await
+            .map_err(guarded_error)?
+                != FenceCheck::Current
+            {
+                return Ok(None);
+            }
+            let mut predicate = sandbox_phase_filter(
+                SandboxStatus::Reviving.as_str(),
+                ctx,
+                OpExecPhase::Executing,
+                true,
+            )
+            .map_err(ApplyError::Domain)?;
+            predicate.insert(
+                "$and",
+                [doc! {
+                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
+                }],
+            );
+            let Some(row) = self
+                .sandboxes
+                .find_one(predicate)
+                .session(&mut session)
+                .await
+                .map_err(ApplyError::Driver)?
+            else {
+                return Ok(None);
+            };
+            let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            let lease =
+                bson::deserialize_from_bson(row.get("op_lease").ok_or_else(conflict)?.clone())
+                    .map_err(|error| corrupt(error.to_string()))?;
+            let tombstones = match row.get("op_revive_dispatch") {
+                Some(value) => {
+                    bson::deserialize_from_bson::<ReviveBatchDispatch>(value.clone())
+                        .map_err(|error| corrupt(error.to_string()))?
+                        .tombstones
+                }
+                None => {
+                    self.read_retained_reopen_tombstones(&mut session, &sandbox, ctx.lease.op_fence)
+                        .await?
+                }
+            };
+            let agents = load_sandbox_agents(self, &sandbox.id, &mut session)
+                .await
+                .map_err(|error| match error {
+                    LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
+                    LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
+                })?;
+            let mut slots = Vec::new();
+            for agent in agents
+                .into_iter()
+                .filter(|agent| agent.status == AgentStatus::Paused)
+            {
+                if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
+                    return Err(conflict());
+                }
+                let row = self
+                    .worktrees
+                    .find_one(doc! {
+                        "_id": agent.worktree_id.as_str(),
+                        "sandbox_id": sandbox.id.as_str(),
+                        "workspace_id": agent.workspace_id.as_str(),
+                        "owner": sandbox.owner.as_str(),
+                        "status": "ready",
+                    })
+                    .session(&mut session)
+                    .await
+                    .map_err(ApplyError::Driver)?
+                    .ok_or_else(conflict)?;
+                let worktree = read_worktree(&row).map_err(ApplyError::Domain)?;
+                if worktree.status != WorktreeStatus::Ready
+                    || worktree.agent_id.as_ref() != Some(&agent.id)
+                {
+                    return Err(conflict());
+                }
+                slots.push((agent, worktree));
+            }
+            Ok(Some(RetainedReviveInputs {
+                lease,
+                sandbox,
+                slots,
+                tombstones,
+            }))
+        }
+        .await;
+        session.abort_guarded().await.map_err(db_unavailable)?;
+        captured.map_err(domain_error)
+    }
+
     /// Stage the parent of Op 6 in the session used to settle its children.
     /// Inactivity and SpendStop callers must fence their policy and quiet-work
     /// evidence in that same session before committing.
@@ -1016,6 +1149,7 @@ impl MongoSandboxStore {
         runtime: &layer3_adapter::RuntimeHandle,
         observed: &layer3_adapter::RuntimeStatus,
         payload_sha256: &str,
+        tombstones: &[RetainedDirectoryTombstone],
     ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
         use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
@@ -1033,6 +1167,7 @@ impl MongoSandboxStore {
             boot_id: observed.boot_id.clone(),
             home_identity: observed.home_identity.clone(),
             payload_sha256: payload_sha256.to_owned(),
+            tombstones: tombstones.to_vec(),
         };
         let unavailable =
             |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());

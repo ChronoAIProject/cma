@@ -2,7 +2,7 @@
 
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialState, SandboxStatus};
 use layer3_adapter::{
     AdapterError, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
     RuntimeStatus, RuntimeTransitionAction, RuntimeTransitionPermit,
@@ -53,6 +53,7 @@ impl RetainedPauseReceipt {
 
 pub(in crate::sandbox) struct RetainedReviveBatch {
     payload_sha256: String,
+    credential: SandboxCredentialState,
     dispatched: super::conversations::DispatchedRetainedReopen,
 }
 
@@ -75,6 +76,9 @@ impl RetainedReviveBatch {
         let result = format!("{:x}", Sha256::digest(encoded));
         store
             .publish_retained_revive(ctx, &self.payload_sha256, &result, |current| {
+                if current.sandbox.credential != self.credential {
+                    return Err(SandboxStoreError::Conflict);
+                }
                 let authority = super::reopen_owned::ReopenAuthority {
                     lease: &current.lease,
                     originating_fence: ctx.lease.originating_fence(),
@@ -118,6 +122,136 @@ impl SandboxWorker {
         })?;
         let request = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         self.dependencies.adapter.suspend_runtime(&request).await
+    }
+
+    pub(in crate::sandbox) async fn execute_retained_revive(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+    ) -> std::result::Result<RetainedReviveBatch, PhaseBError> {
+        use std::time::{Duration, SystemTime};
+
+        use layer3_adapter::wire::v4::{
+            AgentProcessPlan, CredentialPlan, ReopenAgent, RuntimeIdentity,
+        };
+        use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
+
+        use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
+        use crate::sandbox::runtime_mapping::runtime_options;
+        use crate::sandbox::worker::support::material_matches;
+
+        let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));
+        let inputs = store
+            .read_retained_revive_inputs(ctx)
+            .await
+            .map_err(|_| retry())?
+            .ok_or(PhaseBError::Fatal)?;
+        let sandbox = &inputs.sandbox;
+        let source = sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_ref()
+            .ok_or(PhaseBError::Fatal)?;
+        self.dependencies
+            .credentials
+            .require_lifecycle_restore(sandbox)
+            .await
+            .map_err(|_| PhaseBError::Fatal)?;
+        let authority = sandbox
+            .credential
+            .current
+            .as_ref()
+            .filter(|_| sandbox.credential.pending.is_none())
+            .ok_or(PhaseBError::Fatal)?;
+        let credential = self
+            .dependencies
+            .credentials
+            .material(&sandbox.id, authority.generation)
+            .await
+            .map_err(|_| retry())?
+            .filter(|material| material_matches(sandbox, authority, material))
+            .ok_or(PhaseBError::Fatal)?;
+        let credential = CredentialPlan {
+            value: RuntimeCredential::new(credential.value.expose()),
+            custody_generation: Some(authority.generation),
+            github_route: credential.github_route,
+        };
+        let now_ms = store
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .map_err(|_| retry())?;
+        let now = u64::try_from(now_ms)
+            .ok()
+            .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
+            .ok_or(PhaseBError::Fatal)?;
+        let funded_until = self
+            .funding
+            .ensure_coverage(sandbox, now)
+            .await
+            .map_err(|_| retry())?;
+        let (handle, observed) = self
+            .resume_retained_sandbox(
+                store,
+                ctx,
+                sandbox,
+                &source.runtime_version,
+                ctx.runtime_generation,
+                funded_until,
+            )
+            .await
+            .map_err(retained_phase_b_error)?;
+        let mut slots = Vec::with_capacity(inputs.slots.len());
+        for (agent, worktree) in &inputs.slots {
+            let options = runtime_options(agent, sandbox, worktree);
+            let conversation = ConversationId::new(
+                agent
+                    .conversation
+                    .conversation_id
+                    .as_deref()
+                    .ok_or(PhaseBError::Fatal)?,
+            );
+            let key = ctx.keys().supervisor_operation_key("revive.reopen_batch");
+            let open = AgentOpenRequest::new(key.as_str(), options, Some(conversation.clone()));
+            let launch =
+                layer3_adapter::codex::render_launch(&open).map_err(retained_phase_b_error)?;
+            slots.push((
+                agent,
+                ReopenAgent {
+                    agent_id: open.options.slot,
+                    conversation_id: conversation,
+                    cwd: open.options.working_directory,
+                    home: open.options.home_directory,
+                    launch: AgentProcessPlan {
+                        program: launch.program,
+                        args: launch.args,
+                        env: launch.env,
+                    },
+                },
+            ));
+        }
+        let batch = RetainedReopenBatch::new(
+            ReopenAuthority {
+                lease: &inputs.lease,
+                originating_fence: ctx.lease.originating_fence(),
+                owner_epoch: ctx.owner_epoch,
+                runtime: RuntimeIdentity {
+                    sandbox_id: observed.sandbox_id.clone(),
+                    generation: observed.generation,
+                    home_identity: observed.home_identity.clone(),
+                    boot_id: observed.boot_id.clone(),
+                },
+                attempt: ReopenAttempt::Revive,
+                now_ms,
+            },
+            credential,
+            inputs.tombstones,
+            slots,
+        )
+        .map_err(retained_phase_b_error)?;
+        self.dispatch_retained_reopen(store, ctx, sandbox, &handle, &observed, batch)
+            .await
+            .map_err(retained_phase_b_error)
     }
 
     pub(in crate::sandbox) async fn execute_retained_pause(
@@ -499,6 +633,7 @@ impl SandboxWorker {
                 runtime,
                 observed,
                 &dispatch.payload_sha256,
+                &batch.request().request.pending_dir_tombstones,
             )
             .await
             .map_err(|error| AdapterError::Unavailable(error.to_string()))?
@@ -509,6 +644,7 @@ impl SandboxWorker {
                     .await?;
                 Ok(RetainedReviveBatch {
                     payload_sha256: dispatch.payload_sha256,
+                    credential: sandbox.credential.clone(),
                     dispatched,
                 })
             }
@@ -516,6 +652,17 @@ impl SandboxWorker {
                 "Op 7 batch lost its admitted authority".into(),
             )),
         }
+    }
+}
+
+fn retained_phase_b_error(error: AdapterError) -> PhaseBError {
+    match error {
+        AdapterError::Unavailable(_)
+        | AdapterError::InputAuthorityUnavailable(_)
+        | AdapterError::NativeClaimNotReady(_) => {
+            PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
+        }
+        _ => PhaseBError::Fatal,
     }
 }
 
