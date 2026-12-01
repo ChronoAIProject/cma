@@ -279,9 +279,9 @@ impl<'session> TransactionScope<'session> {
             .await
     }
 
-    // Restricted to the audited segment implementation. Those modules must
-    // never call transaction lifecycle APIs; caller code cannot borrow this.
-    pub(super) fn session(&mut self) -> &mut ClientSession {
+    /// Borrow the current transaction for evidence reads and guarded writes.
+    /// The scope owns its transaction until release.
+    pub(in crate::store) fn session(&mut self) -> &mut ClientSession {
         self.session
     }
 

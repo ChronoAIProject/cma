@@ -1,3 +1,4 @@
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     apply_image_rotation, apply_proved_inactivity_pause, apply_retained_runtime_abort,
     apply_retained_runtime_transition, SandboxMaintenanceApplication, SandboxMaintenanceOutcome,
@@ -26,7 +27,10 @@ mod scoped;
 use keep_alive::keep_alive_and_fence_policy;
 pub(super) use reconciliation::reconcile;
 pub(super) use request::MaintenanceRequest;
-pub(super) use scoped::attempt;
+#[cfg(test)]
+pub(super) use scoped::apply;
+pub(super) use scoped::{apply_with_sources, attempt};
+use scoped::{Admission, MaintenanceTransaction};
 
 pub(super) struct MaintenanceReceipt {
     pub(super) sandbox: Sandbox,
@@ -81,29 +85,14 @@ impl From<TransactionLogError> for ApplyError {
     }
 }
 
-#[cfg(test)]
-pub(super) async fn apply(
+async fn apply_in_transaction(
     store: &MongoSandboxStore,
     request: &MaintenanceRequest,
-    session: &mut ClientSession,
-) -> Result<MaintenanceReceipt, ApplyError> {
-    apply_with_sources(
-        store,
-        request,
-        session,
-        None,
-        IntegrityFailurePolicy::Quarantine,
-    )
-    .await
-}
-
-pub(super) async fn apply_with_sources(
-    store: &MongoSandboxStore,
-    request: &MaintenanceRequest,
-    session: &mut ClientSession,
+    mut transaction: MaintenanceTransaction<'_>,
     sources: Option<&CapturedActivities>,
     failure_policy: IntegrityFailurePolicy,
 ) -> Result<MaintenanceReceipt, ApplyError> {
+    let session = transaction.session();
     let document = store
         .sandboxes
         .find_one(doc! { "_id": request.sandbox_id().as_str() })
@@ -167,6 +156,13 @@ pub(super) async fn apply_with_sources(
         )
         .await?;
     }
+    let admission = Admission::observe(store, &document, &current, request).await;
+    let issue = |kind| {
+        admission
+            .as_ref()
+            .map_err(Clone::clone)?
+            .lease(&current, kind)
+    };
     let mut inactivity_refusal = None;
     let application = match request {
         MaintenanceRequest::Inactivity(request) => {
@@ -262,6 +258,7 @@ pub(super) async fn apply_with_sources(
                 &activities,
                 request,
                 activities.is_empty() && agentless_refusal.is_none(),
+                || issue(MajorOpKind::PauseSandbox),
             );
             if !platform_stop
                 && matches!(
@@ -276,10 +273,12 @@ pub(super) async fn apply_with_sources(
             }
             application
         }
-        MaintenanceRequest::Rotation(request) => apply_image_rotation(&current, &agents, request),
+        MaintenanceRequest::Rotation(request) => {
+            apply_image_rotation(&current, &agents, request, issue)
+        }
         MaintenanceRequest::FleetRotation(request, basis) => {
             layer2_core::sandbox::store::apply_scoped_image_rotation(
-                &current, &agents, request, basis,
+                &current, &agents, request, basis, issue,
             )
         }
         MaintenanceRequest::Custom(admission) => {
@@ -300,12 +299,22 @@ pub(super) async fn apply_with_sources(
                     Refusal::EvidenceUnavailable,
                 ));
             }
-            apply_retained_runtime_transition(&current, &agents, request, requested_at)
+            apply_retained_runtime_transition(&current, &agents, request, requested_at, || {
+                issue(MajorOpKind::ReviveSandbox)
+            })
         }
         MaintenanceRequest::RetainedTransitionAbort {
             receipt,
             requested_at,
-        } => apply_retained_runtime_abort(&current, receipt, requested_at),
+        } => {
+            let Some(lease) = current.in_flight_operation() else {
+                return Ok(MaintenanceReceipt::refused(
+                    current,
+                    Refusal::EvidenceUnavailable,
+                ));
+            };
+            apply_retained_runtime_abort(&current, receipt, requested_at, lease)
+        }
     }
     .map_err(ApplyError::Domain)?;
     let (expected_revision, sandbox, event) = match application {
@@ -389,6 +398,24 @@ pub(super) async fn apply_with_sources(
             super::evidence::fence_agents(store, &agents, session).await?;
         }
     }
+    if matches!(
+        request,
+        MaintenanceRequest::Inactivity(_)
+            | MaintenanceRequest::Rotation(_)
+            | MaintenanceRequest::FleetRotation(..)
+            | MaintenanceRequest::RetainedTransition { .. }
+    ) {
+        return scoped::stage(
+            store,
+            transaction,
+            request,
+            &current,
+            sandbox,
+            last_seq,
+            admission.map_err(ApplyError::Domain)?,
+        )
+        .await;
+    }
     let mut revision_filter = doc! {
         "_id": current.id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -428,13 +455,23 @@ pub(super) async fn apply_with_sources(
             .await
             .map_err(ApplyError::Driver)?;
     }
+    let mut fields = sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?;
+    if matches!(request, MaintenanceRequest::RetainedTransitionAbort { .. }) {
+        // Dispatch records its permit on this row before touching the runtime.
+        revision_filter.extend(doc! {
+            "status": current.status.as_str(),
+            "op_lease": document.get("op_lease").cloned().ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?,
+            "owner_epoch": document.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+            "op_runtime_transition_permit": { "$exists": false },
+            "op_revive_dispatch": { "$exists": false },
+        });
+        fields.insert("pending_followup_update", Bson::Null);
+    }
     let advanced = store
         .sandboxes
         .update_one(
             crate::store::work_schema::query(revision_filter),
-            crate::store::work_lease_update::replacement(
-                sandbox_replacement_fields(&sandbox).map_err(ApplyError::Domain)?,
-            ),
+            crate::store::work_lease_update::replacement(fields),
         )
         .session(&mut *session)
         .await
