@@ -177,6 +177,12 @@ async fn exercise_provider(refusal: Refusal) {
     };
     assert_eq!(paid.get_str("_id").unwrap(), home.debt_key);
     assert_eq!(paid.get_str("status").unwrap(), "settled");
+    assert!(!paid
+        .get_document("settlement")
+        .unwrap()
+        .get_str("evidence_id")
+        .unwrap()
+        .is_empty());
     if matches!(refusal, Refusal::LostDeleteReply) {
         assert!(paid.get_i64("attempts").unwrap() > 1);
     }
@@ -194,6 +200,18 @@ async fn exercise_provider(refusal: Refusal) {
             api::VOLUME,
         ] {
             assert!(!state.rows.contains_key(path));
+        }
+        let observations = &state.calls[before..];
+        let last_get = |path: &str| {
+            observations
+                .iter()
+                .rposition(|(method, observed)| method == "GET" && observed == path)
+                .unwrap_or_else(|| panic!("missing final provider read for {path}"))
+        };
+        let volumes = api::VOLUME.rsplit_once('/').unwrap().0;
+        let pvc_proof = last_get(volumes);
+        for path in [native.claim_path.as_str(), api::MEMBER, api::POD] {
+            assert!(last_get(path) < pvc_proof, "PVC proof preceded {path}");
         }
     }
     let published = fixture
