@@ -247,9 +247,6 @@ fn advance(agent: &Agent) -> AgentWorkMutation {
         .unwrap();
     mutation.agent.revision += 1;
     mutation.agent.updated_at = MINUTE.into();
-    mutation.agent.conversation.last_seq += 1;
-    mutation.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: agent.work.step,
-    }];
+    mutation.agent_logs.clear();
     mutation
 }
