@@ -151,13 +151,35 @@ fn verify_fallback_absence(
                 None
             }
         })
-        .collect::<Vec<_>>();
+        .collect::<BTreeMap<_, _>>();
+    let mut sibling_processes = table
+        .iter()
+        .filter_map(|(&pid, record)| {
+            verified
+                .get(&record.session)
+                .is_some_and(|started| record.started >= *started)
+                .then_some(pid)
+        })
+        .collect::<BTreeSet<_>>();
+    loop {
+        let before = sibling_processes.len();
+        for (&pid, record) in table {
+            if sibling_processes.contains(&record.parent)
+                && table
+                    .get(&record.parent)
+                    .is_some_and(|parent| parent.started <= record.started)
+            {
+                sibling_processes.insert(pid);
+            }
+        }
+        if sibling_processes.len() == before {
+            break;
+        }
+    }
     if table.iter().any(|(pid, record)| {
         !matches!(record.state, 'Z' | 'X')
             && !ancestors.contains(pid)
-            && !verified
-                .iter()
-                .any(|&(root, started)| record.session == root && record.started >= started)
+            && !sibling_processes.contains(pid)
     }) {
         return Err("unattributed live processes prevent process-zero proof by session".into());
     }

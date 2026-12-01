@@ -81,6 +81,14 @@ fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
     let siblings = [(5, 100)];
     assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
 
+    // Another slot's detached descendant is attributable while its ancestry
+    // reaches a verified sibling. A recycled parent cannot establish custody.
+    live.insert(7, record(7, 6, 7, 102));
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_ok());
+    live.insert(6, record(6, 5, 5, 103));
+    assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
+    live.remove(&7);
+
     // A detached child is still live after its original session leader exits.
     live.insert(8, record(8, 1, 8, 104));
     assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
