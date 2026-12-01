@@ -302,7 +302,7 @@ async fn bootstrap_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agen
         .await
         .unwrap();
     parent.revision += 1;
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     parent.work.step = SandboxWorkStep::RunInstall;
     store.save_sandbox(1, parent.clone()).await.unwrap();
     store.create_workspace(workspace.clone()).await.unwrap();
