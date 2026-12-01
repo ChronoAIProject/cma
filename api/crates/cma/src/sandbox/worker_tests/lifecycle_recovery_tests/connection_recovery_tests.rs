@@ -101,7 +101,7 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
                 .with_home_volumes(home_tests::Homes::new(&harness)),
         );
         let worker =
-            home_tests::worker_with_adapter(&harness, adapter.clone(), "recovery-worker", image);
+            home_tests::worker_with_image(&harness, adapter.clone(), "recovery-worker", image);
         (worker, adapter)
     } else {
         (harness.worker.clone(), harness.adapter.clone())
