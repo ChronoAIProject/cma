@@ -8,6 +8,7 @@ use std::path::Path;
 use crate::failure::{Result, RuntimeError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 const MAX_BYTES: u64 = 1024 * 1024;
 
@@ -105,14 +106,23 @@ pub(super) fn append<T: Serialize + DeserializeOwned + PartialEq>(
     if bytes.len() as u64 > MAX_BYTES {
         return Err(invalid("recovery evidence is oversized"));
     }
-    let temporary = parent.join(format!(".recovery-{}.tmp", uuid::Uuid::new_v4().simple()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)
-        .map_err(io_error)?;
+    let digest = Sha256::digest(&bytes);
+    let (temporary, mut file) = (0..256)
+        .find_map(|index| {
+            let path = parent.join(format!(".recovery-{digest:x}-{index}.tmp"));
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&path)
+            {
+                Ok(file) => Some(Ok((path, file))),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(io_error(error))),
+            }
+        })
+        .ok_or_else(|| invalid("recovery publication staging names exhausted"))??;
     file.write_all(&bytes).map_err(io_error)?;
     file.sync_all().map_err(io_error)?;
     // Link publication is atomic and never replaces an admitted/terminal file.
