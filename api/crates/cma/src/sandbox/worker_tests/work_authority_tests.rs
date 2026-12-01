@@ -146,6 +146,7 @@ mod b1_mongo_contracts {
         let boot_id = "b".repeat(32);
         let database = fixture.client.database(&fixture.rows.namespace().db);
         let custody = database.collection::<bson::Document>("sandbox_credentials");
+        let usage = database.collection::<bson::Document>("sandbox_usage");
         let routing = DispatchRouting::fixture();
         let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
         let work_scope = placement.work_scope().unwrap();
@@ -290,6 +291,20 @@ mod b1_mongo_contracts {
             assert_eq!(delivered.work, sandbox.work);
             assert_eq!(delivered.credential.current.as_ref(), Some(&pending));
             assert!(delivered.credential.pending.is_none());
+            let active_usage = usage
+                .find_one(doc! { "_id": sandbox.id.as_str() })
+                .await
+                .unwrap()
+                .unwrap();
+            let cursor = active_usage.get_document("record").unwrap();
+            assert_eq!(
+                cursor.get_i64("source_revision").unwrap(),
+                i64::try_from(delivered.revision).unwrap(),
+            );
+            assert_eq!(
+                cursor.get_i64("source_seq").unwrap(),
+                if managed { 0 } else { 1 }
+            );
 
             if managed {
                 assert_eq!(delivered.credential.revoke_debt.len(), 1);
@@ -359,6 +374,17 @@ mod b1_mongo_contracts {
                 .unwrap();
             assert!(settled.credential.revoke_debt.is_empty());
             assert_eq!(settled.runtime, sandbox.runtime);
+            let settled_usage = usage
+                .find_one(doc! { "_id": sandbox.id.as_str() })
+                .await
+                .unwrap()
+                .unwrap();
+            let cursor = settled_usage.get_document("record").unwrap();
+            assert_eq!(
+                cursor.get_i64("source_revision").unwrap(),
+                i64::try_from(settled.revision).unwrap()
+            );
+            assert_eq!(cursor.get_i64("source_seq").unwrap(), 1);
             if managed {
                 super::super::base_credential_rotation::assert_rotation_due_uses_age_or_expiry(
                     &fixture,
