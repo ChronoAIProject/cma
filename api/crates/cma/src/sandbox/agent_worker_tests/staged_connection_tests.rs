@@ -21,8 +21,8 @@ impl LiveAgentConnectionLossHandler for ObservedConnectionLoss {
 
 async fn publication_with_completed_eof(
 ) -> (Harness, Agent, LiveAgentAttachment, Arc<ReceiverBackend>) {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let pending = pending_publication(&harness).await;
     let agent = harness
         .store
@@ -158,8 +158,8 @@ async fn pending_publication(harness: &Harness) -> Agent {
 
 #[tokio::test]
 async fn publication_after_durable_update_does_not_backdate_or_retry_the_connection() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let pending = pending_publication(&harness).await;
     let claimed = harness
         .store
@@ -216,8 +216,8 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
 
 #[tokio::test]
 async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let agent = pending_publication(&harness).await;
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
@@ -253,8 +253,8 @@ async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() 
 
 #[tokio::test]
 async fn missing_staged_stream_reconnects_before_publication() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let agent = pending_publication(&harness).await;
     harness.registry.fence(
         &agent.id,
@@ -273,8 +273,8 @@ async fn missing_staged_stream_reconnects_before_publication() {
 
 #[tokio::test]
 async fn staged_stream_does_not_bypass_durable_open_receipt() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let mut agent = pending_publication(&harness).await;
     let revision = agent.revision;
     agent

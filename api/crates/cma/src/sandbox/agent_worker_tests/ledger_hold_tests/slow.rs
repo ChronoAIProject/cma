@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test(start_paused = true)]
 async fn ledger_hold_delay_starts_after_slow_failure_on_every_effect_path() {
     for (step, effect, _) in CASES {
-        let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         h.now = SystemTime::UNIX_EPOCH
             + Duration::from_secs(
                 SystemTime::now()
@@ -12,7 +12,7 @@ async fn ledger_hold_delay_starts_after_slow_failure_on_every_effect_path() {
                     .as_secs(),
             );
         let initial = prepare(&h, step).await;
-        let receiver = observe_receiver(&mut h);
+        let receiver = observe_receiver(&mut h).await;
         receiver.refuse_after(
             effect,
             AdapterError::RuntimeLedgerHold("synthetic runtime hold".into()),

@@ -5,8 +5,8 @@ use layer3_adapter::hosted::HostedMutation;
 
 #[tokio::test]
 async fn worktree_recovery_keeps_original_failure_and_completes_same_agent_startup() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let original = harness.admit("worktree-recovery", vec![]).await;
     receiver.refuse(
         ReceiverEffect::Open,
