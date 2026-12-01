@@ -412,7 +412,7 @@ impl MongoSandboxStore {
             FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
             FenceCheck::Current => {}
         }
-        if fields.get_str("status") != Ok("stopped") {
+        if !matches!(fields.get_str("status"), Ok("stopped")) {
             return Err(GuardedWriteError::Invalid(
                 "owner Stop must publish Stopped".into(),
             ));
