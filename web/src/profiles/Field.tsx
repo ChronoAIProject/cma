@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { FieldFrame } from '../ui/forms/FormField';
+import { fieldDescription as describeField } from '../ui/forms/fieldBinding';
 
 export function Field({
   id,
@@ -14,21 +16,21 @@ export function Field({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="profile-field">
-      <label htmlFor={id}>{label}</label>
+    <FieldFrame
+      id={id}
+      label={label}
+      hint={help}
+      error={error}
+      className="profile-field"
+      hintClassName="profile-field__help"
+      errorClassName="profile-field__error"
+      hintSuffix="help"
+    >
       {children}
-      <p id={`${id}-help`} className="profile-field__help">
-        {help}
-      </p>
-      {error === undefined ? null : (
-        <p id={`${id}-error`} className="profile-field__error">
-          {error}
-        </p>
-      )}
-    </div>
+    </FieldFrame>
   );
 }
 
 export function fieldDescription(id: string, error?: string): string {
-  return error === undefined ? `${id}-help` : `${id}-help ${id}-error`;
+  return describeField(`${id}-help`, error === undefined ? undefined : `${id}-error`);
 }
