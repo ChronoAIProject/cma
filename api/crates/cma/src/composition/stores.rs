@@ -61,7 +61,6 @@ pub(super) async fn connect(
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
     let mut sandbox_model = (*stores.sandbox_model).clone();
-    sandbox_model.retirement_stop_wake_enabled = config.features.retirement_reauthorization;
     sandbox_model.missing_runtime_stop_enabled = config.features.native_retirement_finality_enabled;
     sandbox_model.suggestion_control = config.runtime.suggestion_control.clone().map(|target| {
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
