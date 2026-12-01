@@ -1,6 +1,6 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentStatus};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
@@ -343,12 +343,11 @@ fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static st
         } => Some("settings"),
         AgentLogKind::FirstMessageChanged { .. } => Some("first_message"),
         AgentLogKind::TurnStarted { .. } => Some("turn_started"),
-        AgentLogKind::WorkStepCompleted {
-            step:
-                step @ (AgentWorkStep::PublishReady
-                | AgentWorkStep::PublishConnection
-                | AgentWorkStep::DispatchFirstMessage),
-        } => Some(step.operation_name()),
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting | AgentStatus::Restarting,
+            to: AgentStatus::Ready,
+        } => Some("publish_ready"),
+        AgentLogKind::ConversationOpened { .. } => Some("publish_connection"),
         _ => None,
     }
 }
