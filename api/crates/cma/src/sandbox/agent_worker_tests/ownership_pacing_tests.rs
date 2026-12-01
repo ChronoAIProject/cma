@@ -148,8 +148,8 @@ async fn real_stop_and_delete_intents_bypass_the_background_cooldown_without_los
 #[tokio::test]
 async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_work() {
     for enabled in [false, true] {
-        let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let receiver = observe_receiver(&mut h);
+        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        let receiver = observe_receiver(&mut h).await;
         let agent = h.admit("failed-agent-handoff", vec![]).await;
         h.run(&agent.id, h.now).await;
         h.run(&agent.id, h.now).await;

@@ -18,7 +18,7 @@ struct Opened {
 
 impl Opened {
     async fn new() -> Self {
-        let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         let admitted = harness.admit("open-publication-recovery", vec![]).await;
         for _ in 0..2 {
             harness.run(&admitted.id, harness.now).await;

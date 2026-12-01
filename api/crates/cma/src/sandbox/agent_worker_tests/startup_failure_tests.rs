@@ -113,8 +113,8 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
 
 #[tokio::test]
 async fn failed_open_settles_the_undispatched_first_message_and_retains_creation_replay() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let agent = harness
         .admit_with_first_message("failed-open", vec![], Some("Wait for input"))
         .await;
@@ -189,8 +189,8 @@ async fn failed_open_settles_the_undispatched_first_message_and_retains_creation
 
 #[tokio::test]
 async fn unavailable_open_keeps_the_first_message_queued_until_successful_retry() {
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let receiver = observe_receiver(&mut harness);
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let receiver = observe_receiver(&mut harness).await;
     let agent = harness
         .admit_with_first_message("retry-open", vec![], Some("Wait for input"))
         .await;

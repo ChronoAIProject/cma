@@ -5,7 +5,7 @@ use layer3_adapter::hosted::{
 };
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::{AgentSlot, ConversationChannel, RuntimeObservation};
+use layer3_adapter::{AgentSlot, ConversationChannel, RuntimeAdoptionRequest, RuntimeObservation};
 
 mod skills;
 mod slow;
@@ -120,10 +120,7 @@ pub(super) async fn prepare<S: FixtureStore>(h: &Harness<S>, step: AgentWorkStep
             run_preparation(h, &agent.id).await;
         }
         let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
-        let adapter = Arc::new(CodexAdapter::new(
-            receiver.clone(),
-            CodexSandboxSpec::default(),
-        ));
+        let adapter = receiver_adapter(h, receiver.clone()).await;
         let worker = worker_with_adapter(h, h.store.clone(), "cleanup-preparation", adapter);
         receiver.lose_reply(ReceiverEffect::Open);
         let at = due(&h.stored(&agent.id).await)
@@ -405,12 +402,39 @@ impl HostedBackend for ReceiverBackend {
     }
 }
 
-pub(super) fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<ReceiverBackend> {
+async fn receiver_adapter<S: FixtureStore>(
+    harness: &Harness<S>,
+    receiver: Arc<ReceiverBackend>,
+) -> Arc<dyn SandboxAdapter> {
+    let sandbox = harness
+        .store
+        .get_sandbox(&harness.workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let adapter = skill_home::with_bound_home(
+        CodexAdapter::new(receiver, CodexSandboxSpec::default()),
+        sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .expect("the receiver fixture requires a retained home"),
+    );
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let request = RuntimeAdoptionRequest::new(
+        binding.provision_generation.unwrap(),
+        harness.runtime.clone(),
+        sandbox_spec(&sandbox),
+    )
+    .with_expected_image(binding.runtime_version.clone());
+    let adopted = adapter.adopt_runtime(&request).await.unwrap().unwrap();
+    assert_eq!(adopted.handle, harness.runtime);
+    Arc::new(adapter)
+}
+
+pub(super) async fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<ReceiverBackend> {
     let receiver = Arc::new(ReceiverBackend::new(h.backend.clone()));
-    let adapter = Arc::new(CodexAdapter::new(
-        receiver.clone(),
-        CodexSandboxSpec::default(),
-    ));
+    let adapter = receiver_adapter(h, receiver.clone()).await;
     let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
     config.lease_duration = Duration::from_secs(30);
     config.retry_delay = Duration::from_secs(1);
@@ -433,12 +457,12 @@ pub(super) fn observe_receiver<S: FixtureStore>(h: &mut Harness<S>) -> Arc<Recei
 #[tokio::test(start_paused = true)]
 async fn ledger_hold_paths_release_leases_keep_identity_and_advance_only_after_success() {
     for (step, op, next) in CASES {
-        let mut h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
         h.now = SystemTime::now();
         let initial = prepare(&h, step).await;
         assert_eq!(initial.work.step, step);
         let parent = h.store.get_sandbox(&initial.sandbox_id).await.unwrap();
-        let receiver = observe_receiver(&mut h);
+        let receiver = observe_receiver(&mut h).await;
         let mut previous = initial.clone();
         let mut at = due(&previous).max(h.now);
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
