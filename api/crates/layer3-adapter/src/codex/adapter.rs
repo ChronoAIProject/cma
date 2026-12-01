@@ -173,6 +173,9 @@ impl SandboxAdapter for CodexAdapter {
     async fn runtime_inventory(&self) -> Result<Vec<RuntimeObservation>> {
         self.hosted.runtime_inventory().await
     }
+    async fn runtime_exists_for_sandbox(&self, sandbox_id: &str) -> Result<bool> {
+        self.hosted.runtime_exists_for_sandbox(sandbox_id).await
+    }
     async fn inspect_runtime(
         &self,
         request: &RuntimeAdoptionRequest,
