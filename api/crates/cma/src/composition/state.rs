@@ -73,4 +73,90 @@ impl ControlPlaneComposition {
             membership.register(shutdown);
         }
     }
+
+    /// Give the outbox the same stop signal and joined shutdown as the other execution workers.
+    #[cfg(test)]
+    pub(crate) fn register_outbox_worker(
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+        spawn: impl FnOnce(tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()>,
+    ) {
+        let handle = spawn(shutdown.subscribe());
+        shutdown.push("outbox", handle);
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    pub(in crate::composition) struct NoProviderEffects;
+
+    #[async_trait::async_trait]
+    impl layer3_adapter::SandboxAdapter for NoProviderEffects {
+        fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+            panic!("unexpected provider capability lookup")
+        }
+
+        async fn provision(
+            &self,
+            _: &layer3_adapter::SandboxSpec,
+        ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+            panic!("unexpected runtime provision")
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("unexpected Agent reconnect")
+        }
+
+        async fn resources(
+            &self,
+            _: &layer3_adapter::RuntimeHandle,
+        ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+            panic!("unexpected resource lookup")
+        }
+
+        async fn teardown(&self, _: &layer3_adapter::RuntimeHandle) -> layer3_adapter::Result<()> {
+            panic!("unexpected runtime teardown")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::outbox::home::HomeRetirementAuthority for NoProviderEffects {
+        async fn fence_allocator(
+            &self,
+            _: &crate::store::outbox_debts::DebtCandidate,
+            _: &crate::store::outbox_debts::HomeReleaseTarget,
+            _: &str,
+            _: &(dyn Fn() -> bool + Send + Sync),
+        ) -> Result<(), crate::outbox::home::HomeReleaseFailure> {
+            panic!("unexpected home fence")
+        }
+
+        async fn recover_migrated(
+            &self,
+            _: &crate::store::outbox_debts::DebtCandidate,
+            _: &mongodb::bson::Document,
+        ) -> Result<crate::outbox::home::RecoveredHome, crate::outbox::home::HomeReleaseFailure>
+        {
+            panic!("unexpected home recovery")
+        }
+
+        async fn checkpoint_cleanup(
+            &self,
+            _: &crate::store::outbox_debts::ClaimToken,
+            _: &str,
+            _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+            _: &layer3_adapter::agent_sandbox::NativePoolCleanup,
+        ) -> Result<
+            layer3_adapter::agent_sandbox::NativePoolCleanup,
+            crate::outbox::home::HomeReleaseFailure,
+        > {
+            panic!("unexpected home checkpoint")
+        }
+    }
 }
