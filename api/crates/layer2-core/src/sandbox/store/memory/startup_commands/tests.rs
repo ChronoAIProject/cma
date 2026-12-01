@@ -166,6 +166,20 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     assert!(published_state.agent_startup[&agent.id].lease.is_none());
     store
         .lock()
+        .agent_startup
+        .get_mut(&agent.id)
+        .unwrap()
+        .open_request_sha256 = None;
+    assert_eq!(
+        store
+            .publish_startup_ready(&claim, &proof, &at)
+            .await
+            .unwrap(),
+        AgentStartupPublication::Unresolved
+    );
+    *store.lock() = published_state.clone();
+    store
+        .lock()
         .sandbox_events
         .get_mut(&agent.sandbox_id)
         .unwrap()
@@ -272,6 +286,12 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
         .await
         .unwrap();
     let cancelled = store.get_command(id).await.unwrap().unwrap();
+    assert!(store.lock().agents[&agent.id]
+        .conversation
+        .first_message
+        .as_ref()
+        .unwrap()
+        .is_terminal());
     assert_eq!(cancelled.status, AgentResponseStatus::Cancelled);
     assert_eq!(cancelled.receipt, original.receipt);
     assert_eq!(
@@ -288,6 +308,43 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
             .unwrap(),
         AgentStartupPublication::Superseded
     );
+    let mut later = super::super::agent_admission_tests::admission("after-stop");
+    later.event_at.clone_from(&at);
+    let input = FirstMessageRecord::new("after-stop", "Later message", at.clone()).unwrap();
+    let next = {
+        let mut state = store.lock();
+        let current = state.agents.get_mut(&agent.id).unwrap();
+        current.status = AgentStatus::Ready;
+        current.work.step = crate::sandbox::AgentWorkStep::None;
+        current.requested_stop_reason = None;
+        current.conversation.conversation_id = Some("restarted-conversation".into());
+        current.conversation.runtime_generation = Some(1);
+        let current = current.clone();
+        stage_first_command(
+            &mut state,
+            &later,
+            &current,
+            &later.creation_key,
+            (AgentCommandId::generate(), AgentResponseId::generate()),
+            &input,
+        )
+        .unwrap()
+    };
+    let later_claim = CommandClaimRequest {
+        agent_id: agent.id.clone(),
+        holder: "worker".into(),
+        now: at,
+        expires_at: crate::rfc3339_at(now + std::time::Duration::from_secs(5)),
+    };
+    assert_eq!(
+        store
+            .claim_next_command(later_claim)
+            .await
+            .unwrap()
+            .unwrap()
+            .receipt,
+        next.receipt
+    );
 }
 
 async fn claim_for_ready(
@@ -298,7 +355,7 @@ async fn claim_for_ready(
     crate::sandbox::store::AgentStartupReady,
 ) {
     use crate::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
-    use crate::sandbox::store::{AgentStartupReady, AgentWorkerStore};
+    use crate::sandbox::store::AgentWorkerStore;
     let shard_id = crate::sandbox_shard_id(agent.sandbox_id.as_str());
     let scope = WorkScope {
         member_instance_id: "startup-worker",
@@ -318,21 +375,7 @@ async fn claim_for_ready(
         .map_err(|error| error.store_error)
         .unwrap()
         .unwrap();
-    let effect_key = claim
-        .lease
-        .effect_keys(agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
-    let proof = AgentStartupReady {
-        agent_id: agent.id.clone(),
-        authority_fence: claim.lease.op_fence,
-        effect_key: effect_key.to_string(),
-        open_request_sha256: "a".repeat(64),
-        runtime_generation: 1,
-        conversation_id: "fixture-conversation".into(),
-        worktree_path: claim.worktree.path.clone(),
-        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
-        worktree_base_commit: claim.worktree.base_commit.clone(),
-    };
+    let proof = fixture_startup_proof(store, &claim);
     (claim, proof)
 }
 
@@ -433,4 +476,19 @@ async fn profile_reuse_keeps_original_first_command_attribution() {
         );
         assert_eq!(store.lock().agent_commands.len(), 1);
     }
+}
+
+pub(in crate::sandbox::store::memory) fn fixture_authority(
+    id: &AgentId,
+    member: &str,
+) -> std::sync::Arc<crate::agent_ownership::Authority> {
+    use crate::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
+    let token = OwnershipToken {
+        agent_id: id.clone(),
+        instance_id: member.into(),
+        epoch: 11,
+        protocol: PROTOCOL_VERSION,
+    };
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    Authority::new(token, until)
 }

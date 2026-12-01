@@ -1,4 +1,4 @@
-use super::agent_lifecycle::startup::MemoryStartupCommand;
+use super::agent_lifecycle::startup::{self, MemoryStartupCommand};
 use super::*;
 use crate::ids::{AgentCommandId, AgentResponseId};
 use crate::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
@@ -8,7 +8,9 @@ use crate::sandbox::agent_io::{
     CommandReservationResult, TriggerExecutionProof, TriggerFirstMessageBinding,
     AGENT_IO_SCHEMA_VERSION, MAX_COMMAND_QUEUE_CAPACITY,
 };
+use crate::sandbox::store::{AgentStartupClaim, AgentStartupReady};
 use crate::sandbox::{AgentOrigin, AgentStatus};
+use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 
 fn stage_bound_command(
     state: &mut State,
@@ -201,18 +203,20 @@ pub(super) fn pending_startup(state: &State, command: &AdmittedAgentCommand) -> 
     state
         .agent_startup
         .get(&envelope.agent_id)
+        .filter(|startup| startup.lease.is_some())
         .and_then(|startup| startup.first_command.as_ref())
         .is_some_and(|first| {
-            first.record.receipt.envelope.command_id == envelope.command_id
+            !command.status.is_terminal()
+                && first.record.receipt.envelope.command_id == envelope.command_id
                 && first.release_fence.is_none()
         })
 }
 
 pub(super) fn settle_pending_startup_for_stop(
     state: &mut State,
-    agent_id: &AgentId,
+    agent: &mut Agent,
 ) -> Result<(), SandboxStoreError> {
-    let Some(startup) = state.agent_startup.get_mut(agent_id) else {
+    let Some(startup) = state.agent_startup.get_mut(&agent.id) else {
         return Ok(());
     };
     if startup.lease.is_none() {
@@ -241,10 +245,111 @@ pub(super) fn settle_pending_startup_for_stop(
             .ok_or(SandboxStoreError::Conflict)?;
         command.status = crate::sandbox::agent_io::AgentResponseStatus::Cancelled;
         command.validate().map_err(command_error)?;
+        if let Some(message) = agent.conversation.first_message.as_mut() {
+            if message.common_binding.is_some() {
+                message
+                    .fail_common_before_dispatch(agent.updated_at.clone())
+                    .map_err(invalid)?;
+            } else {
+                agent.conversation.first_message = None;
+            }
+        }
         state.agent_commands.insert(id.clone(), command);
     }
     startup.lease = None;
     Ok(())
+}
+
+pub(super) fn routed_epoch(agent_id: &AgentId, member: &str) -> Option<Option<u64>> {
+    use crate::agent_ownership::{execution_authority, PROTOCOL_VERSION};
+    let Some(authority) = execution_authority() else {
+        return Some(None);
+    };
+    let token = &authority.token;
+    (token.agent_id == *agent_id
+        && token.instance_id == member
+        && token.protocol == PROTOCOL_VERSION
+        && token.epoch > 0
+        && authority.is_current())
+    .then_some(Some(token.epoch))
+}
+
+impl InMemorySandboxStore {
+    /// Pin the exact rendered Open request while its active startup claim is current.
+    pub fn pin_startup_open(
+        &self,
+        claim: &AgentStartupClaim,
+        payload: &OpenAgentCompletePayload,
+    ) -> Result<String, SandboxStoreError> {
+        let key = claim
+            .lease
+            .effect_keys(claim.agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        if payload.rt_op_id != key.as_str()
+            || payload.resources.agent_id.as_str() != claim.agent.id.as_str()
+            || payload.resources.worktree.workspace != claim.workspace.id.as_str()
+            || payload.resources.worktree.name != claim.worktree.name
+            || Some(&payload.resources.base) != claim.workspace.resolved_commit.as_ref()
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "invalid Agent startup Open request",
+            ));
+        }
+        let digest = crate::profiles::content_digest(payload).map_err(invalid)?;
+        let mut state = self.lock();
+        if !startup::current_hierarchy(&state, claim) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let startup = state
+            .agent_startup
+            .get_mut(&claim.agent.id)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let now = startup::millis(std::time::SystemTime::now());
+        if !startup.receiver_matches(claim)
+            || !startup.lease.as_ref().is_some_and(|lease| {
+                startup::lease_matches(lease, &claim.lease)
+                    && lease.lease_until_ms > now
+                    && lease.deadline_at_ms > now
+            })
+            || startup
+                .open_request_sha256
+                .as_ref()
+                .is_some_and(|pinned| pinned != &digest)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        startup.open_request_sha256 = Some(digest.clone());
+        Ok(digest)
+    }
+}
+
+pub(super) fn valid_open(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bool {
+    let key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    proof.agent_id == claim.agent.id
+        && proof.effect_key == key.as_str()
+        && proof.open_request_sha256.len() == 64
+        && proof
+            .open_request_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && proof.authority_fence == claim.lease.op_fence
+        && claim
+            .agent
+            .conversation
+            .runtime_generation
+            .unwrap_or_default()
+            .checked_add(1)
+            == Some(proof.runtime_generation)
+        && !proof.conversation_id.is_empty()
+        && proof.conversation_id.len() <= 512
+        && proof.conversation_id.trim() == proof.conversation_id
+        && !proof.conversation_id.chars().any(char::is_control)
+        && proof.worktree_path == claim.worktree.path
+        && proof.worktree_branch == format!("cma/{}-{key}", claim.worktree.name)
+        && claim.workspace.resolved_commit.as_ref() == Some(&proof.worktree_base_commit)
 }
 
 fn stage_first_command(
@@ -336,7 +441,7 @@ fn command_error(error: crate::sandbox::agent_io::CommandLedgerError) -> Sandbox
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 pub(super) fn bind_fixture_runtime(parent: &mut Sandbox) {
@@ -349,4 +454,47 @@ pub(super) fn bind_fixture_runtime(parent: &mut Sandbox) {
         bound_at: "2026-09-05T00:00:00Z".into(),
     });
     parent.validate().expect("valid startup fixture runtime");
+}
+
+#[cfg(test)]
+pub(super) fn fixture_startup_proof(
+    store: &InMemorySandboxStore,
+    claim: &AgentStartupClaim,
+) -> AgentStartupReady {
+    use layer3_adapter::wire::v4::{AgentProcessPlan, AgentResourcePlan, WorktreeTarget};
+    let effect_key = claim
+        .lease
+        .effect_keys(claim.agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: effect_key.to_string(),
+        resources: AgentResourcePlan {
+            agent_id: layer3_adapter::AgentSlot(claim.agent.id.to_string()),
+            worktree: WorktreeTarget {
+                workspace: claim.workspace.id.to_string(),
+                name: claim.worktree.name.clone(),
+            },
+            base: claim.worktree.base_commit.clone(),
+            files: vec![],
+            symlinks: vec![],
+            skills: vec![],
+        },
+        launch: AgentProcessPlan {
+            program: "fixture-agent".into(),
+            args: vec![],
+            env: Default::default(),
+        },
+    };
+    let open_request_sha256 = store.pin_startup_open(claim, &payload).unwrap();
+    AgentStartupReady {
+        agent_id: claim.agent.id.clone(),
+        authority_fence: claim.lease.op_fence,
+        effect_key: effect_key.to_string(),
+        open_request_sha256,
+        runtime_generation: 1,
+        conversation_id: "fixture-conversation".into(),
+        worktree_path: claim.worktree.path.clone(),
+        worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+        worktree_base_commit: claim.worktree.base_commit.clone(),
+    }
 }
