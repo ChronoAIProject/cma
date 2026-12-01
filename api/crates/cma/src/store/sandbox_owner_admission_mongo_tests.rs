@@ -22,9 +22,8 @@ enum RetirementDebt {
 }
 
 async fn exercise_retirement_admission(debt: RetirementDebt) {
-    use layer2_core::sandbox::{
-        SandboxHome, SandboxLifecycleResult, SandboxStatus, SandboxWorkStep,
-    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::{SandboxHome, SandboxLifecycleResult, SandboxStatus};
 
     let (client, name) = database("owner_retirement_slot").await;
     let left = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -40,7 +39,20 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
             panic!("expected new Sandbox");
         };
         let previous = parent.revision;
-        parent.begin_retirement(NOW.into()).unwrap();
+        let lease = ActiveOpLease::successor(
+            parent.operation_lease(),
+            format!("retire-outgoing-{i}"),
+            MajorOpKind::RetireSandbox,
+            "retirement-fixture".into(),
+            mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+                .unwrap()
+                .timestamp_millis(),
+        )
+        .unwrap();
+        parent
+            .transition(SandboxStatus::Retiring, NOW.into(), None)
+            .unwrap();
+        parent.hydrate_operation_lease(Some(lease.clone()));
         if i == 0 {
             let mut home = SandboxHome::reserve(
                 &parent.id,
@@ -55,9 +67,6 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
             .unwrap();
             home.released = true;
             parent.lifecycle.home = Some(Box::new(home));
-            parent
-                .work
-                .schedule(SandboxWorkStep::MarkRetired, NOW.into());
             if !release_expected {
                 parent
                     .credential
@@ -66,7 +75,21 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
         } else {
             assert!(!parent.retirement_released_owner_slot());
         }
-        left.save_sandbox(previous, parent).await.unwrap();
+        let mut fields = super::sandboxes::sandbox_replacement_fields(&parent).unwrap();
+        fields.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_document(&lease).unwrap(),
+        );
+        fields.insert("owner_slot_released", i == 0 && release_expected);
+        let changed = left
+            .sandboxes
+            .update_one(
+                doc! {"_id": &id, "revision": i64::try_from(previous).unwrap()},
+                doc! {"$set": fields},
+            )
+            .await
+            .unwrap();
+        assert_eq!(changed.modified_count, 1);
     }
     if matches!(debt, RetirementDebt::Missing) {
         assert_eq!(
@@ -89,6 +112,9 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
     let lifecycle =
         SandboxLifecycleResult::observe(&retained, Some(NOW), std::time::SystemTime::now(), true)
             .unwrap();
+    let lease = retained.operation_lease().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+    assert_eq!(lease.op_id, "retire-outgoing-0");
     assert_eq!(lifecycle.owner_slot_released, Some(release_expected));
 
     let owner = SubjectId::new("owner");
