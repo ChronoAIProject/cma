@@ -8,6 +8,9 @@ use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, AgentLogPubl
 use layer2_core::sandbox::{AgentRuntimeTarget, TypedFailure};
 use mongodb::bson;
 
+mod observation;
+use observation::{assert_scoped_recovery, expected_route, scoped_worker, ObservedReconnect};
+
 async fn allow_segmented_adoption(store: &MongoSandboxStore, agent: &Agent) {
     let db = store.client.database(&store.agents.namespace().db);
     schema::migrate(&db).await.unwrap();
@@ -162,45 +165,34 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
         ReconnectAction::Deferred
     );
 
-    // 2. Missing attachment recovery preserves the Working segmented Agent.
+    let observer = ObservedReconnect::new(&store, router.clone());
+    let (worker_store, worker, registry) = scoped_worker(&store, observer.clone()).await;
+
+    // 2. Missing attachment recovery selects the exact Working segmented Agent.
     let working = segmented_agent(&store, "path-missing", AgentStatus::Working).await;
-    let registry = LiveAgentRegistry::default();
-    let handler = loss_handler(&store, router.clone());
+    let handler = loss_handler(&store, observer.clone());
     handler
         .missing_attachment(&runtime_target(&working), &registry)
         .await;
+    assert_eq!(observer.take(), vec![expected_route(&working, false)]);
     let after_missing = store.get_agent(&working.id).await.unwrap().unwrap();
     assert_eq!(after_missing, working);
     assert_eq!(after_missing.status, AgentStatus::Working);
+    assert_scoped_recovery(&worker_store, &worker, &observer, &working).await;
 
-    // 3. The scoped sweep reconciles the retained Ready Agent.
+    // 3. The scoped sweep selects and admits the retained Ready Agent itself.
     let sweep_agent = segmented_agent(&store, "path-reconcile", AgentStatus::Ready).await;
-    let worker = later::support::worker(&store, router.clone());
-    let connections = worker.scoped_connections(Arc::new(store.clone()));
-    let buckets = [layer2_core::sandbox_shard_id(
-        sweep_agent.sandbox_id.as_str(),
-    )];
-    let scope = WorkScope {
-        member_instance_id: "current-restart",
-        protocol: PROTOCOL_VERSION,
-        buckets: &buckets,
-        placement_revision: 1,
-    };
-    assert!(
-        connections
-            .reconcile_in(&scope, SystemTime::now())
-            .await
-            .unwrap()
-            >= 1
-    );
+    assert_scoped_recovery(&worker_store, &worker, &observer, &sweep_agent).await;
     let after_sweep = store.get_agent(&sweep_agent.id).await.unwrap().unwrap();
     assert_eq!(after_sweep, sweep_agent);
 
-    // 4. Connection loss preserves the original Working Agent for reconciliation.
+    // 4. Connection loss routes the original Working Agent to reconciliation.
     let lost_agent = segmented_agent(&store, "path-lost", AgentStatus::Working).await;
     handler.connection_lost(loss_identity(&lost_agent)).await;
+    assert_eq!(observer.take(), vec![expected_route(&lost_agent, false)]);
     let after_lost = store.get_agent(&lost_agent.id).await.unwrap().unwrap();
     assert_eq!(after_lost, lost_agent);
+    assert_scoped_recovery(&worker_store, &worker, &observer, &lost_agent).await;
     assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
 
     // 5. Verify the surviving-publication range query uses the compound index
