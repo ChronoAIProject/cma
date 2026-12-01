@@ -264,7 +264,7 @@ fn launch_repair_controller(
             {
                 Ok(controller)
             }
-            _ => return Err(SandboxStoreError::Conflict),
+            _ => Err(SandboxStoreError::Conflict),
         },
     }
 }

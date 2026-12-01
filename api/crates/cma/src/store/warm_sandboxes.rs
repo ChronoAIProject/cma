@@ -20,7 +20,6 @@ pub(super) use adoption::{adopt_agent, adopt_workspace};
 mod planning;
 mod retirement;
 mod work;
-pub(super) use admission::claim_ready;
 pub(crate) use work::WarmSandboxClaim;
 
 use super::native_prepared::{

@@ -65,9 +65,11 @@ pub(in crate::store) async fn advance_past_migrated_debt(
         let Some(occupied) = occupied else {
             return Ok(lease);
         };
-        let proof = has_predecessor
-            .then(|| doc! { "$push": { "retirement_preemption.reserved_debts": occupied } })
-            .unwrap_or_default();
+        let proof = if has_predecessor {
+            doc! { "$push": { "retirement_preemption.reserved_debts": occupied } }
+        } else {
+            Document::default()
+        };
         let encoded =
             mongodb::bson::serialize_to_document(&lease).map_err(transaction::child_error)?;
         let reserved = transaction::preempt_resource(
