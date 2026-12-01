@@ -98,6 +98,8 @@ fn original_release(
                     return Err(WriterError::Invalid("slot release lineage"));
                 }
             }
+        } else if release.op_fence != historical_release_fence(row)? {
+            return Err(WriterError::Invalid("historical slot release lineage"));
         }
         return Ok(release);
     }
@@ -105,6 +107,13 @@ fn original_release(
     if lease.is_some() || string(row, "status")? != "failed" {
         return Err(WriterError::Invalid("missing original slot release"));
     }
+    Ok(OwnerSlotReleaseOrigin {
+        op_id: None,
+        op_fence: historical_release_fence(row)?,
+    })
+}
+
+fn historical_release_fence(row: &Document) -> Result<u64, WriterError> {
     let work = row
         .get_document("record")
         .ok()
@@ -114,8 +123,5 @@ fn original_release(
     if next <= 1 {
         return Err(WriterError::Invalid("historical release fence"));
     }
-    Ok(OwnerSlotReleaseOrigin {
-        op_id: None,
-        op_fence: (next - 1) as u64,
-    })
+    Ok((next - 1) as u64)
 }

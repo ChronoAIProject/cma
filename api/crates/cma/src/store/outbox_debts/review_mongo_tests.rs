@@ -812,33 +812,37 @@ async fn d1_outbox_guard_resolution_requires_linked_native_authority() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_quota_keeps_the_first_release_across_takeover_and_retire() {
     let fixture = Fixture::open().await;
-    for changed_operation in [false, true] {
-        let id = if changed_operation {
-            "sandbox-later-retire"
-        } else {
-            "sandbox-taken-over"
-        };
+    for (id, changed_operation, historical) in [
+        ("sandbox-taken-over", false, false),
+        ("sandbox-later-retire", true, false),
+        ("sandbox-migrated-then-retiring", true, true),
+    ] {
         let mut release = origin(id, 7);
         release.op_id = format!("fixture-release-{id}");
-        let custody = if changed_operation {
-            origin(id, 10)
-        } else {
-            Origin {
+        let custody = match (changed_operation, historical) {
+            (_, true) => Origin {
+                write_fence: 2,
+                ..origin(id, 1)
+            },
+            (true, false) => origin(id, 10),
+            (false, false) => Origin {
                 write_fence: 10,
                 ..release.clone()
-            }
+            },
         };
         fixture
             .put_parent(&custody, "retiring", "retire_sandbox")
             .await;
+        let release_op = (!historical).then_some(release.op_id.as_str());
+        let mut fields = doc! {
+            "owner_slot_release_origin": {"op_id": release_op, "op_fence": 7_i64},
+        };
+        if historical {
+            fields.insert("record.work.next_fence", 8_i64);
+        }
         fixture
             .sandboxes()
-            .update_one(
-                doc! {"_id": id},
-                doc! {"$set": {"owner_slot_release_origin": {
-                    "op_id": &release.op_id, "op_fence": 7_i64,
-                }}},
-            )
+            .update_one(doc! {"_id": id}, doc! {"$set": fields})
             .await
             .unwrap();
         for count in [1, 0] {
@@ -871,7 +875,10 @@ async fn d1_outbox_quota_keeps_the_first_release_across_takeover_and_retire() {
             .unwrap()
             .unwrap();
         let receipt = row.get_document("quota_release_acknowledgement").unwrap();
-        assert_eq!(receipt.get_str("op_id").unwrap(), release.op_id);
+        match release_op {
+            Some(op_id) => assert_eq!(receipt.get_str("op_id").unwrap(), op_id),
+            None => assert_eq!(receipt.get("op_id"), Some(&Bson::Null)),
+        }
         assert_eq!(receipt.get_i64("origin_fence").unwrap(), 7);
     }
     fixture.cleanup().await;
