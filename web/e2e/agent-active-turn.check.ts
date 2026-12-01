@@ -16,7 +16,8 @@ for (const theme of ['light', 'dark']) {
       try {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
         await page.emulateMedia({ reducedMotion: 'reduce' });
-        await page.clock.install({ time: new Date(now.getTime() - 1000) });
+        // The installed clock runs until pauseAt. Put the target beyond the test's real-time budget.
+        await page.clock.install({ time: now.getTime() - 60_000 });
         await page.clock.pauseAt(now);
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
         await fixture.route(page, baseURL!);
