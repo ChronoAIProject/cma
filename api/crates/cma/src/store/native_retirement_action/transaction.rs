@@ -1,5 +1,6 @@
 use super::*;
-use crate::store::outbox_debts::{CredentialTarget, HomeTarget, Origin};
+use crate::sandbox::native_retire::{original_home_intent, original_native_runtime_id};
+use crate::store::outbox_debts::{CredentialTarget, HomeTarget, Origin, PendingIntent};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -344,7 +345,7 @@ pub(super) struct HistoricalObligations {
 }
 
 impl HistoricalObligations {
-    pub(super) fn covers_credential_key(&self, key: &str) -> bool {
+    pub(super) fn covers_credential_key(&self, key: &str, generation: Option<u64>) -> bool {
         let targets: BTreeSet<_> = self
             .credential
             .iter()
@@ -352,13 +353,15 @@ impl HistoricalObligations {
                 matches!(target, CredentialTarget::Key { provider_key_id, .. } if provider_key_id == key)
             })
             .collect();
-        targets.len() == 1 || (targets.is_empty() && self.keys.contains(key))
+        (generation.is_none() && targets.len() == 1)
+            || (targets.is_empty() && self.keys.contains(key))
     }
 
     pub(super) fn record(
         &mut self,
         row: &Document,
         kind: CompensationDebtKind,
+        original_migrated_release: bool,
     ) -> Result<(), ApplyError> {
         let payload = row.get_document("payload").map_err(child_error)?;
         match kind {
@@ -376,12 +379,16 @@ impl HistoricalObligations {
                     self.credential.extend(targets);
                     return Ok(());
                 }
-                if let Some(keys) = payload.get("legacy_provider_key_ids") {
+                if let Some(keys) = payload
+                    .get("legacy_provider_key_ids")
+                    .filter(|_| original_migrated_release)
+                {
                     let keys: Vec<String> =
                         mongodb::bson::deserialize_from_bson(keys.clone()).map_err(child_error)?;
                     self.keys.extend(keys);
                 }
-                self.unobserved_mint |= payload.get_bool("legacy_unobserved").ok() == Some(true);
+                self.unobserved_mint |= original_migrated_release
+                    && payload.get_bool("legacy_unobserved").ok() == Some(true);
                 if let Ok(mint_op_id) = payload.get_str("mint_op_id") {
                     self.credential.push(CredentialTarget::Mint {
                         mint_op_id: mint_op_id.into(),
@@ -400,18 +407,26 @@ impl HistoricalObligations {
         Ok(())
     }
 
-    pub(super) fn unpaid_home(&self, sandbox: &Sandbox) -> Result<Option<HomeTarget>, ApplyError> {
+    pub(super) fn unpaid_home(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<PendingIntent>, ApplyError> {
         let invalid = || child_error("original home obligations are not fully covered");
+        let lifecycle = &sandbox.lifecycle;
+        let provision = lifecycle.runtime_provision.as_ref();
+        let operation_id = lifecycle
+            .operation
+            .as_ref()
+            .map(|operation| &operation.authority().operation_id);
         let mut unpaid = None;
         let mut native = Vec::new();
-        for home in sandbox
-            .lifecycle
+        let mut covered_provision = false;
+        for home in lifecycle
             .home
             .iter()
             .map(Box::as_ref)
             .chain(
-                sandbox
-                    .lifecycle
+                lifecycle
                     .superseded_homes
                     .iter()
                     .map(|entry| entry.home.as_ref()),
@@ -419,42 +434,47 @@ impl HistoricalObligations {
             .filter(|home| !home.released)
         {
             home.validate(&sandbox.id).map_err(child_error)?;
-            let target = original_home_target(home)?;
+            let target = original_home_intent(home).map_err(child_error)?;
             let exact_prior = self.covers("legacy_home", home)
-                || target.as_ref().is_some_and(|target| {
-                    self.homes.iter().any(|payload| {
-                        mongodb::bson::deserialize_from_document::<HomeTarget>(payload.clone())
-                            .ok()
-                            .as_ref()
-                            == Some(target)
-                    })
-                });
-            if let Some(target) = target {
-                native.push(format!(
-                    "agent-sandbox:{}:{}",
-                    target.allocation_id, target.allocation_uid
-                ));
-                if !exact_prior {
-                    if unpaid.as_ref().is_some_and(|existing| existing != &target) {
-                        return Err(invalid());
+                || match target.as_ref() {
+                    Some(PendingIntent::HomeStorageRelease(expected)) => {
+                        self.homes.iter().any(|payload| {
+                            mongodb::bson::deserialize_from_document::<HomeTarget>(payload.clone())
+                                .is_ok_and(|stored| &stored == expected.as_ref())
+                        })
                     }
-                    unpaid = Some(target);
-                }
-            } else if !exact_prior {
+                    Some(PendingIntent::HomeReservationRelease(expected)) => {
+                        self.covers("reservation", expected.as_ref())
+                    }
+                    _ => false,
+                };
+            native.extend(original_native_runtime_id(home));
+            if let Some(PendingIntent::HomeReservationRelease(cleanup)) = &target {
+                covered_provision |= provision.is_some_and(|reservation| {
+                    reservation.generation == cleanup.request.runtime_generation
+                        && operation_id == Some(&reservation.operation_id)
+                });
+            }
+            if exact_prior {
+                continue;
+            }
+            let target = target.ok_or_else(invalid)?;
+            if unpaid.as_ref().is_some_and(|existing| existing != &target) {
                 return Err(invalid());
             }
+            unpaid = Some(target);
         }
         for runtime in sandbox
             .runtime
             .iter()
-            .chain(sandbox.lifecycle.suspended_runtime.as_deref())
+            .chain(lifecycle.suspended_runtime.as_deref())
         {
             if !native.contains(&runtime.runtime_id) && !self.covers("legacy_runtime", runtime) {
                 return Err(invalid());
             }
         }
-        if let Some(reservation) = &sandbox.lifecycle.runtime_provision {
-            if !self.covers("legacy_runtime_provision", reservation) {
+        if let Some(reservation) = provision {
+            if !covered_provision && !self.covers("legacy_runtime_provision", reservation) {
                 return Err(invalid());
             }
         }
@@ -474,24 +494,4 @@ impl HistoricalObligations {
                     .is_ok_and(|observed| &observed == expected)
             })
     }
-}
-
-pub(super) fn original_home_target(home: &SandboxHome) -> Result<Option<HomeTarget>, ApplyError> {
-    let Some(receipt) = &home.receipt else {
-        return Ok(None);
-    };
-    let Some(native) = &receipt.native_authority else {
-        return Ok(None);
-    };
-    let name = native
-        .claim
-        .sandbox_name
-        .as_ref()
-        .ok_or_else(|| child_error("native allocation has no admitted member name"))?;
-    Ok(Some(HomeTarget {
-        allocation_id: name.clone(),
-        allocation_uid: native.sandbox_uid.clone(),
-        home: home.request.clone(),
-        receipt: home.receipt.clone(),
-    }))
 }

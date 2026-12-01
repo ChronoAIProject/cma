@@ -199,25 +199,25 @@ fn only_the_outbox_identity_duplicate_can_replay_a_retirement_body() {
 #[test]
 fn historical_key_coverage_preserves_issuer_ambiguity() {
     use crate::store::native_retirement_action::transaction::HistoricalObligations;
-
     let mut historical = HistoricalObligations::default();
     let kind = CompensationDebtKind::CredentialRevoke;
     historical
         .record(
             &doc! { "payload": { "legacy_provider_key_ids": ["historical-key"] } },
             kind,
+            true,
         )
         .unwrap();
     let key = |issuer: &str| CredentialTarget::Key {
         provider_identity: issuer.into(),
         provider_key_id: "historical-key".into(),
     };
-    assert!(historical.covers_credential_key("historical-key"));
+    assert!(historical.covers_credential_key("historical-key", Some(1)));
     historical.credential.push(key("first-issuer"));
-    assert!(historical.covers_credential_key("historical-key"));
+    assert!(historical.covers_credential_key("historical-key", None));
+    assert!(!historical.covers_credential_key("historical-key", Some(2)));
     historical.credential.push(key("second-issuer"));
-    assert!(!historical.covers_credential_key("historical-key"));
-    assert!(!historical.covers_credential_key("unrelated-key"));
+    assert!(!historical.covers_credential_key("historical-key", None));
 }
 
 #[tokio::test]

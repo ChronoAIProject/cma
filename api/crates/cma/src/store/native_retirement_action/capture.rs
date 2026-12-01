@@ -12,8 +12,8 @@ use mongodb::{
 use std::collections::BTreeSet;
 
 use crate::store::outbox_debts::{
-    CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
-    HomeTarget, Origin, PendingIntent, RetirementNoEffectProof, UnbindTarget,
+    CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef, Origin,
+    PendingIntent, RetirementNoEffectProof, UnbindTarget,
 };
 
 /// Inventory is read after fencing the parent, in the session that disables
@@ -23,7 +23,7 @@ pub(in crate::store) struct RetirementInventory {
     pub credential: Vec<CredentialTarget>,
     pub mint_guard: Option<GuardRef>,
     pub channels: Vec<UnbindTarget>,
-    pub home: Option<HomeTarget>,
+    pub home: Option<PendingIntent>,
     pub prior_credential: Vec<DebtRef>,
     pub prior_channel: Vec<DebtRef>,
     pub prior_home: Vec<DebtRef>,
@@ -146,12 +146,7 @@ impl RetirementInventory {
                 (!self.channels.is_empty()).then_some(PendingIntent::ChannelUnbind(self.channels)),
                 self.prior_channel,
             ),
-            home: plan.group(
-                HomeStorageRelease,
-                self.home
-                    .map(|home| PendingIntent::HomeStorageRelease(Box::new(home))),
-                self.prior_home,
-            ),
+            home: plan.group(HomeStorageRelease, self.home, self.prior_home),
         };
         writer
             .upsert_pending(tx, origin, &plan.intents, now_ms)
@@ -174,6 +169,15 @@ pub(super) async fn retirement_inventory(
     let database = store.client.database(&store.sandboxes.namespace().db);
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
+    // Only a debt from the original lease-less U4 release identifies the
+    // exact historical inventory. Its key IDs carry no provider identity.
+    let migrated_release = (parent.get_bool("owner_slot_released").ok() == Some(true)
+        && sandbox.status == layer2_core::sandbox::SandboxStatus::Failed
+        && parent
+            .get("op_lease")
+            .is_none_or(|lease| *lease == Bson::Null))
+    .then(|| sandbox.work.next_fence.checked_sub(1))
+    .flatten();
 
     let mut earlier = database
         .collection::<Document>("outbox_debts")
@@ -246,7 +250,7 @@ pub(super) async fn retirement_inventory(
             });
             continue;
         }
-        historical.record(&row, kind)?;
+        historical.record(&row, kind, migrated_release == Some(fence))?;
         match kind {
             CredentialRevoke => inventory.prior_credential.push(reference),
             ChannelUnbind => inventory.prior_channel.push(reference),
@@ -357,7 +361,7 @@ pub(super) async fn retirement_inventory(
             .as_ref()
             .filter(|(issued, _)| *generation == Some(*issued))
         else {
-            if unresolved.insert(key) && historical.covers_credential_key(key) {
+            if unresolved.insert(key) && historical.covers_credential_key(key, *generation) {
                 continue;
             }
             return Err(invalid(
