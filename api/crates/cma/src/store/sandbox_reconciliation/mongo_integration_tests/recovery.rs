@@ -188,6 +188,7 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_authority() {
     let (client, name, store) = database().await;
+    let reader = MongoSandboxStore::open(&client, &name).await.unwrap();
     let target_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     for mode in ["pause", "revive", "manual_update"] {
         let (mut sandbox, _agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
@@ -257,12 +258,31 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
         }
         store.save_sandbox(revision, sandbox.clone()).await.unwrap();
         let old = sandbox.in_flight_operation().unwrap();
+        // The generic save persists the aggregate but leaves numbered custody
+        // to admission writers. Seed the same envelope those writers produce.
+        let seeded = store
+            .sandboxes
+            .update_one(
+                doc! { "_id": sandbox.id.as_str(), "revision": i64::try_from(sandbox.revision).unwrap() },
+                doc! { "$set": {
+                    "op_lease": mongodb::bson::serialize_to_document(old).unwrap(),
+                    "owner_epoch": 1_i64,
+                    "rollback_image": sandbox.lifecycle.rollback_image.as_deref(),
+                } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(seeded.matched_count, 1);
+        assert_eq!(
+            reader.get_sandbox(&sandbox.id).await.unwrap(),
+            Some(sandbox.clone())
+        );
         let home = sandbox.retained_home_recovery().unwrap();
         assert_eq!(
             store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
             SandboxRuntimeLossOutcome::RecoveryScheduled
         );
-        let next = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let next = reader.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         let (expected_status, expected_kind) = if mode == "manual_update" {
             (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
         } else {
@@ -272,9 +292,18 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
         assert_eq!(next.runtime, None);
         let lease = next.in_flight_operation().unwrap();
         assert_eq!(lease.op_kind, expected_kind);
-        assert_eq!(lease.phase, OpExecPhase::Executing);
-        assert!(lease.op_fence > old.op_fence);
-        assert_ne!(lease.op_id, old.op_id);
+        assert_eq!(lease.op_fence, old.op_fence + 1, "{mode}");
+        assert_eq!(lease.owner_member, "unclaimed", "{mode}");
+        if mode == "pause" {
+            assert_ne!(lease.op_id, old.op_id);
+            assert_eq!(lease.originating_fence(), lease.op_fence);
+            assert_eq!(lease.phase, OpExecPhase::Executing);
+        } else {
+            assert_eq!(lease.op_id, old.op_id, "{mode}");
+            assert_eq!(lease.originating_fence(), old.originating_fence(), "{mode}");
+            assert_eq!(lease.deadline_at_ms, old.deadline_at_ms, "{mode}");
+            assert_eq!(lease.phase, old.phase, "{mode}");
+        }
         let retained = next.retained_home_recovery().unwrap();
         assert_eq!(retained.home_identity, home.home_identity);
         assert_eq!(retained.resume_pause.is_some(), mode == "pause");
@@ -287,6 +316,10 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
                 next.lifecycle.rollback_image,
                 sandbox.lifecycle.rollback_image
             );
+            assert_eq!(
+                next.runtime_update_request(),
+                sandbox.runtime_update_request()
+            );
             assert!(!next.runtime_update_request().unwrap().automatic);
         }
         assert_eq!(next.lifecycle.checkpoints, sandbox.lifecycle.checkpoints);
@@ -294,6 +327,7 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
             store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
             SandboxRuntimeLossOutcome::Superseded
         );
+        assert_eq!(reader.get_sandbox(&sandbox.id).await.unwrap(), Some(next));
     }
     client.database(&name).drop().await.unwrap();
 }
