@@ -60,6 +60,16 @@ pub(crate) enum RetirementOutcome {
     },
 }
 
+impl RetirementOutcome {
+    pub(crate) fn receipt(&self) -> &RetirementReceipt {
+        match self {
+            Self::Sealed(receipt) | Self::Replayed(receipt) | Self::Retired { receipt, .. } => {
+                receipt
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RetirementPublication {
     Pending,

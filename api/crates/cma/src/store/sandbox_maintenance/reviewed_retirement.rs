@@ -47,7 +47,7 @@ fn classify(
         sandbox.status,
         SandboxStatus::Retiring | SandboxStatus::Retired
     ) {
-        let Some(receipt) = read_receipt(document)? else {
+        let Some(receipt) = MongoSandboxStore::decode_reviewed_retirement_receipt(document)? else {
             return Ok(Candidate::Existing);
         };
         if receipt.belongs_to(member)? {
@@ -70,19 +70,6 @@ fn classify(
     } else {
         Candidate::Stale
     })
-}
-
-fn read_receipt(
-    document: &Document,
-) -> Result<Option<ReviewedRetirementReceipt>, SandboxStoreError> {
-    document
-        .get(RECEIPT_FIELD)
-        .map(|stored| {
-            mongodb::bson::deserialize_from_bson(stored.clone()).map_err(|_| {
-                SandboxStoreError::Corrupt("invalid reviewed retirement receipt".into())
-            })
-        })
-        .transpose()
 }
 
 async fn fence_eligibility(
@@ -376,6 +363,19 @@ fn reviewed_replay_wakes_only_for_the_exact_in_flight_seal() {
 }
 
 impl MongoSandboxStore {
+    pub(in crate::store) fn decode_reviewed_retirement_receipt(
+        row: &Document,
+    ) -> Result<Option<ReviewedRetirementReceipt>, SandboxStoreError> {
+        row.get(RECEIPT_FIELD)
+            .map(|stored| {
+                let invalid =
+                    || SandboxStoreError::Corrupt("invalid reviewed retirement receipt".into());
+                let document = stored.as_document().ok_or_else(invalid)?;
+                mongodb::bson::deserialize_from_document(document.clone()).map_err(|_| invalid())
+            })
+            .transpose()
+    }
+
     pub(crate) async fn admit_reviewed_retirement_with_wake(
         &self,
         member: &ReviewedRetirementMember,
@@ -464,7 +464,7 @@ impl ReviewedRetirementStore for MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let Some(receipt) = read_receipt(&document)? else {
+        let Some(receipt) = Self::decode_reviewed_retirement_receipt(&document)? else {
             return Ok(None);
         };
         if receipt.sandbox_id != *id

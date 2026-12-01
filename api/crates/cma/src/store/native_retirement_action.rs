@@ -469,7 +469,7 @@ impl MongoSandboxStore {
                 let RetirementPublication::Retired { purge_after } = &result else {
                     return Ok(None);
                 };
-                self.retirement_readback(doc! {
+                self.sandboxes.find_one(doc! {
                     "_id": target.sandbox_id.as_str(),
                     "owner": target.owner.as_str(),
                     "status": "retired",
@@ -478,8 +478,11 @@ impl MongoSandboxStore {
                         .map_err(SandboxStoreError::Corrupt)?,
                     "purge_after": purge_after,
                 })
+                .projection(doc! { "_id": 1 })
+                .read_concern(ReadConcern::majority())
                 .await
-                .map(|confirmed| confirmed.then_some(result))
+                .map_err(unavailable)
+                .map(|row| row.is_some().then_some(result))
             },
         )
         .await

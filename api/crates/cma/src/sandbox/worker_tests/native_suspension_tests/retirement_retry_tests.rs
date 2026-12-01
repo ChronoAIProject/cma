@@ -107,7 +107,7 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                     .unwrap(),
                 None,
             );
-            parents.update_one(parent, doc! { "$set": {
+            parents.update_one(parent.clone(), doc! { "$set": {
                 "reviewed_retirement_v1": mongodb::bson::serialize_to_document(&reviewed).unwrap(),
             }}).await.unwrap();
             assert_eq!(
@@ -126,6 +126,7 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                     .unwrap(),
                 None,
             );
+            assert_unqualified_retirement_readback(&store, &parents, &reviewed, &replayed).await;
             let target = RetireTarget {
                 sandbox_id: &sandbox.id,
                 owner: &sandbox.owner,
@@ -148,11 +149,12 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
             ));
             assert!(matches!(
                 store
-                    .confirm_retirement_seal(replayed, Some(&reviewed))
+                    .confirm_retirement_seal(replayed.clone(), Some(&reviewed))
                     .await
                     .unwrap(),
                 Some(RetirementOutcome::Retired { .. })
             ));
+            assert_unqualified_retirement_readback(&store, &parents, &reviewed, &replayed).await;
         } else {
             assert!(result.is_err());
             assert!(wakes.is_empty());
@@ -160,6 +162,63 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
         }
         database.drop().await.unwrap();
     }
+}
+
+async fn assert_unqualified_retirement_readback(
+    store: &crate::store::MongoSandboxStore,
+    parents: &mongodb::Collection<mongodb::bson::Document>,
+    reviewed: &layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt,
+    outcome: &crate::sandbox::native_retire::RetirementOutcome,
+) {
+    use mongodb::bson::{doc, serialize_to_document};
+    let filter = doc! { "_id": reviewed.sandbox_id.as_str() };
+    let parent = parents.find_one(filter.clone()).await.unwrap().unwrap();
+    let status = parent.get_str("status").unwrap();
+    let receipt = serialize_to_document(reviewed).unwrap();
+    parents
+        .update_one(
+            filter.clone(),
+            doc! {
+                "$set": { "reviewed_retirement_v1": [&receipt] }
+            },
+        )
+        .await
+        .unwrap();
+    assert!(parents
+        .find_one(doc! {
+            "_id": reviewed.sandbox_id.as_str(), "reviewed_retirement_v1": &receipt,
+        })
+        .await
+        .unwrap()
+        .is_some());
+    assert!(store
+        .confirm_retirement_seal(outcome.clone(), Some(reviewed))
+        .await
+        .is_err());
+    parents
+        .update_one(
+            filter.clone(),
+            doc! {
+                "$set": { "reviewed_retirement_v1": &receipt, "record.status": "active" }
+            },
+        )
+        .await
+        .unwrap();
+    for expected in [None, Some(reviewed)] {
+        assert!(store
+            .confirm_retirement_seal(outcome.clone(), expected)
+            .await
+            .is_err());
+    }
+    parents
+        .update_one(
+            filter,
+            doc! {
+                "$set": { "record.status": status }
+            },
+        )
+        .await
+        .unwrap();
 }
 
 pub(super) async fn exercise_distinct_home_finality() {
