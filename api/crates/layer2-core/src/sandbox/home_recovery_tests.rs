@@ -58,9 +58,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
             to: next.status,
         }]
     } else {
-        vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }]
+        Vec::new()
     };
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(current),
