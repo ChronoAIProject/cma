@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
     Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxPausePhase,
     SandboxRevivePhase,
 };
-use layer3_adapter::{reopen_diagnostics, InspectionAdmission};
+use layer3_adapter::{InspectionAdmission, reopen_diagnostics};
 
 use super::SandboxWorker;
 
@@ -16,12 +16,12 @@ mod checkpoint_retry;
 mod conversations;
 mod home_recovery;
 #[path = "../native_pause_revive.rs"]
-mod native_pause_revive;
+pub(in crate::sandbox) mod native_pause_revive;
 mod pause;
 mod publish_active;
 mod queue;
 pub(in crate::sandbox) mod reopen_output;
-mod reopen_owned;
+pub(in crate::sandbox) mod reopen_owned;
 mod reopen_publisher;
 mod reopen_refusal;
 pub(super) use reopen_owned::{PendingReopen, ReopenGates};
