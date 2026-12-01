@@ -1,6 +1,4 @@
-use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -144,13 +142,11 @@ impl FailedProjection {
         context: &OperationContext,
         witness: &Document,
     ) -> Result<(), ApplyError> {
-        let fence = context.lease.op_fence;
-        let guard = doc! {WITNESS: witness};
-        if crate::store::agent_log_segments::read_format(row)?.is_none() {
-            return self
-                .publish_legacy_agent(store, scope, row, current, fence, guard)
-                .await;
-        }
+        let filter = doc! {"$and": [
+            {"_id": current.id.as_str(), "status": "starting",
+                "op_lease.op_fence": signed(context.lease.op_fence, "Agent fence").map_err(invalid)?},
+            {WITNESS: witness},
+        ]};
         let mut fields = agent_replacement_fields(&self.agent)?;
         crate::store::agent_conversation_store::carry_checkpoint_fields(
             row,
@@ -166,9 +162,10 @@ impl FailedProjection {
             fingerprint: publication::request_digest(witness)?,
             appended_at: self.log.appended_at.clone(),
         };
-        writer_commit::publish_existing(
+        publish_starting_change(
             store,
             scope,
+            row,
             PublicationInput {
                 operation: &operation,
                 current,
@@ -177,36 +174,65 @@ impl FailedProjection {
                 capacity: AppendCapacity::StopOrFailure,
                 result_digest: publication::result_digest(&self.agent)?,
             },
-            AggregateUpdate {
-                fields,
-                filter: doc! {"$and": [
-                    {"_id": current.id.as_str(), "status": "starting",
-                    "op_lease.op_fence": signed(fence, "Agent fence").map_err(invalid)?},
-                    guard,
-                ]},
-            },
+            AggregateUpdate { fields, filter },
         )
         .await
-        .map_err(ApplyError::log)?;
-        Ok(())
     }
 
-    async fn publish_legacy_agent(
+    pub(super) async fn remove_worktree(
         &self,
         store: &MongoSandboxStore,
         scope: &mut TransactionScope<'_>,
-        row: &Document,
-        current: &Agent,
-        fence: u64,
-        guard: Document,
+        current: &Worktree,
     ) -> Result<(), ApplyError> {
-        use crate::store::agent_log_integrity::{
-            audit_checkpoint, prepare_append, scan_complete_log_with_policy, trusted_summary,
-            IntegrityFailurePolicy, INTEGRITY_FIELD,
-        };
-        use crate::store::agent_log_telemetry::ScanCaller;
-        let logs = std::slice::from_ref(&self.log);
-        let (complete, semantic) = match trusted_summary(
+        let result = scope
+            .update_one(
+                &store.worktrees,
+                doc! {"_id": current.id.as_str(), "status": "creating",
+                "revision": signed(current.revision, "Worktree revision").map_err(invalid)?,
+                "record": record_bson(current).map_err(invalid)?},
+                doc! {"$set": worktree_replacement_fields(&self.worktree)?},
+            )
+            .await?;
+        if result.matched_count != 1 {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) async fn publish_starting_change(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    row: &Document,
+    input: PublicationInput<'_>,
+    aggregate: AggregateUpdate,
+) -> Result<(), ApplyError> {
+    use crate::store::agent_log_integrity::{
+        audit_checkpoint, carry_integrity_for_revision, prepare_append,
+        scan_complete_log_with_policy, trusted_summary, IntegrityFailurePolicy, INTEGRITY_FIELD,
+    };
+    use crate::store::agent_log_telemetry::ScanCaller;
+
+    if crate::store::agent_log_segments::read_format(row)?.is_some() {
+        writer_commit::publish_existing(store, scope, input, aggregate)
+            .await
+            .map_err(ApplyError::log)?;
+        return Ok(());
+    }
+    let PublicationInput {
+        current,
+        next,
+        logs,
+        capacity,
+        ..
+    } = input;
+    let AggregateUpdate { mut fields, filter } = aggregate;
+    let documents = if logs.is_empty() {
+        carry_integrity_for_revision(row, current, next, &mut fields)?;
+        Vec::new()
+    } else {
+        let (summary, semantic) = match trusted_summary(
             store,
             current,
             row,
@@ -246,69 +272,30 @@ impl FailedProjection {
                 (summary, semantic)
             }
         };
-        let semantic = semantic.after_append(logs, &self.agent)?;
-        let append = prepare_append(
-            current,
-            &complete,
-            logs,
-            self.agent.revision,
-            semantic,
-            AppendCapacity::StopOrFailure,
-        )?;
-        let mut fields = agent_replacement_fields(&self.agent)?;
+        let semantic = semantic.after_append(logs, next)?;
+        let append = prepare_append(current, &summary, logs, next.revision, semantic, capacity)?;
         fields.insert(INTEGRITY_FIELD, append.integrity);
         fields.insert(
             "last_seq",
-            signed(self.log.seq, "Agent log sequence").map_err(invalid)?,
+            signed(next.conversation.last_seq, "Agent log sequence").map_err(invalid)?,
         );
-        crate::store::agent_conversation_store::carry_checkpoint_fields(
-            row,
-            current,
-            &self.agent,
-            &mut fields,
-        )?;
-        let result = transition_with_fence_where(
-            &store.agents,
-            scope.session(),
-            current.id.as_str(),
-            fence,
-            "starting",
-            guard,
-            doc! {"$set": fields},
-        )
+        append.documents
+    };
+    let updated = scope
+        .update_one(&store.agents, filter, doc! {"$set": fields})
         .await?;
-        if result != TransitionOutcome::Applied {
-            return Err(SandboxStoreError::Conflict.into());
-        }
+    if updated.matched_count != 1 {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    if !documents.is_empty() {
         store
             .agent_log
             .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-            .insert_many(append.documents)
+            .insert_many(documents)
             .session(scope.session())
             .await?;
-        Ok(())
     }
-
-    pub(super) async fn remove_worktree(
-        &self,
-        store: &MongoSandboxStore,
-        scope: &mut TransactionScope<'_>,
-        current: &Worktree,
-    ) -> Result<(), ApplyError> {
-        let result = scope
-            .update_one(
-                &store.worktrees,
-                doc! {"_id": current.id.as_str(), "status": "creating",
-                "revision": signed(current.revision, "Worktree revision").map_err(invalid)?,
-                "record": record_bson(current).map_err(invalid)?},
-                doc! {"$set": worktree_replacement_fields(&self.worktree)?},
-            )
-            .await?;
-        if result.matched_count != 1 {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 impl Failure<'_> {
