@@ -130,10 +130,7 @@ fn private_fixture(
             max_agents_per_workspace: 16,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::WaitForCredentialRotation,
-            "2026-09-05T12:00:00Z".into(),
-        ),
+        work: SandboxWorkState::settled("2026-09-05T12:00:00Z".into()),
         revision: 3,
         created_at: NOW.into(),
         updated_at: NOW.into(),
@@ -300,6 +297,15 @@ fn verify_creation_refuses_tampered_or_mixed_repository_access_pins() {
         GitHubRepositoryNeed::PrivateRepositoryRead,
     );
     verify_creation(&base_sandbox, &base_row).unwrap();
+
+    let mut pending_image_update = base_sandbox.clone();
+    pending_image_update
+        .hydrate_pending_followup_update(Some(format!(
+            "registry.example/omarchy@sha256:{}",
+            "b".repeat(64)
+        )))
+        .unwrap();
+    assert!(verify_creation(&pending_image_update, &base_row).is_err());
 
     // Removing the durable pin must refuse the api-github grant when initial_message is absent.
     let mut no_pin = base_row.clone();
