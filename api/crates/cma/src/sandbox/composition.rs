@@ -275,7 +275,7 @@ impl SandboxLifecycleComposition {
             AgentWorkerConfig::new(config.holder.clone(), config.deployment_id.clone())
                 .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
                 .with_command_wake(dependencies.store.agent_turn_terminal.clone())
-                .with_ownership(config.ownership)
+                .with_ownership(config.ownership.clone())
                 .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
                 .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)
                 .with_ownership_retry_hints(dependencies.store.ownership_retry_hints())
@@ -361,6 +361,11 @@ impl SandboxLifecycleComposition {
         if let Some(credentials) = dependencies.managed_credentials {
             sandbox_worker
                 .install_managed_credential_maintenance(credentials, dependencies.credential_store)
+                .map_err(|error| error.to_string())?;
+        }
+        if let Some(ownership) = config.ownership {
+            sandbox_worker
+                .install_lifecycle_renewal(ownership)
                 .map_err(|error| error.to_string())?;
         }
 
