@@ -4,7 +4,6 @@ use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeReceipt, CommandPlan, CredentialPlan,
     InitializeWorkspacePayload,
 };
-use layer3_adapter::CredentialFrame;
 
 use super::{Phase, Supervisor};
 use crate::failure::{Result, RuntimeError};
@@ -95,14 +94,8 @@ impl Supervisor {
         &self,
         operation: &str,
         credential: CredentialPlan,
-    ) -> Result<CredentialFrame> {
-        let frame = CredentialFrame {
-            operation_id: operation.to_owned(),
-            value: credential.value,
-            custody_generation: credential.custody_generation,
-            github_route: credential.github_route,
-        };
-        if frame.github_route.is_some() && !self.supports_exact_github_credential_route() {
+    ) -> Result<(String, CredentialPlan)> {
+        if credential.github_route.is_some() && !self.supports_exact_github_credential_route() {
             return Err(RuntimeError::rejected(
                 "credential_github_route_unavailable",
                 "runtime does not have a GitHub credential proxy",
@@ -111,22 +104,23 @@ impl Supervisor {
         // Validate using private custody with no listeners. Installation must
         // finish before the credential becomes visible to any runtime proxy.
         crate::upstream::CredentialHolder::new()
-            .install(&frame)
+            .install(&credential)
             .await?;
-        Ok(frame)
+        Ok((operation.to_owned(), credential))
     }
 
     pub(super) async fn activate_bootstrap_credential(
         &self,
-        frame: &CredentialFrame,
+        validated: &(String, CredentialPlan),
     ) -> Result<()> {
+        let (operation, credential) = validated;
         let since = Instant::now();
-        let result = self.install_credential(frame).await;
+        let result = self.install_credential(operation, credential).await;
         tracing::info!(
             event = "bootstrap_phase",
             phase = "credential_activation",
             boot = self.boot_id(),
-            operation = frame.operation_id,
+            operation,
             outcome = result
                 .as_ref()
                 .map_or_else(|error| error.code.as_str(), |_| "completed"),
@@ -138,7 +132,7 @@ impl Supervisor {
             event = "bootstrap_phase",
             phase = "proxy_available",
             boot = self.boot_id(),
-            operation = frame.operation_id,
+            operation,
             "runtime credential proxies activated"
         );
         Ok(())
