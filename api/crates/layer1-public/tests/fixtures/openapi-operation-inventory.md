@@ -606,7 +606,7 @@ Errors:400 invalid_document_request/missing_idempotency_key/invalid_idempotency_
 |---|---|
 <!-- contract-operations:personal-document-artifacts -->
 
-SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). Read/comment options accept an explicit share token only in the header. Full and focused AgentManager OpenAPI documents include all 15 operations.
+SDK surfaces: TypeScript `client.documents`; Rust `client.documents()`. Both expose list/create/read/update/source/revisions/shares/grant/revoke/links/createLink(create_link)/revokeLink(revoke_link)/comments/comment/removeComment(remove_comment). TypeScript also exposes `quota`. Read/comment options accept an explicit share token only in the header. Create and update refusals may include `limit_reasons` alongside their existing status and code.
 
 
 

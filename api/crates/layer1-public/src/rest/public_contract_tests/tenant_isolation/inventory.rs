@@ -23,6 +23,9 @@ pub(super) fn included(case: &Case) -> bool {
 }
 
 fn in_scope(path: &str) -> bool {
+    if path == "/api/v1/account/quota" {
+        return true;
+    }
     let path = path
         .strip_prefix("/api/v1/")
         .or_else(|| path.strip_prefix("/api/v2/"));

@@ -9,6 +9,7 @@ export * from './types/answer-receipts.js';
 export * from './types/channel-activity.js';
 export * from './types/activity-history.js';
 export * from './types/channels.js';
+export * from './types/channel-configuration.js';
 export * from './types/channel-profile-revisions.js';
 export * from './types/record-management.js';
 export * from './types/relay.js';

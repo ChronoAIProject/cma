@@ -7,6 +7,30 @@ pub const OWNER_DOCUMENT_BYTES: u64 = 1024 * 1024 * 1024;
 // Failed writes with tiny bodies must not create an unbounded accounting ledger.
 pub const OWNER_DOCUMENT_OBJECT_LIMIT: u64 = 32_768;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentReclaimState {
+    Pending,
+    Released,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentQuotaSnapshot {
+    Disabled,
+    NotReady,
+    Ready {
+        usage: [u64; 3],
+        limits: [u64; 3],
+        reclaim_state: Option<DocumentReclaimState>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocumentQuotaRefusal {
+    pub document_count: bool,
+    pub retained_bytes: bool,
+    pub retained_objects: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentSourceReservation {
@@ -55,6 +79,14 @@ pub fn valid_digest(value: &str) -> bool {
 
 #[async_trait::async_trait]
 pub trait DocumentQuotaStore: Send + Sync {
+    async fn snapshot(
+        &self,
+        _owner: &crate::SubjectId,
+        _deletion: Option<&super::DocumentTombstone>,
+    ) -> Result<DocumentQuotaSnapshot, DocumentError> {
+        Ok(DocumentQuotaSnapshot::Disabled)
+    }
+
     /// Atomically reserve a document slot and immutable object bytes. Exact
     /// object retries are free; timeouts/cancellation never release reservations.
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError>;
@@ -65,5 +97,42 @@ pub trait DocumentQuotaStore: Send + Sync {
     ) -> Result<Option<DocumentSourceFence>, DocumentError> {
         self.reserve(source).await?;
         Ok(None)
+    }
+}
+
+impl super::DocumentService {
+    pub async fn quota(
+        &self,
+        caller: &crate::Caller,
+        deleted_document_id: Option<&str>,
+    ) -> Result<(DocumentQuotaSnapshot, bool), DocumentError> {
+        super::service::principal(caller)?;
+        self.require_account_available(&caller.subject).await?;
+        let deletion = if let Some(id) = deleted_document_id {
+            if !valid_id(id, "doc_") {
+                return Err(DocumentError::Invalid);
+            }
+            let deletion = self
+                .store
+                .tombstone(id)
+                .await?
+                .ok_or(DocumentError::NotFound)?;
+            deletion.validate()?;
+            if deletion.receipt.id != id
+                || deletion.owner_hash != digest(caller.subject.as_str().as_bytes())
+            {
+                return Err(DocumentError::NotFound);
+            }
+            Some(deletion)
+        } else {
+            None
+        };
+        let snapshot = match &self.quota {
+            Some(quota) => quota.snapshot(&caller.subject, deletion.as_ref()).await?,
+            None => DocumentQuotaSnapshot::Disabled,
+        };
+        let deletion_available =
+            self.deletion_enabled && matches!(snapshot, DocumentQuotaSnapshot::Ready { .. });
+        Ok((snapshot, deletion_available))
     }
 }

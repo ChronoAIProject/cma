@@ -3,18 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ActivitySummary } from '@cma/client';
 import { Activity } from './Activity';
-import { operatorClient, now } from './testFixtures';
+import { activityRow as row, operatorClient } from './testFixtures';
 import { chooseOptionValue } from '../test/select';
 
 type Page = { items: ActivitySummary[]; next: string | null };
-const row = (id: string): ActivitySummary => ({
-  id,
-  at: now,
-  actor: null,
-  action: 'read',
-  target: { kind: 'resource', id },
-  outcome: { status: 'succeeded' },
-});
 function pending() {
   let resolve!: (page: Page) => void;
   let reject!: (error: unknown) => void;

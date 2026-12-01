@@ -9,6 +9,7 @@ import {
   ChannelCreateRequestSchema,
   ChannelUpdateRequestSchema,
   ChannelResponseSchema,
+  ChannelConfigurationViewSchema,
   ChannelRecordManagementSchema,
   TestChannelResponseSchema,
   RekeyResponseSchema,
@@ -45,6 +46,11 @@ export interface ChannelRecordManagementOptions extends OperationOptions {
   readonly owner?: string;
 }
 
+export interface ChannelConfigurationViewOptions extends OperationOptions {
+  /** Organization subject. Omit it to read the authenticated creator's channel. */
+  readonly owner?: string;
+}
+
 export class CmaegChannels {
   constructor(private readonly config: ResolvedConfig) {}
 
@@ -69,6 +75,15 @@ export class CmaegChannels {
 
   getChannel(channelId: string, options: OperationOptions = {}) {
     return read(this.config, `/v1/channels/${segment(channelId)}`, ChannelResponseSchema, options);
+  }
+
+  getChannelConfigurationView(channelId: string, options: ChannelConfigurationViewOptions = {}) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/configuration-view`,
+      ChannelConfigurationViewSchema,
+      { ...options, headers: ownerHeaders(options.owner) },
+    );
   }
 
   inspectChannelPartition(

@@ -248,7 +248,6 @@ pub(super) fn initialize(
         || (events && !state.native_telegram_message_events_writes_enabled)
         || (topics && !state.native_telegram_topic_lifecycle_enabled)
         || !state.native_telegram_durable_admission_enabled
-        || !state.multi_consumer_writes_enabled
     {
         return Err(ManagementError::Invalid(ValidationError::new(
             "/sources",

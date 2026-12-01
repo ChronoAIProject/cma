@@ -12,11 +12,14 @@ import {
 } from './resources.js';
 import {
   array,
+  boolean,
   enumeration,
+  integer,
   nullable,
   object,
   optional,
   positiveInteger,
+  tagged,
   text,
   type Output,
   type Parser,
@@ -45,6 +48,23 @@ const revision = object({
   author_subject: text,
 });
 const deletionReceipt = object({ id: text, revision: positiveInteger, deleted_at: text });
+const quotaMeasure = object({ used: integer, limit: positiveInteger });
+const quotaFields = { max_document_bytes: positiveInteger, deletion_available: boolean };
+const quotaSnapshot = tagged(
+  {
+    disabled: object({ state: enumeration('disabled'), ...quotaFields }),
+    not_ready: object({ state: enumeration('not_ready'), ...quotaFields }),
+    ready: object({
+      state: enumeration('ready'),
+      ...quotaFields,
+      document_count: quotaMeasure,
+      retained_bytes: quotaMeasure,
+      retained_objects: quotaMeasure,
+      reclaim_state: optional(enumeration('pending', 'released')),
+    }),
+  },
+  'state',
+);
 const source = object({ id: text, revision: positiveInteger, markdown: text });
 const comment = object({
   id: text,
@@ -91,6 +111,7 @@ export type Document = Output<typeof metadata>;
 export type DocumentRevision = Output<typeof revision>;
 /** The recorded outcome of deleting an owned document. */
 export type DocumentDeletionReceipt = Output<typeof deletionReceipt>;
+export type DocumentQuota = Output<typeof quotaSnapshot>;
 /** Full, authorized Markdown source. */
 export type DocumentSource = Output<typeof source>;
 /** A comment anchored to one source revision. */
@@ -124,6 +145,14 @@ export type DocumentCommandOptions = CommandOptions & DocumentAccessOptions;
 /** Owner registry, direct recipient access, and authenticated secret-link access. */
 export class Documents {
   constructor(private readonly config: ResolvedConfig) {}
+  quota(options: OperationOptions & { readonly deletedDocumentId?: string } = {}) {
+    return read(
+      this.config,
+      query('/api/v1/documents/quota', { deleted_document_id: options.deletedDocumentId }),
+      quotaSnapshot,
+      { ...options, cache: 'no-store' },
+    );
+  }
   list(options: DocumentListOptions = {}) {
     return read(
       this.config,

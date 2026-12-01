@@ -110,6 +110,9 @@ impl ActivityChannel {
 pub struct ActivityRecord {
     pub id: ActivityId,
     pub at: String,
+    /// Record time supplied by the list adapter. The persisted envelope owns it.
+    #[serde(skip)]
+    pub recorded_at: Option<String>,
     pub actor: Option<SubjectId>,
     pub action: ActivityAction,
     pub target: Option<ActivityTarget>,
@@ -126,6 +129,7 @@ impl ActivityRecord {
         Self {
             id: ActivityId::generate(),
             at: now_rfc3339(),
+            recorded_at: None,
             actor: None,
             action,
             target: None,
@@ -151,6 +155,8 @@ impl ActivityRecord {
 pub struct ActivitySummary {
     pub id: ActivityId,
     pub at: String,
+    #[serde(skip)]
+    pub recorded_at: Option<String>,
     pub actor: Option<SubjectId>,
     pub action: ActivityAction,
     pub target: Option<ActivityTarget>,
@@ -164,6 +170,7 @@ impl From<ActivityRecord> for ActivitySummary {
         Self {
             id: record.id,
             at: record.at,
+            recorded_at: record.recorded_at,
             actor: record.actor,
             action: record.action,
             target: record.target,

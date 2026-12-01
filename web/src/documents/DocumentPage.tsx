@@ -15,7 +15,7 @@ import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { downloadDocumentDraft } from './documentDownload';
-import { documentLimit, MAX_DOCUMENT_BYTES, type DocumentLimit } from './documentLimits';
+import { documentRefusal, MAX_DOCUMENT_BYTES, type DocumentRefusal } from './documentLimits';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
 import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
 import { ownsSavedDocument } from './savedExport';
@@ -43,7 +43,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [shareToken] = useState(() => readDocumentShareToken(id));
   const [loaded, setLoaded] = useState<Loaded>();
   const [error, setError] = useState<string>();
-  const [limit, setLimit] = useState<DocumentLimit>();
+  const [limit, setLimit] = useState<DocumentRefusal>();
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
@@ -68,7 +68,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const dirty = owner && (title !== loaded.document.title || markdown !== loaded.markdown);
   const canChange = owner && !preview && !busy && !conflict;
   const oversized = dirty && new TextEncoder().encode(markdown).length > MAX_DOCUMENT_BYTES;
-  const visibleLimit = dirty && !intent && !conflict && (oversized ? 'content-size' : limit);
+  const visibleLimit = oversized ? { limit: 'content-size' as const, reasons: [] } : limit;
   const canSave =
     canChange &&
     (intent !== undefined ||
@@ -202,9 +202,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           setIntent(undefined);
           if (cause.status === 409) setConflict(true);
         }
-        const refusal = documentLimit(cause);
+        const refusal = documentRefusal(cause);
         if (refusal) {
-          console.warn('Document save refused by a limit.', { limit: refusal });
+          console.warn('Document save refused by a limit.', { limit: refusal.limit });
           setLimit(refusal);
         } else {
           setError(
@@ -369,7 +369,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {owner && new TextEncoder().encode(title.trim()).length > 240 ? (
         <Alert tone="warning">Keep the document title within 240 bytes.</Alert>
       ) : null}
-      {visibleLimit ? <DocumentLimitNotice limit={visibleLimit} onDownload={download} /> : null}
+      {dirty && !intent && !conflict && visibleLimit ? (
+        <DocumentLimitNotice {...visibleLimit} onDownload={download} />
+      ) : null}
       {error && !intent ? (
         <Alert
           tone="error"
