@@ -85,7 +85,11 @@ fn read_relay_predecessor(
         || accepted.worktree_id != agent.worktree_id
         || accepted.revision == 0
         || accepted.revision > agent.revision
-        || Some(accepted.next_incarnation) != agent.conversation.runtime_generation
+        || Some(accepted.next_incarnation)
+            != agent
+                .conversation
+                .runtime_generation
+                .and_then(|generation| generation.checked_add(1))
         || source.stop.agent_id != agent.id
         || source.stop.workspace_id != agent.workspace_id
         || source.stop.operation_id.is_empty()

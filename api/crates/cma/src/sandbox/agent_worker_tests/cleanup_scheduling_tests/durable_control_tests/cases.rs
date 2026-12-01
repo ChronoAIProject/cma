@@ -10,7 +10,7 @@ async fn c5_delete_active_and_paused_unbind_once() {
     };
     use super::ScopedDeleteFixture;
     use crate::sandbox::agent_worker::ScheduleOutcome;
-    use layer2_core::sandbox::store::AgentStopRequest;
+    use layer2_core::sandbox::{store::AgentStopRequest, AgentLogKind};
     use mongodb::bson::Document;
 
     for paused in [false, true] {
@@ -105,6 +105,25 @@ async fn c5_delete_active_and_paused_unbind_once() {
                 .unwrap()
                 .agent(),
             &deleted
+        );
+        let history = harness
+            .store
+            .agent_log(&agent.id, current.conversation.last_seq, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.kind == AgentLogKind::Deleted)
+                .count(),
+            1
+        );
+        let terminal = history.last().unwrap();
+        assert_eq!(terminal.kind, AgentLogKind::Deleted);
+        assert_eq!(terminal.seq, deleted.conversation.last_seq);
+        assert_eq!(
+            Some(terminal.appended_at.as_str()),
+            deleted.deleted_at.as_deref()
         );
         assert_eq!(debts.count_documents(filter.clone()).await.unwrap(), 1);
         assert_eq!(debts.find_one(filter).await.unwrap(), Some(debt));
