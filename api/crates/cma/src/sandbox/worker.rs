@@ -27,6 +27,7 @@ use layer2_core::sandbox::SandboxPolicy;
 
 #[cfg(test)]
 mod authority;
+pub(crate) mod credential_rotation;
 mod execute;
 #[path = "execution.rs"]
 pub(crate) mod execution;
@@ -103,6 +104,15 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
         scope: &WorkScope<'_>,
         incumbent: &fenced_timeout::OperationContext,
     ) -> Result<Option<u64>, SandboxStoreError>;
+
+    async fn confirm_active_credential_receiver(
+        &self,
+        _scope: &WorkScope<'_>,
+        _sandbox: &Sandbox,
+        _owner_epoch: u64,
+    ) -> Result<Option<credential_rotation::CredentialReceiverProof>, SandboxStoreError> {
+        Ok(None)
+    }
 }
 
 pub(crate) struct SandboxWorkerDependencies {

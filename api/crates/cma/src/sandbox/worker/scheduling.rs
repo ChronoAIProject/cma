@@ -43,6 +43,15 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         worker: &SandboxWorker,
         claim: &OperationContext,
     ) -> Result<Outcome, SandboxStoreError>;
+
+    async fn run_credential_deliveries(
+        &self,
+        _worker: &SandboxWorker,
+        _routing: &DispatchRouting,
+        _scope: &WorkScope<'_>,
+    ) -> Result<usize, SandboxStoreError> {
+        Ok(0)
+    }
 }
 
 struct RegisteredSandboxOperations<C, E> {
@@ -50,6 +59,7 @@ struct RegisteredSandboxOperations<C, E> {
     custody: C,
     effects: E,
     cursor: AsyncMutex<Option<ScopedCursor<(i64, SandboxId)>>>,
+    credential_cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
 }
 
 #[async_trait::async_trait]
@@ -164,6 +174,78 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
                 ExecError::Store(error) => error,
                 other => SandboxStoreError::Corrupt(other.to_string()),
             })
+    }
+
+    async fn run_credential_deliveries(
+        &self,
+        worker: &SandboxWorker,
+        routing: &DispatchRouting,
+        scope: &WorkScope<'_>,
+    ) -> Result<usize, SandboxStoreError> {
+        let rows = {
+            let mut cursor = self.credential_cursor.lock().await;
+            let after = cursor
+                .as_ref()
+                .filter(|cursor| scope.accepts_cursor(cursor));
+            let rows = self
+                .store
+                .due_credential_deliveries(
+                    scope,
+                    after.map(|cursor| &cursor.after),
+                    super::WORK_BATCH_SIZE,
+                )
+                .await?;
+            *cursor = rows
+                .last()
+                .filter(|_| rows.len() == usize::from(super::WORK_BATCH_SIZE))
+                .map(|(sandbox, _)| ScopedCursor {
+                    placement_revision: scope.placement_revision,
+                    after: sandbox.id.clone(),
+                });
+            rows
+        };
+        let mut completed = 0;
+        let mut first_error = None;
+        for (sandbox, epoch) in rows {
+            let candidate = ScopedCandidate {
+                id: sandbox.id.clone(),
+                sandbox_id: sandbox.id.clone(),
+                shard_id: layer2_core::sandbox_shard_id(sandbox.id.as_str()),
+                placement_revision: scope.placement_revision,
+            };
+            if !placement_accepts(routing, &candidate) {
+                break;
+            }
+            let Some(_slot) = worker.scoped_inflight.reserve(&candidate.id) else {
+                continue;
+            };
+            let result = async {
+                let Some(proof) = self
+                    .custody
+                    .confirm_active_credential_receiver(scope, &sandbox, epoch)
+                    .await?
+                else {
+                    return Ok(false);
+                };
+                if !placement_accepts(routing, &candidate) {
+                    return Ok(false);
+                }
+                worker
+                    .deliver_pending_credential(&self.store, &sandbox, proof, &|| {
+                        placement_accepts(routing, &candidate)
+                    })
+                    .await
+            }
+            .await;
+            match result {
+                Ok(true) => completed += 1,
+                Ok(false) | Err(SandboxStoreError::Conflict) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        first_error.map_or(Ok(completed), Err)
     }
 }
 
@@ -360,6 +442,7 @@ impl SandboxWorker {
                 custody,
                 effects,
                 cursor: AsyncMutex::default(),
+                credential_cursor: AsyncMutex::default(),
             }))
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction(
@@ -400,6 +483,12 @@ impl SandboxWorker {
             }
             return first_error.map_or(Ok(completed), Err);
         };
+        match work.run_credential_deliveries(self, routing, &scope).await {
+            Ok(delivered) => completed += delivered,
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
         for _ in 0..SWEEP_PAGES {
             let Some(page) = work
                 .next_due_page(routing, scope.placement_revision, millis)

@@ -286,6 +286,305 @@ pub(super) mod admitted {
     }
 }
 
+pub(crate) mod credential_maintenance {
+    use super::*;
+    use crate::sandbox::worker::credential_rotation::CredentialMaintenanceGrant;
+    use crate::store::sandbox_transactions::ApplyError;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use crate::store::{sandbox_mongo, MongoSandboxStore};
+    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+    use futures_util::TryStreamExt as _;
+    use layer2_core::agent_ownership::WorkScope;
+    use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxEventKind};
+    use layer2_core::SandboxId;
+    use mongodb::ClientSession;
+
+    impl MongoSandboxStore {
+        pub(crate) async fn due_credential_deliveries(
+            &self,
+            scope: &WorkScope<'_>,
+            after: Option<&SandboxId>,
+            limit: u16,
+        ) -> Result<Vec<(Sandbox, u64)>, SandboxStoreError> {
+            if scope.buckets.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut filter = doc! {
+                "status": "active",
+                "record.credential.source.kind": { "$in": ["binding", "provided"] },
+                "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
+                "$expr": { "$and": [
+                    { "$eq": [{ "$type": "$record.credential.pending" }, "object"] },
+                    { "$in": [{ "$type": "$owner_epoch" }, ["int", "long"]] },
+                    { "$gt": ["$owner_epoch", 0_i64] },
+                    { "$lte": [
+                        { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
+                        { "$toLong": "$$NOW" },
+                    ] },
+                ] },
+            };
+            if let Some(after) = after {
+                filter.insert("_id", doc! { "$gt": after.as_str() });
+            }
+            let rows: Vec<Document> = self
+                .sandboxes
+                .find(super::super::sandbox_quarantine::exclude(filter))
+                .sort(doc! { "_id": 1 })
+                .limit(i64::from(limit))
+                .await
+                .map_err(unavailable)?
+                .try_collect()
+                .await
+                .map_err(unavailable)?;
+            rows.into_iter()
+                .map(|row| {
+                    let sandbox = super::super::sandboxes::read_sandbox(&row)?;
+                    let epoch = match row.get("owner_epoch") {
+                        Some(Bson::Int64(epoch)) => *epoch,
+                        Some(Bson::Int32(epoch)) => i64::from(*epoch),
+                        _ => return Err(SandboxStoreError::Conflict),
+                    };
+                    Ok((sandbox, u64::try_from(epoch).map_err(unavailable)?))
+                })
+                .collect()
+        }
+
+        pub(crate) async fn claim_credential_maintenance(
+            &self,
+            sandbox: &Sandbox,
+            grant: &CredentialMaintenanceGrant,
+        ) -> Result<bool, SandboxStoreError> {
+            let binding = sandbox
+                .runtime
+                .as_ref()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            sandbox_mongo::start_transaction(&mut session)
+                .await
+                .map_err(unavailable)?;
+            let fence = credential_fence(sandbox, binding, grant)?;
+            let outcome = transition_with_fence_where(
+                &self.sandboxes,
+                &mut session,
+                sandbox.id.as_str(),
+                fence,
+                "active",
+                doc! { "$and": [
+                    credential_source(sandbox, binding, grant)?,
+                    doc! { "$expr": { "$and": [
+                        { "$gt": [grant.lease_until_ms, { "$toLong": "$$NOW" }] },
+                        { "$lte": [grant.lease_until_ms, { "$add": [{ "$toLong": "$$NOW" }, 15_000_i64] }] },
+                        { "$lte": [
+                            { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
+                            { "$toLong": "$$NOW" },
+                        ] },
+                    ]}},
+                ]},
+                doc! { "$set": { "credential_maintenance": encoded(grant)? } },
+            )
+            .await;
+            match outcome {
+                Ok(TransitionOutcome::Applied) => commit(&mut session).await.map(|()| true),
+                Ok(_) => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    Ok(false)
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    Err(unavailable(error))
+                }
+            }
+        }
+
+        pub(crate) async fn commit_credential_maintenance(
+            &self,
+            before: &Sandbox,
+            grant: &CredentialMaintenanceGrant,
+            delivered: &SandboxCredentialAuthority,
+            at: String,
+        ) -> Result<bool, SandboxStoreError> {
+            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            sandbox_mongo::start_transaction(&mut session)
+                .await
+                .map_err(unavailable)?;
+            let result = self
+                .publish_credential_maintenance(&mut session, before, grant, delivered, at)
+                .await;
+            match result {
+                Ok(TransitionOutcome::Applied) => commit(&mut session).await.map(|()| true),
+                result => {
+                    session.abort_guarded().await.map_err(unavailable)?;
+                    match result {
+                        Ok(_) => Ok(false),
+                        Err(ApplyError::Domain(error)) => Err(error),
+                        Err(ApplyError::Driver(error)) => Err(unavailable(error)),
+                    }
+                }
+            }
+        }
+
+        async fn publish_credential_maintenance(
+            &self,
+            session: &mut ClientSession,
+            before: &Sandbox,
+            grant: &CredentialMaintenanceGrant,
+            delivered: &SandboxCredentialAuthority,
+            at: String,
+        ) -> Result<TransitionOutcome, ApplyError> {
+            let domain = ApplyError::Domain;
+            let binding = before
+                .runtime
+                .as_ref()
+                .ok_or(domain(SandboxStoreError::Conflict))?;
+            let fence = credential_fence(before, binding, grant).map_err(domain)?;
+            let previous = before
+                .credential
+                .current
+                .as_ref()
+                .filter(|_| !before.credential.source.is_managed())
+                .ok_or(domain(SandboxStoreError::Conflict))?;
+            let mut next = before.clone();
+            next.complete_live_credential_delivery(binding, delivered, at.clone())
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+            if next.revision == before.revision {
+                return Ok(TransitionOutcome::Superseded);
+            }
+            // A supplied key stays under its issuer's control. Delete only
+            // the obsolete local encrypted value in this same transaction.
+            next.credential
+                .revoke_debt
+                .retain(|debt| debt.provider_key_id != previous.provider_key_id);
+            let revision = signed(next.revision, "credential publication revision")
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
+            let outcome = transition_with_fence_where(
+                &self.sandboxes,
+                session,
+                before.id.as_str(),
+                fence,
+                "active",
+                doc! { "$and": [
+                    credential_source(before, binding, grant).map_err(domain)?,
+                    doc! { "$expr": { "$and": [
+                        { "$eq": ["$credential_maintenance", { "$literal": encoded(grant).map_err(domain)? }] },
+                        { "$gt": ["$credential_maintenance.lease_until_ms", { "$toLong": "$$NOW" }] },
+                    ] } },
+                ] },
+                doc! {
+                    "$set": {
+                        "revision": revision,
+                        "updated_at": &at,
+                        "record.revision": revision,
+                        "record.updated_at": &at,
+                        "record.credential": encoded(&next.credential).map_err(domain)?,
+                    },
+                    "$unset": { "credential_maintenance": "" },
+                },
+            )
+            .await
+            .map_err(|error| match error {
+                cma_am_mongo_primitives::guarded::GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+                cma_am_mongo_primitives::guarded::GuardedWriteError::Invalid(error) => {
+                    ApplyError::Domain(SandboxStoreError::Corrupt(error))
+                }
+            })?;
+            if outcome == TransitionOutcome::Applied {
+                let database = self.client.database(&self.sandboxes.namespace().db);
+                database
+                    .collection::<Document>(super::super::sandbox_credentials::SANDBOX_CREDENTIALS)
+                    .delete_one(doc! {
+                        "sandbox_id": before.id.as_str(),
+                        "owner": before.owner.as_str(),
+                        "generation": signed(previous.generation, "old credential generation")
+                            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
+                        "provider_key_id": &previous.provider_key_id,
+                        "source": encoded(&before.credential.source).map_err(domain)?,
+                    })
+                    .session(&mut *session)
+                    .await
+                    .map_err(ApplyError::Driver)?;
+                super::super::sandbox_usage::save::record_saved(
+                    self,
+                    session,
+                    &next,
+                    before.revision,
+                )
+                .await?;
+                super::super::sandbox_events::append_in_transaction(
+                    self,
+                    session,
+                    &before.id,
+                    at,
+                    SandboxEventKind::CredentialChanged {
+                        key_generation: delivered.generation,
+                    },
+                )
+                .await?;
+            }
+            Ok(outcome)
+        }
+    }
+
+    fn credential_source(
+        sandbox: &Sandbox,
+        binding: &RuntimeBinding,
+        grant: &CredentialMaintenanceGrant,
+    ) -> Result<Document, SandboxStoreError> {
+        Ok(doc! {
+            "owner": sandbox.owner.as_str(),
+            "revision": signed(sandbox.revision, "credential source revision")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+            "$expr": { "$and": [
+                { "$eq": ["$runtime_generation", grant.generation] },
+                { "$eq": ["$owner_epoch", grant.owner_epoch] },
+                { "$eq": ["$record.runtime", { "$literal": encoded(binding)? }] },
+                { "$eq": ["$record.credential", { "$literal": encoded(&sandbox.credential)? }] },
+            ] },
+        })
+    }
+
+    fn credential_fence(
+        sandbox: &Sandbox,
+        binding: &RuntimeBinding,
+        grant: &CredentialMaintenanceGrant,
+    ) -> Result<u64, SandboxStoreError> {
+        if sandbox.status != SandboxStatus::Active
+            || grant.member.is_empty()
+            || grant.owner_epoch <= 0
+            || grant.generation <= 0
+            || binding.provision_generation != u64::try_from(grant.generation).ok()
+            || binding.boot_id.as_deref() != Some(grant.boot_id.as_str())
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let fence = u64::try_from(grant.write_fence).map_err(unavailable)?;
+        if !sandbox
+            .operation_lease()
+            .is_some_and(|lease| lease.op_fence == fence)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(fence)
+    }
+
+    fn encoded(value: &impl serde::Serialize) -> Result<Document, SandboxStoreError> {
+        mongodb::bson::serialize_to_document(value)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+    }
+
+    fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
+        SandboxStoreError::Unavailable(error.to_string())
+    }
+
+    async fn commit(session: &mut ClientSession) -> Result<(), SandboxStoreError> {
+        use sandbox_mongo::CommitOutcome::*;
+        match sandbox_mongo::commit_transaction(session).await {
+            Committed => Ok(()),
+            Retry(error) | Failed(error) | Unknown(error) => Err(unavailable(error)),
+        }
+    }
+}
+
 pub(super) const RENEWED_VERSION: i64 = 3;
 /// Version four is the first envelope that may contain the strict warm
 /// installation proof. Older renewed readers must refuse it before decoding.

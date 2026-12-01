@@ -34,6 +34,20 @@ pub(crate) enum ApplyError {
     Driver(mongodb::error::Error),
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReviveIssuanceDisposition {
+    NoDispatch,
+    Accepted {
+        provider_identity: String,
+        provider_key_id: String,
+    },
+    Unknown {
+        mint_op_id: String,
+        provider_identity: String,
+        request_digest: String,
+    },
+}
+
 impl From<TransitionOutcome> for Confirmed<()> {
     fn from(outcome: TransitionOutcome) -> Self {
         match outcome {
