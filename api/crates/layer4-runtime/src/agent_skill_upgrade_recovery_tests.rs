@@ -32,6 +32,46 @@ async fn active_upgrade_preparation_requires_exchange_evidence() {
 }
 
 #[tokio::test]
+async fn published_upgrade_preserves_cleanup_evidence_until_trash_transfer() {
+    let (config, request) = fixture(true).await;
+    let evidence = Stage::evidence(&config, &request);
+    let client = reqwest::Client::new();
+    FAULTS
+        .lock()
+        .unwrap()
+        .insert(config.state_root.clone(), "exchanged");
+    assert_eq!(
+        install(&config, &client, &request).await.unwrap_err().code,
+        "injected_crash"
+    );
+
+    let proof = proof_path(&config, &request).unwrap();
+    let original_proof = std::fs::read(&proof).unwrap();
+    let original_reservation = std::fs::read(&evidence).unwrap();
+    for (path, original) in [
+        (&proof, &original_proof),
+        (&evidence, &original_reservation),
+    ] {
+        std::fs::write(path, b"invalid").unwrap();
+        assert!(install(&config, &client, &request).await.is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"invalid");
+        std::fs::write(path, original).unwrap();
+    }
+
+    let trash = config.home.join(".trash");
+    std::fs::write(&trash, b"foreign").unwrap();
+    let receipt = install(&config, &client, &request).await.unwrap();
+    assert!(receipt.matches(&request));
+    assert_eq!(std::fs::read(&trash).unwrap(), b"foreign");
+    assert_eq!(std::fs::read(&evidence).unwrap(), original_reservation);
+    std::fs::remove_file(&trash).unwrap();
+    assert_eq!(install(&config, &client, &request).await.unwrap(), receipt);
+    assert!(!evidence.exists());
+    assert!(std::fs::read_dir(&trash).unwrap().next().is_some());
+    cleanup(&config);
+}
+
+#[tokio::test]
 async fn upgrade_preparation_recovers_interrupted_attempt_records() {
     for partial_len in [0, 16, 64] {
         let (config, request) = fixture(false).await;

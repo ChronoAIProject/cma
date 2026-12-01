@@ -180,19 +180,15 @@ async fn replace(
         .join("skill-upgrades")
         .join(format!("{}.json", request.request_sha256));
     let receipt = AgentSkillInstallReceipt::from_request(request);
-    // The correlated receipt proves exchange even if files changed afterward or
-    // the optional cleanup evidence is damaged. Never report the previous version.
+    // Replay correlates the receipt with the exact published directory and
+    // confirms an interrupted exchange before handling retained staging.
     let installed = tree::child_directory(&skills, &request.skill.id)
         .map_err(|_| conflict("previous skill destination is not a real directory"))?;
     if tree::read_receipt(&installed).ok().flatten().as_ref() == Some(&receipt) {
         let (published, pending_exchange) =
             Stage::verify_publication(&reservation_path, &skills, &installed)
                 .map_err(|_| recovery_conflict())?;
-        let proof = match load_proof(&evidence, request) {
-            Ok(proof) => proof,
-            Err(_) if published => None,
-            Err(_) => return Err(recovery_conflict()),
-        };
+        let proof = load_proof(&evidence, request).map_err(|_| recovery_conflict())?;
         if !published && Stage::has_preparation(&reservation_path)? {
             return Err(recovery_conflict());
         }
@@ -207,8 +203,7 @@ async fn replace(
             stage_parent,
             &request.request_sha256,
         )
-        .ok()
-        .flatten();
+        .map_err(|_| recovery_conflict())?;
         check()?;
         if let Some(expected) = pending_exchange {
             let staged = match &stage {
@@ -432,34 +427,10 @@ fn finish_published(
     point(config, "exchange_synced")?;
     // Cleanup is optional after publication. A changed/missing tree, or a cleanup
     // error, cannot undo the correlated receipt or keep conversation input blocked.
-    if let (Some(proof), Some(reservation)) = (proof, reservation) {
-        let previous_receipt = request
-            .upgrade
-            .as_ref()
-            .and_then(|u| u.previous_receipt.as_ref());
-        if let Some(identity) = proof.previous_directory.filter(|_| !proof.retain_previous) {
-            if let Err(error) = reservation.clean_entry("new", identity, |directory| {
-                tree::digest_open(directory, previous_receipt).ok().as_ref()
-                    == Some(&proof.previous_tree)
-            }) {
-                tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
-                    "published skill upgrade retained old data after cleanup failure");
-            }
-        }
-        if let Some((identity, digest)) = proof
-            .comparison_directory
-            .zip(proof.comparison_tree.as_ref())
-        {
-            if let Err(error) = reservation.clean_entry("previous", identity, |directory| {
-                tree::digest_open(directory, None).ok().as_ref() == Some(digest)
-            }) {
-                tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
-                    "published skill upgrade retained comparison data after cleanup failure");
-            }
-        }
-        if let Err(error) = reservation.clean_empty(&Stage::evidence(config, request)) {
+    if let Some(reservation) = reservation {
+        if let Err(error) = clean_published(config, request, reservation, proof) {
             tracing::warn!(request_sha256 = %request.request_sha256, code = %error.code,
-                "published skill upgrade retained staging after cleanup failure");
+                "published skill upgrade retained staging pending cleanup");
         }
     }
     point(config, "previous_retained")?;
@@ -470,6 +441,37 @@ fn finish_published(
     require_live_target(parent, skills, &request.skill.id, target)
         .map_err(|_| recovery_conflict())?;
     Ok(receipt)
+}
+
+fn clean_published(
+    config: &RuntimeConfig,
+    request: &AgentSkillInstallRequest,
+    reservation: &Stage,
+    proof: Option<&Proof>,
+) -> Result<()> {
+    reservation.clean_extraction()?;
+    if let Some(proof) = proof {
+        let previous_receipt = request
+            .upgrade
+            .as_ref()
+            .and_then(|u| u.previous_receipt.as_ref());
+        if let Some(identity) = proof.previous_directory.filter(|_| !proof.retain_previous) {
+            reservation.clean_entry("new", identity, |directory| {
+                tree::digest_open(directory, previous_receipt).ok().as_ref()
+                    == Some(&proof.previous_tree)
+            })?;
+        }
+        if let Some((identity, digest)) = proof
+            .comparison_directory
+            .zip(proof.comparison_tree.as_ref())
+        {
+            reservation.clean_entry("previous", identity, |directory| {
+                tree::digest_open(directory, None).ok().as_ref() == Some(digest)
+            })?;
+        }
+        reservation.clean_empty(&Stage::evidence(config, request))?;
+    }
+    Ok(())
 }
 
 fn point(_config: &RuntimeConfig, _name: &str) -> Result<()> {

@@ -189,8 +189,10 @@ pub(crate) async fn install_guarded(
     let evidence = Stage::evidence(config, request);
     if let Some((receipt, target)) = recover_open(&installed, request)? {
         verify_replay(&evidence, &installed, &target)?;
-        if let Ok(Some(stage)) = Stage::read(config, &evidence, &parent, &prefix) {
-            let _ = stage.clean(&evidence);
+        if let Some(stage) = Stage::read(config, &evidence, &parent, &prefix)? {
+            if let Err(error) = stage.clean(&evidence) {
+                tracing::warn!(code = %error.code, "published skill staging cleanup pending");
+            }
         }
         check()?;
         require_live_target(&parent, &installed, &request.skill.id, &target)?;
