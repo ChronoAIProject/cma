@@ -1,109 +1,22 @@
-//! Durable, restart-resumable sandbox pause and recovery state.
+//! Durable Sandbox metadata for retained Home and numbered operations.
 
 use serde::{Deserialize, Serialize};
-
-mod validation;
-use sha2::{Digest, Sha256};
 
 use crate::seconds_from_rfc3339;
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     Sandbox, SandboxCheckpointCapture, SandboxCheckpointHistory, SandboxModelError,
-    SandboxReviveCause, SandboxRotationAccounting, SandboxRotationIdentity,
-    SandboxRuntimeProvisionReservation, SandboxStatus,
+    SandboxRotationAccounting, SandboxRuntimeProvisionReservation, SandboxStatus,
 };
 
 const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
 const MAX_PAUSED_NOTICE_BYTES: usize = 512;
-const MAX_RUNTIME_VERSION_BYTES: usize = 512;
-
-/// Stable operation identity plus the token needed to release a held writer fence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxLifecycleAuthority {
-    pub operation_id: String,
-    pub generation: u64,
-    pub requested_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_resume_token: Option<String>,
-    #[serde(default)]
-    pub writer_resume_generation: u64,
-}
-
-impl SandboxLifecycleAuthority {
-    pub(crate) fn expected_writer_resume_token(&self) -> String {
-        let identity = if self.writer_resume_generation == 0 {
-            self.operation_id.clone()
-        } else {
-            format!(
-                "{}:writer-hold:{}",
-                self.operation_id, self.writer_resume_generation
-            )
-        };
-        format!("{:x}", Sha256::digest(identity.as_bytes()))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "purpose", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SandboxLifecycleOperation {
-    Pause {
-        authority: SandboxLifecycleAuthority,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        checkpoint_epoch: Option<u64>,
-    },
-    Revive {
-        authority: SandboxLifecycleAuthority,
-        cause: SandboxReviveCause,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        checkpoint_epoch: Option<u64>,
-    },
-    ImageRotation {
-        authority: SandboxLifecycleAuthority,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        checkpoint_epoch: Option<u64>,
-        target_runtime_version: String,
-        identity: SandboxRotationIdentity,
-    },
-}
-
-impl SandboxLifecycleOperation {
-    pub const fn authority(&self) -> &SandboxLifecycleAuthority {
-        match self {
-            Self::Pause { authority, .. }
-            | Self::Revive { authority, .. }
-            | Self::ImageRotation { authority, .. } => authority,
-        }
-    }
-
-    pub const fn checkpoint_epoch(&self) -> Option<u64> {
-        match self {
-            Self::Pause {
-                checkpoint_epoch, ..
-            }
-            | Self::ImageRotation {
-                checkpoint_epoch, ..
-            } => *checkpoint_epoch,
-            Self::Revive {
-                checkpoint_epoch, ..
-            } => *checkpoint_epoch,
-        }
-    }
-
-    pub const fn expected_status(&self) -> SandboxStatus {
-        match self {
-            Self::Pause { .. } => SandboxStatus::Pausing,
-            Self::Revive { .. } => SandboxStatus::Reviving,
-            Self::ImageRotation { .. } => SandboxStatus::Rotating,
-        }
-    }
-}
 
 /// All durable lifecycle data that is not part of runtime or credential authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxLifecycleState {
+pub struct SandboxLifecycleMetadata {
     pub next_authority: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retirement_archive: Option<super::retirement_archive::RetirementArchiveRequirement>,
@@ -133,8 +46,6 @@ pub struct SandboxLifecycleState {
     pub checkpoint_epoch_high_water: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_capture_completed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation: Option<SandboxLifecycleOperation>,
     #[serde(default)]
     pub checkpoints: SandboxCheckpointHistory,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,7 +89,7 @@ fn recovery_not_attempted(attempted: &bool) -> bool {
     !attempted
 }
 
-impl Default for SandboxLifecycleState {
+impl Default for SandboxLifecycleMetadata {
     fn default() -> Self {
         Self {
             next_authority: 1,
@@ -196,7 +107,6 @@ impl Default for SandboxLifecycleState {
             background_checkpoint: None,
             checkpoint_epoch_high_water: 0,
             checkpoint_capture_completed_at: None,
-            operation: None,
             checkpoints: SandboxCheckpointHistory::default(),
             paused_notice: None,
             rotation: SandboxRotationAccounting::default(),
@@ -215,7 +125,7 @@ impl Default for SandboxLifecycleState {
     }
 }
 
-impl SandboxLifecycleState {
+impl SandboxLifecycleMetadata {
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let numbered = sandbox.in_flight_operation().filter(|lease| {
             matches!(
@@ -244,10 +154,6 @@ impl SandboxLifecycleState {
         }
         if self.unpublished_recovery_attempted
             && !numbered.is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
-            && !matches!(
-                self.operation,
-                Some(SandboxLifecycleOperation::ImageRotation { .. })
-            )
         {
             return Err(invalid_lifecycle());
         }
@@ -267,31 +173,12 @@ impl SandboxLifecycleState {
         }
         if let Some(recovery) = &self.home_recovery {
             recovery.validate_for(sandbox)?;
-            let operation_allows_home = matches!(
-                self.operation,
-                Some(
-                    SandboxLifecycleOperation::Pause { .. }
-                        | SandboxLifecycleOperation::Revive { .. }
-                        | SandboxLifecycleOperation::ImageRotation { .. }
-                )
-            ) || numbered.is_some()
-                || (sandbox.status == SandboxStatus::Paused && self.operation.is_none());
+            let operation_allows_home =
+                numbered.is_some() || sandbox.status == SandboxStatus::Paused;
             let interrupted_pause = numbered.is_some_and(|lease| {
                 lease.op_kind == MajorOpKind::ReviveSandbox && self.interruption.is_some()
             });
-            if !operation_allows_home
-                || (recovery.resume_pause.is_some()
-                    && !interrupted_pause
-                    && !matches!(
-                        self.operation,
-                        Some(
-                            SandboxLifecycleOperation::Revive {
-                                cause: SandboxReviveCause::RuntimeLost,
-                                ..
-                            } | SandboxLifecycleOperation::ImageRotation { .. }
-                        )
-                    ))
-            {
+            if !operation_allows_home || (recovery.resume_pause.is_some() && !interrupted_pause) {
                 return Err(invalid_lifecycle());
             }
         }
@@ -331,9 +218,6 @@ impl SandboxLifecycleState {
             )
         {
             return Err(invalid_lifecycle());
-        }
-        if let Some(operation) = &self.operation {
-            self.validate_operation(sandbox, operation)?;
         }
         if sandbox.status == SandboxStatus::Paused
             && self.checkpoints.latest.is_none()
@@ -375,34 +259,8 @@ impl SandboxLifecycleState {
         self.unpublished_recovery = None;
         self.unpublished_recovery_attempted = false;
         self.home_recovery = None;
-        self.operation = None;
         self.runtime_provision = None;
         self.paused_notice = None;
-    }
-
-    pub(super) fn allocate_authority(
-        &mut self,
-        sandbox_id: &crate::SandboxId,
-        requested_at: String,
-        hold_writers: bool,
-    ) -> Result<SandboxLifecycleAuthority, SandboxModelError> {
-        if seconds_from_rfc3339(&requested_at).is_none() {
-            return Err(invalid_lifecycle());
-        }
-        let generation = self.next_authority;
-        self.next_authority = generation.checked_add(1).ok_or_else(invalid_lifecycle)?;
-        self.runtime_provision = None;
-        self.failed_provision = None;
-        let operation_id = format!("sandbox-lifecycle-v1:{}:{generation}", sandbox_id.as_str());
-        let writer_resume_token =
-            hold_writers.then(|| format!("{:x}", Sha256::digest(operation_id.as_bytes())));
-        Ok(SandboxLifecycleAuthority {
-            operation_id,
-            generation,
-            requested_at,
-            writer_resume_token,
-            writer_resume_generation: 0,
-        })
     }
 }
 
