@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, type Ref } from 'react';
 import { Presence } from '../ui/Presence';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -14,8 +14,8 @@ export interface RecordPage<T> {
   readonly next?: string | null;
 }
 
-export function useRecords<T>(
-  load: (cursor: string | undefined, signal: AbortSignal) => Promise<RecordPage<T>>,
+export function useRecords<Page extends RecordPage<unknown>>(
+  load: (cursor: string | undefined, signal: AbortSignal) => Promise<Page>,
   { retainOnError = true }: { readonly retainOnError?: boolean } = {},
 ) {
   const [pages, setPages] = useState<readonly { cursor: string | undefined; offset: number }[]>([
@@ -23,7 +23,7 @@ export function useRecords<T>(
   ]);
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<{
-    page?: RecordPage<T>;
+    page?: Page;
     error?: OperatorFailure;
     loading: boolean;
   }>({ loading: true });
@@ -107,22 +107,26 @@ export function RecordControls({
   previous,
   next,
   position,
+  refreshRef,
 }: {
   readonly loading: boolean;
   readonly refresh: () => void;
   readonly previous?: () => void;
   readonly next?: () => void;
   readonly position?: ReactNode;
+  readonly refreshRef?: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="operator-actions">
       <Button
+        ref={refreshRef}
         size="sm"
-        disabled={loading}
+        aria-disabled={loading || undefined}
+        tabIndex={loading ? -1 : undefined}
         aria-label="Refresh records"
         title="Refresh records"
         icon={<IconRefreshOutline16 />}
-        onClick={refresh}
+        onClick={loading ? undefined : refresh}
       />
       <PageButton
         label="Previous page"
