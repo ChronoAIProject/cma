@@ -2,12 +2,20 @@ use super::*;
 
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 
+pub(crate) fn role(database: &str) -> Document {
+    role_with_index_operation(database, &[], false, true)
+}
+
+pub(super) fn required_role(database: &str) -> Document {
+    role_with_index_operation(database, &[], false, false)
+}
+
 pub(super) fn actions_for(collection: &str) -> &'static [&'static str] {
-    if collection == COLD_POOL_RETIREMENTS {
-        // The worker reads and upserts lease and receipt rows using the default _id index.
-        &["find", "insert", "update"]
-    } else {
-        ACTIONS
+    match collection {
+        // Startup reads completion receipts. The migration runner owns ledger writes.
+        LIFECYCLE_MIGRATION_LEDGER => &["find"],
+        COLD_POOL_RETIREMENTS => &["find", "insert", "update"],
+        _ => ACTIONS,
     }
 }
 
@@ -60,6 +68,39 @@ pub(super) fn role_with_index_operation(
 mod tests {
     use super::*;
     use mongodb::bson::Bson;
+
+    #[test]
+    fn runtime_requires_read_only_lifecycle_migration_ledger_access() {
+        let database = "fixture";
+        let mut grants = role(database).get_array("privileges").unwrap().clone();
+        let expected = Bson::Document(doc! {
+            "resource": {"db": database, "collection": LIFECYCLE_MIGRATION_LEDGER},
+            "actions": ["find"],
+        });
+        let status = |grants: &[Bson]| {
+            doc! {"authInfo": {"authenticatedUsers": [{"user": "runtime", "db": database}],
+            "authenticatedUserPrivileges": grants.to_vec()}}
+        };
+        let shared = |grants: &[Bson]| {
+            cma_service_auth::mongodb_authority::verify_shared_schema(
+                &status(grants),
+                database,
+                &required_role(database),
+            )
+        };
+
+        assert!(validate(&status(&grants), database).is_ok());
+        assert!(shared(&grants).is_ok());
+        let index = grants.iter().position(|grant| *grant == expected).unwrap();
+        grants.remove(index);
+        assert!(validate(&status(&grants), database).is_err());
+        assert!(shared(&grants).is_err());
+
+        let mut writable = expected.as_document().unwrap().clone();
+        writable.insert("actions", ["find", "update"]);
+        grants.push(Bson::Document(writable));
+        assert!(validate(&status(&grants), database).is_err());
+    }
 
     #[test]
     fn cold_pool_retirement_grant_is_optional_and_limited_to_upserts() {
