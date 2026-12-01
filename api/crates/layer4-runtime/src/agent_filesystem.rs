@@ -154,6 +154,21 @@ fn write_with_mode_change(
     request: AgentFileWriteRequest,
     set_mode: impl FnOnce(&File, libc::mode_t) -> Result<()>,
 ) -> Result<AgentFileWriteReceipt> {
+    write_with_hooks(
+        config,
+        request,
+        set_mode,
+        #[cfg(test)]
+        |_, _| {},
+    )
+}
+
+fn write_with_hooks(
+    config: &RuntimeConfig,
+    request: AgentFileWriteRequest,
+    set_mode: impl FnOnce(&File, libc::mode_t) -> Result<()>,
+    #[cfg(test)] before_create_publish: impl FnOnce(&File, &str),
+) -> Result<AgentFileWriteReceipt> {
     identity(
         config,
         &request.sandbox_id,
@@ -268,6 +283,8 @@ fn write_with_mode_change(
             // linkat publishes exclusively, so a concurrent create never gets overwritten.
             let source = cstring(&stage_name)?;
             let destination = cstring(&name)?;
+            #[cfg(test)]
+            before_create_publish(&parent, &stage_name);
             // SAFETY: both names are single components and the directory FD stays live.
             if unsafe {
                 libc::linkat(
