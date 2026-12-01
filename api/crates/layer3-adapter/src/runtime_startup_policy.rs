@@ -32,13 +32,51 @@ pub struct RetainedStartupPolicyUpgrade<'a> {
     pub journal_recovery: bool,
 }
 
+/// Startup proof selected by the admission that pinned the running image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedStartupPolicyExpectation {
+    HistoricalJournal { enabled: bool },
+    Contract4,
+}
+
+impl RetainedStartupPolicyExpectation {
+    /// Compare the independently verified image contract and negotiated readback.
+    pub fn matches(self, observed_contract: &str, observed_journal_recovery: bool) -> bool {
+        match self {
+            Self::HistoricalJournal { enabled } => enabled == observed_journal_recovery,
+            Self::Contract4 => observed_contract == "4" && !observed_journal_recovery,
+        }
+    }
+}
+
 /// Exact running image and Supervisor state required by a retained transition.
 pub struct RetainedStartupPolicyReadback<'a> {
     pub runtime: &'a RuntimeStatusRequest,
     pub boot_id: &'a str,
     pub image: &'a str,
     pub config_digest: &'a str,
-    pub journal_recovery: bool,
+    pub expectation: RetainedStartupPolicyExpectation,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RetainedStartupPolicyExpectation as Expectation;
+
+    #[test]
+    fn admitted_contract4_refuses_a_legacy_receiver_with_recovery_disabled() {
+        assert!(Expectation::Contract4.matches("4", false));
+        assert!(!Expectation::Contract4.matches("3", false));
+        assert!(!Expectation::Contract4.matches("4", true));
+    }
+
+    #[test]
+    fn historical_readback_requires_the_exact_admitted_boolean() {
+        for enabled in [false, true] {
+            let requirement = Expectation::HistoricalJournal { enabled };
+            assert!(requirement.matches("3", enabled));
+            assert!(!requirement.matches("3", !enabled));
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
