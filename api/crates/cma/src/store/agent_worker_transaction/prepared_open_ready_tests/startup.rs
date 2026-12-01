@@ -97,7 +97,10 @@ pub(super) async fn assert_pause_fences_startup() {
     );
     assert_eq!(startup_pause_rows(&store, &claim).await, before);
     assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        store.get_agent(&claim.agent.id).await.unwrap(),
+        Some(claim.agent)
+    );
     assert_eq!(
         store.get_worktree(&claim.worktree.id).await.unwrap(),
         Some(claim.worktree)

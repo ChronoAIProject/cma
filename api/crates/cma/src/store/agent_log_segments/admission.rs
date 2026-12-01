@@ -291,7 +291,10 @@ pub(in crate::store) async fn apply_catalogue(
         .await
         .map_err(classify_aggregate_insert)?;
     let mut agent_document = agent_document(&creation.agent).map_err(ApplyError::Domain)?;
-    insert_startup_lease(&creation.agent, &mut agent_document).map_err(ApplyError::Domain)?;
+    let startup_lease =
+        insert_startup_lease(&creation.agent, &mut agent_document).map_err(ApplyError::Domain)?;
+    let startup_fence = startup_lease.op_fence;
+    creation.agent.hydrate_operation_lease(Some(startup_lease));
     let input = first_message::input_evidence(admission).map_err(ApplyError::Domain)?;
     agent_document.insert(first_message::ADMISSION_INPUT, input.clone());
     agent_document.insert("agent_log_integrity_v1", integrity.integrity);
@@ -315,7 +318,7 @@ pub(in crate::store) async fn apply_catalogue(
             persisted_launch.as_ref(),
             admission,
             &mut creation.agent,
-            Some(1),
+            Some(startup_fence),
             scope.session(),
         ))
         .await?;
@@ -361,7 +364,7 @@ pub(in crate::store) async fn apply_catalogue(
         &creation.agent,
         startup_command.as_ref(),
         input,
-        1,
+        startup_fence,
         scope.session(),
     )
     .await?;
