@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::agent_worker::WorkerFailure;
+use crate::sandbox::agent_worker_tests::work_retry_policy_tests::worker;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -15,14 +17,21 @@ async fn capacity_and_marked_retries_park_without_consuming_completion_reserve()
         )
         .await
         .unwrap();
+    let worker = worker(&f.scope.harness, "fixture-member", true);
+    let failure = WorkerFailure::retryable("agent_cleanup_unavailable", "synthetic refusal");
     for attempt in 13..=14 {
         let claimed = f.claim(&initial.id).await;
+        let decision = worker.retry_decision(&claimed.agent, &failure, Duration::from_secs(30));
+        assert!(decision.parked);
+        assert_eq!(decision.delay, Duration::from_secs(1_800));
         assert_eq!(
-            f.retry(&f.scope.harness.store, &claimed).await.unwrap(),
-            TransitionOutcome::Applied
+            f.retry_after(&f.scope.harness.store, &claimed, decision.delay)
+                .await
+                .unwrap(),
+            TransitionOutcome::Applied,
         );
         let saved = f.scope.harness.stored(&initial.id).await;
-        assert_retry(&claimed.agent, &saved, 300);
+        assert_retry(&claimed.agent, &saved, 1_800);
         assert_eq!(saved.work.attempts, attempt);
         assert_eq!(saved.conversation.last_seq, initial.conversation.last_seq);
         let placement = DispatchRouting::fixture();
