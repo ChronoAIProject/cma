@@ -42,8 +42,8 @@ enum Classification {
     LegacyGateway,
 }
 
-#[test]
-fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
+#[tokio::test]
+async fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
     let document = serde_json::to_value(super::super::openapi::document()).unwrap();
     let openapi: BTreeSet<_> = document["paths"]
         .as_object()
@@ -70,7 +70,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
             "OpenAPI must describe shared problem {code}"
         );
     }
-    assert_eq!(inventory.openapi_operations, 343);
+    assert_eq!(inventory.openapi_operations, 345);
     assert_eq!(
         openapi.len(),
         inventory.openapi_operations,
@@ -157,6 +157,16 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
             }
         }
     }
+    let (operation, code) =
+        super::response_control_cases::verify_raw_command_review_queries().await;
+    assert!(inventory.operations[operation]
+        .required_problems
+        .contains(code));
+    covered
+        .entry(operation.into())
+        .or_default()
+        .insert(code.into());
+
     let mut missing = Vec::new();
     for (operation, entry) in &inventory.operations {
         assert_source(&entry.source);
