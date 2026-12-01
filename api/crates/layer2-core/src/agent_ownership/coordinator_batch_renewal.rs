@@ -245,7 +245,7 @@ impl OwnershipCoordinator {
     }
 }
 
-use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
 /// Collection owning a lifecycle operation lease.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -265,6 +265,20 @@ pub struct LifecycleLeaseClaim {
     pub lease: ActiveOpLease,
 }
 
+impl LifecycleLeaseClaim {
+    fn follows_into_rollback(&self, previous: &Self) -> bool {
+        if previous.lease.phase != OpExecPhase::Executing
+            || self.lease.lease_until_ms < previous.lease.lease_until_ms
+        {
+            return false;
+        }
+        let mut expected = previous.clone();
+        expected.lease.phase = OpExecPhase::FencingRollback;
+        expected.lease.lease_until_ms = self.lease.lease_until_ms;
+        *self == expected
+    }
+}
+
 /// Hold this registration while the owning worker can use the lease. Each
 /// update carries a durable confirmation for the originally registered claim.
 pub struct TrackedLifecycleLease {
@@ -282,6 +296,8 @@ pub(super) type LifecycleClaims =
     std::sync::Mutex<BTreeMap<(LifecycleResource, String), std::sync::Weak<TrackedLifecycleLease>>>;
 
 impl OwnershipCoordinator {
+    /// Register a durably confirmed claim. Confirmed R1 may replace its
+    /// Executing watch at the same fence, including during an in-flight sweep.
     pub fn track_lifecycle_lease(
         &self,
         claim: LifecycleLeaseClaim,
@@ -294,12 +310,14 @@ impl OwnershipCoordinator {
         if let Some(entry) = active.get(&key).and_then(std::sync::Weak::upgrade) {
             let previous = entry.confirmed.borrow().clone();
             if let Some(previous) = previous {
-                if previous.lease.op_fence >= claim.lease.op_fence {
-                    return if previous == claim {
-                        Ok(entry)
-                    } else {
-                        Err(OwnershipError::Stale)
-                    };
+                if previous == claim {
+                    return Ok(entry);
+                }
+                if previous.lease.op_fence > claim.lease.op_fence
+                    || (previous.lease.op_fence == claim.lease.op_fence
+                        && !claim.follows_into_rollback(&previous))
+                {
+                    return Err(OwnershipError::Stale);
                 }
             }
             entry.confirmed.send_replace(None);
@@ -353,7 +371,15 @@ impl OwnershipCoordinator {
             })?;
             let mut expected = claim.lease.clone();
             expected.lease_until_ms = renewed.lease.lease_until_ms;
-            let latest_expiry = claim.lease.deadline_at_ms.max(claim.lease.lease_until_ms);
+            let latest_expiry = match claim.lease.phase {
+                OpExecPhase::Executing => {
+                    claim.lease.deadline_at_ms.max(claim.lease.lease_until_ms)
+                }
+                OpExecPhase::FencingRollback => claim
+                    .lease
+                    .lease_until_ms
+                    .saturating_add(ActiveOpLease::LEASE_DURATION.as_millis() as i64 - 1),
+            };
             if renewed.status != claim.status
                 || expected != renewed.lease
                 || expected.lease_until_ms < claim.lease.lease_until_ms

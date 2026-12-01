@@ -5,6 +5,7 @@ use tokio::sync::Notify;
 use super::super::super::test_support::{fixture_parent, MemoryOwnershipStore};
 use super::super::super::{Membership, OwnershipFailure, ParentPlacement, PROTOCOL_VERSION};
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 fn member(id: &str) -> Member {
     Member {
@@ -139,8 +140,8 @@ async fn an_unknown_registration_outcome_fails_the_process() {
     }
 }
 
-/// Holds one acquisition after its durable write has committed.
-struct HeldAcquire {
+/// Holds a successful store response until the test releases it.
+struct HeldStore {
     inner: Arc<MemoryOwnershipStore>,
     hold: AtomicBool,
     committed: Notify,
@@ -148,7 +149,7 @@ struct HeldAcquire {
 }
 
 #[async_trait::async_trait]
-impl OwnershipStore for HeldAcquire {
+impl OwnershipStore for HeldStore {
     async fn register(&self, member: Member) -> Result<Membership, OwnershipError> {
         self.inner.register(member).await
     }
@@ -179,6 +180,15 @@ impl OwnershipStore for HeldAcquire {
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         self.inner.renew(token).await
     }
+    async fn renew_lifecycle_leases(
+        &self,
+        _: &str,
+        claims: &[LifecycleLeaseClaim],
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        self.committed.notify_one();
+        self.resume.notified().await;
+        Ok(claims.to_vec())
+    }
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.inner.release(token).await
     }
@@ -194,6 +204,64 @@ impl OwnershipStore for HeldAcquire {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn rollback_replaces_executing_watch_during_renewal() {
+    let store = Arc::new(HeldStore {
+        inner: Arc::new(MemoryOwnershipStore::default()),
+        hold: AtomicBool::new(false),
+        committed: Notify::new(),
+        resume: Notify::new(),
+    });
+    let coordinator = OwnershipCoordinator::register(store.clone(), member("serving"))
+        .await
+        .unwrap();
+    let executing = LifecycleLeaseClaim {
+        resource: LifecycleResource::Agent,
+        resource_id: "agent".into(),
+        status: "starting".into(),
+        lease: ActiveOpLease::successor(
+            None,
+            "start-agent".into(),
+            MajorOpKind::StartAgent,
+            "serving".into(),
+            1_000,
+        )
+        .unwrap(),
+    };
+    let active = coordinator
+        .track_lifecycle_lease(executing.clone())
+        .unwrap();
+    let old_watch = active.subscribe();
+    let renewal = tokio::spawn({
+        let coordinator = coordinator.clone();
+        async move { coordinator.renew_tracked_lifecycle_leases().await }
+    });
+    store.committed.notified().await;
+
+    let mut rollback = executing.clone();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    rollback.lease.lease_until_ms += 1;
+    let mut wrong_operation = rollback.clone();
+    wrong_operation.lease.op_id = "different-op".into();
+    assert!(matches!(
+        coordinator.track_lifecycle_lease(wrong_operation),
+        Err(OwnershipError::Stale)
+    ));
+    assert_eq!(*old_watch.borrow(), Some(executing.clone()));
+    let replacement = coordinator.track_lifecycle_lease(rollback.clone()).unwrap();
+    let rollback_watch = replacement.subscribe();
+    assert!(old_watch.borrow().is_none());
+    assert!(matches!(
+        coordinator.track_lifecycle_lease(executing),
+        Err(OwnershipError::Stale)
+    ));
+
+    store.resume.notify_one();
+    renewal.await.unwrap().unwrap();
+    assert!(old_watch.borrow().is_none());
+    assert_eq!(*rollback_watch.borrow(), Some(rollback));
+}
+
 #[tokio::test]
 async fn drain_releases_an_acquisition_that_committed_while_admission_closed() {
     for policy in [
@@ -201,7 +269,7 @@ async fn drain_releases_an_acquisition_that_committed_while_admission_closed() {
         MaintenancePolicy::ContainFailures,
     ] {
         let inner = Arc::new(MemoryOwnershipStore::default());
-        let store = Arc::new(HeldAcquire {
+        let store = Arc::new(HeldStore {
             inner: inner.clone(),
             hold: AtomicBool::new(true),
             committed: Notify::new(),
