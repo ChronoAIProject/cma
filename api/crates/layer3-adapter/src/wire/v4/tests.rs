@@ -30,6 +30,19 @@ fn assert_receipt<T: DeserializeOwned + Serialize>(receipt: Value) {
     assert_shape::<T>(json!({"authority_fence": FENCE, "receipt": receipt}));
 }
 
+#[test]
+fn stale_turn_stop_requires_its_admitted_operation_key() {
+    let target = json!({
+        "sandbox_id": "sandbox", "slot": "agent", "runtime": "runtime",
+        "runtime_boot": "b".repeat(32), "runtime_generation": 1,
+        "conversation_id": "conversation", "conversation_generation": 1,
+        "command_id": "accepted-command", "operation_sequence": 2, "turn_sequence": 3,
+        "writer_epoch": 4, "stream_id": null
+    });
+    assert_shape::<StaleTurnStopRequest>(json!({"rt_op_id": OP, "target": target}));
+    assert!(serde_json::from_value::<StaleTurnStopRequest>(json!({"target": target})).is_err());
+}
+
 fn credential() -> Value {
     json!({"value": "fixture-only", "custody_generation": 4})
 }
@@ -319,6 +332,9 @@ fn stop_names_the_exact_receiver_and_preserves_its_origin_on_takeover() {
         }
     });
     assert_eq!(serde_json::to_value(request).unwrap(), encoded);
+    let mut legacy = encoded.clone();
+    legacy["d"]["restart_runtime"] = Value::Null;
+    assert!(serde_json::from_value::<ControlRequest>(legacy).is_err());
     assert_shape::<ControlRequest>(encoded);
     assert_shape::<ControlResponse>(json!({
         "t": "stop_agent",
