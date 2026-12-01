@@ -96,7 +96,7 @@ fn missing_runtime_parent_generation(sandbox: &Sandbox) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::sandbox::lifecycle::ActiveOpLease;
-    use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
+    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
     use crate::sandbox::{AgentStopReason, SandboxHome, SandboxNativePool};
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
