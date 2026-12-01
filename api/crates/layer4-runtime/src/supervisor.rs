@@ -256,6 +256,21 @@ impl Supervisor {
     pub(crate) async fn phase(&self) -> Phase {
         *self.phase.read().await
     }
+
+    #[cfg(test)]
+    pub(crate) async fn prepare_installation_for_test(
+        &self,
+        request: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        let _operation = self.operation_gate.lock().await;
+        self.recover_journals_locked().await?;
+        let completed = crate::install::run(&self.config, request).await?;
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(completed)
+    }
 }
 
 fn validate_environment(name: &str, value: &str) -> Result<()> {
