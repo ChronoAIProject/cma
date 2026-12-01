@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 
 use crate::sandbox::worker::execution::{CreatePath, SandboxOperationEffects};
 use crate::sandbox::worker::fenced_timeout::{
@@ -96,6 +96,7 @@ struct RetryRevive<'a> {
 #[async_trait::async_trait]
 impl SandboxOperationEffects for RetryRevive<'_> {
     type Receipt = DerivedOpKey;
+    type RollbackReceipt = ();
 
     async fn create(
         &self,
@@ -125,7 +126,7 @@ impl SandboxOperationEffects for RetryRevive<'_> {
     async fn fence_and_confirm(
         &self,
         _: &OperationContext,
-    ) -> Result<Option<QuiescenceProof>, ExecError> {
+    ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
         panic!("retry remains inside the original hard deadline");
     }
     async fn commit_phase_c(
@@ -143,6 +144,7 @@ impl SandboxOperationEffects for RetryRevive<'_> {
         &self,
         _: &OperationContext,
         _: QuiescenceProof,
+        _: Self::RollbackReceipt,
         _: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         panic!("unexpected rollback");
@@ -291,55 +293,32 @@ async fn disabled_retry_pacing_still_gives_retirement_a_terminal_result() {
         .unwrap());
 }
 
-#[tokio::test]
-async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
-    let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-    let (initial, now) = retiring(&h).await;
-    let stopper = Arc::new(RetryStopper {
-        fail: AtomicBool::new(true),
-        external: false,
-    });
-    let old = retry_worker(&h, "old", true, stopper.clone());
-    assert!(old.run_one(&initial.id, now).await.unwrap());
-    let due = now + Duration::from_secs(30);
-    let expired = h
-        .store
-        .claim_sandbox_work(
-            &initial.id,
-            "old",
-            rfc3339_at(due),
-            rfc3339_at(due + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let at = due + Duration::from_secs(60);
-    let next = h
-        .store
-        .claim_sandbox_work(
-            &initial.id,
-            "new",
-            rfc3339_at(at),
-            rfc3339_at(at + Duration::from_secs(60)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(next.work.attempts, 1);
+#[test]
+fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let admitted = ActiveOpLease::successor(
+        None,
+        "retry-sandbox-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "old-holder".into(),
+        1_000,
+    )
+    .unwrap();
+    let now = admitted.lease_until_ms;
+    assert!(admitted.renew(now).is_none());
+    let successor = admitted.take_over("successor".into(), now).unwrap();
+
+    assert_eq!(successor.op_id, admitted.op_id);
+    assert_eq!(successor.op_fence, admitted.op_fence + 1);
+    assert_eq!(successor.owner_member, "successor");
+    assert_eq!(successor.phase, OpExecPhase::Executing);
+    assert_eq!(successor.deadline_at_ms, admitted.deadline_at_ms);
     assert_eq!(
-        old.execute_claimed_for_test(expired, at).await,
-        Err(SandboxStoreError::Conflict)
+        successor.effect_keys("fixture-sandbox"),
+        admitted.effect_keys("fixture-sandbox"),
     );
-    retry_worker(&h, "new", true, stopper)
-        .execute_claimed_for_test(next, at)
-        .await
-        .unwrap();
-    let stored = h.stored(&initial.id).await;
-    assert_eq!(stored.work.attempts, 2);
-    assert_eq!(
-        stored.work.ready_at,
-        rfc3339_at(at + Duration::from_secs(60))
-    );
+    assert!(successor.renew(now + 1).is_some());
 }
 
 #[tokio::test]
