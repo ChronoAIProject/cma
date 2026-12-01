@@ -88,15 +88,7 @@ pub(super) async fn ready_source(store: &MongoSandboxStore, suffix: &str) -> Age
         .unwrap();
     let fence = claimed.work.lease.as_ref().unwrap().fence;
     let mut ready = claimed.clone();
-    ready
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
-        .unwrap();
+    ready.work.settle(NOW.into());
     ready
         .transition(AgentStatus::Ready, NOW.into(), None)
         .unwrap();

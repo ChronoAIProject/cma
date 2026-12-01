@@ -83,10 +83,7 @@ async fn consented_pause_atomically_records_operation_and_replays_after_store_re
     completed.status = SandboxStatus::Paused;
     completed.runtime = None;
     completed.lifecycle.operation = None;
-    completed.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        layer2_core::now_rfc3339(),
-    );
+    completed.work = layer2_core::sandbox::SandboxWorkState::settled(layer2_core::now_rfc3339());
     completed.revision += 1;
     super::revival_tests::save_parent(&store, &completed).await;
     assert_eq!(

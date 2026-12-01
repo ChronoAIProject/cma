@@ -116,7 +116,7 @@ pub(super) fn loss_identity(agent: &Agent) -> LiveAgentAttachmentIdentity {
         agent_id: agent.id.clone(),
         conversation_id: agent.conversation.conversation_id.clone().unwrap(),
         runtime_generation: agent.conversation.runtime_generation.unwrap(),
-        authority_fence: agent.work.next_fence - 1,
+        authority_fence: agent.operation_fence(),
         nonce: 1,
     }
 }
@@ -162,7 +162,7 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
         ReconnectAction::Deferred
     );
 
-    // 2. Path 1: missing_attachment schedules PublishConnection on a Working segmented Agent.
+    // 2. Missing attachment recovery preserves the Working segmented Agent.
     let working = segmented_agent(&store, "path-missing", AgentStatus::Working).await;
     let registry = LiveAgentRegistry::default();
     let handler = loss_handler(&store, router.clone());
@@ -170,11 +170,10 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
         .missing_attachment(&runtime_target(&working), &registry)
         .await;
     let after_missing = store.get_agent(&working.id).await.unwrap().unwrap();
-    assert_eq!(after_missing.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(after_missing.revision, working.revision + 1);
+    assert_eq!(after_missing, working);
     assert_eq!(after_missing.status, AgentStatus::Working);
 
-    // 3. Path 2: reconcile_connections sweep schedules PublishConnection on an ordinary segmented Agent.
+    // 3. The scoped sweep reconciles the retained Ready Agent.
     let sweep_agent = segmented_agent(&store, "path-reconcile", AgentStatus::Ready).await;
     let worker = later::support::worker(&store, router.clone());
     let connections = worker.scoped_connections(Arc::new(store.clone()));
@@ -195,15 +194,13 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
             >= 1
     );
     let after_sweep = store.get_agent(&sweep_agent.id).await.unwrap().unwrap();
-    assert_eq!(after_sweep.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(after_sweep.revision, sweep_agent.revision + 1);
+    assert_eq!(after_sweep, sweep_agent);
 
-    // 4. Path 3: connection_lost schedules PublishConnection on an ordinary segmented Agent.
+    // 4. Connection loss preserves the original Working Agent for reconciliation.
     let lost_agent = segmented_agent(&store, "path-lost", AgentStatus::Working).await;
     handler.connection_lost(loss_identity(&lost_agent)).await;
     let after_lost = store.get_agent(&lost_agent.id).await.unwrap().unwrap();
-    assert_eq!(after_lost.work.step, AgentWorkStep::PublishConnection);
-    assert_eq!(after_lost.revision, lost_agent.revision + 1);
+    assert_eq!(after_lost, lost_agent);
     assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
 
     // 5. Verify the surviving-publication range query uses the compound index
