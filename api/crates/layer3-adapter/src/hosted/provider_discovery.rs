@@ -160,50 +160,66 @@ impl ProviderHostedControlTransport {
             }
             return;
         }
-        let mut record =
-            |slot: &AgentSlot, conversation: &crate::ConversationId, rt_op_id: &str, fence| {
-                let key = (handle.clone(), slot.clone());
-                let origin = provenance.originating_fence;
-                let previous = state.attachment_receipts.get(&key);
-                if previous.is_some_and(|entry| entry.originating_fence > origin) {
-                    return;
-                }
-                let stream = previous
+        let mut record = |slot: &AgentSlot,
+                          conversation: &crate::ConversationId,
+                          rt_op_id: &str,
+                          fence,
+                          confirmed_stream: Option<uuid::Uuid>| {
+            let key = (handle.clone(), slot.clone());
+            let origin = provenance.originating_fence;
+            let previous = state.attachment_receipts.get(&key);
+            if previous.is_some_and(|entry| entry.originating_fence > origin) {
+                return;
+            }
+            let stream = if let Some(stream) = confirmed_stream {
+                Arc::new(std::sync::OnceLock::from(stream))
+            } else {
+                previous
                     .filter(|entry| {
                         entry.identity.boot_id == provenance.runtime.boot_id
                             && entry.identity.rt_op_id == rt_op_id
                             && &entry.identity.conversation_id == conversation
                     })
-                    .map_or_else(Default::default, |entry| entry.stream.clone());
-                state.attachment_receipts.insert(
-                    key,
-                    super::AttachmentReceipt {
-                        originating_fence: origin,
-                        identity: crate::hosted::HostedAttachmentIdentity {
-                            runtime: handle.clone(),
-                            slot: slot.clone(),
-                            authority_fence: fence,
-                            boot_id: provenance.runtime.boot_id.clone(),
-                            rt_op_id: rt_op_id.to_owned(),
-                            conversation_id: conversation.clone(),
-                            stream_id: None,
-                        },
-                        stream,
-                    },
-                );
+                    .map_or_else(Default::default, |entry| Arc::clone(&entry.stream))
             };
+            state.attachment_receipts.insert(
+                key,
+                super::AttachmentReceipt {
+                    originating_fence: origin,
+                    identity: crate::hosted::HostedAttachmentIdentity {
+                        runtime: handle.clone(),
+                        slot: slot.clone(),
+                        authority_fence: fence,
+                        boot_id: provenance.runtime.boot_id.clone(),
+                        rt_op_id: rt_op_id.to_owned(),
+                        conversation_id: conversation.clone(),
+                        stream_id: None,
+                    },
+                    stream,
+                },
+            );
+        };
         match receipt {
             HostedMutationReceipt::OpenComplete(reply) => record(
                 &reply.receipt.resources.agent_id,
                 &reply.receipt.conversation_id,
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
+                None,
+            ),
+            HostedMutationReceipt::PrepareResources(reply) => record(
+                &reply.receipt.resources.agent_id,
+                &reply.receipt.conversation_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+                Some(reply.receipt.output_stream_id),
             ),
             HostedMutationReceipt::Restart(reply) => record(
                 &reply.receipt.reopened.agent_id,
                 &reply.receipt.reopened.conversation_id,
                 &reply.receipt.rt_op_id,
                 reply.authority_fence,
+                None,
             ),
             HostedMutationReceipt::RestoreAndReopen(reply) => {
                 for outcome in &reply.receipt.agents {
@@ -213,6 +229,7 @@ impl ProviderHostedControlTransport {
                             &agent.conversation_id,
                             &reply.receipt.rt_op_id,
                             reply.authority_fence,
+                            None,
                         );
                     }
                 }
@@ -291,6 +308,45 @@ impl ProviderHostedControlTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn prepared_attachment_uses_the_receipts_confirmed_stream() {
+        use crate::wire::v4::PrepareAgentResourcesReceipt;
+        use crate::wire::FencedReceipt;
+
+        let transport = ProviderHostedControlTransport::for_retained_opensandbox(
+            SandboxClient::new("http://localhost", "fixture"),
+        )
+        .unwrap();
+        let handle = RuntimeHandle::new("runtime-1");
+        let (request, opened) = super::super::open::open_fixture();
+        let mut provenance = request.provenance.unwrap();
+        let prepared_fence = opened.authority_fence + 1;
+        let key = (handle.clone(), opened.receipt.resources.agent_id.clone());
+        let conversation = opened.receipt.conversation_id.clone();
+        let stream = uuid::Uuid::from_u128(1);
+        let rt_op_id = "f".repeat(64);
+        let prepared = HostedMutationReceipt::PrepareResources(FencedReceipt::new(
+            prepared_fence,
+            PrepareAgentResourcesReceipt {
+                rt_op_id: rt_op_id.clone(),
+                resources: opened.receipt.resources,
+                conversation_id: conversation.clone(),
+                output_stream_id: stream,
+            },
+        ));
+        provenance.originating_fence = prepared_fence;
+        transport
+            .remember_attachment_receipts(&handle, &provenance, None, &prepared)
+            .await;
+        let (identity, _) = transport
+            .attachment_identity(&key, prepared_fence, conversation.0.as_ref())
+            .await
+            .unwrap();
+        let identity = identity.unwrap();
+        assert_eq!(identity.rt_op_id, rt_op_id);
+        assert_eq!(identity.stream_id, Some(stream));
+    }
 
     #[tokio::test]
     async fn replacement_open_gets_its_own_stream_pin() {

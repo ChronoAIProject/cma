@@ -119,6 +119,7 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
         ) => {
             resources_match(&request.request.resources, &response.receipt.resources)
                 && request.request.conversation_id == response.receipt.conversation_id
+                && !response.receipt.output_stream_id.is_nil()
         }
         (HostedMutation::Restart(request), HostedMutationReceipt::Restart(response)) => {
             reopened_matches(&request.request.agent, &response.receipt.reopened)
