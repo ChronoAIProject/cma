@@ -1,7 +1,5 @@
 import type { Dispatch } from './context.js';
 import { TransportError } from '../../errors.js';
-import { requestVoid } from '../../http.js';
-import { segment } from '../../resources.js';
 
 async function captureLegacyStream(prefix: boolean | undefined, run: () => Promise<unknown>) {
   try {
@@ -92,10 +90,6 @@ export const experienceDispatch: Record<string, Dispatch> = {
     client.responsesV2.listConversationItems(param('conversation_id'), options),
   'GET /api/v2/responses/{response_id}': ({ client, param }) =>
     client.responsesV2.read(param('response_id')),
-  'POST /api/v2/responses/{response_id}/cancel': ({ client, param }) =>
-    requestVoid(client.config, `/api/v2/responses/${segment(param('response_id'))}/cancel`, {
-      method: 'POST',
-    }),
   'GET /api/v2/responses/{response_id}/retained-output': ({ client, param, query }) =>
     client.responsesV2.retainedOutput(param('response_id'), {
       availability: { available: true },
