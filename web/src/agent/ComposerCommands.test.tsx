@@ -37,6 +37,9 @@ it('uses the actual session inventory, filters descriptions and retains focus on
   const { field, onSend } = setup();
   const user = userEvent.setup();
   await user.type(field, '/');
+  const suggestions = screen.getByRole('listbox');
+  expect(field).toHaveAttribute('aria-controls', suggestions.id);
+  expect(field).not.toHaveAttribute('aria-expanded');
   expect(screen.getAllByRole('option')).toHaveLength(3);
   expect(screen.queryByRole('option', { name: /compact/ })).toBeNull();
   await user.keyboard('{ArrowDown}{Enter}');
