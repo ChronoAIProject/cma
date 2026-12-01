@@ -234,7 +234,9 @@ pub fn apply_sandbox_runtime_loss(
         if let Some(outcome) = precheck_agent_recovery(current, agent, request)? {
             return Ok(SandboxRuntimeLossApplication::Complete(outcome));
         }
-        if !agent.status.is_live() {
+        let native_stopping =
+            request.native_retirement_finality && agent.status == AgentStatus::Stopping;
+        if !agent.status.is_live() && !native_stopping {
             continue;
         }
         let (next, logs) = recover_agent(
@@ -444,6 +446,18 @@ fn precheck_agent_recovery(
     request: &SandboxRuntimeLossRequest,
 ) -> Result<Option<SandboxRuntimeLossOutcome>, SandboxStoreError> {
     if sandbox.status == SandboxStatus::Retiring {
+        if request.native_retirement_finality
+            && agent.status == AgentStatus::Stopping
+            && (agent.work.lease.is_some()
+                || agent.requested_stop_reason.is_none()
+                || !agent.operation_lease().is_some_and(|lease| {
+                    lease.op_kind == MajorOpKind::StopAgent
+                        && lease.op_fence > 0
+                        && lease.op_fence == agent.operation_fence()
+                }))
+        {
+            return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
+        }
         if agent.status == AgentStatus::Restarting
             && !request.native_retirement_finality
             && !non_native_retirement_restart_eligible(sandbox, request)
@@ -465,6 +479,10 @@ fn precheck_agent_recovery(
 #[cfg(test)]
 #[path = "reconciliation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reconciliation/native_stop_tests.rs"]
+mod native_stop_tests;
 
 /// Physical runtime/home deletion cannot settle unknown external obligations.
 /// Keep this check in the aggregate transaction as well as before provider I/O.
