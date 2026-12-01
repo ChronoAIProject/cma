@@ -1,5 +1,6 @@
 //! Real replica-set transactions prove consent/quietness and lifecycle receipt atomicity.
 use layer2_core::sandbox::agent_access::AgentAccessError;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentStore, SandboxEventStore,
     SandboxMutationGuard, SandboxStore,
@@ -10,7 +11,7 @@ use mongodb::bson::doc;
 use super::*;
 use crate::store::agent_access_requests::tests::approved_fixture;
 
-async fn record(store: &MongoSandboxStore, id: &str) -> AgentAccessRecord {
+pub(super) async fn record(store: &MongoSandboxStore, id: &str) -> AgentAccessRecord {
     access::read(
         &store
             .agent_access_requests
@@ -174,11 +175,9 @@ async fn consented_pause_agent_fence_loses_to_a_new_turn_without_partial_pause()
         .unwrap()
         .unwrap();
     let mut session = client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    store
-        .agent_access_requests
-        .find_one(doc! {"_id":&approved.id})
-        .session(&mut session)
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    scope
+        .find_one(&store.agent_access_requests, doc! {"_id": &approved.id})
         .await
         .unwrap()
         .unwrap();
@@ -215,7 +214,7 @@ async fn consented_pause_agent_fence_loses_to_a_new_turn_without_partial_pause()
         })
         .await
         .unwrap();
-    let attempted = apply(&store, lease, Action::Pause, &mut session).await;
+    let attempted = apply(&store, lease, Action::HistoricalPause, scope).await;
     assert!(matches!(attempted, Err(error) if error.transient()));
     let _ = session.abort_transaction().await;
     assert_eq!(
@@ -241,11 +240,9 @@ async fn consented_pause_loses_to_a_replaced_lease_in_the_same_snapshot() {
         .await
         .unwrap();
     let mut session = client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    store
-        .agent_access_requests
-        .find_one(doc! {"_id":&approved.id})
-        .session(&mut session)
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    scope
+        .find_one(&store.agent_access_requests, doc! {"_id": &approved.id})
         .await
         .unwrap()
         .unwrap();
@@ -260,7 +257,7 @@ async fn consented_pause_loses_to_a_replaced_lease_in_the_same_snapshot() {
         )
         .await
         .unwrap();
-    let attempted = apply(&store, lease, Action::Pause, &mut session).await;
+    let attempted = apply(&store, lease, Action::HistoricalPause, scope).await;
     assert!(matches!(attempted, Err(error) if error.transient()));
     let _ = session.abort_transaction().await;
     assert_eq!(record(&store, &approved.id).await, winner);
@@ -422,138 +419,5 @@ async fn consented_pause_retries_transient_writes_and_reconciles_ambiguous_atomi
             events + 1
         );
         client.database(&name).drop().await.unwrap();
-    }
-}
-
-use crate::store::sandbox_events::append_in_transaction;
-use crate::store::sandbox_maintenance::evidence::live_activities;
-use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
-use crate::store::sandboxes::sandbox_replacement_fields;
-use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease,
-    store::{apply_consented_quiet_pause, SandboxMaintenanceApplication},
-    Agent,
-};
-
-pub(super) struct HistoricalPause<'a> {
-    pub(super) current: &'a Sandbox,
-    pub(super) agents: &'a [Agent],
-    pub(super) record: &'a AgentAccessRecord,
-    pub(super) requested_at: &'a str,
-    pub(super) last_seq: u64,
-}
-
-pub(super) enum HistoricalPauseOutcome {
-    Complete(SandboxMaintenanceOutcome),
-    Admitted(Box<(Sandbox, SandboxEvent, String)>),
-}
-
-pub(super) async fn stage_historical_pause(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    input: HistoricalPause<'_>,
-) -> Result<HistoricalPauseOutcome, Error> {
-    let HistoricalPause {
-        current,
-        agents,
-        record,
-        requested_at,
-        last_seq,
-    } = input;
-    // Another approved request may have expanded this shared Sandbox
-    // while this one waited. Reject stale consent before downtime;
-    // the later grant must not discover it after pausing the runtime.
-    let approved = record.approved_services()?;
-    if current
-        .credential
-        .effective_reaches()
-        .iter()
-        .any(|service| !approved.contains(service))
-    {
-        return Err(AgentAccessError::Invalid.into());
-    }
-    let activities = live_activities(store, agents, session, requested_at).await?;
-    let admission =
-        apply_consented_quiet_pause(current, &activities, &record.requester.owner, requested_at)
-            .map_err(domain)?;
-    let SandboxMaintenanceApplication::Persist {
-        expected_revision,
-        sandbox,
-        event,
-    } = admission
-    else {
-        let SandboxMaintenanceApplication::Complete(outcome) = admission else {
-            unreachable!()
-        };
-        return Ok(HistoricalPauseOutcome::Complete(outcome));
-    };
-    if store
-        .legacy_reuse_blocks_quiescence(current, &sandbox, session)
-        .await
-        .map_err(driver)?
-    {
-        return Ok(HistoricalPauseOutcome::Complete(
-            SandboxMaintenanceOutcome::NotEligible,
-        ));
-    }
-    let mut sandbox = *sandbox;
-    let operation = sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .ok_or(AgentAccessError::Unavailable)?
-        .authority()
-        .operation_id
-        .clone();
-    let lease = ActiveOpLease::successor(
-        current.operation_lease(),
-        operation.clone(),
-        MajorOpKind::PauseSandbox,
-        "fixture-manager".into(),
-        DateTime::now().timestamp_millis(),
-    )
-    .ok_or(AgentAccessError::Conflict)?;
-    sandbox.hydrate_operation_lease(Some(lease.clone()));
-    let mut fields = sandbox_replacement_fields(&sandbox).map_err(domain)?;
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_document(&lease).unwrap(),
-    );
-    fields.insert("owner_epoch", 1_i64);
-    let result = store.sandboxes.update_one(
-        crate::store::work_schema::query(doc! {
-            "_id": current.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "channel_reuse_cleanup_execution": { "$exists": false },
-            "revision": signed(expected_revision, "consented Pause revision").map_err(|_| AgentAccessError::Conflict)?,
-            "last_seq": signed(last_seq, "consented Pause event sequence").map_err(|_| AgentAccessError::Conflict)?,
-        }),
-        crate::store::work_lease_update::replacement(fields),
-    ).session(&mut *session).await.map_err(driver)?;
-    if result.matched_count != 1 {
-        return Err(AgentAccessError::Conflict.into());
-    }
-    crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, expected_revision)
-        .await
-        .map_err(ApplyError::from)?;
-    let event = append_in_transaction(store, session, &current.id, requested_at.to_owned(), event)
-        .await
-        .map_err(ApplyError::from)?;
-    Ok(HistoricalPauseOutcome::Admitted(Box::new((
-        sandbox, event, operation,
-    ))))
-}
-
-impl MongoSandboxStore {
-    /// Seed historical paused workflows for recovery tests; new approvals update live.
-    /// A consented pause never interrupts active/queued Agent work and cannot
-    /// outlive the exact durable access-request lease that authorizes it.
-    pub(crate) async fn schedule_access_request_pause(
-        &self,
-        lease: &AgentAccessLease,
-    ) -> Result<SandboxMaintenanceOutcome, AgentAccessError> {
-        self.schedule_access_lifecycle(lease, Action::Pause)
-            .await
-            .map(|(outcome, _)| outcome)
     }
 }

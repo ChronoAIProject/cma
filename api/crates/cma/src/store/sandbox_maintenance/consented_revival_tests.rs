@@ -78,11 +78,11 @@ pub(super) fn qualify_paused_home(paused: &mut Sandbox, access: &AgentAccessReco
 }
 
 fn route(id: &SandboxId) -> Action<'_> {
-    Action::Revive {
-        routed_id: id,
-        owner_member: "fixture-manager",
-        owner_epoch: 1,
-    }
+    Action::Revive(Route {
+        id,
+        member: "fixture-manager",
+        epoch: 1,
+    })
 }
 
 pub(super) async fn schedule_revival(
@@ -238,11 +238,9 @@ async fn consented_revival_snapshot_loses_to_worker_takeover_and_manual_lifecycl
         let lease = record.lease.as_ref().unwrap();
         let before = parent(&store, &record).await;
         let mut session = client.start_session().await.unwrap();
-        start_transaction(&mut session).await.unwrap();
-        store
-            .agent_access_requests
-            .find_one(doc! {"_id":&record.id})
-            .session(&mut session)
+        let mut scope = TransactionScope::start(&mut session).await.unwrap();
+        scope
+            .find_one(&store.agent_access_requests, doc! {"_id": &record.id})
             .await
             .unwrap()
             .unwrap();
@@ -266,13 +264,7 @@ async fn consented_revival_snapshot_loses_to_worker_takeover_and_manual_lifecycl
                 .unwrap()
                 .unwrap();
         }
-        let attempted = apply(
-            &store,
-            lease,
-            route(&record.requester.sandbox_id),
-            &mut session,
-        )
-        .await;
+        let attempted = apply(&store, lease, route(&record.requester.sandbox_id), scope).await;
         assert!(matches!(attempted, Err(error) if error.transient()));
         let _ = session.abort_transaction().await;
         assert_eq!(
