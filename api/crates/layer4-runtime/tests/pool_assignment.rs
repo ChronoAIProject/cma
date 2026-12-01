@@ -323,7 +323,6 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     std::fs::write(fixture.root.join("home/retained.txt"), "retained").unwrap();
     runtime.kill().await.unwrap();
     assert_private(&runtime.wait_with_output().await.unwrap(), &request);
-
     // A killed Pod leaves a stale socket. A new Pod must receive a fresh UID
     // and generation while keeping the existing home and process boot fence.
     let mut resumed = fixture.waiting("replacement-pod").await;
@@ -422,7 +421,6 @@ async fn staging_startup_failure_requires_exact_confirmation_and_clears_on_the_s
     let logs = [output.stdout, output.stderr].concat();
     assert!(String::from_utf8_lossy(&logs).contains("runtime startup interrupted after assignment"));
     assert!(!fixture.root.join("state").exists());
-
     request.staging_startup_failure = None;
     let mut recovered = fixture.waiting("original-pod").await;
     fixture.assign(&request, true).await;
