@@ -9,7 +9,7 @@ async fn model_catalog_accepts_binding_and_provided_keys_without_local_expiry() 
     for binding in [false, true] {
         let mut sandbox = sandbox();
         let services = vec![ServiceId::new("chrono-llm-public")];
-        sandbox.profile.content.nyxid_services = services.clone();
+        sandbox.profile.content.service_scopes = services.clone();
         sandbox.credential.reaches = services.clone();
         let key =
             ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
@@ -91,7 +91,7 @@ async fn model_catalog_accepts_binding_and_provided_keys_without_local_expiry() 
 async fn model_catalog_refuses_expired_managed_keys_before_requesting_the_provider() {
     let mut sandbox = sandbox();
     let services = vec![ServiceId::new("chrono-llm-public")];
-    sandbox.profile.content.nyxid_services = services.clone();
+    sandbox.profile.content.service_scopes = services.clone();
     sandbox.credential.reaches = services.clone();
     let mut material = material(sandbox.owner.clone(), "expired-catalog-key");
     material.authority.expires_at = "2000-01-01T00:00:00Z".into();
@@ -153,7 +153,7 @@ async fn model_catalog_classifies_local_custody_guards_before_contacting_gateway
     let catalog = ChronoAgentModels::new("http://127.0.0.1:1", controller).unwrap();
     let mut valid = sandbox();
     let services = vec![ServiceId::new("chrono-llm-public")];
-    valid.profile.content.nyxid_services = services.clone();
+    valid.profile.content.service_scopes = services.clone();
     valid.credential.reaches = services.clone();
     let key = ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
     let original =
@@ -178,7 +178,7 @@ async fn model_catalog_classifies_local_custody_guards_before_contacting_gateway
     expiry.validate().unwrap();
     let mut scope = valid.clone();
     scope.credential.reaches = vec![];
-    scope.profile.content.nyxid_services = vec![];
+    scope.profile.content.service_scopes = vec![];
     // The persisted scope fingerprint must agree with the modified scope.
     scope.credential.current.as_mut().unwrap().grant_fingerprint =
         layer2_core::profiles::content_digest(&Vec::<ServiceId>::new()).unwrap();

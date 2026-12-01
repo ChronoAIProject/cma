@@ -82,6 +82,7 @@ pub(crate) use deployment::{
 };
 pub use deployment::{
     HostedDeployment, MODEL_PROXY_BASE_URL, NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL,
+    SERVICE_CREDENTIAL_ENVIRONMENT_NAMES,
 };
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
 pub use hosted_control_transport::{
