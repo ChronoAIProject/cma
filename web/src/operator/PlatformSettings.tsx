@@ -34,6 +34,7 @@ export function PlatformSettings({
     {},
   );
   const [reload, setReload] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     const controller = new AbortController();
     client.admin.readSettings({ signal: controller.signal }).then(
@@ -48,7 +49,9 @@ export function PlatformSettings({
   }, [client, reload]);
   return (
     <section className="operator-settings" aria-label="Platform settings">
-      <h2>Platform settings</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        Platform settings
+      </h2>
       <FailureNotice failure={state.error} />
       {state.stored === undefined ? (
         <>
@@ -61,7 +64,10 @@ export function PlatformSettings({
           ) : (
             <Button
               icon={<IconRefreshOutline16 />}
-              onClick={() => {
+              onClick={({ currentTarget }) => {
+                if (currentTarget.ownerDocument.activeElement === currentTarget) {
+                  heading.current?.focus();
+                }
                 setState({});
                 setReload((value) => value + 1);
               }}
