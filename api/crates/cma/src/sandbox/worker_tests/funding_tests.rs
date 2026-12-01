@@ -66,7 +66,9 @@ pub(super) fn worker_with_funding(
     let mut config =
         SandboxWorkerConfig::new("funding-test", "test", runtime_image(), h.policy.clone());
     config.retry_delay = Duration::from_secs(5);
-    SandboxWorker::new_with_funding(dependencies, config, funding)
+    let worker = SandboxWorker::new_with_funding(dependencies, config, funding);
+    h.install_numbered_fixture(&worker);
+    worker
 }
 
 mod mongo {
