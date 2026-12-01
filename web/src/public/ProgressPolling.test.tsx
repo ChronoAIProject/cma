@@ -1,4 +1,5 @@
 import { act, render, renderHook, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Launch, LaunchBlockedReason } from '@cma/client';
 import { PUBLIC_RECORD, publicClient } from '../test/public';
@@ -8,6 +9,38 @@ import { useRecordedProgress } from './useRecordedProgress';
 afterEach(() => vi.useRealTimers());
 
 describe('recorded progress polling', () => {
+  it.each([false, true])(
+    'keeps a keyboard recovery point when a read succeeds (focus moved: %s)',
+    async (moveFocus) => {
+      const client = publicClient();
+      const read = vi.mocked(client.requests.read);
+      read.mockRejectedValue(new Error('offline'));
+      const user = userEvent.setup();
+      render(
+        <>
+          <a href="/">CMA</a>
+          <Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />
+        </>,
+      );
+      const retry = await screen.findByRole('button', { name: 'Try again' });
+      retry.focus();
+      await user.keyboard('{Enter}');
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(retry).toHaveFocus();
+
+      let finish!: (record: Launch) => void;
+      read.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      await user.keyboard('{Enter}');
+      expect(read).toHaveBeenCalledTimes(3);
+      const home = screen.getByRole('link', { name: 'CMA' });
+      if (moveFocus) home.focus();
+      await act(async () => finish(PUBLIC_RECORD));
+
+      expect(retry).not.toBeInTheDocument();
+      expect(moveFocus ? home : screen.getByRole('heading', { level: 1 })).toHaveFocus();
+    },
+  );
+
   it.each([undefined, { type: 'sandbox_paused_reviving' } as const])(
     'follows healthy preparation for thirty minutes and opens the ready Agent with blocker %j',
     async (blockedReason) => {

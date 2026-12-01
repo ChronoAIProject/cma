@@ -30,6 +30,7 @@ async function consentJourney(page: Page, origin: string) {
   const progressPath = `/api/v1/launches/${launch.id}`;
   const check = latch();
   const acceptance = latch();
+  const terminal = latch();
   const starts: { accepted: boolean; key?: string; body: unknown }[] = [];
   const consentWrites: unknown[] = [];
   let signedIn = false;
@@ -107,6 +108,10 @@ async function consentJourney(page: Page, origin: string) {
             status: 503,
             json: { code: 'store_failed', title: 'Synthetic progress read unavailable' },
           });
+        if (progressReads === 2) {
+          return route.fulfill({ json: launch });
+        }
+        await terminal.wait;
         return route.fulfill({
           json: {
             ...launch,
@@ -148,6 +153,7 @@ async function consentJourney(page: Page, origin: string) {
     launch,
     check,
     acceptance,
+    terminal,
     starts,
     consentWrites,
     consentChecks: () => consentChecks,
@@ -157,8 +163,29 @@ async function consentJourney(page: Page, origin: string) {
   };
 }
 
-for (const choice of ['refuse', 'accept', 'accept without starting'] as const) {
-  test(`LOCAL public Trigger legal consent: ${choice}`, async ({ page, baseURL }) => {
+type ConsentCase =
+  | { choice: 'refuse'; width?: never; theme?: never }
+  | { choice: 'accept without starting'; width?: never; theme?: never }
+  | { choice: 'accept'; width: number; theme: 'light' | 'dark' };
+
+const cases: ConsentCase[] = [
+  { choice: 'refuse' },
+  { choice: 'accept without starting' },
+  ...[390, 1600].flatMap((width) =>
+    (['light', 'dark'] as const).map((theme) => ({ choice: 'accept' as const, width, theme })),
+  ),
+];
+
+for (const { choice, width, theme } of cases) {
+  const variant = width === undefined ? '' : ` at ${width}px in ${theme}`;
+  test(`LOCAL public Trigger legal consent: ${choice}${variant}`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    if (width !== undefined) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), theme);
+    }
     const flow = await consentJourney(page, baseURL!);
     const review = page.getByRole('dialog', { name: 'Review the terms' });
     const tryIt = page.getByRole('button', { name: 'Try it', exact: true });
@@ -195,6 +222,13 @@ for (const choice of ['refuse', 'accept', 'accept without starting'] as const) {
         await expect(tryIt).toBeEnabled();
         expect(flow.starts).toEqual([]);
       } else {
+        const originalKey =
+          choice === 'accept'
+            ? await page.evaluate(() => {
+                const intent = sessionStorage.getItem('cma:public-intent');
+                return intent === null ? undefined : (JSON.parse(intent) as { key: string }).key;
+              })
+            : undefined;
         await review.getByRole('button', { name: 'Accept and continue' }).press('Enter');
         await expect(review.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
         expect(flow.starts).toEqual([]);
@@ -210,17 +244,28 @@ for (const choice of ['refuse', 'accept', 'accept without starting'] as const) {
           await expect(page).toHaveURL(new URL(`/launches/${flow.launch.id}`, baseURL).href);
           await expect(page.getByRole('alert')).toBeVisible();
           await page.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
+          await expect(page.getByRole('heading', { name: 'Preparing your agent' })).toBeFocused();
+          await expect(
+            page.getByRole('list', { name: 'Agent provisioning progress' }),
+          ).toBeVisible();
+          await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+          await page.screenshot({
+            path: info.outputPath('recovered-progress.png'),
+            animations: 'disabled',
+          });
+          flow.terminal.release();
+          await expect(page).toHaveURL(new URL(`/agents/${flow.boundary.agent.id}`, baseURL).href);
           await expect(page.getByText(answer, { exact: true })).toBeVisible();
           await page.reload();
           await expect(page.getByText(answer, { exact: true })).toBeVisible();
           expect(flow.starts).toEqual([
             {
               accepted: true,
-              key: expect.any(String),
+              key: originalKey,
               body: { placement_id: 'placement_a', start_if_ready: true },
             },
           ]);
-          expect(flow.starts[0]?.key).toBeTruthy();
+          expect(originalKey).toBeTruthy();
         }
       }
       expect(flow.boundary.errors).toEqual([]);
@@ -229,6 +274,7 @@ for (const choice of ['refuse', 'accept', 'accept without starting'] as const) {
     } finally {
       flow.check.release();
       flow.acceptance.release();
+      flow.terminal.release();
     }
   });
 }
