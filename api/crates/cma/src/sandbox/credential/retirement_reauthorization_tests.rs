@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{RetirementAuthorityVersion, RetirementCredentialRecovery};
 
 struct ScopedTokens(
@@ -69,7 +70,16 @@ async fn missing_owner_token_uses_exact_issuance_scope_on_revoke() {
         Some(original)
     );
     row.status = SandboxStatus::Retiring;
-    row.work.step = SandboxWorkStep::RevokeRetirementCredentials;
+    row.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            "fixture-retirement".into(),
+            MajorOpKind::RetireSandbox,
+            "fixture-member".into(),
+            1,
+        )
+        .unwrap(),
+    ));
     row.credential.key_generation = 1;
     let id = &issued.authority.provider_key_id;
     *tokens.0.lock().unwrap() = None;

@@ -54,7 +54,11 @@ impl LaunchWorker {
             return Ok(());
         };
         match agent.status {
-            AgentStatus::Starting | AgentStatus::Paused => self.defer(launch, now).await,
+            AgentStatus::Starting
+            | AgentStatus::Paused
+            | AgentStatus::Stopping
+            | AgentStatus::Restarting
+            | AgentStatus::Deleting => self.defer(launch, now).await,
             AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
                 self.record_agent_ready(launch, &agent, context, now).await
             }
