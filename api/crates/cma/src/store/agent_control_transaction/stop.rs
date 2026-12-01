@@ -1,5 +1,6 @@
 //! Admit destructive Agent controls and seal the command lane in one transaction.
 
+use super::restart_publication::RecordedRestart;
 use super::*;
 use crate::store::agent_commands::records::{CommandCutoff, CommandSettlementTarget, Interrupted};
 use crate::store::agent_log_integrity::AppendCapacity;
@@ -93,14 +94,8 @@ async fn admit_control(
     operation: &ControlOperation,
     scope: &mut TransactionScope<'_>,
     current: ControlSnapshot,
-    workspace_stop: bool,
-) -> Result<
-    (
-        AgentControlResult,
-        Vec<restart_publication::RecordedRestart>,
-    ),
-    ApplyError,
-> {
+    workspace_control: bool,
+) -> Result<(AgentControlResult, Vec<RecordedRestart>), ApplyError> {
     let target = operation.request.target();
     let status = current.agent.status;
     let (kind, request_at, intent, reason) = match &operation.request {
@@ -117,11 +112,12 @@ async fn admit_control(
             None,
         ),
     };
-    let decision = if workspace_stop {
-        AdmissionDecision::Preempt
-    } else {
-        admit(AdmissionState::new(current.sandbox.status), intent)
-    };
+    let decision =
+        if workspace_control && kind == MajorOpKind::StopAgent && status == AgentStatus::Paused {
+            AdmissionDecision::Preempt
+        } else {
+            admit(AdmissionState::new(current.sandbox.status), intent)
+        };
     if decision == AdmissionDecision::Idempotent {
         if kind == MajorOpKind::DeleteAgent {
             return Ok((AgentControlResult::Existing(current.agent), Vec::new()));
@@ -154,7 +150,7 @@ async fn admit_control(
     let offline = if kind == MajorOpKind::DeleteAgent
         && current.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
     {
-        Some(workspace::qualify_offline_delete(store, scope, &current).await?)
+        Some(workspace::qualify_offline_delete(store, scope, &current, workspace_control).await?)
     } else {
         None
     };
@@ -261,9 +257,16 @@ async fn admit_control(
         .await?;
     let mut recorded = Vec::from_iter(recorded);
     if let Some(finality) = offline {
-        let (deleted, history) =
-            workspace::settle_offline_delete(store, scope, &next, &lease, finality, request_at)
-                .await?;
+        let (deleted, history) = workspace::settle_offline_delete(
+            store,
+            scope,
+            &next,
+            &lease,
+            finality,
+            request_at,
+            workspace_control,
+        )
+        .await?;
         recorded.push(history);
         next = deleted;
     }

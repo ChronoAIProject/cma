@@ -2,11 +2,13 @@
 
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStore, AgentControlStoreError, AgentControlTarget,
-    AgentDeleteRequest, AgentStopRequest,
+    AgentDeleteRequest, AgentStopRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Agent, AgentStatus};
+use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
 
 use super::agent_control_transaction::{schedule_delete, schedule_stop};
+use super::agent_inspection_park::{self, ClaimPark, CLAIM_PROOF, FIELD};
 use super::sandbox_mongo::MongoSandboxStore;
 
 #[async_trait::async_trait]
@@ -117,11 +119,10 @@ impl MongoSandboxStore {
         receiver_holds: &std::collections::BTreeSet<layer2_core::AgentId>,
     ) -> Result<
         Vec<layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>>,
-        layer2_core::sandbox::store::SandboxStoreError,
+        SandboxStoreError,
     > {
         use futures_util::TryStreamExt as _;
         use layer2_core::agent_ownership::{ScopedCandidate, PROTOCOL_VERSION};
-        use mongodb::bson::doc;
         if limit == 0 || scope.buckets.is_empty() || scope.protocol != PROTOCOL_VERSION {
             return Ok(Vec::new());
         }
@@ -135,21 +136,21 @@ impl MongoSandboxStore {
             doc! {"$nin": receiver_holds.iter().map(|id| id.to_string()).collect::<Vec<_>>()},
         );
         filter.insert("work_ready_at", doc! {"$lte": layer2_core::rfc3339_at(now)});
+        let mut pipeline = vec![doc! {"$match": filter}];
+        pipeline.extend(agent_inspection_park::filter(self, false));
+        pipeline.extend([
+            doc! {"$sort": {"work_ready_at": 1, "_id": 1}},
+            doc! {"$limit": i64::from(limit)},
+            doc! {"$project": {"sandbox_id": 1, "shard_id": 1}},
+        ]);
         let mut rows = self
             .agents
-            .find(filter)
-            .projection(doc! {"sandbox_id": 1, "shard_id": 1})
-            .sort(doc! {"work_ready_at": 1, "_id": 1})
-            .limit(i64::from(limit))
+            .aggregate(pipeline)
             .await
             .map_err(scoped_unavailable)?;
         let mut candidates = Vec::new();
         while let Some(row) = rows.try_next().await.map_err(scoped_unavailable)? {
-            let bad = || {
-                layer2_core::sandbox::store::SandboxStoreError::Corrupt(
-                    "invalid Agent control placement".into(),
-                )
-            };
+            let bad = || SandboxStoreError::Corrupt("invalid Agent control placement".into());
             let candidate = ScopedCandidate {
                 id: layer2_core::AgentId(row.get_str("_id").map_err(|_| bad())?.into()),
                 sandbox_id: layer2_core::SandboxId(
@@ -181,11 +182,11 @@ impl MongoSandboxStore {
             layer2_core::sandbox::Sandbox,
             layer2_core::sandbox::Workspace,
             layer2_core::sandbox::Worktree,
-            layer2_core::sandbox::lifecycle::ActiveOpLease,
-            layer2_core::sandbox::lifecycle::AgentStatus,
+            ActiveOpLease,
+            AgentStatus,
             u64,
         )>,
-        layer2_core::sandbox::store::SandboxStoreError,
+        SandboxStoreError,
     > {
         use super::agent_control_lineage::read_settled_agent_delete;
         use super::agent_control_transaction::delete::{log_error, paused_finality};
@@ -193,8 +194,6 @@ impl MongoSandboxStore {
         use super::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use layer2_core::agent_ownership::{execution_owner, PROTOCOL_VERSION};
-        use layer2_core::sandbox::{store::SandboxStoreError, AgentStatus};
-        use mongodb::bson::doc;
 
         if !scope.accepts(candidate) || scope.protocol != PROTOCOL_VERSION {
             return Ok(None);
@@ -303,16 +302,13 @@ impl MongoSandboxStore {
         candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
         member_instance_id: &str,
         now: std::time::SystemTime,
-    ) -> Result<Option<StagedAgentControl>, layer2_core::sandbox::store::SandboxStoreError> {
+    ) -> Result<Option<StagedAgentControl>, SandboxStoreError> {
         use super::agent_control_lineage::{
             fence_control_lineage, load_control_snapshot, LineageError,
         };
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
         use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
         use futures_util::TryStreamExt as _;
-        use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus};
-        use layer2_core::sandbox::store::SandboxStoreError;
-        use mongodb::bson::{doc, serialize_to_bson, Document};
 
         let mut query = control_status_filter();
         query.extend(doc! {
@@ -383,6 +379,37 @@ impl MongoSandboxStore {
                 LineageError::Domain(_) => SandboxStoreError::Conflict,
                 LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
             })?;
+        // A confirmed inspection retry and its successor custody are published together.
+        let mut fields = doc! {"op_lease": serialize_to_bson(&lease).map_err(|_| bad())?};
+        if self.agent_inspection_parking {
+            let invalid =
+                || SandboxStoreError::Corrupt("invalid Agent control inspection claim".into());
+            let proof = match agent_inspection_park::for_claim(
+                self,
+                &row,
+                &snapshot.agent,
+                &snapshot.sandbox,
+                &lease,
+                tx,
+            )
+            .await?
+            {
+                ClaimPark::Hold => return Ok(None),
+                ClaimPark::Proceed if lease.op_fence == incumbent.op_fence => {
+                    row.get(CLAIM_PROOF).cloned().unwrap_or(Bson::Null)
+                }
+                ClaimPark::Proceed => Bson::Null,
+                ClaimPark::Retry(marker) => {
+                    let id = marker.get_str("id").map_err(|_| invalid())?;
+                    let binding = marker.get_document("binding").map_err(|_| invalid())?;
+                    let proof = doc! {"id": id, "binding": binding};
+                    fields.insert(FIELD, marker);
+                    Bson::Document(proof)
+                }
+            };
+            fields.insert(CLAIM_PROOF, proof);
+            self.agent_work_owner_fields(&snapshot.agent.id, &mut fields)?;
+        }
         self.fence_agent_effect_transaction(&current.id, tx)
             .await
             .map_err(|error| match error {
@@ -410,12 +437,7 @@ impl MongoSandboxStore {
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let matched = self
             .agents
-            .update_one(
-                filter,
-                doc! {
-                    "$set": {"op_lease": serialize_to_bson(&lease).map_err(|_| bad())?},
-                },
-            )
+            .update_one(filter, doc! {"$set": fields})
             .session(&mut *tx)
             .await
             .map_err(scoped_unavailable)?
@@ -433,13 +455,12 @@ impl MongoSandboxStore {
     pub(crate) async fn scoped_agent_control_custody(
         &self,
         id: &layer2_core::AgentId,
-        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-    ) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
-        use mongodb::bson::{doc, serialize_to_bson};
+        lease: &ActiveOpLease,
+    ) -> Result<bool, SandboxStoreError> {
         let mut query = control_status_filter();
         query.extend(doc! {
             "_id": id.as_str(),
-            "op_lease": serialize_to_bson(lease).map_err(|error| layer2_core::sandbox::store::SandboxStoreError::Corrupt(error.to_string()))?,
+            "op_lease": serialize_to_bson(lease).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
             "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
         });
         Ok(self
@@ -453,8 +474,7 @@ impl MongoSandboxStore {
     }
 }
 
-fn control_status_filter() -> mongodb::bson::Document {
-    use mongodb::bson::doc;
+fn control_status_filter() -> Document {
     doc! {"$or": [
         {"status": "stopping", "op_lease.op_kind": "stop_agent"},
         {"status": "restarting", "op_lease.op_kind": "restart_agent"},
@@ -462,14 +482,12 @@ fn control_status_filter() -> mongodb::bson::Document {
     ]}
 }
 
-fn scoped_unavailable(
-    error: mongodb::error::Error,
-) -> layer2_core::sandbox::store::SandboxStoreError {
-    layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
+fn scoped_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }
 
 pub(in crate::store) struct StagedAgentControl {
     snapshot: super::agent_control_lineage::ControlSnapshot,
-    lease: layer2_core::sandbox::lifecycle::ActiveOpLease,
-    status: layer2_core::sandbox::AgentStatus,
+    lease: ActiveOpLease,
+    status: AgentStatus,
 }
