@@ -1,17 +1,13 @@
 use super::*;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
-use layer2_core::sandbox::store::{
-    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
-    AgentConnectionRecoveryCandidate,
-};
+use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
 
 impl LiveAgentRegistry {
     pub(in crate::sandbox::live_agents) async fn recover_unresolved(
         &self,
         target: &AgentRuntimeTarget,
     ) {
-        // Only a live execution owner may request a new connection publication.
-        // The store also fences this exact owner in its revision CAS.
+        // Only the current execution owner may route recovery for this command.
         if !matches!(self.attachment_owner(&target.agent_id), Ok(Some(_))) {
             tracing::info!(agent_id = %target.agent_id, reason = "owner_mismatch",
                 "Claimed command attachment recovery deferred");
@@ -65,7 +61,7 @@ impl LiveAgentRegistry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MissingRecovery {
     Attached,
-    Scheduled,
+    ReconciliationPending,
     AlreadyScheduled,
     Superseded,
     NotEligible,
@@ -96,9 +92,7 @@ impl DurableAgentConnectionLossHandler {
         {
             return Superseded;
         }
-        // Take the durable predecessor before rechecking the receiver. A
-        // concurrent connection publication either satisfies this check or
-        // changes the revision and loses the scheduling CAS below.
+        // Recovery may already have published the receiver during the store read.
         let Some(reason) = registry.unresolved_reason(target) else {
             return Attached;
         };
@@ -110,20 +104,7 @@ impl DurableAgentConnectionLossHandler {
             Err(_) => return StoreUnavailable,
         }
         if !candidate.recovery_eligible {
-            // Use the same classification as the store before considering
-            // capacity routing. An admitted publication already owns recovery.
-            let request = candidate.restart_request(now_rfc3339());
-            return match apply_agent_connection_recovery(&current, &request) {
-                Ok(AgentConnectionRecoveryApplication::Complete(
-                    AgentConnectionRecoveryOutcome::AlreadyScheduled,
-                )) => AlreadyScheduled,
-                Ok(_) => NotEligible,
-                Err(error) => {
-                    tracing::warn!(agent_id = %candidate.agent_id, %error,
-                        "Unable to classify existing Agent connection recovery");
-                    StoreUnavailable
-                }
-            };
+            return NotEligible;
         }
         if let Some(recovery) = self.capacity_restart.get() {
             match recovery.route(&candidate.agent_id).await {
@@ -156,18 +137,20 @@ impl DurableAgentConnectionLossHandler {
                 }
             }
         }
-        match self
-            .store
-            .schedule_agent_connection_recovery(candidate.restart_request(now_rfc3339()))
-            .await
-        {
-            Ok(AgentConnectionRecoveryOutcome::Scheduled) => Scheduled,
-            Ok(AgentConnectionRecoveryOutcome::AlreadyScheduled) => AlreadyScheduled,
-            Ok(AgentConnectionRecoveryOutcome::Superseded) => Superseded,
-            Ok(AgentConnectionRecoveryOutcome::NotEligible) => NotEligible,
-            Err(SandboxStoreError::Conflict) => Superseded,
-            Err(_) => StoreUnavailable,
+        // The scoped Agent worker reconciles the retained receiver. Reread
+        // the durable candidate in case routing raced a lifecycle change.
+        let current = match self.store.get_agent(&target.agent_id).await {
+            Ok(Some(agent)) => agent,
+            Ok(None) => return Superseded,
+            Err(_) => return StoreUnavailable,
+        };
+        if AgentConnectionRecoveryCandidate::from_agent(&current).as_ref() != Some(&candidate) {
+            return Superseded;
         }
+        if registry.unresolved_reason(target).is_none() {
+            return Attached;
+        }
+        ReconciliationPending
     }
 }
 

@@ -170,7 +170,7 @@ async fn stage_retained_ready(fixture: &Fixture) -> Agent {
     next.work
         .receipts
         .push(layer2_core::sandbox::AgentWorkReceipt {
-            step: debt.step,
+            effect: debt.effect,
             operation_id: debt.operation_id,
             request_sha256: debt.request_sha256,
             completed_at: stamp.clone(),
@@ -400,7 +400,10 @@ async fn selected_full_legacy_ready_publishes_existing_open_receipt() {
     adoption_policy(&fixture.client, &fixture.name, full.id.as_str(), 0, true).await;
     let prefix = preserved_prefix(&fixture, 10_000).await;
     let original_open = full.work.receipts.last().unwrap();
-    assert_eq!(original_open.step.operation_name(), "open_conversation");
+    assert_eq!(
+        original_open.effect,
+        layer2_core::sandbox::AgentEffect::OpenConversation
+    );
     assert_eq!(full.status, AgentStatus::Starting);
 
     finish_ready(&fixture).await.unwrap();

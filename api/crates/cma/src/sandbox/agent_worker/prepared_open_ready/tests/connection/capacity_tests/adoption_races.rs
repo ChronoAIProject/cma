@@ -362,7 +362,7 @@ async fn publish_confirmed_stop(store: &MongoSandboxStore, cleanup: &Agent) -> A
             next.work
                 .receipts
                 .push(layer2_core::sandbox::AgentWorkReceipt {
-                    step: claim.work.step,
+                    effect: layer2_core::sandbox::AgentEffect::CloseProcess,
                     operation_id: format!("agent:{}:close:v1", claim.id),
                     request_sha256: "b".repeat(64),
                     completed_at: stamp.clone(),
