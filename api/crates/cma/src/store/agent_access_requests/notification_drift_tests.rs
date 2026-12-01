@@ -243,11 +243,11 @@ async fn mongo_notification_ordinary_rotation_remains_retryable() {
     let lease = record.lease.as_ref().unwrap();
     let active = current_sandbox(&store, &record).await;
     let mut rotating = active.clone();
-    rotating.status = SandboxStatus::CredentialRotating;
-    rotating.work.schedule(
-        SandboxWorkStep::MintRotatedCredential,
-        layer2_core::now_rfc3339(),
-    );
+    let mut pending = rotating.credential.current.clone().unwrap();
+    pending.generation = rotating.credential.next_generation().unwrap();
+    pending.provider_key_id = "provider-rotation".into();
+    rotating.credential.key_generation = pending.generation;
+    rotating.credential.pending = Some(pending.clone());
     rotating.revision += 1;
     put_sandbox(&store, &rotating).await;
     assert_eq!(
@@ -258,7 +258,24 @@ async fn mongo_notification_ordinary_rotation_remains_retryable() {
         store.read_access_request(&record.id).await.unwrap(),
         Some(record.clone())
     );
-    put_sandbox(&store, &active).await;
+    let former = rotating.credential.current.replace(pending).unwrap();
+    rotating.credential.pending = None;
+    rotating
+        .credential
+        .queue_revoke(former.provider_key_id, rotating.updated_at.clone());
+    rotating.revision += 1;
+    put_sandbox(&store, &rotating).await;
+    assert_eq!(
+        store.prepare_access_notification(lease).await,
+        Err(AgentAccessError::Conflict)
+    );
+    assert_eq!(
+        store.read_access_request(&record.id).await.unwrap(),
+        Some(record.clone())
+    );
+    rotating.credential.revoke_debt.clear();
+    rotating.revision += 1;
+    put_sandbox(&store, &rotating).await;
     let selected = store.prepare_access_notification(lease).await.unwrap();
     assert_eq!(selected.phase, AgentAccessPhase::Notifying);
     assert!(selected.progress.notification_intent.is_some());

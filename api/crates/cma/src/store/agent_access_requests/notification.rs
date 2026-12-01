@@ -198,8 +198,13 @@ fn select_unadmitted(
         record.progress.notification_command_id = failed_command;
         return Ok(());
     }
-    if sandbox.status != SandboxStatus::Active || sandbox.runtime.is_none() {
-        // Ordinary credential rotation can settle on the same runtime.
+    if sandbox.status != SandboxStatus::Active
+        || sandbox.runtime.is_none()
+        || !sandbox.credential.delivered
+        || sandbox.credential.pending.is_some()
+        || !sandbox.credential.revoke_debt.is_empty()
+    {
+        // Credential delivery and revocation can settle on the same runtime.
         return Err(AgentAccessError::Conflict);
     }
     let mut next = choose(agent, previous, failed_command.is_some())?;
