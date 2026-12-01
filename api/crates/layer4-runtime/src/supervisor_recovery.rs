@@ -47,7 +47,8 @@ impl Supervisor {
             }
         }
         drop(phase);
-        crate::workspace_runtime::recover_locked(&self.config, self).await?;
-        self.recover_mutations_locked().await
+        // Started v4 slot mutations resume when their admitted owner
+        // reenters the effect. Startup only restores the serving ledger.
+        crate::workspace_runtime::recover_locked(&self.config, self).await
     }
 }
