@@ -58,6 +58,19 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
     assert_eq!(resumed.owner_epoch, admitted.owner_epoch);
     assert_eq!(resumed.lease.deadline_at_ms, admitted.lease.deadline_at_ms);
     assert_eq!(resumed.keys(), admitted.keys());
+    let selector = doc! { "_id": admitted.resource_id() };
+    let after_reacquisition = fixture.rows.find_one(selector.clone()).await.unwrap();
+    assert_eq!(
+        phases
+            .schedule_retry(&expired, due_at_ms + 1_000)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    assert_eq!(
+        fixture.rows.find_one(selector).await.unwrap(),
+        after_reacquisition
+    );
     let worker = fixture.worker().await;
     let effects = RetryRevive {
         store: &fixture.store,
