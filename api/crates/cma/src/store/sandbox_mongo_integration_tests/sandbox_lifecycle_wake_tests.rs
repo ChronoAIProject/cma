@@ -6,6 +6,32 @@ use std::time::Duration;
 
 const RETIRE_AT_MS: i64 = 1_800_000_000_000;
 
+pub(super) async fn seal_retiring_fixture(
+    store: &MongoSandboxStore,
+    mut sandbox: Sandbox,
+) -> Sandbox {
+    sandbox.credential.current = None;
+    sandbox.credential.delivered = false;
+    store.create_sandbox(sandbox.clone()).await.unwrap();
+    let request = RetireRequest {
+        sandbox_id: &sandbox.id,
+        owner: &sandbox.owner,
+        op_id: "fixture-retirement",
+        member: "fixture-sealer",
+        now_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+    };
+    assert!(matches!(
+        store
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap(),
+        RetirementOutcome::Sealed(_)
+    ));
+    let sealed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+    assert_eq!(sealed.status, SandboxStatus::Retiring);
+    sealed
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_seal_wakes_after_commit_and_replays_only_for_the_owner() {
