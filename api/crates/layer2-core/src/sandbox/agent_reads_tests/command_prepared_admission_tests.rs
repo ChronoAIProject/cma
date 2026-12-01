@@ -98,7 +98,7 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(NOW.into());
-    workspace.work = WorkspaceWorkState::settled(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     workspace.revision += 1;
     store
         .save_workspace(revision, workspace.clone())
