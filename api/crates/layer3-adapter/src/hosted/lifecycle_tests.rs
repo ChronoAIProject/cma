@@ -45,10 +45,16 @@ fn options(slot: &str, cwd: String, own_credential: bool) -> RuntimeOptions {
 
 #[tokio::test]
 async fn contract_label_is_exact_and_capabilities_do_not_follow_the_image_name() {
+    use crate::RUNTIME_CONTRACT_VERSION;
+
+    let malformed = format!("0{RUNTIME_CONTRACT_VERSION}");
     let mut bad = CodexSandboxSpec::default();
     bad.deployment.image = RuntimeImage {
-        uri: "codex-contract-2-in-its-name".into(),
-        labels: std::collections::BTreeMap::from([(RUNTIME_CONTRACT_LABEL.into(), "02".into())]),
+        uri: format!("codex-contract-{RUNTIME_CONTRACT_VERSION}-in-its-name"),
+        labels: std::collections::BTreeMap::from([(
+            RUNTIME_CONTRACT_LABEL.into(),
+            malformed.clone(),
+        )]),
     };
     let (adapter, backend) = CodexAdapter::in_memory(bad);
     assert_eq!(
@@ -62,8 +68,8 @@ async fn contract_label_is_exact_and_capabilities_do_not_follow_the_image_name()
     let AdapterError::RuntimeContractMismatch(mismatch) = error else {
         panic!("expected typed contract mismatch");
     };
-    assert_eq!(mismatch.expected, "3");
-    assert_eq!(mismatch.found.as_deref(), Some("02"));
+    assert_eq!(mismatch.expected, RUNTIME_CONTRACT_VERSION);
+    assert_eq!(mismatch.found.as_deref(), Some(malformed.as_str()));
     assert!(backend.requests().await.is_empty());
 
     let mut good = CodexSandboxSpec::default();
