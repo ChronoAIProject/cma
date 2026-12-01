@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use layer2_core::profiles::InMemoryProfileStore;
-use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxStore, WorktreeStore,
-};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, InMemorySandboxStore, WorktreeStore};
 use layer2_core::sandbox::{
     Agent, AgentContextDefaults, AgentContextError, AgentContextService, AgentLogKind,
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,

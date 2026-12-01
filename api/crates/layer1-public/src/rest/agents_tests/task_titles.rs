@@ -285,6 +285,7 @@ async fn task_titles_initial_task_uses_explicit_purpose_and_never_names_setup() 
         let ready = AgentStartupReady {
             agent_id: agent.id.clone(),
             effect_key: effect_key.to_string(),
+            open_request_sha256: "a".repeat(64),
             authority_fence: claim.lease.op_fence,
             runtime_generation: 1,
             conversation_id: "initial-title-conversation".into(),

@@ -15,14 +15,13 @@ pub use workspace_source::WorkspaceSourceView;
 
 #[path = "sandbox_lifecycle_view.rs"]
 mod lifecycle;
-pub(super) use lifecycle::SANDBOX_STATUSES;
 use lifecycle::{agent_status_schema, sandbox_status_schema, workspace_status_schema};
 pub use lifecycle::{
     SandboxInterruptionView, SandboxLifecycleEligibilityView, SandboxLifecycleOperationView,
     SandboxLifecycleResultView, SandboxLifecycleView,
 };
 #[cfg(test)]
-pub(super) use lifecycle::{AGENT_STATUSES, WORKSPACE_STATUSES};
+pub(super) use lifecycle::{AGENT_STATUSES, SANDBOX_STATUSES, WORKSPACE_STATUSES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
