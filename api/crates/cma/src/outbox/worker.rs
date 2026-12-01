@@ -203,7 +203,7 @@ async fn pass(
                         && current.my_assigned_buckets().binary_search(&bucket).is_ok()
                 })
     };
-    run_batch(&deps.store, scope.buckets, now_ms(), |row| async {
+    run_batch(&deps.store, scope.buckets, now_ms(), |row| async move {
         let is_current = || bucket_is_current(row.shard_id);
         let result = attempt(
             &deps.store,

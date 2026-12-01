@@ -306,3 +306,51 @@ async fn d4_outbox_mismatched_uid_timeout_and_partial_list_preserve_home() {
         }));
     }
 }
+
+#[tokio::test]
+async fn migrated_home_recovery_keeps_every_recorded_allocation_coordinate() {
+    use mongodb::bson::doc;
+
+    let fixture = Fixture::new(Hold::None).await;
+    let confirmed = HomeReleaseTarget::Confirmed(Box::new(HomeTarget {
+        allocation_id: ALLOCATION.into(),
+        allocation_uid: "original-sandbox".into(),
+        home: fixture.attachment.request.clone(),
+        receipt: Some(fixture.attachment.receipt.clone()),
+    }));
+    let binding = doc! {"runtime_id": ALLOCATION, "provision_generation": 1_i64};
+    let reservation = doc! {"operation_id": "original-allocation", "generation": 1_i64};
+    for recorded in [
+        doc! {"legacy_runtime": &binding},
+        doc! {"legacy_runtime_provision": &reservation},
+        doc! {"legacy_runtime": &binding, "legacy_runtime_provision": &reservation},
+    ] {
+        verify_migrated_target(&recorded, &confirmed).unwrap();
+    }
+    let unresolved = HomeReleaseTarget::Reservation(Box::new(NativePoolCleanup {
+        request: fixture.original.request.clone(),
+        claim: None,
+        members: Vec::new(),
+    }));
+    for (recorded, target) in [
+        (
+            doc! {"legacy_runtime": &binding, "legacy_runtime_provision": &reservation},
+            &unresolved,
+        ),
+        (
+            doc! {"legacy_runtime_provision": {"operation_id": "different-attempt", "generation": 2_i64}},
+            &confirmed,
+        ),
+        (
+            doc! {"legacy_runtime": {"runtime_id": "replacement-member"}},
+            &confirmed,
+        ),
+    ] {
+        assert_eq!(
+            verify_migrated_target(&recorded, target),
+            Err(HomeReleaseFailure::Permanent(
+                AttemptError::AuthorityMismatch
+            ))
+        );
+    }
+}

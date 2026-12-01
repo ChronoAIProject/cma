@@ -78,6 +78,44 @@ mod mongo_tests {
         }
     }
 
+    fn route(
+        member: &str,
+    ) -> (
+        Arc<crate::agent_manager::shard_router::ShardRouter>,
+        DispatchRouting,
+    ) {
+        use layer2_core::agent_ownership::{
+            ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
+        };
+
+        let (router, routing) = DispatchRouting::standalone(member.into());
+        let started = Instant::now();
+        router
+            .replace_membership(
+                &MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: 1,
+                    routing_generation: 1,
+                    membership: Membership {
+                        now_ms: 0,
+                        members: vec![Member {
+                            instance_id: member.into(),
+                            protocol: PROTOCOL_VERSION,
+                            relay_address: "http://fixture.invalid".into(),
+                            expires_at_ms: 10_000,
+                            draining: false,
+                            owned_agents: 0,
+                            max_owned_agents: 1,
+                        }],
+                    },
+                    sample_started_at: started,
+                    valid_until: started + Duration::from_secs(10),
+                }),
+                started,
+            )
+            .unwrap();
+        (router, routing)
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn d4_outbox_filters_buckets_before_limit_and_caps_32_16() {
@@ -196,9 +234,12 @@ mod mongo_tests {
         let now = now_ms();
         fixture.insert(sandbox, "pending", 1, now - 1_000).await;
         let buckets = [sandbox_shard_id(sandbox)];
+        let (old_router, old_routing) = route("departing-member");
+        let old_view = old_routing.snapshot(Instant::now()).unwrap();
+        let old_scope = old_view.work_scope().unwrap();
         let [row]: [DebtCandidate; 1] = fixture
             .store
-            .due_in(&buckets, now, CLAIM_LIMIT)
+            .due_in(old_scope.buckets, now, CLAIM_LIMIT)
             .await
             .unwrap()
             .try_into()
@@ -207,12 +248,17 @@ mod mongo_tests {
         let expires = now + 500;
         let ClaimOutcome::Claimed(old) = fixture
             .store
-            .claim_in(&row, "departing-member", now, expires)
+            .claim_in(&row, old_scope.member_instance_id, now, expires)
             .await
             .unwrap()
         else {
             panic!("first claim");
         };
+        old_router.drain();
+        assert!(old_routing.snapshot(Instant::now()).is_none());
+        let (_, successor_routing) = route("successor-member");
+        let view = successor_routing.snapshot(Instant::now()).unwrap();
+        let scope = view.work_scope().unwrap();
         assert!(fixture
             .store
             .due_in(&[], now, CLAIM_LIMIT)
@@ -227,7 +273,10 @@ mod mongo_tests {
             .is_empty());
         tokio::time::sleep(Duration::from_millis(550)).await;
         let store = OutboxDebtStore::new(&fixture.db);
-        let rows = store.due_in(&buckets, now_ms(), CLAIM_LIMIT).await.unwrap();
+        let rows = store
+            .due_in(scope.buckets, now_ms(), CLAIM_LIMIT)
+            .await
+            .unwrap();
         let [successor] = rows.as_slice() else {
             panic!("expired claim must recover");
         };
@@ -239,8 +288,15 @@ mod mongo_tests {
         let settled = attempt(
             &store,
             successor,
-            "successor-member",
-            &|| true,
+            scope.member_instance_id,
+            &|| {
+                successor_routing
+                    .snapshot(Instant::now())
+                    .is_some_and(|current| {
+                        current.placement_revision() == scope.placement_revision
+                            && current.my_assigned_buckets().contains(&successor.shard_id)
+                    })
+            },
             async |claim| {
                 assert!(claim.revision > old.revision);
                 assert_eq!(claim.member, "successor-member");

@@ -6,7 +6,7 @@ use layer3_adapter::{
     agent_sandbox::{NativePoolCleanup, NativePoolControl, NativePoolMember},
     AdapterError, HomeVolumeAttachment, HomeVolumeStore, SandboxAdapter,
 };
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 
 use crate::store::outbox_debts::{
     AttemptError, AttemptResult, ClaimToken, DebtCandidate, DebtPayload, HomeReleaseFinality,
@@ -114,6 +114,7 @@ impl HomeRelease {
             DebtPayload::MigratedHome(recorded) => {
                 require_current(current)?;
                 let target = self.authority.recover_migrated(debt, recorded).await?;
+                verify_migrated_target(recorded, &target)?;
                 let proof = self.release(debt, claim, target, current).await?;
                 Ok(AttemptResult::Settled {
                     evidence_id: proof.evidence_id,
@@ -203,6 +204,80 @@ impl HomeRelease {
             evidence_id,
             observed: attachment.is_none().then_some(durable),
         })
+    }
+}
+
+/// The provider resolves retained evidence, but cannot substitute an allocation
+/// with a different logical identity or a different original home.
+fn verify_migrated_target(
+    recorded: &Document,
+    target: &HomeReleaseTarget,
+) -> Result<(), HomeReleaseFailure> {
+    let mismatch = HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch);
+    let (generation, member, request, receipt) = match target {
+        HomeReleaseTarget::Confirmed(target) => {
+            let receipt = target.receipt.as_ref().ok_or_else(proof_unavailable)?;
+            let origin = receipt
+                .native_authority
+                .as_ref()
+                .ok_or_else(proof_unavailable)?;
+            (
+                origin.claim.request.runtime_generation,
+                Some(target.allocation_id.as_str()),
+                &target.home,
+                Some(receipt),
+            )
+        }
+        HomeReleaseTarget::Reservation(cleanup) => (
+            cleanup.request.runtime_generation,
+            cleanup
+                .claim
+                .as_ref()
+                .and_then(|claim| claim.sandbox_name.as_deref()),
+            &cleanup.request.home,
+            None,
+        ),
+    };
+    if let Ok(binding) = recorded.get_document("legacy_runtime") {
+        let runtime_id = binding.get_str("runtime_id").map_err(|_| mismatch)?;
+        if member != Some(runtime_id) {
+            return Err(mismatch);
+        }
+        if let Some(value) = binding.get("provision_generation") {
+            if recorded_generation(value) != Some(generation) {
+                return Err(mismatch);
+            }
+        }
+    }
+    if let Ok(reservation) = recorded.get_document("legacy_runtime_provision") {
+        if reservation.get("generation").and_then(recorded_generation) != Some(generation) {
+            return Err(mismatch);
+        }
+    }
+    if let Ok(home) = recorded.get_document("legacy_home") {
+        let old = home.get_document("request").map_err(|_| mismatch)?;
+        if old.get_str("volume_id").ok() != Some(request.volume_id.as_str()) {
+            return Err(mismatch);
+        }
+        if let Ok(original_receipt) = home.get_document("receipt") {
+            let receipt = receipt.ok_or(mismatch)?;
+            if original_receipt.get_str("storage_reference").ok()
+                != Some(receipt.storage_reference.as_str())
+                || original_receipt.get_str("storage_generation").ok()
+                    != Some(receipt.storage_generation.as_str())
+            {
+                return Err(mismatch);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn recorded_generation(value: &Bson) -> Option<u64> {
+    match value {
+        Bson::Int32(number) => u64::try_from(*number).ok(),
+        Bson::Int64(number) => u64::try_from(*number).ok(),
+        _ => None,
     }
 }
 
