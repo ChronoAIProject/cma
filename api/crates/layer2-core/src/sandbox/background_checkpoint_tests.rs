@@ -4,7 +4,7 @@ use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
     SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
 };
-use crate::sandbox::{SandboxEventKind, SandboxHome, SandboxWorkStep};
+use crate::sandbox::SandboxHome;
 use layer3_adapter::{
     CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportJobReceipt,
     HomeSnapshotReceipt, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt, WriterState,
@@ -71,9 +71,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
         sandbox: next,
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     }
 }
 
@@ -360,6 +358,20 @@ fn background_checkpoint_restart_preserves_snapshot_uid_and_rejects_expired_work
         capture(&reopened).progress.snapshot,
         capture(&before).progress.snapshot
     );
+}
+
+#[test]
+fn background_checkpoint_rejects_unrelated_public_events() {
+    let current = active();
+    let mut next = current.clone();
+    next.begin_background_checkpoint(plan(&current), NOW.into())
+        .unwrap();
+    let mut request = mutation(&current, next);
+    validate_lifecycle_mutation(&current, &[], &request).unwrap();
+    request
+        .events
+        .push(crate::sandbox::SandboxEventKind::Created);
+    assert!(validate_lifecycle_mutation(&current, &[], &request).is_err());
 }
 
 #[test]
