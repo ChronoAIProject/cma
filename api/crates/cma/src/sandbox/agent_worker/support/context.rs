@@ -1,7 +1,7 @@
 //! Parent validation and call-local prepared startup observations.
 use super::*;
 use layer2_core::agent_ownership::receiver_diagnostics::{with_root, Correlation, TARGET};
-use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
+use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep, WorkspaceStatus};
 
 #[cfg(test)]
 #[path = "connection_diagnostics_tests.rs"]
@@ -196,10 +196,14 @@ impl AgentWorker {
                 &self.config.deployment_id,
             ),
         );
-        let (attached, receiver_failure) = if agent.work.step == AgentWorkStep::CloseProcess
-            && crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
-                &sandbox,
-            ) {
+        let closing_retiring_receiver = agent.work.step == AgentWorkStep::CloseProcess
+            && sandbox.status == SandboxStatus::Retiring
+            && sandbox.work.step == SandboxWorkStep::StopAgents
+            && sandbox
+                .runtime
+                .as_ref()
+                .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"));
+        let (attached, receiver_failure) = if closing_retiring_receiver {
             layer3_adapter::receiver_failure::observe(inspect).await
         } else {
             (inspect.await, None)
