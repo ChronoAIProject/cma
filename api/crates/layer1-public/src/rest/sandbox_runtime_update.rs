@@ -13,6 +13,7 @@ use axum::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxRuntimeImageOrigin, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
+    SandboxStatus,
 };
 use layer2_core::{Capability, SandboxId};
 use serde::{Deserialize, Serialize};
@@ -36,11 +37,6 @@ pub struct SandboxRuntimeUpdateView {
     pub state: SandboxRuntimeUpdateStatus,
     pub can_update: bool,
     pub preserves_home: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub automatic_update_eligible: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub automatic_update_blocked_reason: Option<String>,
-    pub schedule: RuntimeUpdateScheduleView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,12 +65,6 @@ pub enum SandboxRuntimeUpdateStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct RuntimeUpdateScheduleView {
-    pub timezone: String,
-    pub local_time: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct RuntimeUpdateFailureView {
     pub code: String,
     pub message: String,
@@ -92,21 +82,34 @@ pub enum RuntimeUpdateImageOrigin {
 
 impl SandboxRuntimeUpdateView {
     pub(super) async fn new(sandbox: &Sandbox, service: &SandboxRuntimeUpdateService) -> Self {
+        Self::project(sandbox, service, None)
+    }
+
+    /// The follow-up is the admitted update target carried by the same-image revive.
+    pub(super) fn project(
+        sandbox: &Sandbox,
+        service: &SandboxRuntimeUpdateService,
+        pending_followup_update: Option<&str>,
+    ) -> Self {
+        let followup_target =
+            pending_followup_update.filter(|_| sandbox.status == SandboxStatus::Reviving);
         // One release for the whole view, so its fields always agree.
         let latest_version = service.latest_version_for(sandbox).unwrap_or_default();
         let current_version = sandbox
             .retained_runtime_binding()
             .map(|runtime| runtime.runtime_version.clone());
         let same_home = sandbox.supports_retained_runtime_update();
-        let can_update = service.can_update_to(sandbox, &latest_version);
-        let retry_target_version = service
-            .retry_target(sandbox, &latest_version)
-            .map(str::to_owned);
+        let can_update =
+            followup_target.is_none() && service.can_update_to(sandbox, &latest_version);
+        let retry_target_version = if followup_target.is_none() {
+            service
+                .retry_target(sandbox, &latest_version)
+                .map(str::to_owned)
+        } else {
+            None
+        };
         let qualified = service.target_is_qualified(sandbox, &latest_version);
         let current_confirmed = sandbox.managed_desktop_runtime_confirmed();
-        let automatic_eligibility = service
-            .automatic_eligibility(sandbox, &latest_version)
-            .await;
         let image_origin = match sandbox.lifecycle.runtime_image_origin {
             Some(SandboxRuntimeImageOrigin::ManagedDesktop) => {
                 RuntimeUpdateImageOrigin::ManagedDesktop
@@ -124,17 +127,27 @@ impl SandboxRuntimeUpdateView {
             && current_version
                 .as_deref()
                 .is_some_and(|version| version != latest_version);
-        let request = sandbox.runtime_update_request();
+        let request = sandbox
+            .runtime_update_request()
+            .filter(|_| followup_target.is_none());
         let pending = request.filter(|request| request.completed_at.is_none());
-        let state = match pending {
-            Some(request) if request.failure.is_some() => SandboxRuntimeUpdateStatus::Failed,
-            Some(request) if request.started_at.is_some() => SandboxRuntimeUpdateStatus::Updating,
-            Some(_) => SandboxRuntimeUpdateStatus::Queued,
-            None if update_available => SandboxRuntimeUpdateStatus::Available,
-            None => SandboxRuntimeUpdateStatus::UpToDate,
+        let state = match (followup_target, pending) {
+            (Some(_), _) => SandboxRuntimeUpdateStatus::Queued,
+            (_, Some(request)) if request.failure.is_some() => SandboxRuntimeUpdateStatus::Failed,
+            (_, Some(_)) if sandbox.status == SandboxStatus::Reviving => {
+                SandboxRuntimeUpdateStatus::Queued
+            }
+            (_, Some(request)) if request.started_at.is_some() => {
+                SandboxRuntimeUpdateStatus::Updating
+            }
+            (_, Some(_)) => SandboxRuntimeUpdateStatus::Queued,
+            (_, None) if update_available => SandboxRuntimeUpdateStatus::Available,
+            (_, None) => SandboxRuntimeUpdateStatus::UpToDate,
         };
-        let blocked_reason = if image_origin == RuntimeUpdateImageOrigin::UserSelected {
-            Some("This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.".into())
+        let blocked_reason = if followup_target.is_some() {
+            Some("Resuming the retained runtime on its original image before updating.".into())
+        } else if image_origin == RuntimeUpdateImageOrigin::UserSelected {
+            Some("Managed runtime updates require a managed Sandbox image.".into())
         } else if image_origin == RuntimeUpdateImageOrigin::Unknown {
             Some("The original source of this Sandbox image is unknown. Managed runtime updates require a confirmed origin. If you used the platform's default image, contact the deployment operator to check this Sandbox's image origin and update eligibility.".into())
         } else if !same_home && !can_update {
@@ -143,7 +156,9 @@ impl SandboxRuntimeUpdateView {
             Some("Runtime updates for this retained startup policy require a deployment operator grant.".into())
         } else if pending.is_some_and(|request| request.failure.is_none()) {
             Some(
-                if state == SandboxRuntimeUpdateStatus::Queued {
+                if sandbox.status == SandboxStatus::Reviving {
+                    "Resuming the retained runtime on its original image before updating."
+                } else if state == SandboxRuntimeUpdateStatus::Queued {
                     "Waiting for all active turns and queued messages to finish."
                 } else {
                     "Updating runtime software while keeping the same home and conversations."
@@ -198,16 +213,10 @@ impl SandboxRuntimeUpdateView {
             update_available,
             state,
             preserves_home: same_home,
-            automatic_update_eligible: automatic_eligibility.map(|result| result.is_ok()),
-            automatic_update_blocked_reason: automatic_eligibility
-                .and_then(Result::err)
-                .map(str::to_owned),
-            schedule: RuntimeUpdateScheduleView {
-                timezone: "Asia/Singapore".into(),
-                local_time: "02:00".into(),
-            },
             blocked_reason,
-            target_version: request.map(|request| request.target_version.clone()),
+            target_version: followup_target
+                .or_else(|| request.map(|request| request.target_version.as_str()))
+                .map(str::to_owned),
             retry_target_version,
             requested_at: request.map(|request| request.requested_at.clone()),
             started_at: request.and_then(|request| request.started_at.clone()),
