@@ -12,6 +12,8 @@ async fn retained_startup_hold_at_normal_history_limit_keeps_one_marker_and_pend
     let creation = created(store.admit_agent(admission("startup-hold")).await.unwrap());
     {
         let mut state = store.lock();
+        // Model a retained Agent from before numbered startup custody.
+        state.agent_startup.remove(&creation.agent.id);
         let logs = state.agent_logs.get_mut(&creation.agent.id).unwrap();
         for seq in logs.len() as u64 + 1..=10_000 {
             logs.push(AgentLogEntry {
