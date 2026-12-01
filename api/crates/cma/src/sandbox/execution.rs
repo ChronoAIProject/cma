@@ -137,16 +137,13 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
 }
 
 #[cfg(test)]
-pub(in crate::sandbox) mod tests {
+mod tests {
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{
         QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
     };
-    use crate::sandbox::worker_tests::harness::fenced_mongo::{allocation_proof, Fixture};
-    use futures_util::FutureExt as _;
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::SandboxId;
-    use mongodb::bson::doc;
     use std::sync::Mutex;
     use std::time::Duration;
 
@@ -385,108 +382,5 @@ pub(in crate::sandbox) mod tests {
             assert_eq!(dispatcher.run(&op).await.unwrap(), expected);
             assert_eq!(execution.steps.into_inner().unwrap(), steps);
         }
-    }
-
-    struct TimedOutRevive<'a> {
-        fixture: &'a Fixture,
-        surviving_pods: usize,
-    }
-
-    #[async_trait::async_trait]
-    impl SandboxOperationEffects for TimedOutRevive<'_> {
-        type Receipt = ();
-
-        async fn create(&self, _: &OperationContext, _: CreatePath) -> Result<(), PhaseBError> {
-            panic!("unexpected creation");
-        }
-        async fn pause(&self, _: &OperationContext) -> Result<(), PhaseBError> {
-            panic!("unexpected pause");
-        }
-        async fn revive(&self, _: &OperationContext) -> Result<(), PhaseBError> {
-            panic!("expired revive must not issue effects");
-        }
-        async fn update_image(&self, _: &OperationContext) -> Result<(), PhaseBError> {
-            panic!("unexpected update");
-        }
-        async fn resume_retirement(
-            &self,
-            _: &OperationContext,
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            panic!("unexpected retirement");
-        }
-        async fn fence_and_confirm(
-            &self,
-            ctx: &OperationContext,
-        ) -> Result<Option<QuiescenceProof>, ExecError> {
-            assert_eq!(
-                self.fixture.read_lease().await.phase,
-                OpExecPhase::FencingRollback
-            );
-            Ok(allocation_proof(ctx, self.surviving_pods))
-        }
-        async fn commit_phase_c(
-            &self,
-            _: &OperationContext,
-            _: (),
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            panic!("expired revive must not publish successful completion");
-        }
-        async fn commit_phase_r(
-            &self,
-            ctx: &OperationContext,
-            proof: QuiescenceProof,
-            cause: RollbackCause,
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            self.fixture
-                .store
-                .sandbox_phases("reviving")
-                .commit_rollback_phase(ctx, proof, cause, doc! { "$set": { "status": "paused" } })
-                .await
-        }
-    }
-
-    pub(in crate::sandbox) async fn assert_elapsed_waits_for_pods(fixture: &Fixture) {
-        let worker = fixture.worker().await;
-        let wake = &fixture.store.sandbox_admitted;
-        let mut effects = TimedOutRevive {
-            fixture,
-            surviving_pods: 1,
-        };
-        let outcome = worker
-            .execute_admitted(&fixture.store, &fixture.ctx, &effects)
-            .await
-            .unwrap();
-        assert_eq!(outcome, Outcome::AwaitingQuiescence);
-        assert!(wake.notified().now_or_never().is_none());
-        let mut rollback = fixture.ctx.clone();
-        rollback.lease = fixture.read_lease().await;
-        assert_eq!(rollback.lease.op_fence, fixture.ctx.lease.op_fence);
-        assert_eq!(
-            rollback.lease.deadline_at_ms,
-            fixture.ctx.lease.deadline_at_ms
-        );
-        assert_eq!(rollback.lease.phase, OpExecPhase::FencingRollback);
-
-        effects.surviving_pods = 0;
-        let outcome = worker
-            .execute_admitted(&fixture.store, &rollback, &effects)
-            .await
-            .unwrap();
-        assert_eq!(outcome, Outcome::RolledBack);
-        assert!(wake.notified().now_or_never().is_some());
-        let row = fixture
-            .rows
-            .find_one(doc! { "_id": rollback.resource_id() })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.get_str("status").unwrap(), "paused");
-        assert_eq!(
-            row.get_document("record")
-                .unwrap()
-                .get_str("status")
-                .unwrap(),
-            "paused"
-        );
     }
 }

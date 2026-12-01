@@ -6,9 +6,9 @@ mod workspace;
 
 mod b1_mongo_contracts {
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
+    use super::super::runtime_attachment_tests::fenced_rollback;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use mongodb::bson::{self, doc};
 
@@ -109,7 +109,7 @@ mod b1_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn elapsed_never_commits_before_exact_pod_absence() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
-        crate::sandbox::worker::execution::tests::assert_elapsed_waits_for_pods(&fixture).await;
+        fenced_rollback::assert_elapsed_waits_for_pods(&fixture).await;
         fixture.drop_database().await;
     }
 
@@ -117,63 +117,7 @@ mod b1_mongo_contracts {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn restart_between_r1_r2_r3_resumes_without_extending_deadline() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
-        let phases = fixture.store.sandbox_phases("reviving");
-        let cause = RollbackCause::Deadline;
-        assert_eq!(
-            phases
-                .mark_fencing_rollback(&fixture.ctx, Some(cause))
-                .await
-                .unwrap(),
-            Confirmed::Applied(cause)
-        );
-        let mut restarted = fixture.ctx.clone();
-        restarted.lease = fixture.read_lease().await;
-        assert_eq!(restarted.lease.op_fence, fixture.ctx.lease.op_fence);
-        assert_eq!(
-            restarted.lease.deadline_at_ms,
-            fixture.ctx.lease.deadline_at_ms
-        );
-        let first_proof = allocation_proof(&restarted, 0).unwrap();
-        assert!(first_proof.matches(&restarted));
-        drop(first_proof);
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-        let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-        let reopened = MongoSandboxStore::open(&client, &fixture.rows.namespace().db)
-            .await
-            .unwrap();
-        assert_eq!(
-            reopened
-                .sandbox_phases("reviving")
-                .mark_fencing_rollback(&restarted, None)
-                .await
-                .unwrap(),
-            Confirmed::Replayed(cause)
-        );
-        let phases = reopened.sandbox_phases("reviving");
-        for expected in [Confirmed::Applied(()), Confirmed::Replayed(())] {
-            let proof = allocation_proof(&restarted, 0).unwrap();
-            let outcome = phases
-                .commit_rollback_phase(
-                    &restarted,
-                    proof,
-                    cause,
-                    doc! { "$set": { "status": "paused" } },
-                )
-                .await
-                .unwrap();
-            assert_eq!(outcome, expected);
-        }
-        let row = fixture
-            .rows
-            .find_one(doc! { "_id": restarted.resource_id() })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(row.get_str("status").unwrap(), "paused");
-        assert_eq!(
-            row.get_str("op_committed_phase").unwrap(),
-            "fencing_rollback"
-        );
+        fenced_rollback::assert_restarts_through_scoped_worker(&fixture).await;
         fixture.drop_database().await;
     }
 
