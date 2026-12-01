@@ -14,7 +14,7 @@ pub(crate) use preclose::mongo::composed::{
 };
 pub(super) use preclose::mongo::{
     controls::exercise_agent_only_process_finality, process_crash::exercise_process_loss,
-    SealedFixture as RetirementFixture,
+    reachable_close::exercise_two_managers_at_disk_ceiling, SealedFixture as RetirementFixture,
 };
 pub(super) use support::{open_manager, seed_accepted_mint};
 

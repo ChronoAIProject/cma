@@ -8,7 +8,7 @@ mod consumption;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) mod controls;
 mod delivery;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) mod process_crash;
-mod reachable_close;
+pub(in crate::sandbox::worker_tests::native_suspension_tests) mod reachable_close;
 mod starting_agent_tests;
 pub(in crate::sandbox::worker_tests::native_suspension_tests) use starting_agent_tests::exercise_worktree_intent;
 

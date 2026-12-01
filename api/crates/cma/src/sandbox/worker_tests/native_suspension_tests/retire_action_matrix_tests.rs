@@ -103,19 +103,15 @@ async fn advertised_retire_matches_owner_delete_for_every_status_and_operation_k
 mod b5b_mongo_contracts {
     use super::super::retirement_case6::{
         exercise_advertised_retirement, exercise_agent_only_process_finality,
-        exercise_process_loss, open_manager, seed_accepted_mint,
+        exercise_process_loss, exercise_two_managers_at_disk_ceiling, open_manager,
+        seed_accepted_mint,
     };
     use super::*;
-    use crate::sandbox::native_retire::{
-        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
-    };
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
     use crate::store::outbox_debts::DebtPayload;
-    use crate::store::{MongoRegistrationCapacityStore, MongoSandboxStore};
-    use layer2_core::sandbox::store::{
-        SandboxAdmission, SandboxAdmissionName, SandboxAdmissionResult, SandboxAdmissionStore,
-        SandboxStore, WorkspaceStore,
-    };
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
     use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree};
     use mongodb::bson::{doc, DateTime, Document};
 
@@ -299,142 +295,6 @@ mod b5b_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn two_managers_delete_then_create_at_disk_ceiling() {
-        use crate::sandbox::worker_tests::retirement_checkpoint_tests::settle_single_retirement_home;
-
-        let (database, seed) = MongoSandboxStore::open_routed_retirement_fixture().await;
-        MongoRegistrationCapacityStore::open(database.client(), database.name(), true)
-            .await
-            .unwrap();
-        let relay = "http://127.0.0.1:1";
-        let (left, first) = open_manager(&database, "fixture-first-manager", relay.into()).await;
-        let (right, second) = open_manager(&database, "fixture-second-manager", relay.into()).await;
-        let left = left.as_ref().clone().with_global_sandbox_limit(1);
-        let right = right.as_ref().clone().with_global_sandbox_limit(1);
-        let member = seed
-            .seed_native_retirement_fixture("sbx_b5b_at_capacity")
-            .await;
-        let parent = seed.get_sandbox(&member.sandbox_id).await.unwrap().unwrap();
-        let fixture = Fixture::new().await;
-        let build_admission = async |name: &str| {
-            let mut sandbox = fixture.harness.create().await;
-            sandbox.owner.clone_from(&parent.owner);
-            sandbox.name = name.into();
-            let at = sandbox.created_at.clone();
-            SandboxAdmission::new(sandbox, SandboxAdmissionName::Allocate(name.into()), 1, at)
-                .unwrap()
-        };
-        let first_admission = build_admission("first replacement").await;
-        let second_admission = build_admission("second replacement").await;
-        let now_ms = DateTime::now().timestamp_millis();
-        let request = RetireRequest {
-            sandbox_id: &parent.id,
-            owner: &parent.owner,
-            op_id: "fixture-retire-at-capacity",
-            member: "fixture-first-manager",
-            now_ms,
-        };
-        let (retired, a, b) = tokio::join!(
-            left.seal_retirement(&request),
-            left.admit_sandbox(first_admission.clone()),
-            right.admit_sandbox(second_admission.clone())
-        );
-        let RetirementOutcome::Sealed(receipt) = retired.unwrap() else {
-            panic!("the capped owner must be able to retire");
-        };
-        for result in [a, b] {
-            assert!(
-                matches!(
-                    result,
-                    Err(SandboxStoreError::GlobalCapacityReached
-                        | SandboxStoreError::LimitReached { .. })
-                ),
-                "admission while the only home is held: {result:?}"
-            );
-        }
-        let sealed = retirement_snapshot(&database, &parent).await;
-        assert!(sealed.parent.get_bool("owner_slot_released").unwrap());
-        assert_eq!(sealed.quota.as_ref().unwrap().get_i64("fence").unwrap(), 1);
-        assert_eq!(
-            left.owner_capacity(&parent.owner)
-                .await
-                .unwrap()
-                .retiring_released,
-            1
-        );
-        assert_eq!(
-            right
-                .admit_sandbox(second_admission.clone())
-                .await
-                .unwrap_err(),
-            SandboxStoreError::GlobalCapacityReached
-        );
-        let target = RetireTarget {
-            sandbox_id: &parent.id,
-            owner: &parent.owner,
-            op_id: &receipt.op_id,
-            write_fence: receipt.op_fence,
-        };
-        assert_eq!(
-            left.publish_retirement(&target, now_ms, Duration::from_secs(60))
-                .await
-                .unwrap(),
-            RetirementPublication::Pending
-        );
-        settle_single_retirement_home(&right, &parent.id, DateTime::now().timestamp_millis()).await;
-        assert!(matches!(
-            right
-                .publish_retirement(
-                    &target,
-                    DateTime::now().timestamp_millis(),
-                    Duration::from_secs(60)
-                )
-                .await
-                .unwrap(),
-            RetirementPublication::Retired { .. }
-        ));
-        let (a, b) = tokio::join!(
-            left.admit_sandbox(first_admission.clone()),
-            right.admit_sandbox(second_admission.clone())
-        );
-        let mut accepted = None;
-        for (request, result) in [(first_admission, a), (second_admission, b)] {
-            match result {
-                Ok(SandboxAdmissionResult::Created(sandbox)) => {
-                    assert!(accepted.replace((request, sandbox)).is_none())
-                }
-                Err(
-                    SandboxStoreError::GlobalCapacityReached
-                    | SandboxStoreError::LimitReached { .. },
-                ) => {}
-                other => panic!("unexpected replacement admission {other:?}"),
-            }
-        }
-        let (accepted, sandbox) = accepted.expect("physical finality opens one replacement slot");
-        assert_eq!(
-            right.admit_sandbox(accepted).await.unwrap(),
-            SandboxAdmissionResult::Existing(sandbox)
-        );
-        let rows = database.collection::<Document>("sandboxes");
-        assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 2);
-        assert_eq!(
-            rows.count_documents(doc! { "retired_at": mongodb::bson::Bson::Null })
-                .await
-                .unwrap(),
-            1
-        );
-        let final_state = retirement_snapshot(&database, &parent).await;
-        let [original] = sealed.debts.as_slice() else {
-            panic!("fixture must retain its original home");
-        };
-        let [paid] = final_state.debts.as_slice() else {
-            panic!("the replacement must not duplicate the original obligation");
-        };
-        for field in ["_id", "op_id", "op_fence", "payload"] {
-            assert_eq!(paid.get(field), original.get(field));
-        }
-        assert_eq!(paid.get_str("status").unwrap(), "settled");
-        first.drain().await.unwrap();
-        second.drain().await.unwrap();
-        database.drop().await.unwrap();
+        Box::pin(exercise_two_managers_at_disk_ceiling()).await;
     }
 }
