@@ -178,6 +178,14 @@ impl ProbeStore {
                         AgentStatus::Stopped,
                         "actual cleanup must finish before Delete admission"
                     );
+                    assert!(
+                        self.inner
+                            .read_owner_stop_acknowledgement(&stopped)
+                            .await
+                            .unwrap()
+                            .is_some(),
+                        "Delete must follow the guarded Stop acknowledgement"
+                    );
                     self.inner
                         .schedule_agent_delete(AgentDeleteRequest {
                             target: AgentControlTarget::from(&stopped),

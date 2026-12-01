@@ -198,7 +198,10 @@ fn select_unadmitted(
         record.progress.notification_command_id = failed_command;
         return Ok(());
     }
-    if sandbox.status != SandboxStatus::Active || sandbox.runtime.is_none() {
+    if sandbox.status != SandboxStatus::Active
+        || sandbox.runtime.is_none()
+        || sandbox.credential.pending.is_some()
+    {
         // Ordinary credential rotation can settle on the same runtime.
         return Err(AgentAccessError::Conflict);
     }

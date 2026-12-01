@@ -243,11 +243,11 @@ async fn mongo_notification_ordinary_rotation_remains_retryable() {
     let lease = record.lease.as_ref().unwrap();
     let active = current_sandbox(&store, &record).await;
     let mut rotating = active.clone();
-    rotating.status = SandboxStatus::CredentialRotating;
-    rotating.work.schedule(
-        SandboxWorkStep::MintRotatedCredential,
-        layer2_core::now_rfc3339(),
-    );
+    assert_eq!(rotating.status, SandboxStatus::Active);
+    let mut credential = rotating.credential.current.clone().unwrap();
+    credential.generation = rotating.credential.next_generation().unwrap();
+    rotating.credential.key_generation = credential.generation;
+    rotating.credential.pending = Some(credential);
     rotating.revision += 1;
     put_sandbox(&store, &rotating).await;
     assert_eq!(

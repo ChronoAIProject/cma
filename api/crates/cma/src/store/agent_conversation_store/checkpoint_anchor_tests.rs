@@ -4,7 +4,7 @@ use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkMutation, AgentWorkerStore,
 };
 use layer2_core::sandbox::{
-    AgentUpdateRecorder, AgentWorkStep, DurableAgentUpdateRecorder, Worktree, WorktreeStatus,
+    AgentUpdateRecorder, DurableAgentUpdateRecorder, Worktree, WorktreeStatus,
 };
 use layer3_adapter::{
     ContentBlock, ContentChunk, ConversationUpdate, MessageId, PromptResponse, SessionUpdate,
@@ -12,6 +12,13 @@ use layer3_adapter::{
 };
 
 use super::*;
+
+fn retained_connection_publication() -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({"type": "work_step_completed", "step": "publish_connection"}),
+        preparation_failure: None,
+    }
+}
 
 fn chunk(content: &str) -> ConversationUpdate {
     ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
@@ -58,9 +65,7 @@ pub(super) async fn publish_connection(store: &MongoSandboxStore, id: &AgentId) 
         .unwrap();
     let fence = claimed.work.lease.as_ref().unwrap().fence;
     let mut next = claimed.clone();
-    next.work
-        .advance("reconnector", fence, AgentWorkStep::None, NOW.into())
-        .unwrap();
+    next.work.settle(NOW.into());
     next.revision += 1;
     next.conversation.last_seq += 1;
     next.updated_at = NOW.into();
@@ -73,9 +78,7 @@ pub(super) async fn publish_connection(store: &MongoSandboxStore, id: &AgentId) 
             worktree: None,
             appended_at: NOW.into(),
             sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection,
-            }],
+            agent_logs: vec![retained_connection_publication()],
         })
         .await
         .unwrap();
@@ -184,12 +187,7 @@ async fn replacement_mongo_recorder_preserves_v1_prefix_across_connection_public
         );
         assert_eq!(
             logs.iter()
-                .filter(|entry| matches!(
-                    entry.kind,
-                    AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishConnection
-                    }
-                ))
+                .filter(|entry| entry.kind == retained_connection_publication())
                 .count(),
             9
         );
