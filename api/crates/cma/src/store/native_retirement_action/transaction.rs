@@ -216,7 +216,7 @@ pub(super) async fn close_hierarchy(
             } else {
                 update
             };
-            preempt_child(collection, tx, id, &lease, doc! { "$set": fields }).await?;
+            preempt_resource(collection, tx, id, &lease, doc! { "$set": fields }).await?;
             if is_workspace {
                 crate::store::sandbox_events::append_in_transaction(
                     store,
@@ -262,7 +262,7 @@ pub(super) fn child_status_fields(
     })
 }
 
-pub(super) async fn preempt_child(
+pub(super) async fn preempt_resource(
     collection: &Collection<Document>,
     tx: &mut ClientSession,
     id: &str,

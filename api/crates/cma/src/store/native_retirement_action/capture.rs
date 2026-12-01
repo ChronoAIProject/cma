@@ -432,7 +432,7 @@ pub(super) async fn close_agents(
             i64::try_from(next.conversation.last_seq).map_err(invalid)?,
         );
         fields.insert("agent_log_integrity_v1", prepared.integrity);
-        let fence = super::transaction::preempt_child(
+        let fence = super::transaction::preempt_resource(
             &store.agents,
             tx,
             current.id.as_str(),
