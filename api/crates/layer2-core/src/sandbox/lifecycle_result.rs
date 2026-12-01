@@ -149,7 +149,7 @@ impl SandboxLifecycleResult {
             let exhausted = sandbox.retirement_retry_exhausted();
             let lease = sandbox.current_operation_lease();
             let observation = if let Some(lease) = lease {
-                Self::from_lease(lease, retirement_admitted_at, now, exhausted)
+                Self::from_lease(lease, now, exhausted)
             } else {
                 retirement_admitted_at.and_then(|at| {
                     Self::from_admission(format!("{}:retire:{at}", sandbox.id), at, now, exhausted)
@@ -181,15 +181,15 @@ impl SandboxLifecycleResult {
         } else {
             let parked = runtime_update_parked(sandbox);
             let mut result = if let Some(lease) = sandbox.current_operation_lease() {
-                Self::from_lease(lease, None, now, false)
+                Self::from_lease(lease, now, false)
             } else if parked {
-                Self::from_lease(sandbox.operation_lease()?, None, now, true)
+                Self::from_lease(sandbox.operation_lease()?, now, true)
             } else if sandbox.status == SandboxStatus::Provisioning {
                 Self::from_admission(
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),
                     &sandbox.created_at,
                     now,
-                    parked,
+                    false,
                 )
             } else {
                 None
@@ -280,15 +280,7 @@ impl SandboxLifecycleResult {
         })
     }
 
-    fn from_lease(
-        lease: &ActiveOpLease,
-        admitted_at: Option<&str>,
-        now: SystemTime,
-        failed: bool,
-    ) -> Option<Self> {
-        if let Some(admitted_at) = admitted_at {
-            return Self::from_admission(lease.op_id.clone(), admitted_at, now, failed);
-        }
+    fn from_lease(lease: &ActiveOpLease, now: SystemTime, failed: bool) -> Option<Self> {
         // Takeover preserves the original hard deadline. Lease expiry only
         // measures how long the current worker holds custody.
         let started_at = crate::rfc3339_at(UNIX_EPOCH.checked_add(lease_started_at(lease)?)?);
