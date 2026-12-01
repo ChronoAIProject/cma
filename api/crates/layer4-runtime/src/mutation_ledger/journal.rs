@@ -212,3 +212,15 @@ fn status_number(status: Status) -> i64 {
         Status::Indeterminate => 4,
     }
 }
+
+pub(super) fn evict_terminals(db: &Connection, scope: &str) -> Result<usize> {
+    db.execute(
+        "DELETE FROM mutation_receipts WHERE scope=?1 AND terminal_rank <= (
+            SELECT terminal_rank FROM mutation_receipts
+            WHERE scope=?1 AND terminal_rank IS NOT NULL
+            ORDER BY terminal_rank DESC LIMIT 1 OFFSET ?2
+        )",
+        params![scope, super::ring::RECEIPTS_PER_SCOPE],
+    )
+    .map_err(|_| super::storage_error())
+}

@@ -331,6 +331,214 @@ async fn bootstrap_and_batch_reexecute_only_with_a_new_boot_and_higher_fence() {
     }
 }
 
+#[tokio::test]
+async fn workspace_activation_takeover_cannot_reopen_a_later_removals_barrier() {
+    use crate::mutation_ledger::{ring_tests::mutation, Descendants};
+
+    let activate = |fence| Mutation {
+        descendants: Descendants::ActivateOnSuccess,
+        ..mutation(
+            MutationScope::Workspace {
+                workspace: "workspace".into(),
+            },
+            fence,
+            "initialize_workspace",
+        )
+    };
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    let old = activate(1);
+    admit_started(&ledger, 1, old.clone()).await;
+    let removal = remove_workspace(2);
+    admit_started(&ledger, 2, removal.clone()).await;
+    ledger.close().await.unwrap();
+
+    let ledger = fixture.open(false).await;
+    assert_eq!(
+        ledger.admit_mutation(3, old).await.unwrap_err().code,
+        "runtime_mutation_parent_superseded"
+    );
+    let current = admit_started(&ledger, 3, removal.clone()).await;
+    complete_effect(&ledger, &current, serde_json::json!({})).await;
+    let latest = admit_started(&ledger, 4, activate(4)).await;
+    complete_effect(&ledger, &latest, serde_json::json!({})).await;
+    assert_eq!(
+        ledger.admit_mutation(5, removal).await.unwrap_err().code,
+        "runtime_mutation_parent_superseded"
+    );
+
+    purge_child(&ledger, "child", 6).await;
+    let next_removal = admit_started(&ledger, 7, remove_workspace(7)).await;
+    assert!(ledger
+        .workspace_slot_absent(&next_removal, "workspace", "child")
+        .await
+        .unwrap()
+        .unwrap());
+}
+
+#[tokio::test]
+async fn receiver_reexecution_preserves_unresolved_states_and_checks_reserve() {
+    use crate::mutation_ledger::{ring_tests::mutation, MutationEntry, MutationLifetime};
+
+    for action in ["bootstrap", "restore_and_reopen_batch"] {
+        let fixture = Fixture::new();
+        let ledger = fixture.open(true).await;
+        let mut effects = Vec::new();
+        for state in 0..=4u64 {
+            let fence = state + 1;
+            let effect = mutation(MutationScope::Sandbox, fence, action);
+            let permit = ledger
+                .admit_mutation(fence, effect.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            if state > 0 {
+                ledger.begin_mutation(&permit).await.unwrap().unwrap();
+            }
+            let terminal = match state {
+                2 => Some(MutationOutcome::Completed {
+                    receipt: serde_json::json!({"previous": true}),
+                }),
+                3 => Some(MutationOutcome::Failed {
+                    code: "failed".into(),
+                    detail: "fixture".into(),
+                }),
+                4 => Some(MutationOutcome::Indeterminate {
+                    code: "uncertain".into(),
+                    detail: "fixture".into(),
+                }),
+                _ => None,
+            };
+            if let Some(terminal) = terminal {
+                ledger
+                    .finish_mutation(&permit, terminal)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+            effects.push(effect);
+        }
+        ledger.close().await.unwrap();
+
+        let ledger = fixture.open(false).await;
+        let reserve = fixture.database().join("emergency.reserve");
+        let reserved_bytes = std::fs::read(&reserve).unwrap();
+        std::fs::write(&reserve, []).unwrap();
+        let before = ledger.snapshot().await.unwrap();
+        for (state, effect) in effects.iter().enumerate() {
+            let mut rebind = effect.clone();
+            rebind.lifetime = MutationLifetime::Runtime {
+                boot_id: "b".repeat(32),
+            };
+            let error = ledger.admit_mutation(6, rebind).await.unwrap_err();
+            if state == 4 {
+                assert_eq!(error.code, "runtime_mutation_outcome_unknown", "{action}");
+            } else {
+                assert!(error.retryable, "{action}, state {state}: {error:?}");
+            }
+        }
+        assert_eq!(ledger.snapshot().await.unwrap(), before);
+        std::fs::write(&reserve, reserved_bytes).unwrap();
+
+        for (state, effect) in effects.into_iter().enumerate() {
+            let mut rebind = effect.clone();
+            rebind.lifetime = MutationLifetime::Runtime {
+                boot_id: "b".repeat(32),
+            };
+            let fence = state as u64 + 6;
+            if state == 4 {
+                assert_eq!(
+                    ledger.admit_mutation(fence, rebind).await.unwrap_err().code,
+                    "runtime_mutation_outcome_unknown"
+                );
+                let original = ledger.admit_mutation(fence, effect).await.unwrap().unwrap();
+                assert!(
+                    matches!(ledger.begin_mutation(&original).await.unwrap().unwrap(),
+                    MutationEntry::Settled(MutationOutcome::Indeterminate { code, .. })
+                        if code == "uncertain")
+                );
+            } else {
+                let accepted = ledger.admit_mutation(fence, rebind).await.unwrap().unwrap();
+                let entry = ledger.begin_mutation(&accepted).await.unwrap().unwrap();
+                assert!(
+                    if state == 1 {
+                        matches!(entry, MutationEntry::Started)
+                    } else {
+                        matches!(entry, MutationEntry::New)
+                    },
+                    "{action}, state {state}"
+                );
+                complete_effect(&ledger, &accepted, serde_json::json!({"successor": true})).await;
+            }
+        }
+        ledger.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn receiver_reexecution_keeps_256_distinct_terminal_receipts_across_rank_gaps() {
+    use crate::mutation_ledger::{ring_tests::mutation, MutationEntry, MutationLifetime};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    let scope = MutationScope::Sandbox;
+    let oldest = mutation(scope.clone(), 1, "bootstrap");
+    let latest = mutation(scope.clone(), 256, "bootstrap");
+    for fence in 1..=256 {
+        let permit =
+            admit_started(&ledger, fence, mutation(scope.clone(), fence, "bootstrap")).await;
+        let result = if fence % 2 == 1 {
+            MutationOutcome::Failed {
+                code: "failed".into(),
+                detail: "fixture".into(),
+            }
+        } else {
+            MutationOutcome::Completed {
+                receipt: serde_json::json!({"fence": fence}),
+            }
+        };
+        ledger
+            .finish_mutation(&permit, result)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    ledger.close().await.unwrap();
+
+    let ledger = fixture.open(false).await;
+    for fence in 257..=260u64 {
+        let successor = Mutation {
+            lifetime: MutationLifetime::Runtime {
+                boot_id: format!("{fence:032x}"),
+            },
+            ..latest.clone()
+        };
+        let permit = admit_started(&ledger, fence, successor).await;
+        complete_effect(&ledger, &permit, serde_json::json!({"fence": fence})).await;
+    }
+    ledger.close().await.unwrap();
+
+    let ledger = fixture.open(false).await;
+    let oldest = ledger.admit_mutation(260, oldest).await.unwrap().unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&oldest).await.unwrap().unwrap(),
+        MutationEntry::Settled(MutationOutcome::Failed { .. })
+    ));
+    let count: i64 = ledger
+        .storage
+        .call(|db| {
+            db.query_row(
+                "SELECT count(*) FROM mutation_receipts WHERE terminal_rank IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| invalid())
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 256);
+}
+
 async fn capture(ledger: &Ledger) -> (Context, Vec<SourceRow>) {
     let mut context = None;
     let mut cursor = None;
