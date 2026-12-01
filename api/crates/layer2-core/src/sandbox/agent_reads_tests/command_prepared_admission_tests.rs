@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) async fn replace_workspace_profile(store: &InMemorySandboxStore) {
+    let id = crate::WorkspaceId("workspace".into());
+    let mut workspace = store.get_workspace(&id).await.unwrap().unwrap();
+    let revision = workspace.revision;
+    workspace.revision += 1;
+    workspace.profile.content.setup_commands = vec!["printf fixture".into()];
+    workspace.profile.digest = crate::profiles::content_digest(&workspace.profile.content).unwrap();
+    store.save_workspace(revision, workspace).await.unwrap();
+}
+
 pub(super) async fn complete_then_change_model(store: &InMemorySandboxStore) {
     use crate::sandbox::agent_operation_dispatch::{new_operation, operation_log, runtime_target};
     use crate::sandbox::store::{
@@ -14,7 +24,7 @@ pub(super) async fn complete_then_change_model(store: &InMemorySandboxStore) {
     let revision = current.revision;
     current.status = AgentStatus::Ready;
     current.ready_at = Some(NOW.into());
-    current.work.step = AgentWorkStep::None;
+    current.work.settle(NOW.into());
     current.conversation.conversation_id = current.work.warm_conversation_id.clone();
     current.conversation.runtime_generation = Some(1);
     current.revision += 1;
@@ -76,7 +86,7 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.work.step = SandboxWorkStep::WaitForCredentialRotation;
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     let mut workspace = store
@@ -88,14 +98,13 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = Some("a".repeat(40));
     workspace.ready_at = Some(NOW.into());
-    workspace.work.step = WorkspaceWorkStep::None;
+    workspace.work = WorkspaceWorkState::settled(NOW.into());
     workspace.revision += 1;
     store
         .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
     let revision = agent.revision;
-    agent.work.step = AgentWorkStep::OpenConversation;
     agent.work.warm_conversation_id = Some("prepared-conversation".into());
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
@@ -217,7 +226,7 @@ async fn prepared_refresh_excludes_generic_agents_mismatched_lifecycle_and_contr
                     operation_id: "other-creation".into(),
                 }
             }
-            3 => agent.work.step = AgentWorkStep::None,
+            3 => agent.hydrate_operation_lease(None),
             4 => {}
             _ => unreachable!(),
         }

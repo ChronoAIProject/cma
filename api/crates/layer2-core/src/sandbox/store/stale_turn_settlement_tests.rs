@@ -89,7 +89,7 @@ fn fixture(command_owner: AgentOwner) -> Fixture {
             operation: Some(send_op),
             queued_messages: Vec::new(),
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
@@ -161,7 +161,7 @@ fn fixture(command_owner: AgentOwner) -> Fixture {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
