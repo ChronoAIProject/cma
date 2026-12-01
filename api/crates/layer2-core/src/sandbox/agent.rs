@@ -1,6 +1,3 @@
-#[path = "agent_initial_open_close.rs"]
-mod initial_open_close;
-
 use super::AgentWorkStep;
 
 #[path = "owner_agent_stop.rs"]
@@ -46,7 +43,8 @@ pub struct ConversationState {
 }
 
 impl ConversationState {
-    pub(super) fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
+    /// Settle the current turn and return the event for the caller's guarded publication.
+    pub fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
         let turn_sequence = self.active_turn.take()?;
         let terminal = super::AgentLogKind::TurnInterrupted { turn_sequence };
         if let Some(task) = self.observations.task_acceptance.as_mut() {
@@ -164,9 +162,7 @@ impl Agent {
 
     pub fn validate_for_admission(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
-        if self.work.step == AgentWorkStep::WaitForWorkspace
-            && (!self.has_no_runtime_effects() || !worktree.base_commit.is_empty())
-        {
+        if worktree.base_commit.is_empty() && !self.has_no_runtime_effects() {
             return Err(SandboxModelError::invalid_value("agent.bootstrap"));
         }
         if worktree.status != WorktreeStatus::Creating
@@ -354,10 +350,7 @@ impl Agent {
                 "agent.requested_stop_reason",
             ));
         }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
+        self.transition(AgentStatus::Stopping, at, None)?;
         self.requested_stop_reason = Some(reason);
         if let Some(skill) = self
             .work
@@ -368,58 +361,12 @@ impl Agent {
             skill.status = super::AgentSkillInstallStatus::Failed;
             skill.error = Some("agent_stopped_before_skill_confirmation".into());
         }
-        self.updated_at = at.clone();
-        // A published process can be stopped through the runtime's serialized,
-        // durable CloseAgent fence. A stale connection/publication lease is not
-        // an outstanding filesystem writer and must not delay shutdown.
-        let process_is_published = self.conversation.conversation_id.is_some()
-            && self.conversation.runtime_generation.is_some()
-            && self.work.cleanup_debt.is_empty()
-            && self
-                .work
-                .receipts
-                .iter()
-                .any(|receipt| receipt.step == AgentWorkStep::OpenConversation)
-            && matches!(
-                self.work.step,
-                AgentWorkStep::PublishReady
-                    | AgentWorkStep::PublishConnection
-                    | AgentWorkStep::DispatchFirstMessage
-                    | AgentWorkStep::None
-            );
-        // Workspace readiness only observes the parents before a fenced
-        // publication. Stop can supersede that claim without a runtime wait.
-        let readiness_only =
-            self.work.step == AgentWorkStep::WaitForWorkspace && self.has_no_runtime_effects();
-        let cleanup_not_before = self
-            .work
-            .lease
-            .as_ref()
-            .filter(|lease| !process_is_published && !readiness_only && lease.expires_at > at)
-            .map(|lease| lease.expires_at.clone());
-        self.work
-            .schedule(super::AgentWorkStep::FenceInteraction, at);
-        self.work.cleanup_not_before = cleanup_not_before;
-        self.revision = revision;
         Ok(())
     }
 
     /// Schedule terminal cleanup without publishing `Deleted`.
     pub fn request_delete(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(self.status, AgentStatus::Stopped | AgentStatus::Failed)
-            || self.requested_stop_reason.is_some()
-        {
-            return Err(SandboxModelError::invalid_value("agent.delete_status"));
-        }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
-        self.updated_at = at.clone();
-        self.work
-            .schedule(super::AgentWorkStep::EnsureProcessClosed, at);
-        self.revision = revision;
-        Ok(())
+        self.transition(AgentStatus::Deleting, at, None)
     }
 
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {

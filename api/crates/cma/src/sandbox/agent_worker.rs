@@ -411,14 +411,7 @@ impl AgentWorker {
         match agent.work.step {
             AgentWorkStep::InstallSkill => self.box_step(agent, now, Self::install_skill),
             AgentWorkStep::WaitForWorkspace => self.box_step(agent, now, Self::wait_for_workspace),
-            AgentWorkStep::AddWorktree => self.box_step(agent, now, Self::add_worktree),
-            AgentWorkStep::MaterializeHome => self.box_step(agent, now, Self::materialize_home),
-            AgentWorkStep::OpenConversation => self.box_step(agent, now, Self::open_conversation),
-            AgentWorkStep::PublishReady => self.box_step(agent, now, Self::publish_ready),
             AgentWorkStep::PublishConnection => self.box_step(agent, now, Self::publish_connection),
-            AgentWorkStep::DispatchFirstMessage => {
-                self.box_step(agent, now, Self::dispatch_first_message)
-            }
             AgentWorkStep::FenceInteraction => self.box_step(agent, now, Self::fence_interaction),
             AgentWorkStep::CloseProcess => self.box_step(agent, now, Self::close_process),
             AgentWorkStep::PublishStopped => self.box_step(agent, now, Self::publish_stopped),
@@ -432,7 +425,15 @@ impl AgentWorker {
                 self.box_step(agent, now, Self::restart_conversation)
             }
             AgentWorkStep::RestartTeardown => self.box_step(agent, now, Self::restart_teardown),
-            AgentWorkStep::None => Box::pin(async { Err(SandboxStoreError::Conflict) }),
+            AgentWorkStep::None
+            | AgentWorkStep::AddWorktree
+            | AgentWorkStep::MaterializeHome
+            | AgentWorkStep::OpenConversation
+            | AgentWorkStep::PublishReady
+            | AgentWorkStep::DispatchFirstMessage => {
+                // Numbered startup and the command ledger own these effects.
+                Box::pin(async { Err(SandboxStoreError::Conflict) })
+            }
         }
     }
 
