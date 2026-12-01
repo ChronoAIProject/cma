@@ -308,7 +308,7 @@ pub(super) mod fenced_rollback {
 
         let admitted = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ElapsedBudget).await;
         let independent = reopen(&admitted).await;
-        let (_, routing) = routing(&independent);
+        let (_, routing) = routing(&independent, &independent.ctx.lease.owner_member);
         let worker = installed_worker(&independent, ProviderState::Quiescent).await;
         let (shutdown, receiver) = watch::channel(false);
         let scheduler = SandboxScheduler::new(worker, routing).spawn(receiver);
