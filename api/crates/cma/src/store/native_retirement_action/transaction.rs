@@ -49,11 +49,10 @@ pub(super) async fn inherited_reference(
         row.get("resource_id"),
         row.get("op_id"),
     ) {
-        (None, None, None) => cma_service_migrations::lifecycle_v2::debt_key(
-            retire.sandbox_id.as_str(),
-            kind.as_str(),
-            fence,
-        ),
+        // Historical rows have no operation ID. Debt keys use the resource,
+        // kind, and fence for both historical and native rows.
+        (None, None, None) => DeterministicKeyTree::new(retire.sandbox_id.as_str(), "", fence)
+            .compensation_debt_key(kind),
         (Some(Bson::String(resource)), Some(Bson::String(id)), Some(Bson::String(op_id))) => {
             if [id, op_id]
                 .into_iter()
