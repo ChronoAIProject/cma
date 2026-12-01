@@ -30,38 +30,87 @@ async fn external_document_source_is_retained_and_missing_corrupt_future_sources
     let temp = Temp::new();
     let request = request(&temp);
     let custody = Custody::default();
-    let objects = document_objects(&document, &custody, Some(blobs.as_ref()), &request)
-        .await
-        .unwrap();
+    let objects = document_objects(
+        &document,
+        &custody,
+        Some(blobs.as_ref()),
+        &request,
+        Receipts::Fixture,
+    )
+    .await
+    .unwrap();
     assert_eq!(objects.len(), 1);
     assert_eq!(
         custody.read(&objects[0].object).await.unwrap(),
         b"# Retained source bytes"
     );
-    assert!(document_objects(&document, &custody, None, &request)
+    let historical = Manifest {
+        format: 1,
+        operation_id: request.operation_id.clone(),
+        request_sha256: digest(&[]),
+        original_request: objects[0].object.clone(),
+        original_source: objects[0].object.clone(),
+        exclusion: objects[0].object.clone(),
+        custody: custody.policy().await.unwrap(),
+        schema_sha256: crate::store::retirement_archive::schema_sha256(),
+        external: objects.clone(),
+        files: Vec::new(),
+        database: Vec::new(),
+    };
+    assert_eq!(
+        document_objects(
+            &document,
+            &custody,
+            Some(blobs.as_ref()),
+            &request,
+            Receipts::Historical(&historical)
+        )
         .await
-        .is_err());
-    document.insert("document_schema_version", 2_i64);
-    assert!(
-        document_objects(&document, &custody, Some(blobs.as_ref()), &request)
-            .await
-            .is_err()
+        .unwrap(),
+        objects
     );
+    assert!(document_objects(
+        &document,
+        &custody,
+        None,
+        &request,
+        Receipts::Historical(&historical)
+    )
+    .await
+    .is_err());
+    document.insert("document_schema_version", 2_i64);
+    assert!(document_objects(
+        &document,
+        &custody,
+        Some(blobs.as_ref()),
+        &request,
+        Receipts::Historical(&historical)
+    )
+    .await
+    .is_err());
     document.insert("document_schema_version", 1_i64);
     blobs
         .0
         .lock()
         .await
         .insert(record.revisions[0].object_key.clone(), b"corrupt".to_vec());
-    assert!(
-        document_objects(&document, &custody, Some(blobs.as_ref()), &request)
-            .await
-            .is_err()
-    );
+    assert!(document_objects(
+        &document,
+        &custody,
+        Some(blobs.as_ref()),
+        &request,
+        Receipts::Historical(&historical)
+    )
+    .await
+    .is_err());
     blobs.0.lock().await.clear();
-    assert!(
-        document_objects(&document, &custody, Some(blobs.as_ref()), &request)
-            .await
-            .is_err()
-    );
+    assert!(document_objects(
+        &document,
+        &custody,
+        Some(blobs.as_ref()),
+        &request,
+        Receipts::Historical(&historical)
+    )
+    .await
+    .is_err());
 }
