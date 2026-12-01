@@ -126,6 +126,7 @@ test('LOCAL account limits preserve Retry focus and load fresh limits after reop
   finishRetry();
   await expect(quota.getByText('7 of 7 used')).toBeVisible();
   await expect(disclosure).toBeFocused();
+  await expect(quota.getByRole('status')).toHaveText('Account limits updated.');
 
   await page.keyboard.press('Escape');
   await expect(usage).toBeHidden();

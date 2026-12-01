@@ -39,7 +39,8 @@ it('keeps keyboard focus on Retry during a pending read and moves it back to the
   await user.keyboard('{Enter}');
   expect(retry).toHaveFocus();
   expect(retry).toHaveAttribute('aria-disabled', 'true');
-  expect(screen.getByRole('status')).toHaveTextContent('Retrying account limits…');
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Retrying account limits…');
   await user.keyboard('{Enter} ');
   expect(read).toHaveBeenCalledTimes(2);
 
@@ -52,6 +53,8 @@ it('keeps keyboard focus on Retry during a pending read and moves it back to the
   await user.keyboard('{Enter}');
   expect(await screen.findByText('No daily model budget is configured.')).toBeVisible();
   expect(toggle).toHaveFocus();
+  expect(screen.getByRole('status')).toBe(status);
+  expect(status).toHaveTextContent('Account limits updated.');
   expect(screen.getByText('Agent input: 55 per minute')).toBeVisible();
   expect(screen.getByText('Temporarily unavailable')).toBeVisible();
   expect(read).toHaveBeenCalledTimes(3);

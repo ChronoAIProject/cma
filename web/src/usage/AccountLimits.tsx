@@ -50,6 +50,15 @@ function AccountLimitsRead({
   const result = settled?.api === api && settled.attempt === attempt ? settled.result : undefined;
   const pending = result === undefined;
   const retrying = pending && attempt > 0;
+  const ready = result?.kind === 'ready';
+  let status = '';
+  if (ready) {
+    if (attempt > 0) status = 'Account limits updated.';
+  } else if (pending) {
+    status = retrying ? 'Retrying account limits…' : 'Loading account limits…';
+  } else {
+    status = 'Account limits are temporarily unavailable.';
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,17 +79,12 @@ function AccountLimitsRead({
     return () => controller.abort();
   }, [api, attempt, disclosure]);
 
-  if (result?.kind === 'ready') return <Limits quota={result.quota} />;
-
   return (
     <>
-      <p role="status">
-        {retrying
-          ? 'Retrying account limits…'
-          : pending
-            ? 'Loading account limits…'
-            : 'Account limits are temporarily unavailable.'}
+      <p role="status" aria-atomic="true" className={ready ? 'sr-only' : undefined}>
+        {status}
       </p>
+      {ready && <Limits quota={result.quota} />}
       {(retrying || result?.kind === 'unavailable') && (
         <Button
           ref={retry}
