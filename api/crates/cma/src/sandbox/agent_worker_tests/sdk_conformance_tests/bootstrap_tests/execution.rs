@@ -202,12 +202,7 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
 
     let (router, _) = conversation_router_with_probe(harness, None, "sdk-startup-route").await;
     let commands = command_worker_for_startup(harness, "sdk-startup-command").await;
-    let authority = fixture
-        .coordinator
-        .acquire(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let authority = fixture.authority(&agent).await;
     authority
         .run(commands.run_one(&command_id))
         .await
