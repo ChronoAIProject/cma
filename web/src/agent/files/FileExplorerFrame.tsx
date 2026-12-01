@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type Ref } from 'react';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
@@ -93,7 +93,8 @@ export function FileExplorerAlerts({
   notice,
   downloading,
   confirm,
-  restoreFocus,
+  errorRef,
+  noticeRef,
   onDismissError,
   onDismissNotice,
   onCancel,
@@ -104,24 +105,21 @@ export function FileExplorerAlerts({
   readonly notice?: string;
   readonly downloading: boolean;
   readonly confirm?: string;
-  readonly restoreFocus: () => void;
+  readonly errorRef: Ref<HTMLDivElement>;
+  readonly noticeRef: Ref<HTMLDivElement>;
   readonly onDismissError: () => void;
   readonly onDismissNotice: () => void;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
-  const dismiss = (close: () => void) => {
-    // Move focus before the active Dismiss button is removed.
-    restoreFocus();
-    close();
-  };
   return (
     <>
       {error ? (
         <Alert
+          ref={errorRef}
           tone="error"
           actions={
-            <Button size="sm" onClick={() => dismiss(onDismissError)}>
+            <Button size="sm" onClick={onDismissError}>
               Dismiss
             </Button>
           }
@@ -131,9 +129,10 @@ export function FileExplorerAlerts({
       ) : null}
       {notice ? (
         <Alert
+          ref={noticeRef}
           tone="success"
           actions={
-            <Button size="sm" onClick={() => dismiss(onDismissNotice)}>
+            <Button size="sm" onClick={onDismissNotice}>
               Dismiss
             </Button>
           }
