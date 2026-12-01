@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::agent_worker_tests::skill_material_tests::{
-    attach_mutation_faults, runtime_skill,
+    attach_mutation_faults, install_skill_key, runtime_skill,
 };
 use layer2_core::sandbox::AgentSkillInstallStatus;
 use layer2_core::{Authorization, Caller, Capability};
@@ -17,7 +17,7 @@ async fn ledger_hold_live_skill_keeps_material_pending_until_success() {
     let initial = h.admit("ledger-skill", vec![]).await;
     let ready = h.drive_ready(&initial.id).await;
     let service = AgentOperationService::new(h.store.clone(), h.registry.clone());
-    service
+    let admitted = service
         .install_skill(
             &Caller::new(
                 ready.owner.clone(),
@@ -32,6 +32,7 @@ async fn ledger_hold_live_skill_keeps_material_pending_until_success() {
         )
         .await
         .unwrap();
+    let operation = install_skill_key(&admitted);
     let mut at = SystemTime::now();
     let mut material = None;
     for delay in [30, 60] {
@@ -40,7 +41,7 @@ async fn ledger_hold_live_skill_keeps_material_pending_until_success() {
         ));
         assert!(h.worker.run_one(&initial.id, at).await.unwrap());
         let held = h.stored(&initial.id).await;
-        assert_eq!(held.work.step, AgentWorkStep::InstallSkill);
+        assert_eq!(install_skill_key(&held), operation);
         assert_eq!(
             held.work.live_skills[0].status,
             AgentSkillInstallStatus::Pending
@@ -59,7 +60,7 @@ async fn ledger_hold_live_skill_keeps_material_pending_until_success() {
     }
     assert!(h.worker.run_one(&initial.id, at).await.unwrap());
     let installed = h.stored(&initial.id).await;
-    assert_eq!(installed.work.step, AgentWorkStep::None);
+    assert!(installed.work.is_settled());
     assert_eq!(installed.work.attempts, 0);
     assert_eq!(
         installed.work.live_skills[0].status,

@@ -4,8 +4,9 @@ use crate::profiles::ModelAccess;
 use crate::seconds_from_rfc3339;
 
 use super::{
-    lifecycle::{ActiveOpLease, MajorOpKind}, Sandbox, SandboxCredentialAuthority,
-    SandboxModelError, SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    Sandbox, SandboxCredentialAuthority, SandboxModelError, SandboxOrigin, SandboxSignInState,
+    SandboxStatus, SandboxWorkState,
 };
 
 const MAX_LAUNCH_ID_BYTES: usize = 128;
@@ -71,11 +72,13 @@ impl Sandbox {
             && self.has_valid_retained_runtime()
             && self.has_structurally_valid_work()
             && match self.status {
-                SandboxStatus::Provisioning => self.in_flight_operation().is_some_and(|lease| {
-                    lease.op_kind == MajorOpKind::ProvisionSandbox
-                }) && (self.has_initial_credential_state()
-                    || self.has_pending_initial_credential()
-                    || self.has_delivered_initial_credential()),
+                SandboxStatus::Provisioning => {
+                    self.in_flight_operation()
+                        .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
+                        && (self.has_initial_credential_state()
+                            || self.has_pending_initial_credential()
+                            || self.has_delivered_initial_credential())
+                }
                 SandboxStatus::Active => {
                     self.in_flight_operation().is_none()
                         && self.work.attempts == 0
