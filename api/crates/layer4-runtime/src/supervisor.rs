@@ -92,24 +92,49 @@ impl Supervisor {
         started: bool,
         request: BootstrapPreparedRuntimePayload,
     ) -> crate::mutation_ledger::Fenced<BootstrapPreparedRuntimeReceipt> {
-        if *self.phase.read().await == Phase::Credentialed {
-            return Err(RuntimeError::rejected(
-                "prepared_bootstrap_already_owned",
-                "prepared bootstrap requires a runtime without owner credentials",
-            ));
-        }
-        if !self.allow_unowned_preparation && !started {
-            return Err(RuntimeError::rejected(
-                "prepared_bootstrap_requires_fresh_runtime",
-                "a recovered runtime requires an already admitted preparation",
-            ));
+        if !started {
+            if *self.phase.read().await == Phase::Credentialed {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_already_owned",
+                    "prepared bootstrap requires a runtime without owner credentials",
+                ));
+            }
+            if !self.allow_unowned_preparation {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_requires_fresh_runtime",
+                    "a recovered runtime requires an already admitted preparation",
+                ));
+            }
         }
         let ledger = self.mutations.mutation_ledger()?;
         if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
             return Ok(Err(refusal));
         }
-        let installed =
-            crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?;
+        let installed = if started {
+            // An unsettled ledger entry can outlive credential adoption and boot changes.
+            // Recover the durable result without invoking the installer.
+            let intent =
+                crate::install::InstallIntent::from_plan(request.rt_op_id, request.install);
+            match crate::install_state::inspect(&self.config)? {
+                Some(crate::install_state::InstallRecord::Completed {
+                    request, receipt, ..
+                }) if request == intent => receipt,
+                Some(crate::install_state::InstallRecord::Completed { .. }) => {
+                    return Err(RuntimeError::rejected(
+                        "install_replay_mismatch",
+                        "the completed installation belongs to a different operation or plan",
+                    ));
+                }
+                _ => {
+                    return Err(RuntimeError::unavailable(
+                        "prepared_bootstrap_proof_unavailable",
+                        "the started preparation has no completed installation proof",
+                    ));
+                }
+            }
+        } else {
+            crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?
+        };
         if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
             return Ok(Err(refusal));
         }

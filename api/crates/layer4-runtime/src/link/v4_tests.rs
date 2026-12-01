@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
 #[cfg(target_os = "linux")]
@@ -31,6 +31,10 @@ pub(super) struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::new_with_supervisor().await.0
+    }
+
+    async fn new_with_supervisor() -> (Self, Arc<Supervisor>) {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -48,11 +52,11 @@ impl Fixture {
             },
             task: None,
         };
-        fixture.start().await;
-        fixture
+        let supervisor = fixture.start().await;
+        (fixture, supervisor)
     }
 
-    async fn start(&mut self) {
+    async fn start(&mut self) -> Arc<Supervisor> {
         let transfer = self.root.join("transfer");
         let mut config = RuntimeConfig::for_test(self.root.join("home"));
         config.home_identity = Some(HOME.into());
@@ -63,20 +67,30 @@ impl Fixture {
         for path in [&config.home, &config.state_root, &transfer] {
             std::fs::create_dir_all(path).unwrap();
         }
-        let supervisor = Supervisor::start(config, SupervisorBoundary::default())
-            .await
-            .unwrap();
+        let supervisor = tokio::time::timeout(Duration::from_secs(5), async {
+            // The previous boot can still be closing its SQLite connection.
+            loop {
+                match Supervisor::start(config.clone(), SupervisorBoundary::default()).await {
+                    Err(error) if error.code == "mutation_ledger_writer_held" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    result => break result.unwrap(),
+                }
+            }
+        })
+        .await
+        .expect("runtime ledger writer custody was released");
         self.runtime.boot_id = supervisor.boot_id().into();
         let auth = crate::control_auth::ControlAuth::from_token(self.token.clone()).unwrap();
-        let router = super::router(supervisor).layer(axum::middleware::from_fn_with_state(
-            auth,
-            crate::control_auth::authenticate,
-        ));
+        let router = super::router(Arc::clone(&supervisor)).layer(
+            axum::middleware::from_fn_with_state(auth, crate::control_auth::authenticate),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap();
         self.task = Some(tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         }));
+        supervisor
     }
 
     async fn restart(&mut self) {
@@ -499,6 +513,148 @@ async fn prepared_bootstrap_replays_installation_without_activating_credentials(
         std::fs::read(fixture.root.join("home/install-runs")).unwrap(),
         b"once\n"
     );
+}
+
+async fn interrupt_prepared_bootstrap(
+    supervisor: &Supervisor,
+    origin: u64,
+    request: &Value,
+    install: bool,
+) -> Option<BootstrapPreparedRuntimeReceipt> {
+    use crate::failure::RuntimeError;
+    use crate::mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime, MutationScope};
+    use crate::supervisor::mutation_fingerprint;
+
+    let payload: BootstrapPreparedRuntimePayload = serde_json::from_value(request.clone()).unwrap();
+    let mutation = Mutation {
+        scope: MutationScope::Sandbox,
+        action: "bootstrap_prepared_runtime",
+        rt_op_id: payload.rt_op_id.clone(),
+        originating_fence: origin,
+        fingerprint: mutation_fingerprint(&payload).unwrap(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Home,
+        historical_workspace: None,
+        historical_worktree: None,
+    };
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let result: Fenced<BootstrapPreparedRuntimeReceipt> = supervisor
+        .dispatch_mutation(
+            origin,
+            mutation,
+            (payload, install, send),
+            None,
+            |supervisor, permit, started, (payload, install, send)| {
+                Box::pin(async move {
+                    assert!(!started);
+                    if install {
+                        let receipt = supervisor
+                            .bootstrap_prepared_runtime_effect(permit, started, payload)
+                            .await?
+                            .unwrap();
+                        send.send(receipt).unwrap();
+                    }
+                    Err(RuntimeError::unavailable(
+                        "fixture_settlement_interrupted",
+                        "the mutation ledger has no terminal outcome yet",
+                    ))
+                })
+            },
+        )
+        .await;
+    assert_eq!(result.unwrap_err().code, "fixture_settlement_interrupted");
+    receive.await.ok()
+}
+
+fn prepared_bootstrap_payload(operation: u64) -> Value {
+    json!({"rt_op_id": id(operation), "install": {
+        "commands": ["printf 'once\n' >> install-runs"], "timeout_s": 5,
+        "total_timeout_s": 10, "output_limit": 1024
+    }})
+}
+
+#[tokio::test]
+async fn prepared_bootstrap_settles_started_install_after_restart_and_adoption() {
+    let (mut fixture, supervisor) = Fixture::new_with_supervisor().await;
+    let payload = prepared_bootstrap_payload(1);
+    let expected = interrupt_prepared_bootstrap(&supervisor, 1, &payload, true)
+        .await
+        .unwrap();
+
+    let mut mismatched = payload.clone();
+    mismatched["rt_op_id"] = json!(id(2));
+    mismatched["install"]["commands"] = json!(["touch unexpected-install"]);
+    assert!(
+        interrupt_prepared_bootstrap(&supervisor, 2, &mismatched, false)
+            .await
+            .is_none()
+    );
+    let old_boot = fixture.runtime.boot_id.clone();
+    drop(supervisor);
+    fixture.restart().await;
+    assert_ne!(fixture.runtime.boot_id, old_boot);
+
+    let rotation = json!({
+        "t": "rotate_credential",
+        "d": fixture.envelope(3, 3, false, json!({
+            "rt_op_id": id(3),
+            "credential": credential(),
+        })),
+    });
+    let rotated: ControlResponse = fixture.receipt("/runtime/control", &rotation, None).await;
+    assert!(matches!(rotated, ControlResponse::RotateCredential(_)));
+
+    let path = BOOTSTRAP_PREPARED_RUNTIME_PATH;
+    let request = fixture.envelope(4, 1, false, payload.clone());
+    let recovered: BootstrapPreparedRuntimeResponse = fixture.receipt(path, &request, None).await;
+    assert_eq!(recovered.authority_fence, 4);
+    assert_eq!(recovered.receipt, expected);
+    let settled: BootstrapPreparedRuntimeResponse = fixture
+        .receipt(path, &fixture.envelope(5, 1, false, payload), None)
+        .await;
+    assert_eq!(settled.authority_fence, 5);
+    assert_eq!(settled.receipt, expected);
+
+    failure(
+        fixture
+            .post(path, &fixture.envelope(6, 2, false, mismatched), None)
+            .await,
+        StatusCode::BAD_REQUEST,
+        "install_replay_mismatch",
+    )
+    .await;
+    assert_eq!(
+        std::fs::read(fixture.root.join("home/install-runs")).unwrap(),
+        b"once\n"
+    );
+    assert!(!fixture.root.join("home/unexpected-install").exists());
+}
+
+#[tokio::test]
+async fn prepared_bootstrap_started_without_completed_proof_cannot_run_commands() {
+    let (fixture, supervisor) = Fixture::new_with_supervisor().await;
+    let payload = prepared_bootstrap_payload(1);
+    assert!(
+        interrupt_prepared_bootstrap(&supervisor, 1, &payload, false)
+            .await
+            .is_none()
+    );
+    let path = BOOTSTRAP_PREPARED_RUNTIME_PATH;
+    for fence in [2, 3] {
+        failure(
+            fixture
+                .post(
+                    path,
+                    &fixture.envelope(fence, 1, false, payload.clone()),
+                    None,
+                )
+                .await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "prepared_bootstrap_proof_unavailable",
+        )
+        .await;
+    }
+    assert!(!fixture.root.join("home/install-runs").exists());
 }
 
 #[tokio::test]
