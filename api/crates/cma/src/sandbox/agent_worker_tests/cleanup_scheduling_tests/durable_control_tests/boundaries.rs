@@ -481,3 +481,9 @@ async fn c5_stop_first_prompt_restart_without_conflict() {
 async fn c5_restart_45s_late_open_cannot_publish() {
     crate::sandbox::agent_worker_tests::cleanup_cases::exercise_c5_restart_45s_late_open_cannot_publish().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn stop_and_delete_before_startup_skip_every_runtime_agent_resource() {
+    crate::sandbox::agent_worker_tests::cleanup_cases::exercise_stop_and_delete_before_startup_skip_every_runtime_agent_resource().await;
+}

@@ -386,29 +386,32 @@ async fn deletion_after_rejected_creation_compensates_durable_intent() {
     );
 }
 
-#[tokio::test]
-async fn stop_and_delete_before_startup_skip_every_runtime_agent_resource() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+pub(super) async fn exercise_stop_and_delete_before_startup_skip_every_runtime_agent_resource() {
+    use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
     let agent = harness.admit("early-stop", Vec::new()).await;
-    let before = harness.backend.requests().await.len();
+    let candidate = fixture.candidate(&agent.id).await;
+    let before = harness.backend.snapshot(&harness.runtime).await.unwrap();
     harness
         .store
         .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
             target: AgentControlTarget::from(&agent),
             reason: AgentStopReason::Owner,
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(5)),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    for _ in 0..3 {
-        assert!(harness
-            .worker
-            .run_one(&agent.id, harness.now + Duration::from_secs(5))
-            .await
-            .unwrap());
-    }
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert!(stopped.conversation.conversation_id.is_none());
+    assert_eq!(
+        harness.backend.snapshot(&harness.runtime).await.unwrap(),
+        before
+    );
     assert_eq!(
         harness
             .store
@@ -423,17 +426,20 @@ async fn stop_and_delete_before_startup_skip_every_runtime_agent_resource() {
         .store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
-            requested_at: rfc3339_at(harness.now + Duration::from_secs(10)),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap();
-    for _ in 0..4 {
-        assert!(harness
-            .worker
-            .run_one(&agent.id, harness.now + Duration::from_secs(10))
-            .await
-            .unwrap());
-    }
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Deleted);
-    assert!(harness.backend.requests().await[before..].is_empty());
+    assert!(fixture
+        .row(&agent.id)
+        .await
+        .contains_key("agent_delete_finality"));
+    assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        harness.backend.snapshot(&harness.runtime).await.unwrap(),
+        before
+    );
+    fixture.database.drop().await.unwrap();
 }

@@ -69,11 +69,13 @@ impl MongoSandboxStore {
             fence_control_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
         };
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
+        use cma_am_mongo_primitives::guarded::{
+            check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome, TransitionOutcome,
+        };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::{AgentControlTarget, AgentRuntimeLineage, AgentWorkPublicationLineage},
-            AgentStatus, AgentStopReason, SandboxEventKind,
+            AgentStatus, AgentStopReason, SandboxEventKind, WorktreeStatus,
         };
 
         if lease.op_kind != MajorOpKind::StopAgent
@@ -176,6 +178,26 @@ impl MongoSandboxStore {
         if outcome != TransitionOutcome::Applied {
             tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(outcome);
+        }
+        if current.worktree.status == WorktreeStatus::Creating {
+            let mut worktree = current.worktree;
+            worktree
+                .transition(WorktreeStatus::Failed)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            let fields = crate::store::worktrees::worktree_replacement_fields(&worktree)?;
+            let outcome = preempt_with_fence(
+                &self.worktrees,
+                &mut tx,
+                worktree.id.as_str(),
+                doc! {},
+                doc! {"$set": fields},
+            )
+            .await
+            .map_err(scoped_unavailable)?;
+            if !matches!(outcome, PreemptionOutcome::Applied { .. }) {
+                tx.abort_guarded().await.map_err(scoped_unavailable)?;
+                return Ok(TransitionOutcome::Superseded);
+            }
         }
         crate::store::sandbox_events::append_in_transaction(
             self,
