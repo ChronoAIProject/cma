@@ -89,18 +89,18 @@ impl MongoAgentAccessToolSource {
         }
         if record.scope != scope
             || record.fence != fence
-            || record.request.request_sha256 != request_hash
             || record.conversation.as_deref() != Some(conversation)
         {
             return Err(Error::Refused);
         }
+        let request = record.binding_request(request_hash).ok_or(Error::Refused)?;
         let capability = self.capability_at(&scope, record.authority)?;
         let make = |origin: &str| {
             HostedAccessToolBinding::new(
                 origin,
                 capability.clone().into(),
                 runtime.clone(),
-                &record.request,
+                &request,
                 fence,
                 Some(conversation.into()),
             )
