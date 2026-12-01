@@ -4,7 +4,7 @@ use crate::sandbox::store::{
     AgentLogStore, AgentStore, SandboxEventStore, SandboxLifecycleExecutionStore,
     SandboxMutationGuard, SandboxStore,
 };
-use crate::sandbox::{AgentLogKind, AgentWorkStep, InMemorySandboxStore};
+use crate::sandbox::{AgentLogKind, InMemorySandboxStore};
 
 const BEFORE: &str = "2026-09-05T00:32:00Z";
 const BOUNDARY: &str = "2026-09-05T00:32:01Z";
@@ -91,8 +91,9 @@ async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_d
         .append_agent_log(
             &writer.id,
             NOW.into(),
-            AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::None,
+            AgentLogKind::Created {
+                workspace_id: writer.workspace_id.clone(),
+                worktree_id: writer.worktree_id.clone(),
             },
         )
         .await
@@ -106,9 +107,7 @@ async fn memory_periodic_begin_enforces_durable_quiet_without_persisting_early_d
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: at.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            events: Vec::new(),
         };
         if at == BOUNDARY {
             store.commit_sandbox_lifecycle(request).await.unwrap();
