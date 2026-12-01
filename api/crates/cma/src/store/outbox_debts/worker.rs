@@ -54,6 +54,7 @@ const EFFECT_FIELDS: &[&str] = &[
     "prepared",
     "source_guard",
     "retirement_successor",
+    "settlement",
     "attempts",
 ];
 

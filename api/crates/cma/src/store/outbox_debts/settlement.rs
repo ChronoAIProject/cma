@@ -325,9 +325,11 @@ impl OutboxDebtStore {
         expected: &ExpectedDebtGroups,
     ) -> Result<SettlementGate, WriterError> {
         let sealed = optional_document(parent, "retirement_expected_debt_groups")?
-            .map(decode::<ExpectedDebtGroups>)
-            .transpose()?;
-        if sealed.as_ref().is_some_and(|stored| stored != expected) {
+            .ok_or(WriterError::Invalid(
+                "missing sealed retirement debt groups",
+            ))
+            .and_then(decode::<ExpectedDebtGroups>)?;
+        if &sealed != expected {
             return Err(WriterError::DuplicateConflict);
         }
         let mut result = SettlementGate {
@@ -380,7 +382,7 @@ impl OutboxDebtStore {
                     || string(&row, "sandbox_id")? != retire.sandbox_id.as_str()
                     || fence(&row)? != reference.origin_fence
                     || kind(&row)? != reference.kind
-                    || !reference_matches_retirement(&row, retire, sealed.is_some())?
+                    || !reference_matches_retirement(&row, retire)?
                     || !self.reference_settled(tx, &row, Some(retire)).await?
                 {
                     result.unresolved.push(reference.key.clone());
@@ -414,18 +416,15 @@ impl OutboxDebtStore {
     }
 }
 
-fn reference_matches_retirement(
-    row: &Document,
-    retire: &Origin,
-    sealed: bool,
-) -> Result<bool, WriterError> {
+fn reference_matches_retirement(row: &Document, retire: &Origin) -> Result<bool, WriterError> {
     let origin = native_origin(row)?;
     Ok(match origin {
         Some(origin) if origin.resource == retire.resource => {
             origin.op_fence < retire.op_fence
                 || (origin.op_fence == retire.op_fence && origin.op_id == retire.op_id)
         }
-        // A child or migrated work fence belongs to a different counter.
-        _ => sealed,
+        // Membership was checked against the seal. Child and migrated work
+        // fences belong to different counters.
+        _ => true,
     })
 }

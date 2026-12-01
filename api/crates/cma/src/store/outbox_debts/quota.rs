@@ -23,6 +23,13 @@ impl OutboxDebtStore {
         let released = doc! {
             "owner": owner.as_str(), "owner_slot_released": true,
             "quota_release_acknowledgement": {"$exists": false},
+            // Query equality also matches an element of an array. The
+            // expression requires the exact scalar facts in both reads and CAS.
+            "$expr": {"$and": [
+                {"$eq": [{"$type": "$owner"}, "string"]},
+                {"$eq": ["$owner", {"$literal": owner.as_str()}]},
+                {"$eq": ["$owner_slot_released", true]},
+            ]},
         };
         let mut rows = self.sandboxes.find(released.clone())
             .projection(doc! {"_id": 1, "op_lease": 1, "owner_slot_release_origin": 1, "record.work.next_fence": 1, "revision": 1, "status": 1})

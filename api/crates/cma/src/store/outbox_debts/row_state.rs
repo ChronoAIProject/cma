@@ -1,3 +1,4 @@
+use super::identity::valid_native_claim_identity;
 use super::*;
 
 fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>, WriterError> {
@@ -197,7 +198,9 @@ impl PendingIntent {
                     && target.home.validate().is_ok()
                     && receipt.validate_for(&target.home).is_ok()
                     && receipt.native_authority.as_ref().is_none_or(|native| {
-                        native.claim.sandbox_name.as_deref() == Some(target.allocation_id.as_str())
+                        valid_native_claim_identity(&native.claim)
+                            && native.claim.sandbox_name.as_deref()
+                                == Some(target.allocation_id.as_str())
                             && native.sandbox_uid == target.allocation_uid
                     });
                 if !valid {
@@ -208,6 +211,10 @@ impl PendingIntent {
             Self::HomeReservationRelease(reservation) => {
                 if reservation.request.home.sandbox_id != origin.sandbox_id.as_str()
                     || reservation.validate().is_err()
+                    || reservation
+                        .claim
+                        .as_ref()
+                        .is_some_and(|claim| !valid_native_claim_identity(claim))
                 {
                     return Err(WriterError::Invalid("original home reservation authority"));
                 }
@@ -353,6 +360,10 @@ pub(super) fn validate_reservation_finality(
     if finality.evidence_id.len() > 256
         || observed.request != initial.request
         || observed.validate().is_err()
+        || observed
+            .claim
+            .as_ref()
+            .is_some_and(|claim| !valid_native_claim_identity(claim))
         || initial.claim.as_ref().is_some_and(|prior| {
             observed.claim.as_ref().is_none_or(|claim| {
                 claim.name != prior.name
