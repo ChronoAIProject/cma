@@ -17,17 +17,12 @@ impl Sandbox {
                 workspace.work.step,
                 super::WorkspaceWorkStep::Prepare | super::WorkspaceWorkStep::Setup
             )
-            && (self.status == SandboxStatus::Provisioning
-                || !self.credential.delivered
-                || self.runtime.is_none())
+            && (!self.credential.delivered || self.runtime.is_none())
     }
 
     pub fn accepts_lifecycle_bootstrap(&self, operation_id: &str) -> bool {
         matches!(&self.origin, SandboxOrigin::Lifecycle { operation_id: original } if original == operation_id)
-            && matches!(
-                self.status,
-                SandboxStatus::Provisioning | SandboxStatus::Installing
-            )
+            && self.status == SandboxStatus::Provisioning
             && self.lifecycle.operation.is_none()
             && self.lifecycle.checkpoint_capture.is_none()
             && self.lifecycle.suspended_runtime.is_none()
@@ -51,7 +46,7 @@ pub(super) fn bootstrap_workspace(sandbox: &Sandbox, workspace: &Workspace) -> b
 }
 
 impl Agent {
-    /// An exact lifecycle parent, never a generic Preparing/Installing permission.
+    /// Require the originating lifecycle operation for early Agent creation.
     pub fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str> {
         let AgentOrigin::Lifecycle { operation_id } = &self.origin else {
             return None;
