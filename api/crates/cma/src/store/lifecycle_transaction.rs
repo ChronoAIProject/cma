@@ -17,7 +17,7 @@ use layer2_core::sandbox::store::{
     validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleAgentMutation,
     SandboxLifecycleMutation, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind};
+use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent};
 use mongodb::bson::{doc, Bson, Timestamp};
 use mongodb::options::ReadConcern;
 

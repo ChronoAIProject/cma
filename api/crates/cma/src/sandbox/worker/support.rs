@@ -1,6 +1,5 @@
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransactionError};
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{Sandbox, TypedFailure};
 use layer2_core::seconds_from_rfc3339;
@@ -15,7 +14,10 @@ use {
     layer2_core::{
         rfc3339_at,
         sandbox::{
-            store::{SandboxLifecycleStore, SandboxTransaction, SandboxTransactionOutcome},
+            store::{
+                SandboxLifecycleStore, SandboxStoreError, SandboxTransaction,
+                SandboxTransactionError, SandboxTransactionOutcome,
+            },
             SandboxEventKind, SandboxStatus, SandboxWorkState,
         },
     },
