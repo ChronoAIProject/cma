@@ -172,7 +172,13 @@ fn same_allocation(
             sandbox.status,
             SandboxStatus::Provisioning | SandboxStatus::Active
         )
-        && sandbox.lifecycle.operation.is_none()
+        && sandbox.in_flight_operation().is_none_or(|lease| {
+            lease.phase == OpExecPhase::Executing
+                && matches!(
+                    lease.op_kind,
+                    MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+                )
+        })
         && sandbox.lifecycle.runtime_provision.is_none()
         && sandbox.runtime.as_ref() == Some(&runtime.binding)
         && runtime.generation > 0
