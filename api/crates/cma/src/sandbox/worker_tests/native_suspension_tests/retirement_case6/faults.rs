@@ -12,7 +12,7 @@ use crate::store::outbox_debts::{
 use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
-use mongodb::bson::{DateTime, Document};
+use mongodb::bson::{doc, DateTime, Document};
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
 
@@ -135,7 +135,6 @@ async fn exercise_provider(case: ProviderCase) {
         .save_sandbox(fixture.parent.revision, parent)
         .await
         .unwrap();
-
     let before = native.api.state.lock().unwrap().calls.len();
     let before_runtime = native.transport.responses.load(Ordering::SeqCst);
     let receipt = fixture.seal().await;
@@ -274,11 +273,12 @@ async fn exercise_provider(case: ProviderCase) {
                 assert!(removed.is_some());
             }
             let after_failed_attempt = native.api.state.lock().unwrap().calls.len();
-            let retry = due_home(&fixture, retry_at).await;
+            let retry_now = mongo_retry_time(&fixture.database, retry_at).await;
+            let retry = due_home(&fixture, retry_now).await;
             assert_eq!(retry.debt_key, home.debt_key);
             assert_eq!(retry.payload, home.payload);
-            let (claim, result) = attempt_home(&fixture, &release, &retry, retry_at).await;
-            (claim, result, after_failed_attempt, 2, retry_at)
+            let (claim, result) = attempt_home(&fixture, &release, &retry, retry_now).await;
+            (claim, result, after_failed_attempt, 2, retry_now)
         }
     };
     let result = result.expect("fresh provider absence must settle the original debt");
@@ -358,6 +358,21 @@ async fn assert_retirement_pending(fixture: &SealedFixture, target: &RetireTarge
             .status,
         SandboxStatus::Retiring
     );
+}
+
+async fn mongo_retry_time(database: &mongodb::Database, due_at: i64) -> i64 {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let hello = database.run_command(doc! { "hello": 1 }).await.unwrap();
+            let now = hello.get_datetime("localTime").unwrap().timestamp_millis();
+            if now >= due_at {
+                return now;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the retry must become due on the MongoDB clock")
 }
 
 async fn due_home(fixture: &SealedFixture, now: i64) -> DebtCandidate {
