@@ -89,9 +89,17 @@ impl Rollback<'_> {
         let claim = self.claim;
         let lease = &self.context.lease;
         let mut stored = serialize_to_document(lease).map_err(invalid)?;
+        let phase = stored
+            .remove("phase")
+            .ok_or_else(|| invalid("Agent lease has no phase"))?;
         let origin = stored
             .remove("admitted_fence")
             .unwrap_or_else(|| Bson::Document(doc! {"$exists": false}));
+        let now = doc! {"$toLong": "$$NOW"};
+        let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
+        if lease.phase == OpExecPhase::Executing {
+            clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]});
+        }
         Ok(doc! {
             "_id": claim.agent.id.as_str(),
             "owner": claim.agent.owner.as_str(),
@@ -105,10 +113,10 @@ impl Rollback<'_> {
             "op_lease.op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
             "op_lease.admitted_fence": origin,
             "op_lease.owner_member": &lease.owner_member,
-            "op_lease.phase": "fencing_rollback",
+            "op_lease.phase": phase,
             "op_lease.deadline_at_ms": lease.deadline_at_ms,
             "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
-            "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            "$expr": {"$and": clock},
         })
     }
 
