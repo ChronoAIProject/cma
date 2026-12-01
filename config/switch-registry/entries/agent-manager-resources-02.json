@@ -125,9 +125,8 @@
       "issues": [2404, 4498],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/feature_bundle_extension_tests.rs", "symbol": "extension_keeps_bundle_validation_and_empty_defaults"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_AGENT_MANAGER_REPLICAS_ENABLED",
@@ -147,9 +146,8 @@
       "issues": [1370, 4304, 4474],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/agent_manager.rs", "symbol": "reconciliation_ownership_optimizations_require_independent_strict_opt_ins"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_AGENT_MODEL_CREDIT_REQUIRED",
@@ -211,9 +209,8 @@
       "issues": [1924, 4020],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_AGENT_OWNERSHIP_RETRY_HINT_ENABLED",

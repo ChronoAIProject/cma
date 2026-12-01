@@ -18,9 +18,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CONSOLE_SUMMARY_CACHE_MAX",
@@ -62,9 +61,8 @@
       "issues": [1118, 2859],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED",
@@ -128,9 +126,8 @@
       "issues": [3718],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
@@ -150,9 +147,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/routing_external_outcome_tests.rs", "symbol": "external_outcome_observation_is_opt_in"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_FAILURE_TEXT",
@@ -282,9 +278,8 @@
       "issues": [1117, 2859],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_LEGACY_ROUTED_RECOVERY_PACING_ENABLED",
@@ -304,9 +299,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_LISTEN",
@@ -348,9 +342,8 @@
       "issues": [3066],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_MASTER_KEYS",
@@ -436,9 +429,8 @@
       "issues": [1208, 2859],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     }
   ]
 }

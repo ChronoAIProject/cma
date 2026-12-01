@@ -6,8 +6,8 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"literal": false},
-      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "module"},
-      "read_sites": [],
+      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "InactivitySettings"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/platform.rs", "symbol": "InactivitySettings"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],
@@ -18,9 +18,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "platform", "default_sources": ["platform-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:PlatformSettings.marketplace.enabled",
@@ -28,8 +27,8 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"literal": true},
-      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "module"},
-      "read_sites": [],
+      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "MarketplaceSettings"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/platform.rs", "symbol": "MarketplaceSettings"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],
@@ -40,9 +39,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "platform", "default_sources": ["platform-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:PlatformSettings.model_budget.enabled",
@@ -50,8 +48,8 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"literal": false},
-      "definition": {"path": "api/crates/layer2-core/src/budget.rs", "symbol": "module"},
-      "read_sites": [],
+      "definition": {"path": "api/crates/layer2-core/src/budget.rs", "symbol": "BudgetSettings"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/budget.rs", "symbol": "BudgetSettings"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],
@@ -62,9 +60,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "platform", "default_sources": ["platform-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:PlatformSettings.model_budget.platform.cloud",
@@ -94,8 +91,8 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"literal": false},
-      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "module"},
-      "read_sites": [],
+      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "TriggerSettings"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/platform.rs", "symbol": "TriggerSettings"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],
@@ -106,9 +103,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "platform", "default_sources": ["platform-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:PlatformSettings.triggers.orchestration_paused",
@@ -116,8 +112,8 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"literal": false},
-      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "module"},
-      "read_sites": [],
+      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "TriggerSettings"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/platform.rs", "symbol": "TriggerSettings"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],
@@ -128,9 +124,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "platform", "default_sources": ["platform-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:PlatformSettings.usage_reporting.measured_visible",
@@ -138,8 +133,8 @@
       "service": "agent_manager",
       "kind": "bool",
       "default": {"literal": false},
-      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "module"},
-      "read_sites": [],
+      "definition": {"path": "api/crates/layer2-core/src/platform.rs", "symbol": "UsageReportingSettings"},
+      "read_sites": [{"path": "api/crates/layer2-core/src/platform.rs", "symbol": "UsageReportingSettings"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],
@@ -150,9 +145,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "platform", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "platform", "default_sources": ["platform-default"], "boundary": "read"},
+      "status": "active"
     }
   ]
 }

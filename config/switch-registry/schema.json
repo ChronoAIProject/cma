@@ -77,7 +77,7 @@
               "workflow",
               "am-flag",
               "eg-flag",
-              "platform-default"
+              "platform-default", "replica-parser", "parser-default", "parser-null"
             ]
           }
         },
@@ -265,11 +265,22 @@
       "required": ["site", "fingerprint", "keys", "reason", "issue"],
       "additionalProperties": false
     },
+    "other_input": {
+      "type": "object",
+      "properties": {
+        "key": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,95}$"},
+        "site": {"$ref": "#/$defs/site"},
+        "category": {"enum": ["configuration_parameter", "platform_binding", "credential_reference", "build_metadata"]}
+      },
+      "required": ["key", "site", "category"],
+      "additionalProperties": false
+    },
     "shard": {
       "type": "object",
       "properties": {
         "entries": {"type": "array", "uniqueItems": true, "maxItems": 96, "items": {"$ref": "#/$defs/entry"}},
-        "mappings": {"type": "array", "uniqueItems": true, "maxItems": 192, "items": {"$ref": "#/$defs/mapping"}}
+        "mappings": {"type": "array", "uniqueItems": true, "maxItems": 192, "items": {"$ref": "#/$defs/mapping"}},
+        "other_inputs": {"type": "array", "uniqueItems": true, "maxItems": 192, "items": {"$ref": "#/$defs/other_input"}}
       },
       "required": ["entries"],
       "additionalProperties": false

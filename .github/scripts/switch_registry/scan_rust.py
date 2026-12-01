@@ -8,8 +8,11 @@ from ci_tracks.syntax import RUST, descendants, parse, string_value
 from effective_config_reads import ENV_READS, compact, phase, tail
 from effective_config_scope import split_arguments, test_files, tokens
 
+from .defaults import read_defaults
+from .dispatch import resolve
 from .model import KEY, SWITCH, Read, Scan, Site, Unresolved, source_files, symbol
-from .rust_contracts import structured_reads
+from .parser_defaults import linked_defaults, parser_reads
+from .rust_contracts import AM_DEFAULTS, EG_DEFAULTS, structured_reads
 
 BOOL_CALLS = {
     "flag",
@@ -24,6 +27,7 @@ BOOL_CALLS = {
     "enabled",
     "bool_env_on",
     "bool_env_off",
+    "write_flag",
 }
 
 # These are Rust API names. The recognized config method/closure names never
@@ -132,6 +136,20 @@ def constant_values(tree):
     return {name: value for name, value in candidates.items() if name not in ambiguous}
 
 
+def local_constant(node, name):
+    scope = node.parent
+    while scope is not None:
+        if scope.type == "block":
+            for item in scope.named_children:
+                if (
+                    item.type == "const_item"
+                    and compact(item.child_by_field_name("name")) == name
+                ):
+                    return literal(item.child_by_field_name("value"))
+        scope = scope.parent
+    return None
+
+
 def argument_key(node, constants, imported):
     value = literal(node)
     if value is not None:
@@ -144,7 +162,8 @@ def argument_key(node, constants, imported):
     if node.type in {"identifier", "scoped_identifier"}:
         name = compact(node)
         return (
-            constants.get(name)
+            local_constant(node, name)
+            or constants.get(name)
             or imported.get(name)
             or imported.get(name.rsplit("::", 1)[-1])
         )
@@ -176,11 +195,14 @@ def read_expression(function, arguments, aliases):
     return None, None, False
 
 
-def expression_default(node, name):
+def has_absent_pattern(pattern):
+    text = compact(pattern)
+    return bool(re.match(r"^(?:None|Err\(VarError::NotPresent\))(?:\||$)", text))
+
+
+def expression_default(node):
     # Match parser forms with a literal source default. Unmodeled forms must
     # point to executable parser evidence rather than assuming false.
-    if name in {"bool_env_on", "on_by_default", "default_enabled"}:
-        return True
     parent = node.parent
     while parent is not None and parent.type in {
         "try_expression",
@@ -188,7 +210,20 @@ def expression_default(node, name):
         "call_expression",
         "parenthesized_expression",
         "match_expression",
+        "binary_expression",
     }:
+        if parent.type == "binary_expression":
+            condition = parent.parent
+            if (
+                condition.type == "if_expression"
+                and condition.child_by_field_name("condition") == parent
+                and compact(parent.child_by_field_name("right")) == 'Ok("true")'
+                and any(child.type == "!=" for child in parent.children)
+                and compact(condition.child_by_field_name("consequence")).startswith(
+                    "{returnErr("
+                )
+            ):
+                return False
         if parent.type == "call_expression":
             function = parent.child_by_field_name("function")
             field = (
@@ -199,13 +234,34 @@ def expression_default(node, name):
                 if len(args) == 1 and args[0].type == "boolean_literal":
                     return args[0].text == b"true"
         if parent.type == "match_expression":
+            fallback = re.search(
+                r'\.unwrap_or\("(true|false)"\)$',
+                compact(parent.child_by_field_name("value")),
+            )
             for arm in parent.child_by_field_name("body").named_children:
                 pattern = arm.child_by_field_name("pattern")
                 value = arm.child_by_field_name("value")
-                if pattern and pattern.text == b"None" and value is not None:
+                if (
+                    fallback
+                    and pattern
+                    and value
+                    and compact(pattern) == f'"{fallback[1]}"'
+                ):
+                    if compact(value) in {"true", "false"}:
+                        return compact(value) == "true"
+                if pattern and has_absent_pattern(pattern) and value is not None:
                     evidence = re.fullmatch(r"(?:Ok\()?(true|false)\)?", compact(value))
                     if evidence:
                         return evidence[1] == "true"
+                    # A guarded optional subsystem returns no configuration.
+                    if compact(value) in {"returnOk(None)", "returnOk(None);"}:
+                        return False
+                    if compact(value) == "Ok(Self::Observe)" and any(
+                        compact(arm.child_by_field_name("value")) == "Ok(Self::Enforce)"
+                        for arm in parent.child_by_field_name("body").named_children
+                        if arm.type == "match_arm"
+                    ):
+                        return False
         parent = parent.parent
     return None
 
@@ -217,9 +273,14 @@ def scan_source(path, tree, known, external_test=False, imported=None):
     reads = []
     unresolved = []
 
-    def emit(node, key, *, surface="rust", kind=None, default=None):
+    def emit(node, key, *, surface="rust", kind=None, default=None, recognized=False):
         test = external_test or phase(node, "env_read", path) == "test"
-        if key in known or SWITCH.fullmatch(key) or kind and KEY.fullmatch(key):
+        if recognized and not KEY.fullmatch(key):
+            dynamic(node)
+            return
+        if (
+            recognized or key in known or SWITCH.fullmatch(key) or kind
+        ) and KEY.fullmatch(key):
             reads.append(
                 Read(
                     key,
@@ -270,11 +331,34 @@ def scan_source(path, tree, known, external_test=False, imported=None):
                     dynamic(node)
             else:
                 kind = "bool" if name in BOOL_CALLS and KEY.fullmatch(key) else None
-                emit(node, key, kind=kind, default=expression_default(node, name))
-                if name == "flag" and path.startswith("api/crates/cma/src/config/"):
+                raw = raw_kind(compact(fn), aliases)
+                lookup = (
+                    fn.type == "identifier"
+                    and name in {"lookup", "get_env", "read_env"}
+                    and (
+                        "/config/" in path
+                        or path.endswith(
+                            ("config.rs", "config_validation.rs", "service_config.rs")
+                        )
+                    )
+                )
+                emit(
+                    node,
+                    key,
+                    surface="rust-input"
+                    if key not in known and (raw or lookup)
+                    else "rust",
+                    kind=kind,
+                    default=expression_default(node),
+                    recognized=bool(raw or lookup),
+                )
+                if name == "flag" and (
+                    path.startswith("api/crates/cma/src/config/")
+                    or path == "api/crates/cma/src/config.rs"
+                ):
                     emit(node, key, surface="am-flag", kind="bool")
-                if name == "observe" and path.startswith(
-                    "api/crates/cmaeg/src/config/"
+                if name in {"observe", "write_flag"} and path.startswith(
+                    "api/crates/cmaeg/src/"
                 ):
                     emit(node, key, surface="eg-flag", kind="bool")
         elif node.type == "macro_invocation":
@@ -292,7 +376,9 @@ def scan_source(path, tree, known, external_test=False, imported=None):
                 if key is None:
                     dynamic(node)
                 elif key not in CARGO_KEYS:
-                    emit(node, key, surface="rust-build", kind="derived")
+                    emit(
+                        node, key, surface="rust-build", kind="derived", recognized=True
+                    )
         elif node.type in {"string_literal", "raw_string_literal"}:
             key = literal(node)
             if (
@@ -306,6 +392,13 @@ def scan_source(path, tree, known, external_test=False, imported=None):
                 # passed through helper layers. Free-form messages are ignored.
                 emit(node, key, surface="rust-reference")
     reads.extend(structured_reads(path, tree, external_test))
+    if not external_test:
+        reads.extend(read_defaults(path, tree))
+        reads.extend(
+            parser_reads(
+                path, tree, lambda node: argument_key(node, constants, imported)
+            )
+        )
     return Scan(list(dict.fromkeys(reads)), list(dict.fromkeys(unresolved)))
 
 
@@ -351,10 +444,23 @@ def scan(root, known):
         reads.extend(evidence.reads)
         unresolved.extend(evidence.unresolved)
     graduated = {read.key: read for read in reads if read.surface == "graduated"}
+    absence = {
+        "am-flag": (AM_DEFAULTS, "None=>Ok(GRADUATED.contains(&key))"),
+        "eg-flag": (EG_DEFAULTS, "letmutenabled=prerequisites(name).is_some();"),
+    }
+    authority = {
+        surface
+        for surface, (path, branch) in absence.items()
+        if (tree := trees.get(root / path)) is not None
+        and branch in re.sub(r"\s+", "", compact(tree))
+    }
     reads = [
         replace(read, default=False)
-        if read.surface in {"am-flag", "eg-flag"} and read.key not in graduated
+        if read.surface in authority and read.key not in graduated
         else read
         for read in reads
     ]
-    return Scan(reads, unresolved)
+    relative = {path.relative_to(root): tree for path, tree in trees.items()}
+    reads.extend(linked_defaults(relative))
+    test_paths = {path.relative_to(root) for path in external_tests}
+    return Scan(reads, list(resolve(relative, test_paths, unresolved)))

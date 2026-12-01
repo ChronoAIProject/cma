@@ -6,6 +6,8 @@ from ci_tracks.syntax import RUST, descendants, parse
 from effective_config_scope import attributes
 
 from . import scan_rust, scan_web, scan_workflows
+from .dispatch import authority
+from .dispatch_sources import source_families
 from .model import SWITCH, Site
 from .schema import load
 
@@ -36,8 +38,6 @@ def evidence(root, registry):
 
 
 def agrees(default, read):
-    if read.default is None:
-        return True
     if read.dependencies:
         return (
             default.get("dependent_rule") == "enabled_when_dependencies_enabled"
@@ -59,11 +59,13 @@ def compare(registry, scans):
     observed = defaultdict(set)
     default_facts = defaultdict(set)
     used_mappings = set()
+    used_other_inputs = set()
     mappings = {
         (site_key(row["site"]), row["fingerprint"]): row for row in registry.mappings
     }
     if len(mappings) != len(registry.mappings):
         diagnostics.append("duplicate dynamic switch mapping")
+    families = source_families(read for scan in scans for read in scan.reads)
     for scan in scans:
         for failure in scan.unresolved:
             identifier = failure.site, failure.fingerprint
@@ -74,6 +76,10 @@ def compare(registry, scans):
                 )
             else:
                 used_mappings.add(identifier)
+                if not authority(failure, mapping["keys"], mapping["reason"], families):
+                    diagnostics.append(
+                        f"{failure.site.path}:{failure.line}: unresolved switch lookup outside mapped dispatch"
+                    )
         for read in scan.reads:
             if not is_switch(read, entries):
                 continue
@@ -92,7 +98,18 @@ def compare(registry, scans):
                         )
                     )
                 continue
-            observed[read.key].add(read.site)
+            identity = (read.site.path, read.site.symbol, read.key)
+            if (
+                row is None
+                and read.surface == "rust-input"
+                and read.kind is None
+                and identity in registry.other_inputs
+            ):
+                used_other_inputs.add(identity)
+                continue
+            supplemental = read.surface in {"parser-default", "parser-null"}
+            if not supplemental:
+                observed[read.key].add(read.site)
             if row is None:
                 diagnostics.append(at(read, "unregistered switch"))
                 continue
@@ -106,7 +123,9 @@ def compare(registry, scans):
                         at(read, "compatibility key outside reviewed scope")
                     )
                 continue
-            if read.site not in {site_key(site) for site in row["read_sites"]}:
+            if not supplemental and read.site not in {
+                site_key(site) for site in row["read_sites"]
+            }:
                 diagnostics.append(at(read, "unregistered switch read site"))
             if (
                 read.kind
@@ -131,10 +150,15 @@ def compare(registry, scans):
                 row["dependencies"]
             ):
                 diagnostics.append(at(read, "default dependencies differ from source"))
+            default_sources = row["read_contract"]["default_sources"]
+            source_default = read.surface in default_sources or (
+                not default_sources
+                and "literal" in row["default"]
+                and read.surface not in {"docker-env", "docker-arg"}
+            )
             if (
-                read.default is not None
-                and read.surface in row["read_contract"]["default_sources"]
-            ):
+                read.default is not None or read.surface == "parser-null"
+            ) and source_default:
                 default_facts[read.key].add(read.surface)
                 if not agrees(row["default"], read):
                     diagnostics.append(at(read, "default differs from source"))
@@ -145,6 +169,10 @@ def compare(registry, scans):
                 diagnostics.append(
                     at(read, "protected descriptor requires protected exposure")
                 )
+    for path, symbol, key in registry.other_inputs - used_other_inputs:
+        diagnostics.append(
+            f"{path}: {key}: stale non-switch classification in {symbol}"
+        )
     for identifier, mapping in mappings.items():
         if identifier not in used_mappings:
             diagnostics.append(
@@ -160,7 +188,9 @@ def compare(registry, scans):
     for key, row in entries.items():
         if row["status"] != "active":
             continue
-        if row["read_contract"]["origin"] in {"external", "platform"}:
+        if row["read_contract"]["origin"] == "external" or (
+            row["read_contract"]["origin"] == "platform" and row["kind"] != "bool"
+        ):
             continue
         for site in {site_key(site) for site in row["read_sites"]} - observed[key]:
             diagnostics.append(
@@ -174,8 +204,11 @@ def compare(registry, scans):
             diagnostics.append(
                 f"{key}: declared default authority has no source evidence"
             )
+        if "literal" in row["default"] and not default_facts[key]:
+            diagnostics.append(f"{key}: literal default lacks parser evidence")
         if (
             not row["read_contract"]["default_sources"]
+            and "literal" not in row["default"]
             and "default_test" not in row
             and row["default"].get("dependent_rule")
             not in {"workflow_expression", "build_input"}

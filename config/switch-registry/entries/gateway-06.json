@@ -18,9 +18,8 @@
       "issues": [1116, 1856],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_REPLICAS_ENABLED",
@@ -29,7 +28,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_REPLICAS_ENABLED"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_REPLICAS_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/replicas/config.rs", "symbol": "CMAEG_REPLICAS_ENABLED"}],
+      "read_sites": [{"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_REPLICAS_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/replicas/config.rs", "symbol": "CMAEG_REPLICAS_ENABLED"}, {"path": "api/crates/cmaeg/src/replicas/config.rs", "symbol": "parse"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
@@ -40,9 +39,8 @@
       "issues": [1370],
       "expiry_policy": "manual_recovery",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/tests/management/binary.rs", "symbol": "compiled_binary_replica_readiness_requires_channel_record_access"}
+      "read_contract": {"origin": "rust", "default_sources": ["replica-parser"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_REPLICA_ADDRESS",
@@ -84,9 +82,8 @@
       "issues": [4324],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_RESTORE_RATE_PER_MINUTE",
@@ -139,7 +136,7 @@
       "kind": "bool",
       "default": {"dependent_rule": "enabled_when_dependencies_enabled", "fallback": true},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_ADMISSION_ENABLED"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/config/graduated.rs", "symbol": "GRADUATED"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "CMAEG_ROUTED_ADMISSION_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_ADMISSION_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}],
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/graduated.rs", "symbol": "GRADUATED"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "CMAEG_ROUTED_ADMISSION_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_ADMISSION_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "config_from_env"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
@@ -194,9 +191,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/routing_external_outcome_tests.rs", "symbol": "preparation_acknowledgement_is_opt_in_and_requires_recovery"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_ROUTED_RECOVERY_ENABLED",
@@ -205,7 +201,7 @@
       "kind": "bool",
       "default": {"literal": true},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"},
-      "read_sites": [{"path": "api/crates/cmaeg/src/config/graduated.rs", "symbol": "GRADUATED"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "NATIVE_DISCORD"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "RECOVERY"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}],
+      "read_sites": [{"path": "api/crates/cmaeg/src/config/graduated.rs", "symbol": "GRADUATED"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "CMAEG_ROUTED_RECOVERY_ENABLED"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "NATIVE_DISCORD"}, {"path": "api/crates/cmaeg/src/effective_config/flags.rs", "symbol": "RECOVERY"}, {"path": "api/crates/cmaeg/src/effective_config/registry/runtime.rs", "symbol": "settings"}, {"path": "api/crates/cmaeg/src/config/routing.rs", "symbol": "config_from_env"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

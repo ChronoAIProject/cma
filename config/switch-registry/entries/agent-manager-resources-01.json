@@ -145,9 +145,8 @@
       "issues": [3065],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/control_admission.rs", "symbol": "default_off_preserves_the_isolated_pool_partition"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_AGENT_CONTROL_WRITE_COORDINATION_ENABLED",

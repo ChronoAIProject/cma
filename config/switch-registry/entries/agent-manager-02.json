@@ -62,9 +62,8 @@
       "issues": [1202, 2259],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/gateway.rs", "symbol": "binding_preparation_writers_are_explicit_and_default_off"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED",
@@ -336,9 +335,8 @@
       "issues": [1814, 4020],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/documents.rs", "symbol": "storage_resilience_is_strict_and_defaults_off"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_EMPTY_DISCOVERY_COALESCING_ENABLED",
@@ -368,7 +366,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "KEY"},
-      "read_sites": [{"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "KEY"}, {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "KEY"}, {"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "retain_legal_consents"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
@@ -379,9 +377,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_ERASURE_SANDBOX_CLAIMS",
@@ -390,7 +387,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "KEY"},
-      "read_sites": [{"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "KEY"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "KEY"}, {"path": "api/crates/cma/src/config/account_deletion.rs", "symbol": "sandbox_claims"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
@@ -401,9 +398,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_FEATURE_SWITCHES",

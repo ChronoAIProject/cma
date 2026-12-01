@@ -38,6 +38,8 @@ class Unresolved:
     site: Site
     line: int
     fingerprint: str
+    keys: tuple[str, ...] | None = None
+    dispatch_digest: str | None = None
 
 
 @dataclass(frozen=True)

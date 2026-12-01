@@ -18,9 +18,8 @@
       "issues": [3560, 3584],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "downstream"},
-      "status": "active",
-      "default_test": {"path": "api/crates/layer4-runtime/src/config_recovery_tests.rs", "symbol": "recovery_process_switch_defaults_off_and_rejects_ambiguous_values"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "downstream"},
+      "status": "active"
     },
     {
       "id": "runtime:CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED",
@@ -40,9 +39,8 @@
       "issues": [1784],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "downstream"},
-      "status": "active",
-      "default_test": {"path": "api/crates/layer4-runtime/src/config_recovery_tests.rs", "symbol": "recovery_process_switch_defaults_off_and_rejects_ambiguous_values"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "downstream"},
+      "status": "active"
     },
     {
       "id": "runtime:CHRONO_RUNTIME_DESKTOP_EXTENDED_STARTUP_ENABLED",
@@ -84,9 +82,8 @@
       "issues": [2979, 4345],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "downstream"},
-      "status": "active",
-      "default_test": {"path": "api/crates/layer4-runtime/src/desktop_process/tests.rs", "symbol": "desktop_supervision_requires_an_explicit_boolean"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "downstream"},
+      "status": "active"
     },
     {
       "id": "runtime:CHRONO_RUNTIME_LEGACY_JOURNAL_RECOVERY_ENABLED",
@@ -106,9 +103,8 @@
       "issues": [1894, 3694],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "downstream"},
-      "status": "active",
-      "default_test": {"path": "api/crates/layer3-adapter/src/hosted/deployment_tests.rs", "symbol": "retained_startup_policy_successor_changes_only_the_admitted_fields"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default", "rust"], "boundary": "downstream"},
+      "status": "active"
     },
     {
       "id": "runtime:CHRONO_RUNTIME_PRESERVE_FILE_MODE_ENABLED",
@@ -128,9 +124,8 @@
       "issues": [2931, 3064],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "downstream"},
-      "status": "active",
-      "default_test": {"path": "api/crates/layer4-runtime/src/agent_filesystem/file_mode_tests.rs", "symbol": "mode_preservation_defaults_off_and_checks_the_opt_in"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "downstream"},
+      "status": "active"
     },
     {
       "id": "runtime:CHRONO_RUNTIME_STALE_TURN_SEAL_ENABLED",
@@ -193,9 +188,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/layer4-runtime/src/config_tests.rs", "symbol": "authenticated_standard_runtime_defaults_to_stale_turn_seals"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     }
   ]
 }

@@ -299,3 +299,182 @@ fn configured() -> bool { env::var("CMA_TEST_ENABLED").ok().map(|value| value ==
         self.rows.insert(1, retired)
         self.write_rows()
         self.gate(base=base)
+
+    def test_raw_reads_require_classification_independent_of_suffix(self):
+        for key, expression in (
+            ("CMA_REVIEW_MODE", '.unwrap_or_else(|_| "disabled".to_owned())'),
+            (
+                "CMA_REVIEW_CAPTURE",
+                ".ok().and_then(|v| v.parse::<bool>().ok()).unwrap_or(false)",
+            ),
+            (
+                "CMA_REVIEW_ENABLED",
+                ".ok().and_then(|v| v.parse::<bool>().ok()).unwrap_or(false)",
+            ),
+        ):
+            with self.subTest(key=key):
+                self.mutation(
+                    RUST,
+                    RUST_SOURCE
+                    + f'\nfn additional() {{ let _ = env::var("{key}"){expression}; }}',
+                    f"{key}: unregistered switch",
+                )
+
+    def test_dynamic_mapping_cannot_authorize_a_new_computed_caller(self):
+        import hashlib
+
+        helper = (
+            RUST_SOURCE
+            + "\nfn lookup_toggle(key: &str) -> bool { std::env::var(key).is_ok() }\n"
+            + 'fn admitted() -> bool { lookup_toggle("CMA_TEST_ENABLED") }\n'
+        )
+        self.write(RUST, helper)
+        self.rows[0]["read_sites"].append({"path": RUST, "symbol": "admitted"})
+        mapping = {
+            "site": {"path": RUST, "symbol": "lookup_toggle"},
+            "fingerprint": hashlib.sha256(b"std::env::var(key)").hexdigest(),
+            "reason": "config_parser",
+            "keys": ["CMA_TEST_ENABLED"],
+            "issue": 1,
+        }
+        self.write(
+            CATALOG / "entries/mapping.json",
+            json.dumps({"entries": [], "mappings": [mapping]}),
+        )
+        self.write_rows()
+        for caller in (
+            'lookup_toggle(&["CMA_REVIEW_", "CAPTURE"].concat())',
+            'lookup_toggle("CMA_OLD_ENABLED")',
+            'let lookup = lookup_toggle; lookup("CMA_TEST_ENABLED")',
+        ):
+            with self.subTest(caller=caller):
+                self.mutation(
+                    RUST,
+                    helper + f"fn other() -> bool {{ {caller} }}",
+                    "unresolved switch lookup outside mapped dispatch",
+                )
+        mapping["keys"] = []
+        self.mutation(
+            CATALOG / "entries/mapping.json",
+            json.dumps({"entries": [], "mappings": [mapping]}),
+            "unresolved switch lookup outside mapped dispatch",
+        )
+
+    def test_rust_rejects_unsupported_key_syntax_at_recognized_reader(self):
+        for key in ('"mixed_Case"', r'"CMA_\x54EST_ENABLED"'):
+            with self.subTest(key=key):
+                self.mutation(
+                    RUST,
+                    RUST_SOURCE + f"fn other() {{ let _ = env::var({key}); }}",
+                    "unresolved switch lookup",
+                )
+
+    def test_catalog_cannot_reverse_a_parser_default_with_a_fixture_reference(self):
+        self.write(
+            RUST,
+            RUST_SOURCE
+            + """
+fn parser() -> Result<bool, ()> {
+    match std::env::var("CMA_FALLBACK_ENABLED").ok().as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        _ => Err(()),
+    }
+}
+#[test] fn unrelated_fixture() { assert!(!configured()); }
+""",
+        )
+        self.rows.append(
+            row(
+                "CMA_FALLBACK_ENABLED",
+                RUST,
+                "parser",
+                read_contract={
+                    "origin": "rust",
+                    "default_sources": [],
+                    "boundary": "read",
+                },
+                default_test={"path": RUST, "symbol": "unrelated_fixture"},
+            )
+        )
+        self.write_rows()
+        catalog = CATALOG / "entries/demo.json"
+        wrong = [*self.rows[:-1], dict(self.rows[-1], default={"literal": True})]
+        self.mutation(
+            catalog, json.dumps({"entries": wrong}), "default differs from source"
+        )
+        source = (self.root / RUST).read_text()
+        self.mutation(
+            RUST,
+            source.replace(
+                'None | Some("false") => Ok(false)',
+                'None | Some("false") => Ok(true)',
+            ),
+            "default differs from source",
+        )
+
+    def test_reviewed_catalog_defaults_match_production_source(self):
+        from dataclasses import replace
+
+        from ci_tracks.syntax import RUST, parse
+        from switch_registry.scan_rust import scan_source
+        from switch_registry.schema import load
+        from switch_registry.validate import compare
+
+        repo = SCHEMA.parents[2]
+        registry = load(repo)
+        for key, file, source_default in (
+            (
+                "CHRONO_ERASURE_SANDBOX_CLAIMS",
+                "api/crates/cma/src/config/account_deletion.rs",
+                False,
+            ),
+            (
+                "CMAEG_REPLICAS_ENABLED",
+                "api/crates/cmaeg/src/replicas/config.rs",
+                False,
+            ),
+            (
+                "PlatformSettings.marketplace.enabled",
+                "api/crates/layer2-core/src/platform.rs",
+                True,
+            ),
+        ):
+            with self.subTest(key=key):
+
+                def diagnostics(entries, file=file, key=key):
+                    reads = scan_source(
+                        file, parse((repo / file).read_bytes(), RUST), entries.keys()
+                    )
+                    return [
+                        error
+                        for error in compare(
+                            replace(registry, entries=entries), [reads]
+                        )
+                        if f"{key}: default differs from source" in error
+                    ]
+
+                self.assertEqual(diagnostics(registry.entries), [])
+                changed = dict(
+                    registry.entries[key], default={"literal": not source_default}
+                )
+                self.assertTrue(diagnostics(registry.entries | {key: changed}))
+
+    def test_replica_parser_mutation_changes_independent_default_fact(self):
+        from ci_tracks.syntax import RUST, parse
+        from switch_registry.defaults import REPLICA, read_defaults
+
+        source = (SCHEMA.parents[2] / REPLICA).read_text()
+        changed = source.replace(
+            'None | Some("false") => Ok(Self { enabled: false })',
+            'None | Some("false") => Ok(Self { enabled: true })',
+        )
+        self.assertNotEqual(source, changed)
+        self.assertEqual(
+            [read.default for read in read_defaults(REPLICA, parse(source, RUST))],
+            [False],
+        )
+        self.assertEqual(
+            [read.default for read in read_defaults(REPLICA, parse(changed, RUST))],
+            [True],
+        )

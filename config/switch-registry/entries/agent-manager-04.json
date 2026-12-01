@@ -18,9 +18,8 @@
       "issues": [4806],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/agent_sandbox.rs", "symbol": "native_dispatch_markers_are_opt_in_and_require_audit_recording"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_NATIVE_PREPARED_GUIDANCE_ALIGNMENT_ENABLED",
@@ -231,9 +230,8 @@
       "issues": [1322, 2787],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/sandbox_billing.rs", "symbol": "validates_configuration_without_reading_secrets_or_allowing_two_emitters"}
+      "read_contract": {"origin": "rust", "default_sources": ["rust"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED",
@@ -401,9 +399,8 @@
       "issues": [3793, 4020],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config_tests.rs", "symbol": "retained_defaults_and_runtime_values_form_a_complete_configuration"}
+      "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "agent_manager:CHRONO_RECEIVER_HOUSEKEEPING_CONTAINMENT_ENABLED",

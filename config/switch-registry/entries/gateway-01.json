@@ -18,9 +18,8 @@
       "issues": [4029],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_ACCEPT_BUDGET_MS",
@@ -84,9 +83,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_ACTIVITY_HISTORY_ENABLED",
@@ -106,9 +104,8 @@
       "issues": [3053],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_ACTIVITY_HISTORY_RETENTION_DAYS",
@@ -137,7 +134,7 @@
       "key": "CMAEG_ADVERTISE_PUBLIC_API_URL",
       "service": "event_gateway",
       "kind": "bool",
-      "default": {"literal": false},
+      "default": {"literal": true},
       "definition": {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_ADVERTISE_PUBLIC_API_URL"},
       "read_sites": [{"path": "api/crates/cmaeg/src/config.rs", "symbol": "CMAEG_ADVERTISE_PUBLIC_API_URL"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "CMAEG_ADVERTISE_PUBLIC_API_URL"}, {"path": "api/crates/cmaeg/src/effective_config/registry.rs", "symbol": "settings"}],
       "owner_role": "application",
@@ -150,9 +147,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["parser-default"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_BINDING_PREPARATION_ENABLED",
@@ -172,9 +168,8 @@
       "issues": [1202, 2859],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_BINDING_REPLACEMENT_BINDINGS",
@@ -282,9 +277,8 @@
       "issues": [3574],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CHANNEL_CREATE_FENCE_REQUIRED",
@@ -304,9 +298,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CHANNEL_MUTATION_CUSTODY_ENABLED",
@@ -326,9 +319,8 @@
       "issues": [2209, 2859],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/store/bindings/gateway_profile_transfer_tests.rs", "symbol": "profile_reset_receipt_replays_after_a_later_channel_revision"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CHANNEL_NEGATIVE_TTL_MS",
@@ -370,9 +362,8 @@
       "issues": [3794],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cma/src/store/bindings/gateway_profile_transfer_tests.rs", "symbol": "profile_reset_receipt_replays_after_a_later_channel_revision"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED",
@@ -392,9 +383,8 @@
       "issues": [4836],
       "expiry_policy": "not_supported",
       "exposure": "safe",
-      "read_contract": {"origin": "rust", "default_sources": [], "boundary": "read"},
-      "status": "active",
-      "default_test": {"path": "api/crates/cmaeg/src/config/graduated_tests.rs", "symbol": "staging_loads_with_graduated_gates_unset"}
+      "read_contract": {"origin": "rust", "default_sources": ["eg-flag"], "boundary": "read"},
+      "status": "active"
     },
     {
       "id": "event_gateway:CMAEG_CMA_BASE_URL",
