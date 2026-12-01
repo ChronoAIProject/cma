@@ -2,9 +2,9 @@ use crate::alv2::{
     evidence::{
         digest,
         source::{ClockCalibration, ObservationScope, SourceRecord},
-        tests::{artifact, clock, id, manifest, stamp},
+        tests::{artifact, clock, manifest, stamp},
     },
-    types::{Artifact, Manifest, Source, Witness},
+    types::{Artifact, Clock, Manifest, Source, Witness},
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -40,18 +40,31 @@ pub(super) fn manifest_with_source_clocks(root: &Path) -> Manifest {
 }
 
 pub(super) fn witness(reference: &str, source: Source, nanos_since_midnight: u128) -> Witness {
-    let (_, clock) = SOURCE_CLOCKS
+    let (_, name) = SOURCE_CLOCKS
         .iter()
         .find(|(clock_source, _)| *clock_source == source)
         .unwrap();
+    witness_for_clock(reference, &clock(name, source), nanos_since_midnight)
+}
+
+pub(super) fn witness_for_clock(
+    reference: &str,
+    clock: &Clock,
+    nanos_since_midnight: u128,
+) -> Witness {
     let second = nanos_since_midnight / 1_000_000_000;
     let fraction = nanos_since_midnight % 1_000_000_000;
     assert!(second < 60);
     let utc = format!("2026-01-01T00:00:{second:02}.{fraction:09}Z");
     Witness {
-        source,
-        source_ref: id(clock),
-        at: stamp(clock, &utc, Some(nanos_since_midnight), 1),
+        source: clock.source,
+        source_ref: clock.incarnation_ref.clone(),
+        at: stamp(
+            clock.id.as_str(),
+            &utc,
+            Some(nanos_since_midnight),
+            clock.resolution_ns.max(clock.alignment_error_ns).get(),
+        ),
         artifact: artifact(reference),
     }
 }

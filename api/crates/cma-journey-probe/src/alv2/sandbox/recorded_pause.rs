@@ -274,4 +274,4 @@ fn project<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

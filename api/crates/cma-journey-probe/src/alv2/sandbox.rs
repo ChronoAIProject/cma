@@ -8,6 +8,8 @@ mod transitions;
 
 pub use catalog::{cases, definitions, Case, Operation};
 pub use recorded::{validate_imported_retirement_times, validate_imported_rollback};
+#[cfg(test)]
+pub(crate) use recorded_pause::tests::{pause_inventory_fixture, PauseInventoryMutation};
 pub use recorded_pause::validate_imported_pause;
 pub use retirement::*;
 pub use transitions::*;
