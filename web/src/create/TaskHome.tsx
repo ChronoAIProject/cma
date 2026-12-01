@@ -382,6 +382,7 @@ function TaskHomeContent({
       ) : null}
       <TaskCreationStatus
         titleId={titleId}
+        focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
         draft={<PreparationDraft draft={preparationDraft} />}
