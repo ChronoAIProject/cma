@@ -4,7 +4,7 @@ use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
     SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
 };
-use crate::sandbox::{SandboxEventKind, SandboxHome};
+use crate::sandbox::{SandboxEventKind, SandboxHome, SandboxWorkStep};
 use layer3_adapter::{
     CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportJobReceipt,
     HomeSnapshotReceipt, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt, WriterState,
