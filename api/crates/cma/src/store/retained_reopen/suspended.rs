@@ -106,12 +106,7 @@ pub(super) fn validate_receipt(
         || receipt.event_seq == 0
         || receipt.event_seq > last_seq
         || receipt.authority_generation == 0
-        || receipt.authority_generation >= parent.lifecycle.next_authority
-        || accepted.operation_id
-            != format!(
-                "sandbox-lifecycle-v1:{}:{}",
-                parent.id, receipt.authority_generation
-            )
+        || !matches_reopen_authority(receipt, parent)
         || seconds_from_rfc3339(&accepted.accepted_at).is_none()
         || [
             receipt.key_sha256.as_str(),
@@ -125,29 +120,92 @@ pub(super) fn validate_receipt(
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         })
-        || parent
-            .lifecycle
-            .operation
-            .as_ref()
-            .is_some_and(|operation| {
+    {
+        return Err(corrupt());
+    }
+    Ok(())
+}
+
+fn matches_reopen_authority(receipt: &RetainedSuspendedReopenReceipt, parent: &Sandbox) -> bool {
+    let accepted = &receipt.accepted;
+    let original_fence = receipt.authority_generation;
+    if accepted.operation_id.starts_with("sandbox-lifecycle-v1:") {
+        // Historical receipts store a lifecycle generation rather than an operation fence.
+        return accepted.operation_id
+            == format!("sandbox-lifecycle-v1:{}:{original_fence}", parent.id)
+            && original_fence < parent.lifecycle.next_authority
+            && parent.lifecycle.operation.as_ref().is_none_or(|operation| {
                 let authority = operation.authority();
-                authority.generation == receipt.authority_generation
-                    && (!matches!(
+                authority.generation != original_fence
+                    || matches!(
                         operation,
                         SandboxLifecycleOperation::Revive {
                             cause: SandboxReviveCause::RuntimeLost,
                             ..
                         }
-                    ) || authority.operation_id != accepted.operation_id
-                        || authority.requested_at != accepted.accepted_at)
+                    ) && authority.operation_id == accepted.operation_id
+                        && authority.requested_at == accepted.accepted_at
             })
-        || parent.operation_lease().is_some_and(|lease| {
-            lease.op_id == accepted.operation_id && lease.op_kind != MajorOpKind::ReviveSandbox
-        })
-    {
-        return Err(corrupt());
+            && parent.operation_lease().is_none_or(|lease| {
+                lease.op_id != accepted.operation_id || lease.op_kind == MajorOpKind::ReviveSandbox
+            });
     }
-    Ok(())
+    !accepted.operation_id.is_empty()
+        && parent.operation_lease().is_some_and(|lease| {
+            if lease.op_id == accepted.operation_id {
+                lease.op_kind == MajorOpKind::ReviveSandbox
+                    && lease.originating_fence() == original_fence
+                    && lease.op_fence >= original_fence
+            } else {
+                accepted.revision < parent.revision
+                    && lease.originating_fence() > original_fence
+                    && lease.op_fence >= lease.originating_fence()
+            }
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn suspended_receipt_validates_the_original_numbered_revive_fence() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+
+    let mut parent = active_sandbox("suspended-reopen-fixture");
+    parent.revision = 2;
+    let lease = ActiveOpLease::successor(
+        None,
+        "suspended-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-owner".into(),
+        100,
+    )
+    .unwrap();
+    let mut receipt = RetainedSuspendedReopenReceipt {
+        version: 2,
+        sandbox_id: parent.id.clone(),
+        owner: parent.owner.clone(),
+        expected_revision: 1,
+        key_sha256: "a".repeat(64),
+        snapshot_sha256: "b".repeat(64),
+        settled_sha256: "c".repeat(64),
+        authority_generation: lease.originating_fence(),
+        event_seq: 1,
+        proof: RetainedSuspendedReopenProof {
+            binding: parent.runtime.clone().unwrap(),
+            home_identity: "d".repeat(64),
+        },
+        accepted: RetainedReopenAccepted {
+            operation_id: lease.op_id.clone(),
+            revision: 2,
+            accepted_at: "2026-09-05T00:30:00Z".into(),
+        },
+    };
+    assert!(validate_receipt(&receipt, &parent, 1).is_err());
+    let successor = lease.take_over("fixture-successor".into(), 6_000).unwrap();
+    parent.hydrate_operation_lease(Some(successor.clone()));
+    validate_receipt(&receipt, &parent, 1).unwrap();
+    receipt.authority_generation = successor.op_fence;
+    assert!(validate_receipt(&receipt, &parent, 1).is_err());
 }
 
 pub(in crate::store) async fn replay(
