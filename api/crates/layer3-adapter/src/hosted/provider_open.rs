@@ -32,6 +32,7 @@ impl ProviderHostedControlTransport {
             }
             _ => None,
         };
+        let runtime_epoch = self.state.lock().await.runtime_epochs.get(handle).copied();
         let receipt = self.mutation_receipt(handle, mutation, provenance).await?;
         if matches!(mutation, HostedMutation::OpenComplete(_)) {
             if let Some(reply_loss) = self.open_reply_loss_for(handle).await {
@@ -40,7 +41,7 @@ impl ProviderHostedControlTransport {
                 }
             }
         }
-        self.remember_attachment_receipts(handle, provenance, &receipt)
+        self.remember_attachment_receipts(handle, provenance, runtime_epoch, &receipt)
             .await;
         if let Some((key, stamp)) = close_target {
             self.close_link_at(key, stamp).await;

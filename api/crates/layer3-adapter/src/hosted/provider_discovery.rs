@@ -138,11 +138,28 @@ impl ProviderHostedControlTransport {
         &self,
         handle: &RuntimeHandle,
         provenance: &crate::wire::v4::MutationProvenance,
+        runtime_epoch: Option<u64>,
         receipt: &HostedMutationReceipt,
     ) {
         use crate::wire::v4::AgentReopenOutcome;
 
         let mut state = self.state.lock().await;
+        if state.runtime_epochs.get(handle).copied() != runtime_epoch {
+            // Retirement between dispatch and receipt consumption supersedes
+            // this process-local attachment record.
+            return;
+        }
+        if let HostedMutationReceipt::PurgeSlot(reply) = receipt {
+            let key = (handle.clone(), reply.receipt.slot.clone());
+            if state
+                .attachment_receipts
+                .get(&key)
+                .is_some_and(|entry| entry.originating_fence < provenance.originating_fence)
+            {
+                state.attachment_receipts.remove(&key);
+            }
+            return;
+        }
         let mut record =
             |slot: &AgentSlot, conversation: &crate::ConversationId, rt_op_id: &str, fence| {
                 let key = (handle.clone(), slot.clone());
