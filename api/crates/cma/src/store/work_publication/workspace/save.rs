@@ -211,6 +211,7 @@ mod tests {
                 },
                 failed: None,
                 completion: None,
+                initialized_source_commit: None,
                 observations: None,
             }],
         }));

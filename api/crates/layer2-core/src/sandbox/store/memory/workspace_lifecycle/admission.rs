@@ -118,17 +118,67 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         id: &WorkspaceId,
         caller: &crate::Caller,
         operation_id: &str,
-        _now: String,
+        now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        let state = self.lock();
-        let workspace = state
+        let mut state = self.lock();
+        let mut workspace = state
             .workspaces
             .get(id)
+            .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
-        workspace
+        if workspace
             .prepare_recovery_replay(caller, operation_id)?
+            .is_some()
+        {
+            return Ok(workspace);
+        }
+        let parent = state
+            .sandboxes
+            .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-        Ok(workspace.clone())
+        let has_agents = state.agents.values().any(|agent| &agent.workspace_id == id);
+        let has_worktrees = state
+            .worktrees
+            .values()
+            .any(|tree| &tree.workspace_id == id);
+        let name_is_taken = state.workspaces.values().any(|existing| {
+            &existing.id != id
+                && existing.sandbox_id == workspace.sandbox_id
+                && existing.name == workspace.name
+                && reserves_workspace_name(existing)
+        });
+        if workspace.operation_lease().is_some() || name_is_taken {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
+        }
+        if !reserves_workspace_name(&workspace)
+            && state
+                .workspaces
+                .values()
+                .filter(|existing| {
+                    existing.sandbox_id == workspace.sandbox_id && reserves_workspace_name(existing)
+                })
+                .count()
+                >= usize::from(parent.limits.max_workspaces)
+        {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
+        }
+        workspace.admit_prepare_recovery(
+            parent,
+            caller,
+            operation_id,
+            has_agents,
+            has_worktrees,
+            now.clone(),
+        )?;
+        let effect = WorkspaceEffectState::admitted(
+            state.workspace_effects.get(id),
+            &workspace,
+            MajorOpKind::CreateWorkspace,
+            workspace_timestamp_ms(&now)?,
+        )?;
+        state.workspaces.insert(id.clone(), workspace.clone());
+        state.workspace_effects.insert(id.clone(), effect);
+        Ok(workspace)
     }
 
     async fn begin_workspace_removal(
