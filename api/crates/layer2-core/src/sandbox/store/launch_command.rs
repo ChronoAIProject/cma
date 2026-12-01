@@ -6,13 +6,10 @@ use crate::ids::{SandboxId, SubjectId};
 use crate::sandbox::launch_recovery::valid_launch_id;
 use crate::seconds_from_rfc3339;
 
-use super::lifecycle_command::memory_lifecycle_lease;
 use super::{
-    apply_sandbox_lifecycle_command, InMemorySandboxStore, SandboxLifecycleCommand,
-    SandboxLifecycleCommandApplication, SandboxLifecycleCommandDisposition, SandboxStore,
-    SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
+    SandboxLifecycleCommand, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
+    SandboxStore, SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
 };
-use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
 
 const COMMAND_CAS_ATTEMPTS: usize = 16;
@@ -94,7 +91,7 @@ pub trait SandboxLaunchCommandStore: Send + Sync {
 }
 
 #[async_trait]
-impl SandboxLaunchCommandStore for InMemorySandboxStore {
+impl<T: SandboxStore + SandboxTransactionStore + ?Sized> SandboxLaunchCommandStore for T {
     async fn schedule_sandbox_launch_command(
         &self,
         command: SandboxLaunchCommand,
@@ -112,39 +109,16 @@ impl SandboxLaunchCommandStore for InMemorySandboxStore {
             if !origin_matches(&current, &command) {
                 return Ok(SandboxLaunchCommandResult::OriginMismatch);
             }
-            let application = match command.kind {
+            let result = match command.kind {
                 SandboxLaunchCommandKind::RepairServiceGrant => {
-                    apply_repair(self, current, &command).await?
+                    apply_repair(self, current, &command).await
                 }
-                SandboxLaunchCommandKind::Revive { .. } => apply_revive(current, &command)?,
-            };
-            let PendingApplication::Commit {
-                expected_revision,
-                sandbox,
-                event,
-            } = application
-            else {
-                return Ok(application.result());
-            };
-            match self
-                .commit(SandboxTransaction::SaveSandboxAndAppend {
-                    command_revival: None,
-                    released_runtime: None,
-                    expected_revision,
-                    sandbox: Box::new(sandbox.clone()),
-                    event_at: command.requested_at.clone(),
-                    event,
-                })
-                .await
-            {
-                Ok(()) => {
-                    return Ok(SandboxLaunchCommandResult::Accepted(
-                        SandboxLaunchCommandOutcome {
-                            sandbox,
-                            disposition: SandboxLaunchCommandDisposition::Scheduled,
-                        },
-                    ));
+                SandboxLaunchCommandKind::Revive { .. } => {
+                    apply_revive(self, current, &command).await
                 }
+            };
+            match result {
+                Ok(result) => return Ok(result),
                 Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {
                     tokio::task::yield_now().await;
                 }
@@ -155,31 +129,11 @@ impl SandboxLaunchCommandStore for InMemorySandboxStore {
     }
 }
 
-enum PendingApplication {
-    Commit {
-        expected_revision: u64,
-        sandbox: Sandbox,
-        event: SandboxEventKind,
-    },
-    Accepted(SandboxLaunchCommandOutcome),
-    NotEligible(Sandbox),
-}
-
-impl PendingApplication {
-    fn result(self) -> SandboxLaunchCommandResult {
-        match self {
-            Self::Accepted(outcome) => SandboxLaunchCommandResult::Accepted(outcome),
-            Self::NotEligible(sandbox) => SandboxLaunchCommandResult::NotEligible(sandbox),
-            Self::Commit { .. } => unreachable!("commits are handled before result projection"),
-        }
-    }
-}
-
 async fn apply_repair(
-    store: &impl SandboxTransactionStore,
+    store: &(impl SandboxTransactionStore + ?Sized),
     current: Sandbox,
     command: &SandboxLaunchCommand,
-) -> Result<PendingApplication, SandboxStoreError> {
+) -> Result<SandboxLaunchCommandResult, SandboxStoreError> {
     if current.is_post_install_repair_replay() {
         let disposition = if current.status == SandboxStatus::Active {
             SandboxLaunchCommandDisposition::AlreadySatisfied
@@ -189,32 +143,41 @@ async fn apply_repair(
         return Ok(accepted(current, disposition));
     }
     if !current.service_grant_failure_is_repairable() {
-        return Ok(PendingApplication::NotEligible(current));
+        return Ok(SandboxLaunchCommandResult::NotEligible(current));
     }
     let lease = store
         .launch_grant_repair_lease(&current, &command.launch_id, &command.requested_at)
         .await?;
-    let expected_revision = current.revision;
     let mut sandbox = current.clone();
     sandbox
         .repair_service_grant_failure(&command.launch_id, command.requested_at.clone(), lease)
         .map_err(|error| {
             SandboxStoreError::Corrupt(format!("repaired sandbox is invalid: {error}"))
         })?;
-    Ok(PendingApplication::Commit {
-        expected_revision,
-        event: SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Failed,
-            to: sandbox.status,
-        },
+    store
+        .commit(SandboxTransaction::SaveSandboxAndAppend {
+            command_revival: None,
+            released_runtime: None,
+            expected_revision: current.revision,
+            sandbox: Box::new(sandbox.clone()),
+            event_at: command.requested_at.clone(),
+            event: SandboxEventKind::StatusChanged {
+                from: current.status,
+                to: sandbox.status,
+            },
+        })
+        .await?;
+    Ok(accepted(
         sandbox,
-    })
+        SandboxLaunchCommandDisposition::Scheduled,
+    ))
 }
 
-fn apply_revive(
+async fn apply_revive(
+    store: &(impl SandboxTransactionStore + ?Sized),
     current: Sandbox,
     command: &SandboxLaunchCommand,
-) -> Result<PendingApplication, SandboxStoreError> {
+) -> Result<SandboxLaunchCommandResult, SandboxStoreError> {
     if !matches!(
         current.status,
         SandboxStatus::Pausing
@@ -222,45 +185,33 @@ fn apply_revive(
             | SandboxStatus::Active
             | SandboxStatus::Paused
     ) {
-        return Ok(PendingApplication::NotEligible(current));
+        return Ok(SandboxLaunchCommandResult::NotEligible(current));
     }
     let revive = SandboxLifecycleCommand::revive(
         command.sandbox_id.clone(),
         command.owner.clone(),
         command.requested_at.clone(),
         SandboxReviveCause::TriggerLaunch,
-    );
-    let lease = (current.status == SandboxStatus::Paused)
-        .then(|| {
-            memory_lifecycle_lease(&current, MajorOpKind::ReviveSandbox, &command.requested_at)
-        })
-        .transpose()?;
+    )
+    .at_revision(current.revision);
     Ok(
-        match apply_sandbox_lifecycle_command(current, &revive, lease)? {
-            SandboxLifecycleCommandApplication::Commit {
-                expected_revision,
-                sandbox,
-                event,
-            } => PendingApplication::Commit {
-                expected_revision,
-                sandbox,
-                event,
-            },
-            SandboxLifecycleCommandApplication::NotEligible(sandbox) => {
-                PendingApplication::NotEligible(sandbox)
+        match store
+            .commit_sandbox_lifecycle_command(&current, &revive)
+            .await?
+        {
+            SandboxLifecycleCommandResult::NotEligible(sandbox) => {
+                SandboxLaunchCommandResult::NotEligible(sandbox)
             }
-            SandboxLifecycleCommandApplication::Accepted(outcome) => {
+            SandboxLifecycleCommandResult::Accepted(outcome) => {
                 let disposition = match outcome.disposition {
+                    SandboxLifecycleCommandDisposition::Scheduled => {
+                        SandboxLaunchCommandDisposition::Scheduled
+                    }
                     SandboxLifecycleCommandDisposition::AlreadySatisfied => {
                         SandboxLaunchCommandDisposition::AlreadySatisfied
                     }
                     SandboxLifecycleCommandDisposition::AlreadyScheduled => {
                         SandboxLaunchCommandDisposition::AlreadyScheduled
-                    }
-                    SandboxLifecycleCommandDisposition::Scheduled => {
-                        return Err(SandboxStoreError::Corrupt(
-                            "planned revival reported an uncommitted lease".into(),
-                        ))
                     }
                 };
                 accepted(outcome.sandbox, disposition)
@@ -269,8 +220,11 @@ fn apply_revive(
     )
 }
 
-fn accepted(sandbox: Sandbox, disposition: SandboxLaunchCommandDisposition) -> PendingApplication {
-    PendingApplication::Accepted(SandboxLaunchCommandOutcome {
+fn accepted(
+    sandbox: Sandbox,
+    disposition: SandboxLaunchCommandDisposition,
+) -> SandboxLaunchCommandResult {
+    SandboxLaunchCommandResult::Accepted(SandboxLaunchCommandOutcome {
         sandbox,
         disposition,
     })
