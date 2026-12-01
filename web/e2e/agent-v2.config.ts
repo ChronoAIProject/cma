@@ -54,6 +54,7 @@ export default defineConfig({
     'agent-navigation-focus.check.ts',
     'agent-computer-close-focus.check.ts',
     'file-preview.check.ts',
+    'file-delete-focus.check.ts',
     'file-rename.check.ts',
     'file-upload-recovery.check.ts',
   ],

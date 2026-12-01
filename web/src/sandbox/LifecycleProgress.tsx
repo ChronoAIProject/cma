@@ -27,11 +27,13 @@ export function elapsedDuration(startedAt: string, now: number): string | undefi
 export function LifecycleProgress({
   sandbox,
   observedAt,
+  agentNames,
   stale = false,
   client: suppliedClient,
 }: {
   readonly sandbox: SandboxDetail;
   readonly observedAt?: string;
+  readonly agentNames?: ReadonlyMap<string, string>;
   readonly stale?: boolean;
   readonly client?: CmaWebClient;
 }) {
@@ -69,6 +71,7 @@ export function LifecycleProgress({
         <SandboxActivity
           client={client}
           sandboxId={sandbox.id}
+          agentNames={agentNames}
           settled={['paused', 'retired', 'failed'].includes(sandbox.status)}
         />
       </section>
@@ -106,7 +109,12 @@ export function LifecycleProgress({
       </div>
       <Presence>{stale ? <p role="status">{copy.disconnected}</p> : null}</Presence>
       {parked ? null : <p>{copy.background}</p>}
-      <SandboxActivity client={client} sandboxId={sandbox.id} parked={parked} />
+      <SandboxActivity
+        client={client}
+        sandboxId={sandbox.id}
+        agentNames={agentNames}
+        parked={parked}
+      />
       <details>
         <summary>{copy.activity}</summary>
         {elapsed === undefined ? null : (

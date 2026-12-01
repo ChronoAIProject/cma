@@ -19,8 +19,9 @@ import {
   FileExplorerFrame,
   FileLocation,
   UploadRecoveryAlert,
+  type FileConfirmation,
 } from './FileExplorerFrame';
-import { FileToolbar, type FileToolbarFocus } from './FileToolbar';
+import { FileToolbar, useFileToolbarFocus } from './FileToolbar';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
@@ -87,11 +88,8 @@ export function FileExplorer({
   const [notice, setNotice] = useState<string>();
   const [create, setCreate] = useState<'file' | 'directory'>();
   const [name, setName] = useState('');
-  const [confirm, setConfirm] = useState<{
-    text: string;
-    action: (currentFile?: AgentFileEntry) => void;
-  }>();
-  const toolbar = useRef<FileToolbarFocus>(null);
+  const [confirm, setConfirm] = useState<FileConfirmation>();
+  const { toolbar, restoreFocus } = useFileToolbarFocus();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const listingRequest = useRef<AbortController | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
@@ -140,6 +138,7 @@ export function FileExplorer({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
+  if (blocked && confirm?.trigger) setConfirm(undefined);
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
@@ -285,9 +284,10 @@ export function FileExplorer({
     setError,
     beginDownload,
   });
-  const remove = (path: string, folder: boolean) => {
+  const remove = (path: string, folder: boolean, trigger: HTMLButtonElement) => {
     if (blocked) return;
     setConfirm({
+      trigger,
       text: `Delete /home/${path}${folder ? ' and everything inside it' : ''}? This cannot be undone.`,
       action: (currentFile) => {
         const clearsSelection =
@@ -415,15 +415,12 @@ export function FileExplorer({
         renameRefreshFailed={renameRefreshPath !== undefined}
         notice={notice}
         downloading={downloading}
-        confirm={confirm?.text}
-        restoreFocus={() => toolbar.current?.focusAfterDismiss()}
+        confirm={confirm}
+        selected={selected}
+        restoreFocus={restoreFocus}
         onDismissError={() => setError(undefined)}
         onDismissNotice={() => setNotice(undefined)}
-        onCancel={() => setConfirm(undefined)}
-        onConfirm={() => {
-          setConfirm(undefined);
-          confirm?.action(selected);
-        }}
+        onCloseConfirmation={() => setConfirm(undefined)}
       />
       {recovery && !busy && !blocked ? (
         <UploadRecoveryAlert
@@ -484,7 +481,7 @@ export function FileExplorer({
           onSave={save}
           onReload={() => selected && guardDraft(() => void openFile(selected))}
           onDownload={() => selected && download(selected)}
-          onDelete={() => selected && remove(selected.path, false)}
+          onDelete={(event) => selected && remove(selected.path, false, event.currentTarget)}
           onRename={rename}
           selectedNameRef={rename ? selectedNameRef : undefined}
         />
@@ -493,7 +490,7 @@ export function FileExplorer({
         directory={directory}
         canDelete={!blocked}
         busy={busy}
-        onDelete={() => remove(directory, true)}
+        onDelete={(event) => remove(directory, true, event.currentTarget)}
       />
     </FileExplorerFrame>
   );

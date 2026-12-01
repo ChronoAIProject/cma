@@ -7,6 +7,37 @@ import { ReportSelector } from './ReportSelector';
 import { defaultSelection } from './model';
 import { metricsClient, metricRow, reportFixture } from './testFixtures';
 
+it('announces an empty Sandbox choice page and leaves the search usable', async () => {
+  const user = userEvent.setup();
+  const api = metricsClient();
+  api.sandboxes.mockResolvedValueOnce({ items: [], next: null, report_id: 'report-one' });
+  const onChange = vi.fn();
+  render(
+    <ReportSelector
+      api={api}
+      selection={defaultSelection}
+      kind="sandbox"
+      value=""
+      onChange={onChange}
+      active
+      admin={false}
+    />,
+  );
+  const trigger = screen.getByRole('button', { name: 'Sandbox: All my Sandboxes' });
+  await user.click(trigger);
+  expect(await screen.findByText('No matching sandbox choices.')).toHaveAttribute('role', 'status');
+  expect(screen.queryByRole('button', { name: 'Choose sandbox' })).not.toBeInTheDocument();
+  const search = screen.getByRole('textbox', { name: 'Search sandbox choices' });
+  await user.type(search, 'Research');
+  await user.click(screen.getByRole('button', { name: 'Search sandbox choices' }));
+  const choices = await screen.findByRole('button', { name: 'Choose sandbox' });
+  await user.click(choices);
+  expect(screen.queryByRole('menuitemradio', { name: 'Select a choice' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('menuitemradio', { name: 'Research Sandbox (sbx-1)' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('sbx-1');
+  expect(trigger).toHaveFocus();
+});
+
 it('retains the chosen Sandbox name after closing and reopening discovery', async () => {
   const api = metricsClient();
   function Subject() {

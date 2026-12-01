@@ -5,11 +5,13 @@ import './LiveActivity.css';
 
 export function LiveActivity({
   entries,
+  agentNames,
   syncedAt,
   stale = false,
   loading = false,
 }: {
   readonly entries: readonly ActivityEntry[];
+  readonly agentNames?: ReadonlyMap<string, string>;
   readonly syncedAt?: string;
   readonly stale?: boolean;
   readonly loading?: boolean;
@@ -63,14 +65,23 @@ export function LiveActivity({
           <p>No activity recorded yet.</p>
         ) : (
           <ol>
-            {displayed.map((entry) => (
-              <li key={entry.id}>
-                <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>
-                  {new Date(entry.at).toLocaleTimeString()}
-                </time>
-                <span>{entry.message}</span>
-              </li>
-            ))}
+            {displayed.map((entry) => {
+              const name = entry.agentId === undefined ? undefined : agentNames?.get(entry.agentId);
+              const agent =
+                entry.agentId === undefined
+                  ? undefined
+                  : name === undefined
+                    ? `Agent ${entry.agentId}`
+                    : `${name} (${entry.agentId})`;
+              return (
+                <li key={entry.id}>
+                  <time dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>
+                    {new Date(entry.at).toLocaleTimeString()}
+                  </time>
+                  <span>{agent === undefined ? entry.message : `${agent}: ${entry.message}`}</span>
+                </li>
+              );
+            })}
           </ol>
         )}
       </div>

@@ -15,11 +15,13 @@ interface Observation {
 export function SandboxActivity({
   client,
   sandboxId,
+  agentNames,
   settled = false,
   parked = false,
 }: {
   readonly client: CmaWebClient;
   readonly sandboxId: string;
+  readonly agentNames?: ReadonlyMap<string, string>;
   readonly settled?: boolean;
   readonly parked?: boolean;
 }) {
@@ -104,6 +106,7 @@ export function SandboxActivity({
   return (
     <LiveActivity
       entries={displayedEntries ?? []}
+      agentNames={agentNames}
       syncedAt={current?.syncedAt}
       stale={current?.stale}
       loading={current?.loading ?? true}
