@@ -48,12 +48,12 @@ nextest_build() (
   esac
   cd "$nextest_repo_root/api"
   if [[ "$action" == run && -n "${CMA_NEXTEST_KNOWN_FAILURE_PROFILE:-}" ]]; then
-    local report_args=()
+    local policy_args=(--profile "$CMA_NEXTEST_KNOWN_FAILURE_PROFILE")
     if [[ -n "${CMA_NEXTEST_KNOWN_FAILURE_REPORT:-}" ]]; then
-      report_args=(--report "$CMA_NEXTEST_KNOWN_FAILURE_REPORT")
+      policy_args+=(--report "$CMA_NEXTEST_KNOWN_FAILURE_REPORT")
     fi
     exec python3 -B "$nextest_repo_root/.github/scripts/ci_tracks/known_failures.py" \
-      --profile "$CMA_NEXTEST_KNOWN_FAILURE_PROFILE" "${report_args[@]}" -- \
+      "${policy_args[@]}" -- \
       cargo nextest "$action" "${build_args[@]}" "$@"
   fi
   exec cargo nextest "$action" "${build_args[@]}" "$@"

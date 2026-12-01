@@ -1,7 +1,10 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -114,6 +117,36 @@ class KnownFailuresTests(unittest.TestCase):
         for packages in (["cma"], ["*"]):
             self.assertIn("--known-failures", command("tests", packages, 1))
         self.assertNotIn("--known-failures", command("tests", ["cmaeg"], 1))
+
+    def test_shell_entrypoint_under_nounset_with_and_without_report(self):
+        # /bin/bash is Bash 3.2 on macOS. The wrapper enables nounset itself.
+        root = self.junit.parent
+        (root / "api").mkdir()
+        scripts = root / ".github" / "scripts"
+        (scripts / "ci_tracks").mkdir(parents=True)
+        wrapper = scripts / "backend-nextest.sh"
+        shutil.copyfile(Path(__file__).resolve().parents[1] / wrapper.name, wrapper)
+        (scripts / "ci_tracks" / "known_failures.py").write_text(
+            "import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
+        )
+        report_path = str(root / "existing report.xml")
+        env = dict(os.environ, CI="false")
+        for name in ("BASH_ENV", "CMA_NEXTEST_REUSE", "CMA_NEXTEST_KNOWN_FAILURE_REPORT"):
+            env.pop(name, None)
+        for report_args in ([], ["--report", report_path]):
+            with self.subTest(report_args=report_args):
+                run_env = dict(env)
+                if report_args:
+                    run_env["CMA_NEXTEST_KNOWN_FAILURE_REPORT"] = report_path
+                result = subprocess.run(
+                    ["/bin/bash", "-u", str(wrapper), "--known-failures", "run"],
+                    env=run_env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), [
+                    "--profile", "default", *report_args, "--",
+                    "cargo", "nextest", "run", "--workspace", "--locked", "--no-tests", "fail",
+                ])
 
     def test_registry_requires_exact_unique_ids_and_metadata(self):
         for entries in (
