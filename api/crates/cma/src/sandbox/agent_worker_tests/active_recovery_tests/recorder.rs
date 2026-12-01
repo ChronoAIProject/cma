@@ -116,12 +116,7 @@ impl AgentConversationStore for Store {
     }
 }
 
-pub(super) fn install(
-    h: &mut Harness,
-    backend: Arc<transport::Backend>,
-    cursor: u64,
-    fault: u8,
-) -> Arc<Store> {
+pub(super) fn install(h: &mut Harness, cursor: u64, fault: u8) -> Arc<Store> {
     let store = Arc::new(Store {
         inner: h.store.clone(),
         cursor,
@@ -130,6 +125,5 @@ pub(super) fn install(
         release: Notify::new(),
     });
     h.updates = DurableAgentUpdateRecorder::new(store.clone());
-    install_worker(h, backend);
     store
 }

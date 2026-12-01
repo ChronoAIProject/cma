@@ -3,7 +3,16 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
 };
 
-use super::{EvidenceError, Reason};
+use crate::store::agent_log::read_entry;
+use crate::store::agent_log_integrity::{
+    scan_complete_log_with_policy, trusted_summary, IntegrityFailurePolicy, TransactionLogError,
+};
+use crate::store::agent_log_telemetry::ScanCaller;
+use layer2_core::sandbox::agent_io::CommandLedgerError;
+use layer2_core::sandbox::store::SandboxStoreError;
+use mongodb::{bson::doc, ClientSession};
+
+use super::{evidence_error, EvidenceError, MongoSandboxStore, Reason};
 
 pub(super) struct Fold<'a> {
     dispatch: &'a CommandDispatch,
@@ -72,4 +81,95 @@ impl<'a> Fold<'a> {
             Ok(self.evidence)
         }
     }
+}
+
+pub(super) async fn read(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::sandbox::Agent,
+    agent_row: &mongodb::bson::Document,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<CommandEvidence, EvidenceError> {
+    let agent_id = &agent.id;
+    let dispatch = command
+        .work
+        .dispatch
+        .as_ref()
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let suffix_length = agent
+        .conversation
+        .last_seq
+        .checked_sub(dispatch.operation_sequence)
+        .and_then(|value| value.checked_add(1));
+    let bounded = matches!(
+        command.receipt.envelope.command,
+        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+    ) && !command.receipt.envelope.is_first_message()
+        && dispatch.operation_sequence.checked_add(1) == Some(dispatch.turn_sequence)
+        && suffix_length.is_some_and(|length| length <= 16)
+        && trusted_summary(
+            store,
+            agent,
+            agent_row,
+            ScanCaller::CommandReconciliation,
+            session,
+            false,
+        )
+        .await
+        .map_err(evidence_error)?
+        .is_some();
+    let mut fold = Fold::new(command, dispatch, bounded)?;
+    if bounded {
+        use futures_util::TryStreamExt;
+        let mut observation =
+            crate::store::mongo_read_telemetry::Read::find(store.agent_log.name());
+        let collection = store
+            .agent_log
+            .clone_with_type::<mongodb::bson::RawDocumentBuf>();
+        let mut rows = collection
+            .find(doc! { "agent_id": agent_id.as_str(),
+            "seq": { "$gte": dispatch.operation_sequence as i64 } })
+            .sort(doc! { "seq": 1 })
+            .limit(17)
+            .session(&mut *session)
+            .await?;
+        let mut expected = dispatch.operation_sequence..=agent.conversation.last_seq;
+        while let Some(raw) = rows.stream(&mut *session).try_next().await? {
+            observation.document(raw.as_bytes().len());
+            let row =
+                mongodb::bson::Document::try_from(&raw).map_err(|_| CommandLedgerError::Corrupt)?;
+            let entry = read_entry(&row).map_err(|_| EvidenceError::Block(Reason::EvidenceRead))?;
+            if expected.next() != Some(entry.seq) {
+                return Err(EvidenceError::Block(Reason::MissingEvidence));
+            }
+            fold.observe(&entry);
+        }
+        observation.complete();
+        if expected.next().is_some() {
+            return Err(EvidenceError::Block(Reason::MissingEvidence));
+        }
+    } else {
+        scan_complete_log_with_policy(
+            ScanCaller::CommandReconciliation,
+            store,
+            agent_id,
+            agent.conversation.last_seq,
+            session,
+            IntegrityFailurePolicy::ReportOnly,
+            |entry| {
+                fold.observe(&entry);
+                Ok(())
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            // The scan checked supported rows against a fixed snapshot head.
+            // A gap here is incomplete history, unlike a concurrent CAS loss.
+            TransactionLogError::Domain(SandboxStoreError::SequenceConflict) => {
+                EvidenceError::Block(Reason::MissingEvidence)
+            }
+            error => evidence_error(error),
+        })?;
+    }
+    fold.finish()
 }
