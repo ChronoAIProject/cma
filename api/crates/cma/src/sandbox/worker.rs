@@ -34,6 +34,7 @@ pub(crate) mod execution;
 pub(crate) mod fenced_timeout;
 mod home;
 mod initial_runtime;
+#[cfg(test)]
 mod install_failure;
 mod installing_publication;
 pub(super) mod lifecycle;

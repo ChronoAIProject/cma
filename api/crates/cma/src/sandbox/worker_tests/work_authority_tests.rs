@@ -200,6 +200,15 @@ mod b1_mongo_contracts {
         worker
             .install_credential_receiver(store, Arc::new(ActiveCredentialReceiver::default()))
             .unwrap();
+        super::super::provided_credential_tests::assert_aged_provided_custody_stays_active(
+            &fixture,
+            &worker,
+            &routing,
+            &work_scope,
+            &harness,
+        )
+        .await;
+        assert_eq!(adapter.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
         for managed in [false, true] {
             let mut sandbox = harness.create().await;
             sandbox.status = SandboxStatus::Active;
@@ -534,7 +543,7 @@ mod b1_mongo_contracts {
                 )
                 .await;
             } else {
-                super::super::provided_credential_tests::assert_provided_custody_stays_active(
+                super::super::provided_credential_tests::assert_unmanaged_custody_stays_active(
                     &fixture,
                     &worker,
                     &routing,

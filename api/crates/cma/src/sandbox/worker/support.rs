@@ -341,8 +341,6 @@ impl WorkerFailure {
     }
 }
 
-pub(super) use super::install_failure::install_failure;
-
 pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
     match error {
         CredentialError::OwnerReauthorization { .. } => WorkerFailure::new(

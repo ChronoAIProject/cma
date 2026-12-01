@@ -8,7 +8,8 @@ use layer2_core::ServiceId;
 use layer3_adapter::AdapterError;
 use mongodb::bson::{self, doc};
 
-use super::support::{credential_failure, install_failure};
+use super::install_failure::install_failure;
+use super::support::credential_failure;
 
 pub(in crate::sandbox) async fn assert_typed_create_failures() {
     let install = install_failure(AdapterError::Rejected("command 0 failed".into()));
