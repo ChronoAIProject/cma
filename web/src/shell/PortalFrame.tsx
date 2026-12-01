@@ -31,7 +31,6 @@ export function PortalFrame({
   const { state, signOut, signIn } = useAuth();
   const navigationLocked = landing || route.kind === 'home';
   const gateway = serviceFor(route) === 'event_gateway';
-  const Content = gateway ? 'main' : 'div';
   return (
     <AppFrame
       phoneTitle={
@@ -40,6 +39,18 @@ export function PortalFrame({
           : gateway
             ? 'Event Gateway'
             : 'Agent Manager'
+      }
+      routeSurface={
+        gateway
+          ? {
+              route,
+              landmark: {
+                id: 'event-gateway-main',
+                className: 'service-page',
+                'data-layout': fullWidth ? 'workspace' : undefined,
+              },
+            }
+          : undefined
       }
       detailsOpen={false}
       sidebarCollapsed={sidebarCollapsed}
@@ -82,12 +93,16 @@ export function PortalFrame({
         />
       )}
       center={
-        <Content
-          className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
-          data-layout={fullWidth ? 'workspace' : undefined}
-        >
-          {children}
-        </Content>
+        gateway ? (
+          children
+        ) : (
+          <div
+            className={landing || route.kind === 'home' ? 'portal-home' : 'service-page'}
+            data-layout={fullWidth ? 'workspace' : undefined}
+          >
+            {children}
+          </div>
+        )
       }
     />
   );

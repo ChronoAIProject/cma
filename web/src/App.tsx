@@ -7,6 +7,8 @@ import { SignInLanding } from './landing/SignInLanding';
 import { legalTermsOf, type LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
+import { DocumentTitleScope } from './ui/useDocumentTitle';
+import { routeDefinition } from './routing/routeDefinitions';
 import { parseRoute, routePath, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
 import './styles/design-platform.css';
@@ -37,7 +39,6 @@ const PublicJourney = lazy(() =>
 
 import type { AppRouter, AppRoute } from './routing/routes';
 import { EventGatewayPortal } from './services/EventGatewayPortal';
-import { isBotRoute } from './BotManagement';
 import { ServiceBody } from './services/ServiceBody';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
@@ -168,7 +169,7 @@ export function App() {
         portalOwner.identity === undefined ? portalOwner.generation : portalOwner.generation + 1,
     });
   const service =
-    router.route.kind === 'event_gateway' || isBotRoute(router.route) ? 'event-gateway' : undefined;
+    routeDefinition(router.route).service === 'event_gateway' ? 'event-gateway' : undefined;
   const [lastGatewayRoute, setLastGatewayRoute] = useState<AppRoute>(
     service ? router.route : { kind: 'event_gateway' },
   );
@@ -210,8 +211,8 @@ export function App() {
         {accountContent}
       </div>
     );
-  const navigateService = (next: AppRoute) =>
-    router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next);
+  const navigateService: AppRouter['navigate'] = (next, options) =>
+    router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next, options);
   const shell = (
     <div className="service-shell">
       <IdentityNotice />
@@ -228,13 +229,17 @@ export function App() {
           <AccountDeletionPage
             onBack={() => {
               returnFocusToAgent.current = true;
-              navigateService(AUTHENTICATED_HOME_ROUTE);
+              navigateService(AUTHENTICATED_HOME_ROUTE, { focus: 'preserve' });
             }}
           />
         </ServiceBody>
       ) : null}
       {agentVisible || visitedAgent ? (
-        <ServiceBody visible={agentVisible} focusRef={agentBody}>
+        <ServiceBody
+          visible={agentVisible}
+          titleActive={agentVisible && !usageOpen}
+          focusRef={agentBody}
+        >
           <AgentApp
             router={{ ...router, route: agentVisible ? router.route : lastAgentRoute }}
             authEpoch={authEpoch}
@@ -252,13 +257,15 @@ export function App() {
             </main>
           </ServiceBody>
         ) : (
-          <EventGatewayPortal
-            key={`event-gateway:${portalOwner.generation}`}
-            visible={service === 'event-gateway'}
-            route={service ? router.route : lastGatewayRoute}
-            onNavigate={navigateService}
-            {...sidebar}
-          />
+          <DocumentTitleScope visible={!usageOpen}>
+            <EventGatewayPortal
+              key={`event-gateway:${portalOwner.generation}`}
+              visible={service === 'event-gateway'}
+              route={service ? router.route : lastGatewayRoute}
+              onNavigate={navigateService}
+              {...sidebar}
+            />
+          </DocumentTitleScope>
         )
       ) : null}
     </div>
@@ -363,6 +370,7 @@ function AgentApp({
         authEpoch={authEpoch}
         visible={visible}
         route={router.route}
+        routeFocus={router.focus}
         onNavigate={router.navigate}
         hierarchyRevision={hierarchyRevision}
         sidebarCollapsed={sidebarCollapsed}

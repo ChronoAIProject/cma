@@ -45,7 +45,9 @@ function distance(from: Entry, to: Entry) {
     return to.position.index - from.position.index;
 }
 
-export function browserHistory(onChange: () => void) {
+export type RouteFocus = 'preserve';
+
+export function browserHistory(onChange: (focus?: RouteFocus) => void) {
   const tag = (next: Position) => {
     window.history.replaceState({ ...fields(window.history.state), [marker]: next }, '');
   };
@@ -55,13 +57,13 @@ export function browserHistory(onChange: () => void) {
   let replay: Entry | undefined;
   let traversal: ReturnType<typeof setTimeout> | undefined;
   let live = true;
-  const publish = () => {
+  const publish = (focus?: RouteFocus) => {
     if (!position(window.history.state)) tag({ session: crypto.randomUUID(), index: 0 });
     current = entry();
-    onChange();
+    onChange(focus);
     queueMicrotask(() => window.dispatchEvent(new Event('cma:navigate')));
   };
-  const navigate = (url: string, state: unknown, replace = false) => {
+  const navigate = (url: string, state: unknown, replace = false, focus?: RouteFocus) => {
     if (restoring || replay) return;
     current = entry();
     const target = { url, state };
@@ -76,7 +78,7 @@ export function browserHistory(onChange: () => void) {
       };
       if (!('usageBackground' in fields(state))) delete nextState.usageBackground;
       window.history[replace ? 'replaceState' : 'pushState'](nextState, '', url);
-      publish();
+      publish(focus);
     });
   };
   const scheduleReplay = () => {

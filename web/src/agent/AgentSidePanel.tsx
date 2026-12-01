@@ -3,6 +3,7 @@ import type { PrepareComputerReview } from './environment/ComputerRecoveryAction
 import { ComputerScreen } from './environment/ComputerScreen';
 import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
+import { AgentComputerTabs } from './AgentComputerTabs';
 import { changedFiles, homeFilePath } from './fileChanges';
 import { agentWorkingDirectory } from './files/filePath';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -297,43 +298,11 @@ export function AgentSidePanel({
       >
         <header className="agent-computer__header">
           <h2 className="sr-only">Agent computer</h2>
-          <div className="agent-computer__tabs" role="tablist" aria-label="Agent computer views">
-            {(
-              [
-                'browser',
-                ...(terminalAvailable || (panel === 'activity' && !historyLoaded)
-                  ? (['activity'] as const)
-                  : []),
-                'files',
-              ] as const
-            ).map((tab, index, tabs) => (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                id={`computer-tab-${tab}`}
-                aria-controls={`computer-page-${tab}`}
-                aria-selected={panel === tab}
-                tabIndex={panel === tab ? 0 : -1}
-                onClick={() => onSelect?.(tab)}
-                onKeyDown={(event) => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                  event.preventDefault();
-                  const next =
-                    event.key === 'Home'
-                      ? 0
-                      : event.key === 'End'
-                        ? tabs.length - 1
-                        : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) %
-                          tabs.length;
-                  onSelect?.(tabs[next]);
-                  document.getElementById(`computer-tab-${tabs[next]}`)?.focus();
-                }}
-              >
-                {tab === 'files' ? 'Files' : tab === 'activity' ? 'Operations' : 'Screen'}
-              </button>
-            ))}
-          </div>
+          <AgentComputerTabs
+            panel={panel}
+            showActivity={terminalAvailable || (panel === 'activity' && !historyLoaded)}
+            onSelect={onSelect}
+          />
           <div className="agent-computer__actions">
             {panel === 'browser' &&
             !lifecycleHeld &&

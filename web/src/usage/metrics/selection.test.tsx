@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { retainUsageSelectionForSignIn, useUsageSelection } from './selection';
 
@@ -32,3 +32,20 @@ it.each([
     expect(next.result.current[0].sandbox).toBe('');
   },
 );
+
+it('keeps history and fragments intact and rejects a late write to a different route', () => {
+  const state = { usageBackground: '/agents' };
+  window.history.replaceState(state, '', '/usage?range=7d#section');
+  const { result } = renderHook(() => useUsageSelection(false));
+  const [selection, update] = result.current;
+  act(() => update({ ...selection, range: '30d' }));
+  expect(window.location.search).toBe('?range=30d');
+  expect(window.location.hash).toBe('#section');
+  expect(window.history.state).toEqual(state);
+
+  act(() => {
+    window.history.replaceState(null, '', '/agents?keep=1');
+    update(selection);
+  });
+  expect(window.location.search).toBe('?keep=1');
+});

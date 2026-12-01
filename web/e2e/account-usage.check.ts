@@ -173,6 +173,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   const editor = page.getByRole('textbox', { name: 'Message', exact: true });
   await editor.fill('Keep this unsent draft');
   await editor.evaluate((node) => node.setAttribute('data-retained-usage-proof', 'true'));
+  const previousTitle = await page.title();
   const trigger = page.getByRole('button', { name: /Account menu for/ });
   await trigger.click();
   await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toHaveCount(0);
@@ -185,6 +186,8 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   }
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
+  await expect(dialog.getByRole('heading', { name: 'Your usage' })).toBeFocused();
+  await expect(page).toHaveTitle('Your usage · CMA');
   await expect(dialog.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
   expect(metrics.creates.every((read) => !read.admin && !read.input.filters?.owner)).toBe(true);
   await expect(page.getByRole('dialog')).toHaveCount(1);
@@ -240,6 +243,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   await expect(editor).toHaveValue('Keep this unsent draft');
   await expect(editor).toHaveAttribute('data-retained-usage-proof', 'true');
   await expect(trigger).toBeFocused();
+  await expect(page).toHaveTitle(previousTitle);
   await page.goForward();
   await expect(dialog).toBeVisible();
   await page.goBack();
@@ -357,7 +361,7 @@ test('LOCAL mobile Usage returns focus to the retained account trigger', async (
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+  await expect(dialog.getByRole('heading', { name: 'Your usage' })).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(dialog.locator(':focus')).toBeVisible();
   await page.keyboard.press('Tab');

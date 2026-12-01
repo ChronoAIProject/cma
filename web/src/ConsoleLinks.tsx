@@ -1,20 +1,15 @@
-import type { AppRoute } from './routing/routes';
+import { routeDefinitions } from './routing/routeDefinitions';
 import type { SidebarLink } from './shell/Sidebar';
 import { IconGoalOutline16, IconFolderOpenOutline16 } from './ui/icons';
-export function consoleLinks(
-  route: AppRoute,
-  triggers: boolean,
-  documents: boolean,
-): SidebarLink[] {
+export function consoleLinks(triggers: boolean, documents: boolean): SidebarLink[] {
   return [
     ...(documents
       ? [
           {
             id: 'artifacts',
-            label: 'Artifacts',
+            label: routeDefinitions.artifacts.search.label,
             icon: <IconFolderOpenOutline16 />,
             route: { kind: 'artifacts' } as const,
-            current: route.kind === 'artifacts' || route.kind === 'document',
           },
         ]
       : []),
@@ -22,13 +17,9 @@ export function consoleLinks(
       ? [
           {
             id: 'triggers',
-            label: 'Triggers',
+            label: routeDefinitions.triggers.search.label,
             icon: <IconGoalOutline16 />,
             route: { kind: 'triggers' } as const,
-            current:
-              route.kind === 'triggers' ||
-              route.kind === 'trigger' ||
-              route.kind === 'trigger_embed',
           },
         ]
       : []),

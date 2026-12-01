@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { replaceRouteSearch, subscribeRouteSearch } from '../../routing/routeSearch';
 import { defaultSelection, sorts, statuses, type Range, type Selection } from './model';
 
 const ranges: readonly Range[] = ['1h', '24h', '7d', '30d', 'custom'];
@@ -42,15 +43,6 @@ export function usageSearch(selection: Selection, admin: boolean, search = ''): 
   }
   return params.toString();
 }
-function subscribe(listener: () => void) {
-  window.addEventListener('popstate', listener);
-  window.addEventListener('cma:usage-query', listener);
-  return () => {
-    window.removeEventListener('popstate', listener);
-    window.removeEventListener('cma:usage-query', listener);
-  };
-}
-
 export function retainUsageSelectionForSignIn(principal: string | undefined): void {
   if (!principal || window.location.pathname !== '/usage') return;
   const search = usageSearch(readUsageSelection(window.location.search, false), false);
@@ -91,8 +83,9 @@ function readSignInSelection(principal: string | undefined) {
   return '';
 }
 
-export function useUsageSelection(admin: boolean, principal?: string) {
-  const search = useSyncExternalStore(subscribe, () => {
+export function useUsageSelection(admin: boolean, principal?: string, active = true) {
+  const search = useSyncExternalStore(subscribeRouteSearch, () => {
+    if (!active) return '';
     if (window.location.search || admin) return window.location.search;
     const restoredSearch = readSignInSelection(principal);
     return restoredSearch ? `?${restoredSearch}` : '';
@@ -100,18 +93,16 @@ export function useUsageSelection(admin: boolean, principal?: string) {
   const selection = useMemo(() => readUsageSelection(search, admin), [search, admin]);
   const update = useCallback(
     (next: Selection) => {
-      const query = usageSearch(next, admin, window.location.search);
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
-      );
-      window.dispatchEvent(new Event('cma:usage-query'));
+      if (active)
+        replaceRouteSearch(
+          admin ? 'operations' : 'usage',
+          usageSearch(next, admin, window.location.search),
+        );
     },
-    [admin],
+    [active, admin],
   );
   useEffect(() => {
-    if (admin || !principal || window.location.pathname !== '/usage') return;
+    if (!active || admin || !principal || window.location.pathname !== '/usage') return;
     const restoredSearch = readSignInSelection(principal);
     if (restoredSearch) update(readUsageSelection(restoredSearch, false));
     try {
@@ -119,7 +110,7 @@ export function useUsageSelection(admin: boolean, principal?: string) {
     } catch {
       // The selection can still be restored in the current document.
     }
-  }, [admin, principal, update]);
+  }, [active, admin, principal, update]);
   return [selection, update] as const;
 }
 

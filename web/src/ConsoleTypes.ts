@@ -10,6 +10,7 @@ export interface ConsoleProps {
   readonly onSidebarCollapsedChange?: (collapsed: boolean) => void;
   readonly onServiceNavigate?: (route: AppRoute) => void;
   readonly route: AppRoute;
+  readonly routeFocus?: AppRouter['focus'];
   readonly onSignOut: () => void;
   readonly onNavigate: AppRouter['navigate'];
   readonly onCreate?: (action: CreateAction) => void;

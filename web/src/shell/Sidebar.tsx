@@ -3,6 +3,8 @@ import { useState, type ReactNode } from 'react';
 import { NavigationSettingsContext } from './sidebarContext';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
+import { isCurrentRoute } from '../routing/routeDefinitions';
+import { isPlainRouteClick } from '../routing/RouteBoundary';
 import { ServiceMenu } from '../services/ServiceMenu';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
@@ -14,7 +16,6 @@ export interface SidebarLink {
   readonly label: string;
   readonly icon: ReactNode;
   readonly route: AppRoute;
-  readonly current: boolean;
 }
 
 /**
@@ -50,10 +51,6 @@ interface SidebarProps {
 const SHORTCUT_HINT =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
-function plainClick(event: React.MouseEvent) {
-  return !(event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
-}
-
 export function Sidebar({
   collapsed,
   onToggleCollapsed,
@@ -81,7 +78,7 @@ export function Sidebar({
           aria-label="CMA home"
           title="ChronoAI Managed Agent"
           onClick={(event) => {
-            if (!plainClick(event)) return;
+            if (!isPlainRouteClick(event)) return;
             if (!onHome && !onNavigate) return;
             event.preventDefault();
             if (onHome) onHome();
@@ -149,10 +146,10 @@ export function Sidebar({
               key={link.id}
               className="sidebar__link"
               href={routePath(link.route)}
-              aria-current={link.current ? 'page' : undefined}
+              aria-current={isCurrentRoute(route, link.route) ? 'page' : undefined}
               title={collapsed ? link.label : undefined}
               onClick={(event) => {
-                if (!plainClick(event) || onNavigate === undefined) return;
+                if (!isPlainRouteClick(event) || onNavigate === undefined) return;
                 event.preventDefault();
                 onNavigate(link.route);
               }}

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { expectRouteSurface } from './route-surface';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalDocuments, documentId } from './documents.fixture';
 import { ADMIN_CAPABILITIES } from './operations-a11y-copy.fixture';
@@ -79,6 +80,12 @@ for (const width of [390, 1600]) {
         };
         if (entry !== 'direct') {
           if (phone) await navigation.press('Enter');
+          await expectRouteSurface(page, {
+            path: entryPath,
+            title: 'ChronoAI Managed Agent (CMA)',
+            mainId: 'agent-manager-main',
+            current: { role: 'link', name: entry === 'triggers' ? 'Triggers' : 'Artifacts' },
+          });
           await expect(skip).toHaveAttribute('href');
           if (ax)
             await expect.poll(axURL).toBe(new URL(`${entryPath}#agent-manager-main`, baseURL).href);
@@ -95,8 +102,11 @@ for (const width of [390, 1600]) {
           }
           const path = `/agents/${agent.id}`;
           const target = `${path}#agent-manager-main`;
-          await expect(page).toHaveURL(new URL(path, baseURL).href);
-          await expect(page).toHaveTitle(new RegExp(agent.title));
+          await expectRouteSurface(page, {
+            path,
+            title: new RegExp(agent.title),
+            mainId: 'agent-manager-main',
+          });
           await expect(page.locator('body')).toHaveAttribute('data-local-navigation', '');
           if (previousLink) {
             expect(await previousLink.evaluate((link) => link.isConnected)).toBe(false);
@@ -182,3 +192,34 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('LOCAL a missing route replaces the previous title and survives history and reload', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.goto('/agents/agt_contract');
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await page.goto('/missing-example');
+  const missing = async () => {
+    const { skip, main } = await expectRouteSurface(page, {
+      path: '/missing-example',
+      title: 'Page not found · CMA',
+      mainId: 'agent-manager-main',
+    });
+    await expect(main.getByRole('heading', { name: 'Page not found' })).toBeFocused();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+    await expect(skip).toHaveAttribute('href', '/missing-example#agent-manager-main');
+    await skip.press('Enter');
+    await expect(main).toBeFocused();
+  };
+  await missing();
+  await page.reload();
+  await missing();
+  await page.goBack();
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
+  expect(boundary.errors).toEqual([]);
+});

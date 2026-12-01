@@ -80,6 +80,7 @@ it('opens search and follows navigation links without reloading', async () => {
       onToggleCollapsed={vi.fn()}
       account={<span>Account</span>}
       onSearch={onSearch}
+      route={{ kind: 'trigger', triggerId: 'example' }}
       onNavigate={onNavigate}
       links={[
         {
@@ -87,7 +88,6 @@ it('opens search and follows navigation links without reloading', async () => {
           label: 'Triggers',
           icon: <IconGoalOutline16 />,
           route: { kind: 'triggers' },
-          current: true,
         },
       ]}
     />,
@@ -115,7 +115,6 @@ it('leaves a modified click on a navigation link to the browser', () => {
           label: 'Triggers',
           icon: <IconGoalOutline16 />,
           route: { kind: 'triggers' },
-          current: false,
         },
       ]}
     />,
@@ -242,7 +241,8 @@ it('keeps current page links highlighted without adding a Settings destination',
       collapsed={false}
       account="Account"
       onNavigate={onNavigate}
-      links={consoleLinks({ kind: 'artifacts' }, true, true)}
+      route={{ kind: 'artifacts' }}
+      links={consoleLinks(true, true)}
     />,
   );
   const artifacts = screen.getByRole('link', { name: 'Artifacts' });
