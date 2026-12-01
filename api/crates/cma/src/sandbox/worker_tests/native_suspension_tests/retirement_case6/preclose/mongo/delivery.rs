@@ -215,3 +215,173 @@ async fn retirement_capture_survives_ordinary_parent_save_and_lease_renewal() {
     assert_eq!(fixture.snapshot().await, committed);
     fixture.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_settles_all_sources_and_retries_only_remaining_exact_keys() {
+    use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
+    use layer2_core::rfc3339_at;
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxStatus, TypedFailure};
+    use mongodb::bson::{doc, Document};
+    use std::time::SystemTime;
+
+    let fixture = SealedFixture::open("credential_sources").await;
+    let mut parent = fixture.parent.clone();
+    let now = SystemTime::now();
+    let now_ms = DateTime::now().timestamp_millis();
+    parent.status = SandboxStatus::Failed;
+    parent.failure = Some(TypedFailure {
+        class: "provisioning_failed".into(),
+        detail: "synthetic migrated failure".into(),
+    });
+    parent.work.next_fence = 2;
+    parent.credential.delivered = true;
+    parent.credential.key_generation = 2;
+    parent.credential.current = Some(SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "fixture-current-key".into(),
+        provider_state_version: 1,
+        issued_at: rfc3339_at(now),
+        expires_at: rfc3339_at(now + Duration::from_secs(3_600)),
+        grant_fingerprint: "a".repeat(64),
+    });
+    let mut pending = parent.credential.current.clone().unwrap();
+    pending.generation = 2;
+    pending.provider_key_id = "fixture-pending-key".into();
+    parent.credential.pending = Some(pending);
+    parent
+        .credential
+        .queue_revoke("fixture-earlier-key".into(), rfc3339_at(now));
+    parent.revision += 1;
+    fixture
+        .store
+        .save_sandbox(fixture.parent.revision, parent.clone())
+        .await
+        .unwrap();
+    seed_accepted_mint(&fixture.database, &parent, "fixture-replayed-mint").await;
+    let shard = sandbox_shard_id(parent.id.as_str());
+    fixture
+        .database
+        .collection::<Document>("sandboxes")
+        .update_one(
+            doc! { "_id": parent.id.as_str() },
+            doc! { "$set": { "owner_slot_released": true, "shard_id": i32::from(shard) } },
+        )
+        .await
+        .unwrap();
+    fixture.database.collection::<Document>("sandbox_credentials").insert_one(doc! {
+        "_id": "fixture-custody-entry", "sandbox_id": parent.id.as_str(), "owner": parent.owner.as_str(),
+        "provider_key_id": "fixture-custody-key", "generation": 3_i64,
+    }).await.unwrap();
+    let prior_keys = vec![
+        "fixture-custody-key".to_owned(),
+        "fixture-earlier-key".into(),
+        "fixture-pending-key".into(),
+    ];
+    let prior_key = cma_service_migrations::lifecycle_v2::debt_key(
+        parent.id.as_str(),
+        CompensationDebtKind::CredentialRevoke.as_str(),
+        1,
+    );
+    // U4 recorded these key IDs under the original lease-less release fence.
+    fixture
+        .database
+        .collection::<Document>("outbox_debts")
+        .insert_one(doc! {
+            "_id": &prior_key, "debt_key": &prior_key, "sandbox_id": parent.id.as_str(),
+            "owner_id": parent.owner.as_str(), "kind": "credential_revoke", "op_fence": 1_i64,
+            "status": "pending", "payload": { "legacy_provider_key_ids": &prior_keys },
+            "attempts": 0_i32, "next_attempt_at_ms": now_ms, "created_at_ms": now_ms,
+            "shard_id": i32::from(shard),
+        })
+        .await
+        .unwrap();
+    let outbox = fixture.store.outbox_debts();
+
+    let receipt = fixture.seal().await;
+    let sealed = fixture.snapshot().await;
+    assert!(sealed.parent.get_bool("owner_slot_released").unwrap());
+    let buckets = [sandbox_shard_id(parent.id.as_str())];
+    let now_ms = DateTime::now().timestamp_millis();
+    let debts = outbox.due_in(&buckets, now_ms, 8).await.unwrap();
+    let prior = debts
+        .iter()
+        .find(|debt| debt.debt_key == prior_key)
+        .unwrap();
+    let fresh = debts
+        .iter()
+        .find(|debt| {
+            debt.kind == CompensationDebtKind::CredentialRevoke && debt.debt_key != prior_key
+        })
+        .unwrap();
+    assert_eq!(prior.origin_fence, Some(1));
+    assert_eq!(
+        prior.payload,
+        DebtPayload::MigratedCredential {
+            mint: None,
+            key_ids: prior_keys,
+            unobserved: false,
+        }
+    );
+    assert_eq!(fresh.origin_fence, Some(receipt.op_fence));
+    let DebtPayload::Credentials(targets) = &fresh.payload else {
+        panic!("seal must add the exact mint and current key");
+    };
+    assert_eq!(targets.len(), 2);
+    assert!(targets.contains(&CredentialTarget::Key {
+        provider_identity: "a".repeat(64),
+        provider_key_id: "fixture-current-key".into(),
+    }));
+    assert!(targets.contains(&CredentialTarget::Mint {
+        mint_op_id: "fixture-replayed-mint".into(),
+        provider_identity: "a".repeat(64),
+        request_digest: "b".repeat(64),
+    }));
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(fresh, "fixture-active-worker", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the active key group must be claimable");
+    };
+    assert_eq!(
+        outbox
+            .finish_claim(
+                &claim,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-current-key-confirmed".into()
+                },
+                now_ms
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
+    );
+
+    let peer =
+        crate::store::MongoSandboxStore::open(fixture.database.client(), fixture.database.name())
+            .await
+            .unwrap();
+    let retry = peer
+        .outbox_debts()
+        .due_in(&buckets, now_ms, 8)
+        .await
+        .unwrap();
+    let remaining: Vec<_> = retry
+        .iter()
+        .filter(|debt| debt.kind == CompensationDebtKind::CredentialRevoke)
+        .collect();
+    assert_eq!(remaining, [prior]);
+    assert_eq!(
+        peer.seal_retirement(&fixture.request("fixture-credential-successor"))
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    let after = fixture.snapshot().await;
+    assert_eq!(after.parent, sealed.parent);
+    assert_eq!(after.hierarchy, sealed.hierarchy);
+    assert_eq!(after.quota, sealed.quota);
+    fixture.database.drop().await.unwrap();
+}
