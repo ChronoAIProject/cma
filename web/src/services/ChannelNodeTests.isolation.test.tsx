@@ -138,7 +138,7 @@ it('never shows a producer test result under the consumer test action after swit
 
   // Open the Telegram producer node and run Check configuration.
   const producerNode = await screen.findByRole('button', {
-    name: 'Producer: Telegram (NyxID relay)',
+    name: /^Producer: Telegram, NyxID relay,/,
   });
   fireEvent.click(producerNode);
   const producerDialog = screen.getByRole('dialog', { name: 'Telegram' });
@@ -157,7 +157,7 @@ it('never shows a producer test result under the consumer test action after swit
 
   // Close the producer dialog and open the untested Default consumer node.
   fireEvent.click(within(producerDialog).getByRole('button', { name: 'Close' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Consumer: Default consumer (nyxbot)' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Consumer: Default consumer, nyxbot,/ }));
 
   const consumerDialog = screen.getByRole('dialog', { name: 'Default consumer' });
   const consumerTests = within(consumerDialog).getByRole('region', { name: 'Node test' });
@@ -182,7 +182,9 @@ it('never shows a producer test result under the consumer test action after swit
 
   // Switch to an untested second consumer: neither producer nor default consumer results appear.
   fireEvent.click(within(consumerDialog).getByRole('button', { name: 'Close' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Consumer: Secondary consumer (cma_codex)' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: /^Consumer: Secondary consumer, cma_codex,/ }),
+  );
   const secondaryDialog = screen.getByRole('dialog', { name: 'Secondary consumer' });
   const secondaryTests = within(secondaryDialog).getByRole('region', { name: 'Node test' });
   expect(within(secondaryTests).getByRole('button', { name: 'Send test event' })).toBeEnabled();
@@ -195,7 +197,7 @@ it('never shows a producer test result under the consumer test action after swit
 
   // Switch to an untested second producer: neither Telegram's nor Default consumer's result appears.
   fireEvent.click(within(secondaryDialog).getByRole('button', { name: 'Close' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Producer: WhatsApp (NyxID relay)' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Producer: WhatsApp, NyxID relay,/ }));
   const secondProducerDialog = screen.getByRole('dialog', { name: 'WhatsApp' });
   const secondProducerTests = within(secondProducerDialog).getByRole('region', {
     name: 'Node test',
@@ -224,7 +226,7 @@ it('never shows a producer test result under the consumer test action after swit
 
   // Reopen Default consumer: only its own consumer result is retained.
   fireEvent.click(within(reopenedProducer).getByRole('button', { name: 'Close' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Consumer: Default consumer (nyxbot)' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Consumer: Default consumer, nyxbot,/ }));
   const reopenedConsumer = screen.getByRole('dialog', { name: 'Default consumer' });
   const reopenedConsumerTests = within(reopenedConsumer).getByRole('region', { name: 'Node test' });
   expect(within(reopenedConsumerTests).getByText('Consumer test reply')).toBeVisible();
