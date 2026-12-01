@@ -48,7 +48,6 @@ impl WorkspaceEffectState {
         Ok(Self {
             originating_fence: lease.op_fence,
             lease,
-            initialization_discarded: false,
             target: None,
             agents: Vec::new(),
             worktrees: Vec::new(),

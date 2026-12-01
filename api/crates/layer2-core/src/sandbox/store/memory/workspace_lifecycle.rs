@@ -188,12 +188,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         };
         let mut next = claimed.clone();
         next.settle_prepare_recovery(&lease.op_id, Some(&failure));
-        let mut previous = state
-            .workspace_effects
-            .get(&claimed.id)
-            .cloned()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let workspace = finish_memory_effect(
+        finish_memory_effect(
             &mut state,
             next,
             WorkspaceStatus::Failed,
@@ -203,10 +198,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
                 workspace_id: claimed.id.clone(),
                 failure,
             },
-        )?;
-        previous.initialization_discarded = true;
-        state.workspace_effects.insert(claimed.id.clone(), previous);
-        Ok(workspace)
+        )
     }
 
     async fn publish_workspace_removal(
