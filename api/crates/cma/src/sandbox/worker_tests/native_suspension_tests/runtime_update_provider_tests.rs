@@ -46,6 +46,8 @@ struct RuntimeState {
     suspend_keys: BTreeMap<u64, String>,
     upgrade_key: Option<String>,
     batch: Option<RestoreAndReopenBatchReceipt>,
+    batch_attempts: usize,
+    batch_executions: usize,
 }
 
 impl UpdateRuntime {
@@ -77,6 +79,8 @@ impl UpdateRuntime {
                 suspend_keys: BTreeMap::new(),
                 upgrade_key: None,
                 batch: None,
+                batch_attempts: 0,
+                batch_executions: 0,
             }),
             lose_suspend: AtomicBool::new(lose_transitions),
             lose_upgrade: AtomicBool::new(lose_transitions),
@@ -90,12 +94,13 @@ impl UpdateRuntime {
         self.topology.clone()
     }
 
-    pub(super) fn mutations(&self) -> (bool, bool, bool) {
+    pub(super) fn mutations(&self) -> (usize, usize, usize, usize) {
         let state = self.state.lock().unwrap();
         (
-            !state.suspend_keys.is_empty(),
-            state.upgrade_key.is_some(),
-            state.batch.is_some(),
+            state.suspend_keys.len(),
+            usize::from(state.upgrade_key.is_some()),
+            state.batch_attempts,
+            state.batch_executions,
         )
     }
 
@@ -271,6 +276,10 @@ impl SandboxAdapter for UpdateRuntime {
             assert_eq!(identity.generation, state.generation);
             assert_eq!(identity.boot_id, state.boot);
             assert_eq!(identity.home_identity, self.topology.home_identity);
+            state.batch_attempts += 1;
+            if state.batch.is_none() {
+                state.batch_executions += 1;
+            }
             let receipt = state
                 .batch
                 .get_or_insert_with(|| RestoreAndReopenBatchReceipt {

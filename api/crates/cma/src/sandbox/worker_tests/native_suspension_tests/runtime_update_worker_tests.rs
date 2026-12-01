@@ -313,6 +313,7 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
             events.len() + 1
         );
     }
+    assert_eq!(adapter.mutations(), (1, 1, 2, 1));
     if !release_race {
         let active = store.get_sandbox(&original.id).await.unwrap().unwrap();
         verify_pause_and_revive_on_updated_image(&worker, &store, &custody, &active, &agent).await;
@@ -321,7 +322,6 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         store.get_worktree(&agent.worktree_id).await.unwrap(),
         Some(worktree)
     );
-    assert_eq!(adapter.mutations(), (true, true, true));
     assert_eq!(adapter.topology(), home_topology);
     client.database(&db).drop().await.unwrap();
 }
