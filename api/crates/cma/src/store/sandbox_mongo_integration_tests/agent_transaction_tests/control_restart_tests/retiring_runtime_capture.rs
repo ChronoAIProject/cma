@@ -1,8 +1,15 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
+use crate::outbox::home::{tests::settle_claimed_home, HomeReleaseFailure};
 use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
-use crate::store::outbox_debts::DebtPayload;
+use crate::sandbox::{
+    sealed_retirement_worker, NativeRetirementObservation, RecordingRetirementProvider,
+};
+use crate::store::outbox_debts::{
+    AttemptError, AttemptResult, ClaimOutcome, DebtCandidate, DebtPayload, WriteDisposition,
+};
 use crate::store::{
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,
     agent_control_transaction::{
@@ -17,8 +24,8 @@ use mongodb::bson::DateTime;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn retirement_seal_keeps_the_exact_runtime_and_restart_custody_before_finality() {
-    for segmented in [false, true] {
+async fn retirement_seal_keeps_the_exact_runtime_and_restart_custody_through_finality() {
+    for (segmented, original_present) in [(false, true), (true, false)] {
         let (client, name) = database("retire_restart_seal").await;
         crate::store::MongoOperationStore::open_for_test(&client, &name)
             .await
@@ -34,26 +41,25 @@ async fn retirement_seal_keeps_the_exact_runtime_and_restart_custody_before_fina
             .await
             .unwrap()
             .unwrap();
-        let home = crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(
-            &parent.id,
-        );
-        let home_identity = home.attachment().unwrap().identity().unwrap();
-        let binding = parent.runtime.as_mut().unwrap();
-        binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
-        binding.runtime_version = home
-            .native_pool
+        let key_sha256 = "b".repeat(64);
+        let current = parent.credential.current.as_mut().unwrap();
+        current.provider_key_id = format!("provided-{key_sha256}");
+        current.expires_at.clear();
+        parent.credential.source =
+            layer2_core::sandbox::SandboxCredentialSource::Provided { key_sha256 };
+        let provider = RecordingRetirementProvider::new(&mut parent).await;
+        let home = parent
+            .lifecycle
+            .home
             .as_ref()
             .unwrap()
-            .request
-            .pool
-            .spec
-            .image
-            .uri
-            .clone();
-        parent.lifecycle.home = Some(Box::new(home));
+            .attachment()
+            .unwrap();
+        let binding = parent.runtime.as_ref().unwrap();
         parent.revision += 1;
         source.sandbox_revision = parent.revision;
-        source.runtime.runtime.home_identity = home_identity.clone();
+        source.runtime.runtime.home_identity = home.identity().unwrap();
+        source.runtime.boot_id = binding.boot_id.clone().unwrap();
         store.sandboxes.update_one(
             doc! {"_id": parent.id.as_str()},
             doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&parent).unwrap()},
@@ -79,7 +85,7 @@ async fn retirement_seal_keeps_the_exact_runtime_and_restart_custody_before_fina
             panic!("the first retirement must seal the armed restart");
         };
 
-        let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let peer = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let sealed_parent = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
         assert_eq!(sealed_parent.status, SandboxStatus::Retiring);
         assert_eq!(sealed_parent.runtime, parent.runtime);
@@ -120,17 +126,7 @@ async fn retirement_seal_keeps_the_exact_runtime_and_restart_custody_before_fina
         });
         let (debt, exact_home) = homes.next().unwrap();
         assert!(homes.next().is_none());
-        assert_eq!(
-            exact_home.home,
-            parent
-                .lifecycle
-                .home
-                .as_ref()
-                .unwrap()
-                .attachment()
-                .unwrap()
-                .request
-        );
+        assert_eq!(exact_home.home, home.request);
         assert_eq!(
             debt.debt_key,
             layer2_core::DeterministicKeyTree::new(
@@ -157,16 +153,115 @@ async fn retirement_seal_keeps_the_exact_runtime_and_restart_custody_before_fina
             peer.seal_retirement_with_wake(&retire, |_, _| {})
                 .await
                 .unwrap(),
-            RetirementOutcome::Replayed(receipt)
+            RetirementOutcome::Replayed(receipt.clone())
         );
         assert_eq!(
-            peer.get_sandbox(&parent.id).await.unwrap(),
-            Some(sealed_parent)
+            peer.get_sandbox(&parent.id).await.unwrap().as_ref(),
+            Some(&sealed_parent)
         );
+        assert_eq!(
+            peer.get_agent(&stopped.id).await.unwrap().as_ref(),
+            Some(&terminal)
+        );
+        assert_eq!(peer.agent_log(&stopped.id, 0, 50).await.unwrap(), log);
+
+        settle_confirmed_home(
+            &peer,
+            &provider,
+            debt,
+            &target,
+            &sealed_parent,
+            original_present,
+        )
+        .await;
+        let routing = DispatchRouting::fixture();
+        let worker = sealed_retirement_worker(peer.clone()).await;
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &routing)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &routing)
+                .await
+                .unwrap(),
+            0
+        );
+        let retired = peer.get_sandbox(&parent.id).await.unwrap().unwrap();
+        assert_eq!(retired.status, SandboxStatus::Retired);
+        assert!(retired.runtime.is_none());
+        assert!(retired.lifecycle.home.unwrap().released);
         assert_eq!(peer.get_agent(&stopped.id).await.unwrap(), Some(terminal));
         assert_eq!(peer.agent_log(&stopped.id, 0, 50).await.unwrap(), log);
         client.database(&name).drop().await.unwrap();
     }
+}
+
+pub(super) async fn settle_confirmed_home(
+    store: &MongoSandboxStore,
+    provider: &RecordingRetirementProvider,
+    home: &DebtCandidate,
+    target: &RetireTarget<'_>,
+    sealed: &Sandbox,
+    original_present: bool,
+) {
+    let now = DateTime::now().timestamp_millis();
+    let outbox = store.outbox_debts();
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(home, "fixture-restart-home-worker", now, now + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the original home debt must be claimable");
+    };
+    assert_eq!(claim.debt_key, home.debt_key);
+    let release = provider.home_release(home);
+    for (observation, refusal) in [
+        (
+            NativeRetirementObservation::OriginalTerminating,
+            HomeReleaseFailure::Retry(AttemptError::Unavailable),
+        ),
+        (
+            NativeRetirementObservation::Replacement,
+            HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch),
+        ),
+    ] {
+        provider.set_observation(observation);
+        assert_eq!(
+            settle_claimed_home(&release, home, &claim, &|| true).await,
+            Err(refusal)
+        );
+        assert_eq!(
+            store
+                .publish_retirement(target, now, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            RetirementPublication::Pending
+        );
+        assert_eq!(
+            store.get_sandbox(&sealed.id).await.unwrap().as_ref(),
+            Some(sealed)
+        );
+    }
+    provider.set_observation(if original_present {
+        NativeRetirementObservation::OriginalPresent
+    } else {
+        NativeRetirementObservation::OriginalAbsent
+    });
+    let result = settle_claimed_home(&release, home, &claim, &|| true)
+        .await
+        .unwrap();
+    let AttemptResult::Settled { evidence_id } = &result else {
+        panic!("the exact confirmed home requires a settlement receipt");
+    };
+    assert!(!evidence_id.is_empty());
+    assert_eq!(
+        outbox.finish_claim(&claim, result, now).await.unwrap(),
+        WriteDisposition::Applied(layer2_core::OutboxStatus::Settled)
+    );
 }
 
 async fn arm_restart(
