@@ -1,6 +1,5 @@
 //! Exercise the handoff after the atomic Ready commit, including races and recovery.
 use super::*;
-use layer2_core::sandbox::store::SandboxStore;
 use mongodb::bson;
 
 mod capacity_tests;

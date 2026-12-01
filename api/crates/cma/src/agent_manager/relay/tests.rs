@@ -19,9 +19,7 @@ use layer2_core::{
 };
 
 pub(in crate::agent_manager::relay) use cluster_fixture::preferred_member;
-pub(crate) use cluster_fixture::{
-    acquire, acquire_for_store, cluster, cluster_with_store, public_routes, Instance,
-};
+pub(crate) use cluster_fixture::{acquire, cluster, public_routes, Instance};
 use cluster_fixture::{cluster_with_capacity, cluster_with_middleware};
 use tokio::task::JoinHandle;
 pub(in crate::agent_manager::relay) use transport_auth::poke_contracts;

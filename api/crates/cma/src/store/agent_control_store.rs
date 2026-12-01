@@ -187,18 +187,14 @@ impl MongoSandboxStore {
         )>,
         layer2_core::sandbox::store::SandboxStoreError,
     > {
-        use super::agent_control_lineage::{
-            fence_control_lineage, load_control_snapshot, read_settled_agent_delete, LineageError,
-        };
-        use super::agent_control_transaction::CONTROL_UNCLAIMED;
-        use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use super::agent_control_lineage::read_settled_agent_delete;
+        use super::agent_control_transaction::delete::{log_error, paused_finality};
+        use super::agent_log_segments::transaction_scope::TransactionScope;
+        use super::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
-        use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
-        use futures_util::TryStreamExt as _;
         use layer2_core::agent_ownership::{execution_owner, PROTOCOL_VERSION};
-        use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus};
-        use layer2_core::sandbox::store::SandboxStoreError;
-        use mongodb::bson::{doc, serialize_to_bson, Document};
+        use layer2_core::sandbox::{store::SandboxStoreError, AgentStatus};
+        use mongodb::bson::doc;
 
         if !scope.accepts(candidate) || scope.protocol != PROTOCOL_VERSION {
             return Ok(None);
@@ -216,9 +212,108 @@ impl MongoSandboxStore {
             .start_session()
             .await
             .map_err(scoped_unavailable)?;
-        start_transaction(&mut tx)
+        let mut transaction = TransactionScope::start(&mut tx)
             .await
             .map_err(scoped_unavailable)?;
+        let Some(StagedAgentControl {
+            snapshot,
+            lease,
+            status,
+        }) = transaction
+            .stage_agent_control_claim(self, candidate, scope.member_instance_id, now)
+            .await?
+        else {
+            tx.abort_guarded().await.map_err(scoped_unavailable)?;
+            return Ok(None);
+        };
+        let offline = status == AgentStatus::Deleting
+            && snapshot.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
+            && snapshot.sandbox.runtime.is_none();
+        let history = if offline {
+            let result = async {
+                let finality = paused_finality(self, &mut transaction, &snapshot).await?;
+                self.settle_child_delete(
+                    &mut transaction,
+                    &AgentControlTarget::from(&snapshot.agent),
+                    &lease,
+                    finality,
+                    &layer2_core::rfc3339_at(now),
+                )
+                .await
+                .map_err(log_error)
+            }
+            .await;
+            match result {
+                Ok((
+                    cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+                    Some(history),
+                )) => Some(history),
+                Ok(_) => {
+                    tx.abort_guarded().await.map_err(scoped_unavailable)?;
+                    return Ok(None);
+                }
+                Err(error) => {
+                    tx.abort_guarded().await.map_err(scoped_unavailable)?;
+                    return Err(error);
+                }
+            }
+        } else {
+            None
+        };
+        match commit_transaction(&mut tx).await {
+            CommitOutcome::Committed if offline => Ok(None),
+            CommitOutcome::Committed => Ok(Some((
+                snapshot.agent,
+                snapshot.sandbox,
+                snapshot.workspace,
+                snapshot.worktree,
+                lease,
+                status,
+                owner.epoch,
+            ))),
+            CommitOutcome::Retry(_) => Ok(None),
+            CommitOutcome::Unknown(error) if offline => {
+                let (Some(at), Some(history)) = (tx.operation_time(), history.as_ref()) else {
+                    return Err(scoped_unavailable(error));
+                };
+                let settled = read_settled_agent_delete(
+                    self,
+                    &snapshot.agent,
+                    &lease,
+                    doc! {"agent_delete_finality.kind": "offline"},
+                    at,
+                    history,
+                )
+                .await?;
+                if settled {
+                    Ok(None)
+                } else {
+                    Err(scoped_unavailable(error))
+                }
+            }
+            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                Err(scoped_unavailable(error))
+            }
+        }
+    }
+
+    pub(in crate::store) async fn stage_scoped_agent_control(
+        &self,
+        tx: &mut mongodb::ClientSession,
+        candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
+        member_instance_id: &str,
+        now: std::time::SystemTime,
+    ) -> Result<Option<StagedAgentControl>, layer2_core::sandbox::store::SandboxStoreError> {
+        use super::agent_control_lineage::{
+            fence_control_lineage, load_control_snapshot, LineageError,
+        };
+        use super::agent_control_transaction::CONTROL_UNCLAIMED;
+        use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+        use futures_util::TryStreamExt as _;
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus};
+        use layer2_core::sandbox::store::SandboxStoreError;
+        use mongodb::bson::{doc, serialize_to_bson, Document};
+
         let mut query = control_status_filter();
         query.extend(doc! {
             "_id": candidate.id.as_str(), "sandbox_id": candidate.sandbox_id.as_str(),
@@ -231,16 +326,15 @@ impl MongoSandboxStore {
                 doc! {"$match": query},
                 doc! {"$set": {"control_claim_time": "$$NOW"}},
             ])
-            .session(&mut tx)
+            .session(&mut *tx)
             .await
             .map_err(scoped_unavailable)?;
         let Some(row): Option<Document> = cursor
-            .stream(&mut tx)
+            .stream(&mut *tx)
             .try_next()
             .await
             .map_err(scoped_unavailable)?
         else {
-            tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(None);
         };
         let current = super::agents::read_agent(&row)?;
@@ -263,41 +357,39 @@ impl MongoSandboxStore {
                 return Err(bad());
             }
             let mut claimed = incumbent.clone();
-            claimed.owner_member = scope.member_instance_id.to_owned();
+            claimed.owner_member = member_instance_id.to_owned();
             claimed.lease_until_ms = now_ms
                 .checked_add(
                     i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).map_err(|_| bad())?,
                 )
                 .ok_or_else(bad)?;
             Some(claimed)
-        } else if incumbent.owner_member == scope.member_instance_id {
+        } else if incumbent.owner_member == member_instance_id {
             incumbent
                 .reacquire_expired(now_ms)
                 .or_else(|| incumbent.renew(now_ms))
         } else if incumbent.lease_until_ms <= now_ms {
-            incumbent.take_over(scope.member_instance_id.into(), now_ms)
+            incumbent.take_over(member_instance_id.into(), now_ms)
         } else {
             None
         };
         let Some(lease) = successor else {
-            tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(None);
         };
-        let snapshot =
-            load_control_snapshot(self, &AgentControlTarget::from(&current), &mut tx, false)
-                .await
-                .map_err(|error| match error {
-                    LineageError::Driver(error) => scoped_unavailable(error),
-                    LineageError::Domain(_) => SandboxStoreError::Conflict,
-                    LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
-                })?;
-        self.fence_agent_effect_transaction(&current.id, &mut tx)
+        let snapshot = load_control_snapshot(self, &AgentControlTarget::from(&current), tx, false)
+            .await
+            .map_err(|error| match error {
+                LineageError::Driver(error) => scoped_unavailable(error),
+                LineageError::Domain(_) => SandboxStoreError::Conflict,
+                LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail),
+            })?;
+        self.fence_agent_effect_transaction(&current.id, tx)
             .await
             .map_err(|error| match error {
                 super::agent_ownership::FenceError::Driver(error) => scoped_unavailable(error),
                 super::agent_ownership::FenceError::Domain(error) => error,
             })?;
-        fence_control_lineage(self, &snapshot, &lease.op_id, &mut tx)
+        fence_control_lineage(self, &snapshot, &lease.op_id, tx)
             .await
             .map_err(|error| match error {
                 LineageError::Driver(error) => scoped_unavailable(error),
@@ -324,69 +416,18 @@ impl MongoSandboxStore {
                     "$set": {"op_lease": serialize_to_bson(&lease).map_err(|_| bad())?},
                 },
             )
-            .session(&mut tx)
+            .session(&mut *tx)
             .await
             .map_err(scoped_unavailable)?
             .matched_count;
         if matched != 1 {
-            tx.abort_guarded().await.map_err(scoped_unavailable)?;
             return Ok(None);
         }
-        let offline = status == AgentStatus::Deleting
-            && snapshot.sandbox.status == layer2_core::sandbox::SandboxStatus::Paused
-            && snapshot.sandbox.runtime.is_none();
-        if offline {
-            use super::agent_control_transaction::delete::paused_finality;
-            use cma_am_mongo_primitives::guarded::TransitionOutcome;
-
-            let result = async {
-                let finality = paused_finality(self, &mut tx, &snapshot).await?;
-                self.settle_child_delete(
-                    &mut tx,
-                    &AgentControlTarget::from(&snapshot.agent),
-                    &lease,
-                    finality,
-                    &layer2_core::rfc3339_at(now),
-                )
-                .await
-            }
-            .await;
-            if result != Ok(TransitionOutcome::Applied) {
-                tx.abort_guarded().await.map_err(scoped_unavailable)?;
-                result?;
-                return Ok(None);
-            }
-        }
-        match commit_transaction(&mut tx).await {
-            CommitOutcome::Committed if offline => Ok(None),
-            CommitOutcome::Committed => Ok(Some((
-                snapshot.agent,
-                snapshot.sandbox,
-                snapshot.workspace,
-                snapshot.worktree,
-                lease,
-                status,
-                owner.epoch,
-            ))),
-            CommitOutcome::Retry(_) => Ok(None),
-            CommitOutcome::Unknown(error) if offline => {
-                let settled = read_settled_agent_delete(
-                    self,
-                    &snapshot.agent,
-                    &lease,
-                    doc! {"agent_delete_finality.kind": "offline"},
-                )
-                .await?;
-                if settled {
-                    Ok(None)
-                } else {
-                    Err(scoped_unavailable(error))
-                }
-            }
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                Err(scoped_unavailable(error))
-            }
-        }
+        Ok(Some(StagedAgentControl {
+            snapshot,
+            lease,
+            status,
+        }))
     }
 
     pub(crate) async fn scoped_agent_control_custody(
@@ -425,4 +466,10 @@ fn scoped_unavailable(
     error: mongodb::error::Error,
 ) -> layer2_core::sandbox::store::SandboxStoreError {
     layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
+}
+
+pub(in crate::store) struct StagedAgentControl {
+    snapshot: super::agent_control_lineage::ControlSnapshot,
+    lease: layer2_core::sandbox::lifecycle::ActiveOpLease,
+    status: layer2_core::sandbox::AgentStatus,
 }
