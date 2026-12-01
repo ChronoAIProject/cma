@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
+use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
+
 use crate::profiles::store::InMemoryProfileStore;
 use crate::{Authorization, Caller, Capability, SandboxId, ServiceId, SubjectId};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::{checkpoint, sandbox};
 use super::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxStore};
 use super::*;
@@ -46,13 +49,17 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
         assert_eq!(outcome.sandbox.status, SandboxStatus::Provisioning);
         assert_eq!(outcome.sandbox.failure, None);
         assert_eq!(outcome.sandbox.runtime, runtime);
-        assert_eq!(
-            outcome.sandbox.work.step,
-            SandboxWorkStep::MintInitialCredential
-        );
+        let lease = outcome.sandbox.operation_lease().unwrap();
+        failed
+            .validate_operation_successor(lease, MajorOpKind::ProvisionSandbox)
+            .unwrap();
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert_eq!(outcome.sandbox.work.execution, failed.work.execution);
         assert_eq!(outcome.sandbox.work.attempts, 0);
         assert_eq!(outcome.sandbox.work.lease, None);
         assert_eq!(outcome.sandbox.revision, failed.revision + 1);
+        let mut lifecycle = outcome.sandbox.lifecycle.clone();
+        lifecycle.op_lease = failed.operation_lease().cloned();
         assert_eq!(
             (
                 outcome.sandbox.id.clone(),
@@ -61,7 +68,7 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
                 outcome.sandbox.origin.clone(),
                 outcome.sandbox.profile.clone(),
                 outcome.sandbox.credential.clone(),
-                outcome.sandbox.lifecycle.clone(),
+                lifecycle,
             ),
             identity
         );
@@ -69,27 +76,24 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
 }
 
 #[tokio::test]
-async fn launch_repair_preserves_legacy_unknown_runtime_generation() {
+async fn launch_repair_refuses_legacy_unknown_runtime_generation() {
     let (service, store) = fixture();
     let failed = admit_failed(&store, "legacy", "launch-legacy", |value| {
         value.runtime.as_mut().unwrap().provision_generation = None;
         value.lifecycle.runtime_generation_high_water = 0;
     })
     .await;
-    let repaired = service
-        .repair_service_grant_for_launch(
-            &caller("owner", [Capability::LaunchTriggers]),
-            &failed.id,
-            "launch-legacy",
-        )
-        .await
-        .unwrap();
     assert_eq!(
-        repaired.disposition,
-        SandboxLaunchCommandDisposition::Scheduled
+        service
+            .repair_service_grant_for_launch(
+                &caller("owner", [Capability::LaunchTriggers]),
+                &failed.id,
+                "launch-legacy",
+            )
+            .await,
+        Err(SandboxServiceError::InvalidState)
     );
-    assert_eq!(repaired.sandbox.runtime, failed.runtime);
-    assert_eq!(repaired.sandbox.lifecycle.runtime_generation_high_water, 0);
+    assert_eq!(store.get_sandbox(&failed.id).await.unwrap(), Some(failed));
 }
 
 #[tokio::test]
@@ -156,11 +160,13 @@ async fn launch_repair_rejects_every_non_worker_failure_shape() {
             value.credential.sign_in = SandboxSignInState::Complete;
         }),
         ("work", |value| {
-            value.work.step = SandboxWorkStep::RunInstall;
+            value.work.attempts = 1;
         }),
         ("lifecycle", |value| value.lifecycle.next_authority = 2),
         ("replacement", |value| {
-            value.runtime.as_mut().unwrap().provision_generation = Some(2);
+            let runtime = value.runtime.as_mut().unwrap();
+            runtime.provision_generation = Some(2);
+            runtime.boot_id = None;
             value.lifecycle.runtime_generation_high_water = 2;
         }),
         ("highwater", |value| {
@@ -209,10 +215,7 @@ async fn launch_repair_replays_only_post_install_progress_and_active_completion(
     active.status = SandboxStatus::Active;
     active.credential = ready.credential;
     active.credential.reaches = vec![ServiceId::new("github")];
-    active
-        .work
-        .schedule(SandboxWorkStep::WaitForCredentialRotation, FAILED_AT.into());
-    active.updated_at = FAILED_AT.into();
+    assert!(active.in_flight_operation().is_none());
     active.revision += 1;
     store
         .save_sandbox(active.revision - 1, active.clone())
@@ -388,20 +391,56 @@ async fn admit_failed(
         detail: "github".into(),
     });
     failed.runtime = Some(RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("b".repeat(32)),
         runtime_id: format!("runtime-{suffix}"),
         runtime_version: "image-v1".into(),
         provision_generation: Some(1),
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
+    failed.lifecycle.home = Some(Box::new(retained_launch_home(&failed.id)));
     failed.work = SandboxWorkState::settled(FAILED_AT.into());
+    failed.work.execution = Some(ProvisioningExecution::default());
+    let admitted_at_ms =
+        i64::try_from(crate::seconds_from_rfc3339(CREATED_AT).unwrap()).unwrap() * 1000;
+    failed.hydrate_operation_lease(ActiveOpLease::successor(
+        failed.operation_lease(),
+        format!("fixture-provision-{suffix}"),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-member".into(),
+        admitted_at_ms,
+    ));
+    assert!(failed.operation_lease().is_some());
     failed.updated_at = FAILED_AT.into();
     failed.revision = 2;
     mutate(&mut failed);
     failed.validate().unwrap();
     store.save_sandbox(1, failed.clone()).await.unwrap();
     failed
+}
+
+fn retained_launch_home(id: &SandboxId) -> SandboxHome {
+    let mut home = SandboxHome::reserve(
+        id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 8,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-seed".into(),
+        },
+    )
+    .unwrap();
+    home.request.scope = Some(HomeVolumeScope::from_authority("fixture", &["launch"]).unwrap());
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-home".into(),
+        storage_generation: "fixture-home-generation".into(),
+    })
+    .unwrap();
+    home
 }
 
 async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &str) -> Sandbox {
