@@ -17,6 +17,7 @@ use super::*;
 
 const BOUND_AT: &str = "2026-09-05T00:00:30Z";
 const WORKSPACE_PIN: &str = "op_create_workspace";
+const WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
 const ADDITIONAL_WORKSPACE_PINS: &str = "op_create_additional_workspaces";
 
 #[tokio::test]
@@ -102,6 +103,15 @@ async fn check_concurrent_repair(
         assert_refuses_missing_epoch(&store, &failed).await;
         assert_repair_rolls_back_when_event_is_rejected(&store, &failed).await;
         assert_refuses_occupied_default(&store, &failed, &default).await;
+        let removed = store
+            .sandboxes
+            .update_one(
+                doc! { "_id": failed.id.as_str(), "status": "failed" },
+                doc! { "$unset": { WORKSPACE_PIN: "" } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(removed.modified_count, 1);
     }
 
     let results = futures_util::future::join_all((0..16).map(|_| {
@@ -139,6 +149,12 @@ async fn check_concurrent_repair(
     assert_eq!((scheduled, replayed), (1, 15));
     let row = sandbox_row(&replacement, &failed).await;
     assert_eq!(row.get_document(WORKSPACE_PIN).unwrap(), &pin);
+    let lineage = row.get_document(WORKSPACE_LINEAGE).unwrap();
+    assert_eq!(
+        lineage.get_str("op_id").unwrap(),
+        format!("create:{}", failed.id)
+    );
+    assert_eq!(lineage.get_i64("originating_fence").unwrap(), 1);
     assert_eq!(
         replacement.get_workspace(&requested.id).await.unwrap(),
         Some(requested)
@@ -244,6 +260,110 @@ async fn check_concurrent_repair(
             Some(guard)
         );
     }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn launch_repair_requires_original_workspace_lineage_from_a_later_lease() {
+    let (client, name) = database("launch_repair_lineage").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let profiles = install_workspace_profiles(&client, &name, false).await;
+    let launch_id = "launch-lineage";
+    let (failed, _) = fail_launch(
+        &store,
+        "lineage",
+        launch_id,
+        true,
+        SandboxCredentialSource::Managed,
+        true,
+        &profiles,
+    )
+    .await;
+    let command = || {
+        SandboxLaunchCommand::repair_service_grant(
+            failed.id.clone(),
+            failed.owner.clone(),
+            launch_id.into(),
+            MINUTE.into(),
+        )
+    };
+    let original = failed.operation_lease().unwrap();
+    let SandboxLaunchCommandResult::Accepted(first) = store
+        .schedule_sandbox_launch_command(command())
+        .await
+        .unwrap()
+    else {
+        panic!("the original cold lease qualifies the missing Workspace pin");
+    };
+    let first_row = sandbox_row(&store, &failed).await;
+    let pin = first_row.get_document(WORKSPACE_PIN).unwrap();
+    let lineage = first_row.get_document(WORKSPACE_LINEAGE).unwrap();
+    let original_id = format!(
+        "wks_{}",
+        original
+            .effect_keys(failed.id.as_str())
+            .supervisor_operation_key("default-workspace")
+    );
+    assert_eq!(pin.get_str("id").unwrap(), original_id);
+    let later = first.sandbox.operation_lease().unwrap();
+    assert_ne!(later.op_id, original.op_id);
+
+    // Seed a retained Failed row after a later repair, preserving its lease.
+    let update = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": failed.id.as_str(), "status": "provisioning" },
+            doc! {
+                "$set": {
+                    "status": "failed",
+                    "failure": mongodb::bson::serialize_to_document(failed.failure.as_ref().unwrap()).unwrap(),
+                },
+                "$inc": { "revision": 1_i64 },
+                "$unset": { WORKSPACE_PIN: "", WORKSPACE_LINEAGE: "" },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(update.modified_count, 1);
+    let before = sandbox_row(&store, &failed).await;
+    let events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
+    assert_eq!(
+        store.schedule_sandbox_launch_command(command()).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(sandbox_row(&store, &failed).await, before);
+    assert_eq!(
+        store.sandbox_events(&failed.id, 0, 20).await.unwrap(),
+        events
+    );
+
+    let restored = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": failed.id.as_str(), "status": "failed" },
+            doc! { "$set": { WORKSPACE_LINEAGE: lineage } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored.modified_count, 1);
+    let SandboxLaunchCommandResult::Accepted(next) = store
+        .schedule_sandbox_launch_command(command())
+        .await
+        .unwrap()
+    else {
+        panic!("the retained original lineage qualifies the later repair");
+    };
+    let next_lease = next.sandbox.operation_lease().unwrap();
+    assert_eq!(next_lease.op_fence, later.op_fence + 1);
+    let row = sandbox_row(&store, &failed).await;
+    assert_eq!(row.get_document(WORKSPACE_PIN).unwrap(), pin);
+    assert_eq!(row.get_document(WORKSPACE_LINEAGE).unwrap(), lineage);
+    assert_eq!(
+        store.sandbox_events(&failed.id, 0, 20).await.unwrap().len(),
+        events.len() + 1
+    );
     client.database(&name).drop().await.unwrap();
 }
 
@@ -499,7 +619,7 @@ async fn seed_numbered_predecessor(store: &MongoSandboxStore, id: &SandboxId) ->
     let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
     let lease = ActiveOpLease::successor(
         sandbox.operation_lease(),
-        "launch-fixture-predecessor".into(),
+        format!("create:{id}"),
         MajorOpKind::ProvisionSandbox,
         "launch-fixture-am".into(),
         now_ms,
