@@ -80,14 +80,16 @@ impl MongoSandboxStore {
             .get_document("op_lease")
             .ok()
             .and_then(|lease| lease.get("op_fence"));
-        if !matches!(publication, RetainedAgentPublication::PauseAdmission)
-            && child_fence
-                .filter(|fence| {
-                    matches!(fence,
-                        Bson::Int32(value) if *value > 0
-                    ) || matches!(fence, Bson::Int64(value) if *value > 0)
-                })
-                .is_none()
+        if !matches!(
+            publication,
+            RetainedAgentPublication::PauseAdmission | RetainedAgentPublication::UpdateAdmission
+        ) && child_fence
+            .filter(|fence| {
+                matches!(fence,
+                    Bson::Int32(value) if *value > 0
+                ) || matches!(fence, Bson::Int64(value) if *value > 0)
+            })
+            .is_none()
         {
             return Err(conflict());
         }
@@ -339,12 +341,23 @@ impl MongoSandboxStore {
             .map(|value| bson::deserialize_from_bson::<ActiveOpLease>(value.clone()))
             .transpose()
             .map_err(|error| corrupt(error.to_string()))?;
+        let publication = match pause.op_kind {
+            MajorOpKind::PauseSandbox => RetainedAgentPublication::PauseAdmission,
+            MajorOpKind::UpdateSandboxImage => RetainedAgentPublication::UpdateAdmission,
+            _ => return Err(conflict()),
+        };
+        let duration =
+            i64::try_from(pause.op_kind.hard_deadline().as_millis()).map_err(|_| conflict())?;
+        let admitted_at = pause
+            .deadline_at_ms
+            .checked_sub(duration)
+            .ok_or_else(conflict)?;
         let op = ActiveOpLease::successor(
             prior.as_ref(),
             pause.op_id.clone(),
-            MajorOpKind::PauseSandbox,
+            pause.op_kind,
             pause.owner_member.clone(),
-            pause.deadline_at_ms - 30_000,
+            admitted_at,
         )
         .ok_or_else(conflict)?;
         let child = previous.id.as_str();
@@ -362,7 +375,12 @@ impl MongoSandboxStore {
                         .insert("op_fence", signed(fence, "Agent fence").map_err(corrupt)?);
                     fenced.insert("op_lease", current_lease);
                     self.publish_legacy_retained_agent(
-                        session, &fenced, previous, change, at, None,
+                        session,
+                        &fenced,
+                        previous,
+                        change,
+                        at,
+                        publication,
                     )
                     .await?;
                 }
@@ -443,40 +461,4 @@ impl MongoSandboxStore {
         }
         Ok(())
     }
-}
-
-pub(super) fn prepare_pause_agent(
-    current: &layer2_core::sandbox::Agent,
-    at: &str,
-) -> Result<layer2_core::sandbox::store::SandboxLifecycleAgentMutation, ApplyError> {
-    use layer2_core::sandbox::store::SandboxLifecycleAgentMutation;
-    use layer2_core::sandbox::{AgentLogKind, AgentStatus, AgentWorkStep};
-
-    let mut agent = current.clone();
-    let mut logs = Vec::with_capacity(2);
-    logs.extend(agent.conversation.interrupt_active_turn());
-    agent.conversation.turn_timeout = None;
-    agent
-        .transition(AgentStatus::Paused, at.to_owned(), None)
-        .map_err(|_| conflict())?;
-    logs.push(AgentLogKind::StatusChanged {
-        from: current.status,
-        to: AgentStatus::Paused,
-    });
-    agent.conversation.last_seq = agent
-        .conversation
-        .last_seq
-        .checked_add(logs.len() as u64)
-        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-    agent.work.lease = None;
-    agent.work.step = AgentWorkStep::None;
-    agent.work.next_fence = agent.work.next_fence.checked_add(1).ok_or_else(conflict)?;
-    agent
-        .validate_conversation()
-        .map_err(|error| corrupt(error.to_string()))?;
-    Ok(SandboxLifecycleAgentMutation {
-        expected_revision: current.revision,
-        agent,
-        logs,
-    })
 }

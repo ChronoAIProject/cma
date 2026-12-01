@@ -1,13 +1,14 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxReviveCause, SandboxWorkStep};
+use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
+use layer2_core::sandbox::{
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxReviveCause, SandboxWorkStep,
+};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::super::transaction::{retained_operation_fields, validate_retained_admission};
-use super::agents::prepare_pause_agent;
 use super::{
     command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
     RetainedPause, RetainedPauseCause, ReviveCredentialRenewal, SameImageRevive,
@@ -121,7 +122,7 @@ impl MongoSandboxStore {
     ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
+        use layer2_core::sandbox::AgentLogEntry;
 
         let parent = scope
             .find_one(
@@ -180,7 +181,7 @@ impl MongoSandboxStore {
                 }
                 continue;
             }
-            let change = prepare_pause_agent(previous, request.at)?;
+            let change = prepare_parked_agent(previous, request.at)?;
             let segmented = read_format(row).map_err(ApplyError::Domain)?.is_some();
             if segmented {
                 self.publish_retained_agent_in_scope(
@@ -227,6 +228,89 @@ impl MongoSandboxStore {
             }
         }
         Ok((session, pausing, lease))
+    }
+
+    /// Park the exact idle cohort after the caller stages guarded Op 8 admission.
+    /// The caller commits the returned session together with the update receipt.
+    pub(in crate::store) async fn park_idle_retained_update_agents<'session>(
+        &self,
+        mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+        sandbox: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<&'session mut ClientSession, ApplyError> {
+        use super::guarded_error;
+        use crate::store::agent_log_segments::read_format;
+        use crate::store::agents::read_agent;
+        use cma_am_mongo_primitives::guarded::FenceCheck;
+
+        if lease.op_kind != MajorOpKind::UpdateSandboxImage
+            || scope
+                .check_lifecycle_fence(&self.sandboxes, sandbox.id.as_str(), lease.op_fence)
+                .await
+                .map_err(guarded_error)?
+                != FenceCheck::Current
+        {
+            return Err(conflict());
+        }
+        let parent = scope
+            .find_one(
+                &self.sandboxes,
+                doc! {
+                    "_id": sandbox.id.as_str(), "owner": sandbox.owner.as_str(),
+                    "op_lease.op_id": &lease.op_id,
+                    "op_lease.op_fence": signed(lease.op_fence, "Sandbox fence").map_err(corrupt)?,
+                    "op_lease.op_kind": "update_sandbox_image",
+                    "op_lease.phase": "executing",
+                },
+            )
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(conflict)?;
+        let observed =
+            crate::store::sandboxes::read_sandbox(&parent).map_err(ApplyError::Domain)?;
+        if observed != *sandbox {
+            return Err(conflict());
+        }
+        let rows = self.retained_agents_in_scope(&mut scope, doc! {
+            "sandbox_id": sandbox.id.as_str(),
+            "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+        }).await?;
+        let mut parked = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let agent = read_agent(row).map_err(ApplyError::Domain)?;
+            if agent.sandbox_id != sandbox.id
+                || agent.owner != sandbox.owner
+                || agent.status != AgentStatus::Ready
+                || agent.conversation.active_turn.is_some()
+                || agent.conversation.turn_timeout.is_some()
+                || agent.work.step.is_pending()
+                || agent.requested_stop_reason.is_some()
+                || !agent.conversation.queued_messages.is_empty()
+            {
+                return Err(conflict());
+            }
+            let change = prepare_parked_agent(&agent, at)?;
+            let segmented = read_format(row).map_err(ApplyError::Domain)?.is_some();
+            if segmented {
+                self.publish_retained_agent_in_scope(
+                    &mut scope,
+                    lease,
+                    &agent,
+                    &change,
+                    at,
+                    RetainedAgentPublication::UpdateAdmission,
+                )
+                .await?;
+            }
+            parked.push((row, agent, change, segmented));
+        }
+        let session = scope.release();
+        for (row, agent, change, segmented) in parked {
+            self.fence_paused_agent(session, row, &agent, &change, lease, at, segmented)
+                .await?;
+        }
+        Ok(session)
     }
 
     /// Admit Op 7 alongside the caller's receipt, after its authorization and
@@ -301,4 +385,37 @@ impl MongoSandboxStore {
             .await?;
         Ok((next, lease))
     }
+}
+
+fn prepare_parked_agent(
+    current: &Agent,
+    at: &str,
+) -> Result<SandboxLifecycleAgentMutation, ApplyError> {
+    let mut agent = current.clone();
+    let mut logs = Vec::with_capacity(2);
+    logs.extend(agent.conversation.interrupt_active_turn());
+    agent.conversation.turn_timeout = None;
+    agent
+        .transition(AgentStatus::Paused, at.to_owned(), None)
+        .map_err(|_| conflict())?;
+    logs.push(AgentLogKind::StatusChanged {
+        from: current.status,
+        to: AgentStatus::Paused,
+    });
+    agent.conversation.last_seq = agent
+        .conversation
+        .last_seq
+        .checked_add(logs.len() as u64)
+        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    agent.work.lease = None;
+    agent.work.step = AgentWorkStep::None;
+    agent.work.next_fence = agent.work.next_fence.checked_add(1).ok_or_else(conflict)?;
+    agent
+        .validate_conversation()
+        .map_err(|error| corrupt(error.to_string()))?;
+    Ok(SandboxLifecycleAgentMutation {
+        expected_revision: current.revision,
+        agent,
+        logs,
+    })
 }

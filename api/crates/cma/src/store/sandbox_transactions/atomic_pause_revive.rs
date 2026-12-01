@@ -150,6 +150,7 @@ enum RetainedPermit {
 pub(in crate::store) enum RetainedAgentPublication<'a> {
     PauseAdmission,
     PauseCancellation,
+    UpdateAdmission,
     Revive(Option<&'a Document>),
     UpdateTarget(Option<&'a Document>),
     UpdateRollback(Option<&'a Document>),
@@ -160,6 +161,7 @@ impl<'a> RetainedAgentPublication<'a> {
         match self {
             Self::PauseAdmission => "pause.park_agent",
             Self::PauseCancellation => "pause.restore_agent",
+            Self::UpdateAdmission => "update.park_agent",
             Self::Revive(_) => "revive.publish_agent",
             Self::UpdateTarget(_) => "update.publish_target_agent",
             Self::UpdateRollback(_) => "update.publish_rollback_agent",
@@ -168,7 +170,7 @@ impl<'a> RetainedAgentPublication<'a> {
 
     fn attachment(self) -> Option<Option<&'a Document>> {
         match self {
-            Self::PauseAdmission | Self::PauseCancellation => None,
+            Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
             Self::Revive(attachment)
             | Self::UpdateTarget(attachment)
             | Self::UpdateRollback(attachment) => Some(attachment),
