@@ -134,7 +134,8 @@ async fn timeout_and_cancellation_hold_the_row_but_release_the_cursor() {
             assert_eq!(started.elapsed(), OPERATION);
         }
         assert!(reconciler.binding_holds.contains("sbx_000"));
-        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001"]);
+        // The healthy row is also read by explicit-update maintenance.
+        assert_eq!(store.keys("get"), ["sbx_000", "sbx_001", "sbx_001"]);
         assert_eq!(store.keys("pause"), ["sbx_001"]);
         // The interval begins at completion, not at the start of slow I/O.
         tokio::time::advance(Duration::from_secs(29)).await;
@@ -250,7 +251,13 @@ async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconci
         store.inner.save_sandbox(1, row).await.unwrap();
     }
     complete(&reconciler).await;
-    assert_eq!(store.keys("get"), ["sbx_001", "sbx_003"]);
+    let reads = store.keys("get");
+    let (bindings, updates) = reads.split_at(2);
+    assert_eq!(bindings, ["sbx_001", "sbx_003"]);
+    assert_eq!(
+        updates,
+        ["sbx_000", "sbx_001", "sbx_002", "sbx_003", "sbx_004"]
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -279,6 +286,7 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         })
         .await
         .unwrap();
+    let before_sweep2 = store.keys("get").len();
 
     // Sweep 2 (after backoff) still rereads sbx_000 (held) and sbx_001 (orphan runtime),
     // clears sbx_000's hold, and reclaims sbx_001's orphan runtime.
@@ -293,12 +301,14 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .iter()
         .all(|observed| observed.handle != orphan));
     let gets_after_sweep2 = store.keys("get");
+    let sweep2_reads = &gets_after_sweep2[before_sweep2..];
+    assert!(sweep2_reads.iter().any(|id| id == "sbx_001"));
     assert_eq!(
         gets_after_sweep2
             .iter()
             .filter(|id| id.as_str() == "sbx_000")
             .count(),
-        2
+        3
     );
     assert!(
         gets_after_sweep2
@@ -308,10 +318,11 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
             >= 2
     );
 
-    // Sweep 3 performs zero get_sandbox rereads for either settled retired sandbox.
+    // Sweep 3 only reads the two rows in the explicit-update pass.
     let before_sweep3 = store.keys("get").len();
+    tokio::time::advance(Duration::from_secs(30)).await;
     complete(&reconciler).await;
-    assert_eq!(store.keys("get").len(), before_sweep3);
+    assert_eq!(&store.keys("get")[before_sweep3..], ["sbx_000", "sbx_001"]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -339,6 +339,7 @@ pub(super) mod binding_fixture {
             .await
             .unwrap();
         assert_eq!(outcome.modified_count, 1);
+        current.hydrate_operation_lease(Some(current_lease.clone()));
         let observation = BindingObservation {
             sandbox: &old,
             lease: Some(&old_lease),

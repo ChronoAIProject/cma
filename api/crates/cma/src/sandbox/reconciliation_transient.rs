@@ -25,9 +25,7 @@ pub(super) enum StartupFailure {
 pub(super) fn provider_error(error: AdapterError) -> SandboxStoreError {
     let failure = match error {
         AdapterError::Unavailable(_) => Some(StartupFailure::Unavailable),
-        AdapterError::Rejected(_) | AdapterError::OperationIdentityConflict(_) => {
-            Some(StartupFailure::IdentityRefused)
-        }
+        AdapterError::OperationIdentityConflict(_) => Some(StartupFailure::IdentityRefused),
         AdapterError::AdmittedSandboxSpecDrift => Some(StartupFailure::AdmittedSandboxSpecDrift),
         AdapterError::NativePoolConfigurationDrift => {
             Some(StartupFailure::NativePoolConfigurationDrift)
