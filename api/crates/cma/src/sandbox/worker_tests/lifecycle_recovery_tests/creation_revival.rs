@@ -291,20 +291,19 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
         .unwrap();
     let mut config = WorkspaceWorkerConfig::new("new-workspace-worker", "test");
     config.retry_delay = Duration::from_secs(1);
+    let adapter = Arc::new(WorkspaceInitializationRecorder {
+        inner: harness.adapter.clone(),
+        requests: Mutex::new(Vec::new()),
+    });
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),
-            adapter: harness.adapter.clone(),
+            adapter: adapter.clone(),
         },
         config,
     );
     worker.run_one(&workspace.id, revive_at).await.unwrap();
-    assert!(!harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::PrepareWorkspace(_))));
+    assert!(adapter.requests.lock().unwrap().is_empty());
     for _ in 0..8 {
         restarted_worker(&harness, revive_at)
             .await
@@ -312,10 +311,9 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
             .await
             .unwrap();
     }
-    assert_eq!(
-        harness.stored(&active.id).await.status,
-        SandboxStatus::Active
-    );
+    let revived = harness.stored(&active.id).await;
+    assert_eq!(revived.status, SandboxStatus::Active);
+    assert!(adapter.requests.lock().unwrap().is_empty());
     let prepare_at = revive_at + Duration::from_secs(2);
     for _ in 0..2 {
         worker.run_one(&workspace.id, prepare_at).await.unwrap();
@@ -330,17 +328,66 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
             .status,
         WorkspaceStatus::Ready
     );
-    let requests = harness.backend.requests().await;
-    let restore = requests
-        .iter()
-        .position(|(_, request)| matches!(request, RequestFrame::Restore(_)))
-        .unwrap();
-    let prepare = requests
-        .iter()
-        .position(|(_, request)| matches!(request, RequestFrame::PrepareWorkspace(_)))
-        .unwrap();
-    assert!(restore < prepare);
+    let requests = adapter.requests.lock().unwrap();
+    let [initialized] = requests.as_slice() else {
+        panic!("expected one typed Workspace initialization");
+    };
+    let receiver = &initialized.provenance.as_ref().unwrap().runtime;
+    let runtime = revived.runtime.as_ref().unwrap();
+    assert_eq!(Some(receiver.generation), runtime.provision_generation);
+    assert_eq!(Some(&receiver.boot_id), runtime.boot_id.as_ref());
+    assert_eq!(
+        initialized.request.workspace.workspace_id,
+        workspace.id.as_str()
+    );
+    assert_eq!(initialized.request.setup.commands, ["mkdir -p local"]);
     let bootstraps = harness.backend.bootstrap_requests();
     assert_eq!(bootstraps.len(), 1);
     assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
+}
+
+struct WorkspaceInitializationRecorder {
+    inner: Arc<dyn SandboxAdapter>,
+    requests: Mutex<Vec<layer3_adapter::wire::v4::InitializeWorkspaceRequest>>,
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for WorkspaceInitializationRecorder {
+    fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn provision(
+        &self,
+        _: &layer3_adapter::SandboxSpec,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("Workspace initialization must reuse the revived runtime")
+    }
+
+    async fn resources(
+        &self,
+        _: &RuntimeHandle,
+    ) -> layer3_adapter::Result<layer3_adapter::ResourceReading> {
+        panic!("Workspace initialization does not need resource usage")
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        panic!("Workspace initialization must keep the revived runtime")
+    }
+
+    async fn inspect_runtime(
+        &self,
+        request: &layer3_adapter::RuntimeAdoptionRequest,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        self.inner.inspect_runtime(request).await
+    }
+
+    async fn initialize_workspace(
+        &self,
+        runtime: &RuntimeHandle,
+        request: &layer3_adapter::wire::v4::InitializeWorkspaceRequest,
+    ) -> layer3_adapter::Result<layer3_adapter::wire::v4::InitializeWorkspaceResponse> {
+        self.requests.lock().unwrap().push(request.clone());
+        self.inner.initialize_workspace(runtime, request).await
+    }
 }
