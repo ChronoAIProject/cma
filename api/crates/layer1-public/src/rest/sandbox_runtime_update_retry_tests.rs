@@ -19,7 +19,7 @@ async fn failed_update_keeps_its_pin_and_only_offers_retry_after_rollback() {
         assert_eq!(body["status"], status.as_str());
         let update = &body["runtime_update"];
         let settled = status == SandboxStatus::Paused;
-        let expected_retry = settled.then_some("runtime-v3");
+        let expected_retry = settled.then_some("runtime-v2");
         assert_eq!(update["target_version"], "runtime-v2");
         assert_eq!(update["latest_version"], "runtime-v3");
         assert_eq!(update["preserves_home"], true);
@@ -36,7 +36,7 @@ async fn failed_update_keeps_its_pin_and_only_offers_retry_after_rollback() {
                 authenticated(
                     Method::POST,
                     PATH,
-                    Some(json!({"target_version": "runtime-v2"})),
+                    Some(json!({"target_version": "runtime-v4"})),
                     Some("stale-retry"),
                 ),
             )
