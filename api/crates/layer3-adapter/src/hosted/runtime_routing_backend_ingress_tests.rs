@@ -227,16 +227,6 @@ impl HostedBackend for Recovery {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("no legacy exchange")
     }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("no agent open")
-    }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("no teardown")
     }
