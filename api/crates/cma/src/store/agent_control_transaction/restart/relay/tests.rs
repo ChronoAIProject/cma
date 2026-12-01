@@ -15,7 +15,7 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
     let mut agent = fixtures::agent();
     let conversation = "retained-conversation";
     agent.conversation.conversation_id = Some(conversation.into());
-    agent.conversation.runtime_generation = Some(2);
+    agent.conversation.runtime_generation = Some(1);
     agent.revision = 3;
     let stop_lease = ActiveOpLease::successor(
         None,

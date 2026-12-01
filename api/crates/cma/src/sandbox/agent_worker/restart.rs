@@ -235,6 +235,7 @@ impl AgentWorker {
         let generation = agent
             .conversation
             .runtime_generation
+            .and_then(|generation| generation.checked_add(1))
             .ok_or(SandboxStoreError::Conflict)?;
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());

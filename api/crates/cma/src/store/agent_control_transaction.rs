@@ -28,7 +28,7 @@ pub(in crate::store) mod delete;
 pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
-mod restart_publication;
+pub(super) mod restart_publication;
 mod restart_receipt;
 pub(super) mod restart_teardown;
 mod stop;
@@ -317,7 +317,7 @@ mod retry {
     }
 }
 
-enum ApplyError {
+pub(super) enum ApplyError {
     Domain(AgentControlStoreError),
     Driver(mongodb::error::Error),
 }

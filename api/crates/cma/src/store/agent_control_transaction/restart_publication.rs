@@ -1,27 +1,29 @@
 //! Atomically publish the restart and any terminal event from the original Stop.
 
+pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     commit_transaction, fence_control_lineage, load_control_snapshot, signed, start_transaction,
-    store_error, unavailable, unknown_control, ApplyError, CommitOutcome, DOCUMENT_SCHEMA_VERSION,
+    store_error, ApplyError, CommitOutcome, DOCUMENT_SCHEMA_VERSION,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
-    agent_log::{log_id, read_entry},
     agent_log_integrity::{
-        carry_integrity_for_revision, prepare_append, trusted_summary_at_head, TransactionLogError,
-        INTEGRITY_FIELD,
+        carry_integrity_for_revision, prepare_append, scan_complete_log_with_policy,
+        trusted_summary_at_head, IntegrityFailurePolicy, LogSummary, SemanticCheckpoint,
+        TransactionLogError, INTEGRITY_FIELD,
     },
     agent_log_segments::{
         read_format,
         transaction_scope::TransactionScope,
-        writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
+        writer_commit::{self, AggregateUpdate, PublicationInput},
     },
+    agent_log_telemetry::ScanCaller,
     sandbox_mongo::{record_bson, MongoSandboxStore},
     work_publication,
 };
 use layer2_core::sandbox::{
     store::{AgentControlStoreError, SandboxStoreError},
-    Agent, AgentLogEntry, AgentLogKind,
+    Agent, AgentLogKind,
 };
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
@@ -29,53 +31,43 @@ use mongodb::{
     ClientSession,
 };
 
-pub(super) enum RecordedRestart {
-    Segmented(Box<Recorded>),
-    Legacy(Vec<AgentLogEntry>),
-}
-
-impl RecordedRestart {
-    pub(super) async fn verify(
-        &self,
-        store: &MongoSandboxStore,
-        session: &mut ClientSession,
-    ) -> Result<(), AgentControlStoreError> {
-        let matches = match self {
-            Self::Segmented(publication) => publication
-                .matches(store, session)
-                .await
-                .map_err(store_error)?,
-            Self::Legacy(entries) => {
-                for entry in entries {
-                    let row = store
-                        .agent_log
-                        .find_one(doc! {"_id": log_id(&entry.agent_id, entry.seq)})
-                        .read_concern(ReadConcern::snapshot())
-                        .session(&mut *session)
-                        .await
-                        .map_err(unavailable)?;
-                    if row
-                        .as_ref()
-                        .map(read_entry)
-                        .transpose()
-                        .map_err(store_error)?
-                        .as_ref()
-                        != Some(entry)
-                    {
-                        return Err(unknown_control("restart publication is absent"));
-                    }
-                }
-                true
-            }
-        };
-        if !matches {
-            return Err(unknown_control("restart publication is absent"));
-        }
-        Ok(())
+async fn legacy_summary(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    row: &Document,
+    session: &mut ClientSession,
+) -> Result<LogSummary, ApplyError> {
+    if let Some(summary) = trusted_summary_at_head(store, current, row, session)
+        .await
+        .map_err(log_error)?
+        .filter(|summary| {
+            summary
+                .semantic()
+                .is_some_and(|checkpoint| checkpoint.valid)
+        })
+    {
+        return Ok(summary);
     }
+    let mut entries = Vec::new();
+    let summary = scan_complete_log_with_policy(
+        ScanCaller::RecoveryProof,
+        store,
+        &current.id,
+        current.conversation.last_seq,
+        session,
+        IntegrityFailurePolicy::ReportOnly,
+        |entry| {
+            entries.push(entry);
+            Ok(())
+        },
+    )
+    .await
+    .map_err(log_error)?;
+    let semantic = SemanticCheckpoint::from_entries(current, &entries).map_err(domain_error)?;
+    Ok(summary.with_semantic(semantic))
 }
 
-pub(super) async fn record<'session>(
+pub(in crate::store) async fn record<'session>(
     store: &MongoSandboxStore,
     mut scope: TransactionScope<'session>,
     row: &Document,
@@ -104,12 +96,7 @@ pub(super) async fn record<'session>(
 
     let session = scope.release();
     let interruption = if !input.logs.is_empty() {
-        let summary = trusted_summary_at_head(store, input.current, row, session)
-            .await
-            .map_err(log_error)?
-            .ok_or(ApplyError::Domain(
-                AgentControlStoreError::RestartTurnUnsettled,
-            ))?;
+        let summary = legacy_summary(store, input.current, row, session).await?;
         let checkpoint = summary.semantic().ok_or(ApplyError::Domain(
             AgentControlStoreError::RestartTurnUnsettled,
         ))?;

@@ -259,11 +259,12 @@ pub(super) fn plan(
     {
         return Err(AgentControlStoreError::RestartTurnUnsettled);
     }
-    let (mut next, interruption) = agent
+    let (next, interruption) = agent
         .plan_owner_restart(&current.worktree, request.requested_at.clone())
         .map_err(|_| AgentControlStoreError::Conflict)?;
     debug_assert!(interruption.is_none());
-    next.conversation.runtime_generation = Some(next_incarnation);
+    // The acceptance reserves the successor; Ready advances the Agent log and
+    // the published conversation generation together after verified attachment.
     let acceptance = AgentRestartAcceptance {
         operation_id: receipts::operation_id(&request.claim),
         agent_id: agent.id.clone(),

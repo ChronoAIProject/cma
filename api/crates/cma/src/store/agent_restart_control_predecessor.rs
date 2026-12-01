@@ -346,7 +346,7 @@ mod tests {
         assert!(taken_over.op_fence > taken_over.originating_fence());
         agent.status = AgentStatus::Restarting;
         agent.revision = accepted.revision;
-        agent.conversation.runtime_generation = Some(accepted.next_incarnation);
+        agent.conversation.runtime_generation = accepted.next_incarnation.checked_sub(1);
         accepted.agent_id = agent.id.clone();
         accepted.worktree_id = agent.worktree_id.clone();
         let source = accepted.source.as_mut().unwrap();
