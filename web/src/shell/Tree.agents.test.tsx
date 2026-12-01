@@ -31,7 +31,7 @@ it.each(['agent', 'sandbox'] as const)(
       screen.getByRole('menuitem', { name: /^Delete Sandbox status is unavailable/ }),
     ).toHaveAttribute('aria-disabled', 'true');
     expect(
-      screen.queryByRole('menuitem', { name: 'Open Sandbox to resume' }),
+      screen.queryByRole('menuitem', { name: /^Open Sandbox to resume\b/ }),
     ).not.toBeInTheDocument();
     expect(onNavigate).not.toHaveBeenCalled();
   },
@@ -61,7 +61,7 @@ it.each([
     expect(remove).toHaveTextContent(
       'Resume the Sandbox before deleting this Agent and its Worktree.',
     );
-    const resume = screen.getByRole('menuitem', { name: 'Open Sandbox to resume' });
+    const resume = screen.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     expect(resume).toHaveAttribute('href', '/sandboxes/sbx_1');
     await user.click(resume);
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
@@ -91,7 +91,7 @@ describe('Sandbox navigation tree', () => {
     expect(screen.queryByText('Automatic setup preview')).not.toBeInTheDocument();
   });
 
-  it('uses the selected Agent runtime directory and description without guessing another Agent cwd', () => {
+  it('keeps workspace paths and action targets stable when selecting an Agent with its own directory', () => {
     const items = navigationFixture().map((item) => ({
       ...item,
       workspaces: item.workspaces.map((workspace) => ({
@@ -107,10 +107,11 @@ describe('Sandbox navigation tree', () => {
     }));
     const selectedId = items[0]!.workspaces[0]!.agents[0]!.id;
     const view = renderTree({ items, route: { kind: 'agent', agentId: selectedId } });
-    expect(screen.getByText('/home/cma/project-from-codex')).toHaveAttribute(
-      'title',
-      '/home/cma/project-from-codex',
-    );
+    expect(screen.getByText('/workspaces/chrono-bot')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Options for /workspaces/chrono-bot' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('/home/cma/project-from-codex')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Agent one/ })).toBeInTheDocument();
     expect(screen.queryByText('Investigate the failing deployment')).not.toBeInTheDocument();
     view.unmount();

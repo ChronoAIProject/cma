@@ -34,7 +34,7 @@ type CardData = Record<string, unknown> & {
 type CardNode = Node<CardData, 'delivery'>;
 function Card({ data }: NodeProps<CardNode>) {
   const { value } = data;
-  const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title} (${value.subtitle})`;
+  const label = `${value.key === 'toolsets' ? 'Toolsets' : value.selection.kind === 'producer' ? 'Producer' : value.selection.kind === 'consumer' ? 'Consumer' : 'Channel'}: ${value.title}, ${value.subtitle}, ${value.detail}`;
   return (
     <>
       {value.selection.kind !== 'producer' && value.key !== 'toolsets' ? (
@@ -213,6 +213,7 @@ export function DeliveryFlowCanvas({
       style={stacked ? { minHeight: overlayHeight + nodes.length * 120 + 120 } : undefined}
     >
       <ReactFlow
+        aria-label="Delivery map"
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -228,6 +229,8 @@ export function DeliveryFlowCanvas({
         onNodeClick={onSelect ? (_event, node) => onSelect(node.data.value.selection) : undefined}
         zoomOnDoubleClick={false}
         ariaLabelConfig={{
+          // The library renders an unlabelable wrapper around already named buttons.
+          'controls.ariaLabel': undefined,
           'controls.zoomIn.ariaLabel': 'Zoom in delivery map',
           'controls.zoomOut.ariaLabel': 'Zoom out delivery map',
           'controls.fitView.ariaLabel': 'Fit delivery map',

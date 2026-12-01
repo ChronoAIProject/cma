@@ -8,8 +8,8 @@ export function ChannelNodeContent({ node: value }: { readonly node: ChannelNode
         <ChannelNodeIcon node={value} />
       </span>
       <span className="channel-map__text">
-        <strong title={value.title}>{value.title}</strong>
-        <span title={value.subtitle}>{value.subtitle}</span>
+        <strong title={value.title}>{value.title}</strong>{' '}
+        <span title={value.subtitle}>{value.subtitle}</span>{' '}
         <small title={value.detail} data-pending={value.pending || undefined}>
           {value.detail}
         </small>

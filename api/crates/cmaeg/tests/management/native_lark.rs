@@ -76,7 +76,6 @@ fn state(
     );
     state.native_lark_writes_enabled = true;
     state.native_lark_admission_enabled = true;
-    state.multi_consumer_writes_enabled = true;
     let platform = Arc::new(Platform::default());
     state.native_lark = Some(Arc::new(
         LarkClient::production()
@@ -138,7 +137,6 @@ async fn native_lark_history_opt_out_persists_with_gates_off_and_platform_unavai
         let mut disabled = enabled;
         disabled.native_lark_writes_enabled = false;
         disabled.native_lark_admission_enabled = false;
-        disabled.multi_consumer_writes_enabled = false;
         platform.unavailable.store(true, Ordering::SeqCst);
         let (base, stop, task) = serve_app(disabled).await;
         let response = update(&base, &saved, &opt_out(&input, &saved)).await;

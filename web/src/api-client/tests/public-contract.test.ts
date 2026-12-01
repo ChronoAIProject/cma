@@ -43,19 +43,22 @@ import {
 import { browserOperations, verifyNavigation } from './public-contract/navigation.js';
 import { verifyDesktopUpgrade } from './public-contract/desktop.js';
 import { request } from '../http.js';
+import { registerReplayMatrix, inventoryFile } from './public-contract/replay-matrix.js';
+import { registerOwnerReads } from './public-contract/owner-reads.js';
 
 const corpus = loadCorpus();
-// Platform Settings routes ship before their typed SDK bindings. Replay the
-// REST contract through the shared HTTP transport in the meantime.
+// These REST operations use the shared HTTP transport without an SDK method.
 const restOnlyOperations = new Set([
   'GET /api/v1/admin/settings/runtime-switches',
   'PATCH /api/v1/admin/settings/runtime-switches',
   'GET /api/v1/admin/settings/runtime-switches/changes',
   'GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}',
   'GET /api/v1/cmaeg/platform-runtime-switches',
+  'POST /api/v2/responses/{response_id}/cancel',
 ]);
 const dispatch: Record<string, Dispatch> = {
   'GET /api/v1/account/deletion': ({ client, options }) => client.accountDeletion.status(options),
+  'GET /api/v1/account/quota': ({ client, options }) => client.accountQuotas.read(options),
   'POST /api/v1/account/deletion': ({ client, body, command }) =>
     client.accountDeletion.request(body, command),
   'GET /api/v1/account/legal-consent': ({ client, options }) => client.legalConsent.status(options),
@@ -132,6 +135,7 @@ function protocolFailureCodes(fixture: ContractCase): string[] {
   }[];
   return frames.flatMap(({ event, data }) => {
     if (data.type === 'RUN_ERROR' && data.code) return [data.code];
+    if (event === 'error' && data.type === 'error' && data.code) return [data.code];
     if (
       event === 'response.failed' &&
       data.type === 'response.failed' &&
@@ -144,6 +148,9 @@ function protocolFailureCodes(fixture: ContractCase): string[] {
 }
 
 describe('shared public contract', () => {
+  registerReplayMatrix(corpus, dispatch, restOnlyOperations);
+  registerOwnerReads(corpus);
+
   it('requires every loaded fixture to have a replay path and every local refusal to exist', () => {
     for (const fixture of corpus)
       if (!browserOperations.has(fixture.operation) && !restOnlyOperations.has(fixture.operation))
@@ -156,19 +163,13 @@ describe('shared public contract', () => {
   });
 
   it('replays every required protocol failure pair through a typed wire operation', () => {
-    const inventory = JSON.parse(
-      readFileSync(
-        new URL(
-          '../../../../api/crates/layer1-public/tests/fixtures/public-contract-inventory.json',
-          import.meta.url,
-        ),
-        'utf8',
-      ),
-    ) as { operations: Record<string, { required_protocol_failures?: string[] }> };
+    const inventory = JSON.parse(readFileSync(inventoryFile, 'utf8')) as {
+      operations: Record<string, { required_protocol_failures?: string[] }>;
+    };
     const required = Object.entries(inventory.operations).flatMap(([operation, contract]) =>
       (contract.required_protocol_failures ?? []).map((code) => ({ operation, code })),
     );
-    expect(required).toHaveLength(24);
+    expect(required).toHaveLength(25);
     for (const { operation, code } of required) {
       const fixtures = corpus.filter(
         (fixture) =>

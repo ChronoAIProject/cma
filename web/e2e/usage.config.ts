@@ -13,6 +13,7 @@ export default defineConfig({
   testMatch: [
     'account-usage.check.ts',
     'account-deletion-progress.check.ts',
+    'account-quota.check.ts',
     'operations-usage.check.ts',
     'binding-holds.check.ts',
     'usage-settings.check.ts',
@@ -20,6 +21,7 @@ export default defineConfig({
     'usage-redesign.check.ts',
     'usage-allocation-labels.check.ts',
     'usage-narrow.check.ts',
+    'usage-inventory-sort.check.ts',
     'usage-history.check.ts',
     'usage-coverage.check.ts',
     'usage-evidence.check.ts',
@@ -33,6 +35,7 @@ export default defineConfig({
     'legal-consent-entry.check.ts',
     'usage-runtime-status.check.ts',
     'operations-activity-sandbox-a11y.check.ts',
+    'operations-activity-refresh.check.ts',
     'spend-controls.check.ts',
   ],
   workers: 1,

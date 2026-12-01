@@ -48,6 +48,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v1/admin/usage", &["get"]),
     ("/api/v1/admin/usage/sandboxes", &["get"]),
     ("/api/v1/documents", &["get", "post"]),
+    ("/api/v1/documents/quota", &["get"]),
     ("/api/v1/documents/{id}", &["get", "patch"]),
     ("/api/v1/documents/{id}/source", &["get"]),
     ("/api/v1/documents/{id}/revisions", &["get"]),
@@ -190,18 +191,7 @@ fn project(mut document: Value) -> Value {
         item.retain(|key, _| !METHODS.contains(&key.as_str()) || methods.contains(&key.as_str()));
     }
     document["info"]["title"] = json!("CMA Agent Manager API");
-    document["info"]["description"] = json!(
-        "Create an Agent, retain its agent_id, and use that same ID for lifecycle and Responses v2 interaction. \
-         POST /api/v1/agents returns a lifecycle operation ID; read /api/v1/agent-lifecycle/{id} for agent_id. \
-         Its workspace_id or sandbox_id options reuse an existing environment. Send messages through \
-         /api/v2/agents/{agent_id}/responses with stream:true; conversation IDs in this projection are Agent IDs. \
-         Response and command IDs identify individual turns and controls, not new Agents. \
-         Authenticate with Authorization: Bearer <NyxID access token>, or the CMA same-origin browser session cookie. \
-         Creating a new Sandbox also requires renewable owner delegation established by the existing CMA OAuth login. \
-         Preserve the same Idempotency-Key and exact request on an uncertain retry. Observe accepted work until it settles. \
-         This focused contract excludes profile authoring, administration and older interaction projections; \
-         the full compatibility document remains available at /openapi.json."
-    );
+    document["info"]["description"] = json!(DESCRIPTION);
     document["servers"] = json!([{
         "url": "/", "description": "Current CMA origin; canonical operation paths remain /api/v1 and /api/v2"
     }]);
@@ -209,6 +199,42 @@ fn project(mut document: Value) -> Value {
     prune_components(&mut document);
     document
 }
+
+const DESCRIPTION: &str = r#"Authenticate direct requests with `Authorization: Bearer <credential>`.
+Supported credentials include NyxID user access tokens and ordinary NyxID Agent Keys.
+An ordinary NyxID Agent Key (`purpose=general`) needs CMA service access and the `proxy`
+scope. Third-party apps obtain a user access token through Authorization Code with
+PKCE (S256). Request only the CMA OAuth resource with `openid roles proxy`. CMA verifies
+the credential, its scope and its current permissions.
+The CMA same-origin browser session cookie is also supported.
+
+1. Call `GET /auth/session` with the bearer credential. `authenticated: true` confirms
+   identity. `api_commands: true` indicates eligibility for independent direct bearer commands.
+   An omitted `api_commands` leaves eligibility unknown. Each operation still checks current
+   permissions and the resource ACL.
+2. Use `GET /api/v1/agents/{id}` to read an existing Agent you can access. To create an
+   Agent, use `POST /api/v1/agents` and read its lifecycle operation with
+   `GET /api/v1/agent-lifecycle/{id}` to obtain `agent_id`. The `workspace_id` or
+   `sandbox_id` option reuses an existing environment subject to its ACL. Creating a
+   new Sandbox also requires renewable owner delegation established through CMA sign-in.
+3. Send a first message with `POST /api/v2/agents/{agent_id}/responses` using the same
+   Agent ID in the path and in `conversation`, the message in `input`, and
+   `stream: true`. Wait for that turn to settle before sending a follow-up. Use the
+   same Agent for both turns and a fresh `Idempotency-Key` for each new turn.
+   Retain the response and command IDs reported for accepted work.
+4. If the stream disconnects, use `GET /api/v2/responses/{response_id}` or
+   `GET /api/v2/commands/{command_id}` to read a known result. Use
+   `GET /api/v2/responses/{response_id}/events` for read-only recovery, passing the last
+   observed sequence as `starting_after`. These reads check current authorization.
+
+If a write has an uncertain result, retry only the same operation with the original
+credential in the original credential namespace, the exact payload, and the same
+`Idempotency-Key`. The retry still requires current authorization. After a token refresh
+or a grant change, do not automatically resend the uncertain write. Keep its result
+unknown until you can verify it.
+
+This focused contract covers Agent Manager operations. The full compatibility document
+is available at `/openapi.json`."#;
 
 fn prune_tags(document: &mut Value) {
     let used: BTreeSet<String> = document["paths"]

@@ -81,12 +81,12 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   const retained = await editor.elementHandle();
   await page.getByLabel('Channel name', { exact: true }).fill('Keep this channel draft');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+  await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
   await expect(page.getByLabel('NyxID issuer', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Channel name', { exact: true })).toHaveCount(0);
   await page.getByLabel('Bot username', { exact: true }).fill('retained_bot');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await map.getByRole('button', { name: 'Consumer: Nyxbot reviewer (nyxbot)' }).click();
+  await map.getByRole('button', { name: 'Consumer: Nyxbot reviewer, nyxbot' }).click();
   await expect(page.getByLabel('NyxID issuer', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await map.getByRole('button', { name: /Channel: Team workspace/ }).click();
@@ -94,7 +94,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
     'Keep this channel draft',
   );
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+  await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
   await expect(page.getByLabel('Bot username', { exact: true })).toHaveValue('retained_bot');
   expect(await editor.evaluate((element, previous) => element === previous, retained)).toBe(true);
   await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -193,7 +193,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+  await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
   await expect(page.getByLabel('Bot username', { exact: true })).toHaveValue('retained_bot');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(map.getByText('Browse delivery nodes')).toHaveCount(0);
@@ -237,7 +237,7 @@ test('LOCAL channel map preserves node drafts and renders every producer and con
         )
         .toBeLessThan(3);
       await capture(`channel-map-${theme}-${width}.png`, theme);
-      await map.getByRole('button', { name: 'Producer: Telegram (NyxID relay)' }).click();
+      await map.getByRole('button', { name: 'Producer: Telegram, NyxID relay' }).click();
       const inspector = page.locator('.channel-inspector');
       const bounds = await page.getByRole('dialog').boundingBox();
       const height = page.viewportSize()!.height;

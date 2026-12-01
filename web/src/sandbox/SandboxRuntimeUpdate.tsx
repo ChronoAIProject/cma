@@ -157,6 +157,16 @@ export function SandboxRuntimeUpdate({
     state === 'failed' && !parked && !unresolved && !submitting && !stale && !busy
       ? failedUpdateMessage(current, current.canUpdate && !!retryTarget && !unavailable)
       : undefined;
+  const stageDetail =
+    lifecycle?.detail ??
+    (failure
+      ? undefined
+      : requesting
+        ? 'Saving your update request.'
+        : unconfirmed
+          ? 'The result of your update request has not been confirmed.'
+          : copy.detail);
+  const reasonInStage = blockedReason !== undefined && blockedReason === stageDetail;
 
   return (
     <section className="sandbox-page__band" aria-label="Runtime">
@@ -185,14 +195,13 @@ export function SandboxRuntimeUpdate({
           <p className="sandbox-recovery__title" role="status">
             {complete && !submitting && !lifecycle ? 'Runtime updated' : title}
           </p>
-          {lifecycle || !failure ? (
-            <p key={title} className="sandbox-recovery__stage">
-              {lifecycle?.detail ??
-                (requesting
-                  ? 'Saving your update request.'
-                  : unconfirmed
-                    ? 'The result of your update request has not been confirmed.'
-                    : copy.detail)}
+          {stageDetail !== undefined ? (
+            <p
+              key={title}
+              id={reasonInStage ? reasonId : undefined}
+              className="sandbox-recovery__stage"
+            >
+              {stageDetail}
             </p>
           ) : null}
           {!parked &&
@@ -214,7 +223,7 @@ export function SandboxRuntimeUpdate({
         </div>
       </div>
       <Presence>{message ? <p role="alert">{message}</p> : null}</Presence>
-      {blockedReason ? <p id={reasonId}>{blockedReason}</p> : null}
+      {blockedReason && !reasonInStage ? <p id={reasonId}>{blockedReason}</p> : null}
       {technicalDetails === 'disclosure' ? (
         <details className="sandbox-runtime-details">
           <summary>Technical details</summary>
