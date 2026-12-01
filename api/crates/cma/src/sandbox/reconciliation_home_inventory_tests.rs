@@ -337,3 +337,55 @@ async fn interrupted_inventory(provision_late: bool) {
         [local.rows[0].request.volume_id.clone()]
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn repeated_slow_runtime_inventories_preserve_owned_home_and_reclaim_orphan() {
+    use crate::sandbox::reconciliation::binding_holds::BindingResources;
+
+    let local = Homes::new("local", 2);
+    let native = Homes::new("native", 0);
+    let (store, reconciler) = reconciler(&local, &native).await;
+    let mut owned = sandbox(0);
+    owned.id = SandboxId(local.rows[0].request.sandbox_id.clone());
+    owned.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+        request: local.rows[0].request.clone(),
+        receipt: Some(local.rows[0].receipt.clone()),
+        released: false,
+        native_pool: None,
+    }));
+    store.inner.create_sandbox(owned.clone()).await.unwrap();
+    let lease = OrphanLease {
+        member_instance_id: "fixture-manager".into(),
+        placement_revision: 1,
+        fence: 1,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
+    for count in 1..=2 {
+        let mut inventory = HomeInventory::new(
+            lease.clone(),
+            BindingResources::from_global_authority([&owned], &[]),
+        );
+        inventory.install_runtime_scan(Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            Ok(Vec::new())
+        }));
+        let mut complete = false;
+        for _ in 0..20 {
+            if inventory.advance(&reconciler, &authority).await.unwrap()
+                == HomeInventoryStep::Complete
+            {
+                complete = true;
+                break;
+            }
+        }
+        assert!(complete);
+        assert_eq!(
+            *local.removed.lock().unwrap(),
+            vec![local.rows[1].request.volume_id.clone(); count],
+        );
+        assert_eq!(
+            store.inner.get_sandbox(&owned.id).await.unwrap(),
+            Some(owned.clone())
+        );
+    }
+}

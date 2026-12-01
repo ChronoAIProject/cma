@@ -44,6 +44,7 @@ pub(super) struct HomeInventory {
     homes: VecDeque<HomeVolumeAttachment>,
     runtime_scan: Option<PendingRuntimeScan>,
     runtime_proof: Option<RuntimeProof>,
+    use_exact_proof: bool,
 }
 
 enum HomeInventoryPhase {
@@ -59,6 +60,7 @@ const RELEASES_PER_PROOF: usize = 32;
 
 struct RuntimeProof {
     live_sandboxes: HashSet<String>,
+    exact_sandbox: Option<String>,
     valid_until: Instant,
     remaining: usize,
 }
@@ -70,13 +72,33 @@ impl RuntimeProof {
                 .into_iter()
                 .map(|runtime| runtime.sandbox_id)
                 .collect(),
+            exact_sandbox: None,
             valid_until: started_at + RUNTIME_PROOF_AGE,
             remaining: RELEASES_PER_PROOF,
         }
     }
 
-    fn is_current(&self) -> bool {
-        self.remaining != 0 && Instant::now() < self.valid_until
+    fn for_candidate(sandbox_id: String, present: bool, started_at: Instant) -> Self {
+        let live_sandboxes = if present {
+            HashSet::from([sandbox_id.clone()])
+        } else {
+            HashSet::new()
+        };
+        Self {
+            live_sandboxes,
+            exact_sandbox: Some(sandbox_id),
+            valid_until: started_at + RUNTIME_PROOF_AGE,
+            remaining: 1,
+        }
+    }
+
+    fn is_current_for(&self, sandbox_id: &str) -> bool {
+        self.remaining != 0
+            && Instant::now() < self.valid_until
+            && self
+                .exact_sandbox
+                .as_deref()
+                .is_none_or(|exact| exact == sandbox_id)
     }
 }
 
@@ -97,6 +119,7 @@ impl HomeInventory {
             homes: VecDeque::new(),
             runtime_scan: None,
             runtime_proof: None,
+            use_exact_proof: false,
         }
     }
 
@@ -196,9 +219,15 @@ impl HomeInventory {
                     if self
                         .runtime_proof
                         .as_ref()
-                        .is_none_or(|proof| !proof.is_current())
+                        .is_none_or(|proof| !proof.is_current_for(&home.request.sandbox_id))
                     {
-                        self.refresh_runtime_proof(reconciler).await?;
+                        if self.runtime_proof.as_ref().is_some_and(|proof| {
+                            proof.exact_sandbox.is_none() && Instant::now() >= proof.valid_until
+                        }) {
+                            self.use_exact_proof = true;
+                        }
+                        let sandbox_id = home.request.sandbox_id.clone();
+                        self.refresh_runtime_proof(reconciler, sandbox_id).await?;
                         return Ok(HomeInventoryStep::Yielded);
                     }
                     let proof = self.runtime_proof.as_mut().expect("fresh runtime proof");
@@ -223,7 +252,22 @@ impl HomeInventory {
     async fn refresh_runtime_proof(
         &mut self,
         reconciler: &SandboxReconciler,
+        sandbox_id: String,
     ) -> Result<(), SandboxStoreError> {
+        if self.use_exact_proof {
+            let started_at = Instant::now();
+            let present = tokio::time::timeout(
+                RUNTIME_PROOF_AGE,
+                reconciler.adapter.runtime_exists_for_sandbox(&sandbox_id),
+            )
+            .await
+            .map_err(|_| {
+                SandboxStoreError::Unavailable("exact runtime lookup deadline exceeded".into())
+            })?
+            .map_err(provider_error)?;
+            self.runtime_proof = Some(RuntimeProof::for_candidate(sandbox_id, present, started_at));
+            return Ok(());
+        }
         // The provider's future owns its pagination progress. Store it before
         // polling so an expired scheduling slice cannot restart the inventory.
         let scan = self.runtime_scan.get_or_insert_with(|| {
@@ -242,6 +286,7 @@ impl HomeInventory {
             self.runtime_proof = Some(RuntimeProof::new(runtime, started_at));
         } else {
             self.runtime_proof = None;
+            self.use_exact_proof = true;
         }
         Ok(())
     }
@@ -300,7 +345,7 @@ impl SandboxReconciler {
         }
         if let Some(pools) = pools {
             require_leader(guard).await?;
-            if !proof.is_current() {
+            if !proof.is_current_for(&observed.request.sandbox_id) {
                 return Ok(false);
             }
             pools
@@ -315,7 +360,7 @@ impl SandboxReconciler {
             }
         }
         require_leader(guard).await?;
-        if !proof.is_current() {
+        if !proof.is_current_for(&observed.request.sandbox_id) {
             return Ok(false);
         }
         homes
@@ -402,8 +447,8 @@ mod fixture_guard {
         let started = Instant::now();
         tokio::time::advance(RUNTIME_PROOF_AGE - Duration::from_secs(1)).await;
         let proof = RuntimeProof::new(Vec::new(), started);
-        assert!(proof.is_current());
+        assert!(proof.is_current_for("fixture"));
         tokio::time::advance(Duration::from_secs(1)).await;
-        assert!(!proof.is_current());
+        assert!(!proof.is_current_for("fixture"));
     }
 }
