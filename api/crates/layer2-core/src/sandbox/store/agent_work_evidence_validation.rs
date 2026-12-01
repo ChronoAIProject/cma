@@ -1,12 +1,8 @@
+use crate::sandbox::event::AgentPreparationStage;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{Agent, AgentEffect, AgentLogKind, AgentStatus, SandboxEventKind, Worktree};
 use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
 
-use crate::sandbox::event::AgentPreparationStage;
-use crate::sandbox::{
-    Agent, AgentCleanupDebt, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep,
-    SandboxEventKind, Worktree,
-};
-
-use super::agent_work_prepared_pair::paired_completion;
 use super::agent_work_transition_validation::PublicationKind;
 use super::agent_work_validation::stamp;
 use super::{AgentWorkMutation, SandboxStoreError};
@@ -15,253 +11,158 @@ pub const MAX_AGENT_WORK_RECEIPTS: usize = 16;
 pub const MAX_AGENT_CLEANUP_DEBT: usize = 8;
 const MAX_OPERATION_ID_BYTES: usize = 256;
 
-pub(super) fn startup_effect(step: AgentWorkStep) -> bool {
-    matches!(
-        step,
-        AgentWorkStep::AddWorktree
-            | AgentWorkStep::MaterializeHome
-            | AgentWorkStep::OpenConversation
-    )
-}
-
+/// Verify immutable evidence still retained by the aggregate.
 pub(super) fn validate_histories(
     current: &Agent,
     next: &Agent,
     appended_at: &str,
 ) -> Result<(), SandboxStoreError> {
-    validate_receipts(current, appended_at)?;
-    validate_receipts(next, appended_at)?;
-    validate_debts(current)?;
-    validate_debts(next)
-}
-
-fn validate_receipts(agent: &Agent, appended_at: &str) -> Result<(), SandboxStoreError> {
-    if agent.work.receipts.len() > MAX_AGENT_WORK_RECEIPTS {
-        return Err(SandboxStoreError::Conflict);
-    }
     let ceiling = stamp(appended_at)?;
-    let open_incarnation = agent
-        .open_process_incarnation()
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    // Initial startup cannot acquire authority over a replacement process.
-    if agent.work.step == AgentWorkStep::OpenConversation
-        && open_incarnation.is_some_and(|incarnation| incarnation > 1)
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut prior_rank = None;
-    let mut prior_stamp = None;
-    for (index, receipt) in agent.work.receipts.iter().enumerate() {
-        let rank = effect_rank(receipt.step).ok_or(SandboxStoreError::Conflict)?;
-        let completed = stamp(&receipt.completed_at)?;
-        if !valid_evidence(
-            agent,
-            receipt.step,
-            &receipt.operation_id,
-            &receipt.request_sha256,
-        ) || (closes_process(receipt.step)
-            && open_incarnation
-                .is_some_and(|incarnation| !matches_process_close(agent, receipt, incarnation)))
-            || prior_rank.is_some_and(|prior| prior >= rank)
-            || prior_stamp.is_some_and(|prior| prior > completed)
-            || completed > ceiling
-            || agent.work.receipts[..index]
-                .iter()
-                .any(|prior| prior.step == receipt.step)
+    for agent in [current, next] {
+        if agent.work.cleanup_debt.len() > MAX_AGENT_CLEANUP_DEBT
+            || agent.work.receipts.len() > MAX_AGENT_WORK_RECEIPTS
         {
             return Err(SandboxStoreError::Conflict);
         }
-        prior_rank = Some(rank);
-        prior_stamp = Some(completed);
-    }
-    Ok(())
-}
-
-fn validate_debts(agent: &Agent) -> Result<(), SandboxStoreError> {
-    if agent.work.cleanup_debt.len() > MAX_AGENT_CLEANUP_DEBT {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut prior_rank = None;
-    for (index, debt) in agent.work.cleanup_debt.iter().enumerate() {
-        let rank = effect_rank(debt.step).ok_or(SandboxStoreError::Conflict)?;
-        if !startup_effect(debt.step)
-            || !valid_evidence(agent, debt.step, &debt.operation_id, &debt.request_sha256)
-            || agent
-                .work
-                .receipts
-                .iter()
-                .any(|receipt| receipt.step == debt.step)
-            || prior_rank.is_some_and(|prior| prior >= rank)
-            || agent.work.cleanup_debt[..index]
-                .iter()
-                .any(|prior| prior.step == debt.step)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        prior_rank = Some(rank);
-    }
-    Ok(())
-}
-
-pub(super) fn validate_advance_history(
-    current: &Agent,
-    next: &Agent,
-    mutation: &AgentWorkMutation,
-    retired_process_absent: bool,
-) -> Result<(), SandboxStoreError> {
-    if paired_completion(current, next) {
-        return Ok(());
-    }
-    let receipts = &next.work.receipts;
-    if !receipts.starts_with(&current.work.receipts)
-        || receipts.len() > current.work.receipts.len() + 1
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let appended = receipts.get(current.work.receipts.len());
-    if (receipt_required(current) && !retired_process_absent) != appended.is_some() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut expected_debt = current.work.cleanup_debt.clone();
-    if retired_process_absent && current.work.step == AgentWorkStep::RemoveWorktree {
-        expected_debt.retain(|debt| debt.step != AgentWorkStep::AddWorktree);
-    }
-    if let Some(receipt) = appended {
-        if receipt.step != current.work.step
-            || receipt.completed_at != mutation.appended_at
-            || (closes_process(receipt.step)
-                && !current.open_process_incarnation().is_ok_and(|open| {
-                    open.is_some_and(|incarnation| {
-                        matches_process_close(current, receipt, incarnation)
-                    })
-                }))
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if startup_effect(receipt.step)
-            && !expected_debt
-                .iter()
-                .any(|debt| evidence_matches(debt, receipt))
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if let Some(index) = expected_debt
-            .iter()
-            .position(|debt| debt.step == receipt.step)
-        {
-            if !evidence_matches(&expected_debt[index], receipt) {
+        let mut previous = None;
+        let mut previous_open = None;
+        for receipt in &agent.work.receipts {
+            let rank = effect_rank(receipt.effect);
+            let completed = stamp(&receipt.completed_at)?;
+            if completed > ceiling
+                || previous.is_some_and(|(prior_rank, prior_time)| {
+                    prior_rank >= rank || prior_time > completed
+                })
+                || !valid_retained_effect(
+                    agent,
+                    receipt.effect,
+                    &receipt.operation_id,
+                    &receipt.request_sha256,
+                )
+            {
                 return Err(SandboxStoreError::Conflict);
             }
-            expected_debt.remove(index);
+            if receipt.effect == AgentEffect::OpenConversation {
+                previous_open =
+                    AgentProcessAction::Open.incarnation(agent.id.as_str(), &receipt.operation_id);
+            }
+            if receipt.effect == AgentEffect::CloseProcess
+                && !valid_sha256(&receipt.operation_id)
+                && previous_open.is_some_and(|incarnation| {
+                    AgentProcessAction::Close.incarnation(agent.id.as_str(), &receipt.operation_id)
+                        != Some(incarnation)
+                })
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            previous = Some((rank, completed));
         }
-        if let Some(source) = compensated_step(receipt.step) {
-            expected_debt.retain(|debt| debt.step != source);
+        if let Some(open) = &agent.work.original_open {
+            if stamp(&open.completed_at)? > ceiling
+                || agent
+                    .conversation
+                    .conversation_id
+                    .as_deref()
+                    .is_none_or(|id| !open.matches(&agent.id, id))
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        let mut previous = None;
+        for debt in &agent.work.cleanup_debt {
+            let rank = effect_rank(debt.effect);
+            if !debt.is_retirement_local()
+                || previous.is_some_and(|prior| prior >= rank)
+                || !valid_retained_effect(
+                    agent,
+                    debt.effect,
+                    &debt.operation_id,
+                    &debt.request_sha256,
+                )
+                || agent
+                    .work
+                    .receipts
+                    .iter()
+                    .any(|receipt| receipt.effect == debt.effect)
+                || agent
+                    .work
+                    .original_open
+                    .as_ref()
+                    .is_some_and(|open| open.operation_id == debt.operation_id)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            previous = Some(rank);
         }
     }
-    if next.work.cleanup_debt == expected_debt {
-        Ok(())
-    } else {
-        Err(SandboxStoreError::Conflict)
+    Ok(())
+}
+
+pub(super) fn open_intent_matches(agent: &Agent) -> bool {
+    agent.operation_lease().is_some_and(|lease| {
+        lease.op_kind == MajorOpKind::StartAgent
+            && lease.phase == OpExecPhase::Executing
+            && agent.work.cleanup_debt.iter().any(|debt| {
+                debt.is_open()
+                    && debt.operation_id
+                        == lease
+                            .effect_keys(agent.id.as_str())
+                            .supervisor_operation_key("open_agent_complete")
+                            .as_str()
+                    && valid_sha256(&debt.request_sha256)
+            })
+    })
+}
+
+fn effect_rank(effect: AgentEffect) -> u8 {
+    match effect {
+        AgentEffect::AddWorktree => 0,
+        AgentEffect::MaterializeHome => 1,
+        AgentEffect::OpenConversation => 2,
+        AgentEffect::CloseProcess => 3,
+        AgentEffect::RemoveHome => 4,
+        AgentEffect::RemoveWorktree => 5,
     }
 }
 
-fn receipt_required(agent: &Agent) -> bool {
-    match agent.work.step {
-        step if startup_effect(step) => true,
-        AgentWorkStep::CloseProcess => has_startup_evidence(agent, AgentWorkStep::OpenConversation),
-        AgentWorkStep::EnsureProcessClosed => {
-            !has_receipt(agent, AgentWorkStep::CloseProcess)
-                && has_startup_evidence(agent, AgentWorkStep::OpenConversation)
-        }
-        AgentWorkStep::RemoveHome => has_startup_evidence(agent, AgentWorkStep::MaterializeHome),
-        AgentWorkStep::RemoveWorktree => has_startup_evidence(agent, AgentWorkStep::AddWorktree),
-        _ => false,
-    }
-}
-
-fn has_receipt(agent: &Agent, step: AgentWorkStep) -> bool {
-    agent
-        .work
-        .receipts
-        .iter()
-        .any(|receipt| receipt.step == step)
-}
-
-fn has_startup_evidence(agent: &Agent, step: AgentWorkStep) -> bool {
-    has_receipt(agent, step) || agent.work.cleanup_debt.iter().any(|debt| debt.step == step)
-}
-
-fn evidence_matches(debt: &AgentCleanupDebt, receipt: &AgentWorkReceipt) -> bool {
-    debt.step == receipt.step
-        && debt.operation_id == receipt.operation_id
-        && debt.request_sha256 == receipt.request_sha256
-}
-
-fn compensated_step(step: AgentWorkStep) -> Option<AgentWorkStep> {
-    match step {
-        AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed => {
-            Some(AgentWorkStep::OpenConversation)
-        }
-        AgentWorkStep::RemoveHome => Some(AgentWorkStep::MaterializeHome),
-        AgentWorkStep::RemoveWorktree => Some(AgentWorkStep::AddWorktree),
-        _ => None,
-    }
-}
-
-fn effect_rank(step: AgentWorkStep) -> Option<u8> {
-    match step {
-        AgentWorkStep::AddWorktree => Some(0),
-        AgentWorkStep::MaterializeHome => Some(1),
-        AgentWorkStep::OpenConversation => Some(2),
-        AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed => Some(3),
-        AgentWorkStep::RemoveHome => Some(4),
-        AgentWorkStep::RemoveWorktree => Some(5),
-        _ => None,
-    }
-}
-
-fn valid_evidence(agent: &Agent, step: AgentWorkStep, operation_id: &str, sha256: &str) -> bool {
-    if effect_rank(step).is_none()
-        || operation_id.trim().is_empty()
+fn valid_retained_effect(
+    agent: &Agent,
+    effect: AgentEffect,
+    operation_id: &str,
+    digest: &str,
+) -> bool {
+    if operation_id.trim().is_empty()
         || operation_id.len() > MAX_OPERATION_ID_BYTES
-        || !valid_sha256(sha256)
+        || !valid_sha256(digest)
     {
         return false;
     }
-    let expected = match step {
-        AgentWorkStep::MaterializeHome => Some(format!("agent:{}:home:create:v1", agent.id)),
-        AgentWorkStep::OpenConversation => {
-            return AgentProcessAction::Open
-                .incarnation(agent.id.as_str(), operation_id)
-                .is_some();
+    // Guarded v4 publications independently prove the exact effect key before
+    // the first write. Historical physical receipts retain their original identity.
+    if valid_sha256(operation_id) {
+        return true;
+    }
+    match effect {
+        AgentEffect::MaterializeHome => {
+            operation_id == format!("agent:{}:home:create:v1", agent.id)
         }
-        AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed => {
-            return match AgentProcessAction::Close.incarnation(agent.id.as_str(), operation_id) {
+        AgentEffect::OpenConversation => AgentProcessAction::Open
+            .incarnation(agent.id.as_str(), operation_id)
+            .is_some(),
+        AgentEffect::CloseProcess => {
+            match AgentProcessAction::Close.incarnation(agent.id.as_str(), operation_id) {
                 Some(1) => true,
                 Some(_) => {
                     AgentCloseRequest::new(operation_id, AgentSlot::new(agent.id.as_str()))
                         .request_sha256
-                        == sha256
+                        == digest
                 }
                 None => false,
-            };
+            }
         }
-        AgentWorkStep::RemoveHome => Some(format!("agent:{}:home:remove:v1", agent.id)),
-        _ => None,
-    };
-    expected.is_none_or(|expected| expected == operation_id)
-}
-
-fn closes_process(step: AgentWorkStep) -> bool {
-    matches!(
-        step,
-        AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed
-    )
-}
-
-fn matches_process_close(agent: &Agent, receipt: &AgentWorkReceipt, incarnation: u64) -> bool {
-    AgentProcessAction::Close.incarnation(agent.id.as_str(), &receipt.operation_id)
-        == Some(incarnation)
+        AgentEffect::RemoveHome => operation_id == format!("agent:{}:home:remove:v1", agent.id),
+        AgentEffect::AddWorktree | AgentEffect::RemoveWorktree => true,
+    }
 }
 
 fn valid_sha256(value: &str) -> bool {
@@ -273,13 +174,13 @@ fn valid_sha256(value: &str) -> bool {
 
 pub(super) fn validate_evidence(
     current: &Agent,
-    worktree: &Worktree,
+    _worktree: &Worktree,
     mutation: &AgentWorkMutation,
     kind: PublicationKind,
 ) -> Result<(), SandboxStoreError> {
     let next = &mutation.agent;
     let logs_match = match kind {
-        PublicationKind::Intent => mutation.agent_logs.is_empty(),
+        PublicationKind::Intent | PublicationKind::WorkspaceBound => mutation.agent_logs.is_empty(),
         PublicationKind::StartupNotice => matches!(
             mutation.agent_logs.as_slice(),
             [AgentLogKind::SignInRequired { url, code, message }]
@@ -291,14 +192,12 @@ pub(super) fn validate_evidence(
             // Stores separately prove the retained marker in the same snapshot
             // before accepting an empty cleanup retry publication.
             super::agent_cleanup_capacity_retry(current, mutation)
-                || (current.work.step == AgentWorkStep::WaitForWorkspace
-                    && current.has_no_runtime_effects()
-                    && mutation.agent_logs.is_empty())
+                || (current.has_no_runtime_effects() && mutation.agent_logs.is_empty())
                 || (current.status == AgentStatus::Starting
                     && matches!(
                         mutation.agent_logs.as_slice(),
                         [AgentLogKind::InitialPreparationFailed { stage, .. }]
-                            if Some(*stage) == preparation_stage(current.work.step)
+                            if preparation_stage_applicable(current, *stage)
                     ))
         }
         PublicationKind::Advance => mutation.agent_logs.is_empty(),
@@ -313,7 +212,7 @@ pub(super) fn validate_evidence(
         PublicationKind::StartupFailure => matches!(
             mutation.agent_logs.as_slice(),
             [AgentLogKind::InitialPreparationFailed { stage, failure }]
-                if Some(*stage) == preparation_stage(current.work.step)
+                if preparation_stage_applicable(current, *stage)
                     && Some(failure) == next.failure.as_ref()
         ),
         PublicationKind::Stop => matches!(
@@ -343,13 +242,6 @@ pub(super) fn validate_evidence(
             mutation.sandbox_event.as_ref(),
             Some(SandboxEventKind::AgentDeleted { agent_id }) if agent_id == &next.id
         ),
-        PublicationKind::Advance if current.work.step == AgentWorkStep::RemoveWorktree => {
-            matches!(
-                mutation.sandbox_event.as_ref(),
-                Some(SandboxEventKind::WorktreeRemoved { workspace_id, worktree_id })
-                    if workspace_id == &worktree.workspace_id && worktree_id == &worktree.id
-            )
-        }
         _ => mutation.sandbox_event.is_none(),
     };
     if logs_match && event_matches {
@@ -359,16 +251,42 @@ pub(super) fn validate_evidence(
     }
 }
 
-pub(super) fn preparation_stage(step: AgentWorkStep) -> Option<AgentPreparationStage> {
-    Some(match step {
-        AgentWorkStep::WaitForWorkspace => AgentPreparationStage::WaitForWorkspace,
-        AgentWorkStep::AddWorktree => AgentPreparationStage::AddWorktree,
-        AgentWorkStep::MaterializeHome => AgentPreparationStage::MaterializeHome,
-        AgentWorkStep::InstallSkill => AgentPreparationStage::InstallSkill,
-        AgentWorkStep::OpenConversation => AgentPreparationStage::OpenConversation,
-        AgentWorkStep::PublishReady => AgentPreparationStage::PublishReady,
-        _ => return None,
-    })
+pub(super) fn preparation_stage_applicable(agent: &Agent, stage: AgentPreparationStage) -> bool {
+    if agent.status != AgentStatus::Starting {
+        return false;
+    }
+    match stage {
+        AgentPreparationStage::WaitForWorkspace => agent.has_no_runtime_effects(),
+        AgentPreparationStage::OpenConversation => open_intent_matches(agent),
+        AgentPreparationStage::PublishReady => agent.work.original_open.is_some(),
+        AgentPreparationStage::InstallSkill => {
+            agent
+                .work
+                .resolved_skills
+                .as_ref()
+                .is_some_and(|skills| !skills.is_empty())
+                && agent.work.original_open.is_none()
+                && !open_intent_matches(agent)
+        }
+        AgentPreparationStage::AddWorktree => {
+            agent.work.original_open.is_none()
+                && !agent
+                    .work
+                    .receipts
+                    .iter()
+                    .any(|receipt| receipt.effect == AgentEffect::AddWorktree)
+                && !open_intent_matches(agent)
+        }
+        AgentPreparationStage::MaterializeHome => {
+            agent.work.original_open.is_none()
+                && !agent
+                    .work
+                    .receipts
+                    .iter()
+                    .any(|receipt| receipt.effect == AgentEffect::MaterializeHome)
+                && !open_intent_matches(agent)
+        }
+    }
 }
 
 fn valid_notice_text(value: &str, limit: usize) -> bool {
