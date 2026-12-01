@@ -3,6 +3,7 @@ use axum::{
     body::{to_bytes, Body},
     http::{Request, StatusCode},
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::AgentLogStore;
 use layer2_core::sandbox::{
     binding::BindingConversationState,
@@ -354,6 +355,14 @@ async fn mongo_preparation_public_owner_retirement_preserves_ready_history_and_r
     let operation = intent.operation_id().unwrap();
     let reservation = json!({"schema_version":1,"intent":intent,"agent_key":key.expose()});
     let path = format!("{PATH}/preparations");
+    f.store
+        .agents
+        .update_one(
+            doc! {"_id":original_conversation.agent_id.as_str()},
+            doc! {"$set": {"op_lease": {"op_fence": 1_i64}}},
+        )
+        .await
+        .unwrap();
     reject_unsettled_children(&f, &original_conversation, &reservation, &operation).await;
     let receipt = call(
         &f,
@@ -545,6 +554,7 @@ async fn reject_unsettled_children(
         "active_turn",
         "stop_pending",
         "work_pending",
+        "active_operation",
         "workspace",
         "missing_worktree",
         "removing_worktree",
@@ -557,7 +567,6 @@ async fn reject_unsettled_children(
             "live_agent" => changed_agent.status = AgentStatus::Ready,
             "active_turn" => changed_agent.conversation.active_turn = Some(9),
             "stop_pending" => changed_agent.requested_stop_reason = Some(AgentStopReason::Owner),
-            "work_pending" => changed_agent.work.step = AgentWorkStep::CloseProcess,
             "workspace" => changed_agent.workspace_id = layer2_core::WorkspaceId::generate(),
             "removing_worktree" => changed_worktree.status = WorktreeStatus::Removing,
             "foreign_worktree_agent" => {
@@ -576,12 +585,30 @@ async fn reject_unsettled_children(
                 .await
                 .unwrap();
         } else {
+            let mut document = crate::store::agents::agent_document(&changed_agent).unwrap();
+            match change {
+                "work_pending" => {
+                    document.insert("work_pending", true);
+                }
+                "active_operation" => {
+                    let lease = ActiveOpLease::successor(
+                        None,
+                        "unsettled-stop-fixture".into(),
+                        MajorOpKind::StopAgent,
+                        "fixture-worker".into(),
+                        0,
+                    )
+                    .unwrap();
+                    document.insert(
+                        "op_lease",
+                        crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
+                    );
+                }
+                _ => {}
+            }
             f.store
                 .agents
-                .replace_one(
-                    doc! {"_id":agent.id.as_str()},
-                    crate::store::agents::agent_document(&changed_agent).unwrap(),
-                )
+                .replace_one(doc! {"_id":agent.id.as_str()}, document)
                 .await
                 .unwrap();
         }

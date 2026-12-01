@@ -298,3 +298,45 @@ fn retained_work_metadata_prevents_reprovision_even_with_a_settled_status() {
         assert!(!settled_agent(&agent, &document));
     }
 }
+
+#[test]
+fn terminal_agent_requires_settled_operation_custody() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let agent = completed_agent();
+    let mut document = agent_document(&agent).unwrap();
+    for retained in [
+        Bson::Null,
+        Bson::Document(doc! {"op_fence": 1_i32}),
+        Bson::Document(doc! {"op_fence": 2_i64}),
+    ] {
+        document.insert("op_lease", retained);
+        assert!(settled_agent(&agent, &document));
+    }
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "agent-stop-fixture".into(),
+        MajorOpKind::StopAgent,
+        "fixture-worker".into(),
+        0,
+    )
+    .unwrap();
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        lease.phase = phase;
+        document.insert(
+            "op_lease",
+            crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
+        );
+        assert!(!settled_agent(&agent, &document), "accepted {phase:?}");
+    }
+    for malformed in [
+        Bson::String("invalid".into()),
+        Bson::Document(doc! {}),
+        Bson::Document(doc! {"op_fence": 0_i64}),
+        Bson::Document(doc! {"op_fence": 1_i64, "owner_member": "fixture-worker"}),
+    ] {
+        document.insert("op_lease", malformed);
+        assert!(!settled_agent(&agent, &document));
+    }
+}

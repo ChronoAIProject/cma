@@ -228,6 +228,7 @@ fn settled_agent(agent: &Agent, document: &Document) -> bool {
     // Owner Sandbox retirement stops Agents and retains their history; it does
     // not delete Agents, Worktrees, or binding conversation aliases.
     matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
+        && agent_operation_settled(document)
         && !has_retained_agent_work(document)
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
@@ -241,9 +242,23 @@ fn settled_agent(agent: &Agent, document: &Document) -> bool {
         && agent.conversation.queued_messages.is_empty()
 }
 
+fn agent_operation_settled(document: &Document) -> bool {
+    match document.get("op_lease") {
+        None | Some(Bson::Null) => true,
+        Some(Bson::Document(lease)) if lease.len() == 1 => {
+            // Completed Agent operations retain the fence for the next claim.
+            match lease.get("op_fence") {
+                Some(Bson::Int64(fence)) => *fence > 0,
+                Some(Bson::Int32(fence)) => *fence > 0,
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 fn has_retained_agent_work(document: &Document) -> bool {
     // Historical rows can still carry unsettled work under a settled status.
-    // Canonical leases can remain on a settled Agent to retain their fence.
     document
         .get("work_pending")
         .is_some_and(|value| value != &Bson::Boolean(false))
