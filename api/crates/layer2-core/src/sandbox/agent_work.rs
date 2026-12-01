@@ -132,6 +132,15 @@ pub struct AgentWorkReceipt {
     pub completed_at: String,
 }
 
+impl AgentWorkReceipt {
+    pub fn is_process_effect(&self) -> bool {
+        matches!(
+            self.step,
+            AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentCleanupDebt {

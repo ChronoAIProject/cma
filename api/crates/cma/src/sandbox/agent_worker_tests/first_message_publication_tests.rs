@@ -243,7 +243,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     assert_eq!(prompt.slot, slot);
     assert_eq!(
         prompt.conversation_id,
-        layer3_adapter::ConversationId::new(&conversation)
+        layer3_adapter::ConversationId::new(conversation.as_str())
     );
     assert_eq!(prompt.handle, fixture.harness.runtime);
     assert_eq!(prompt.authority_fence, lease.op_fence);

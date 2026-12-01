@@ -271,20 +271,20 @@ mod tests {
     const STOPPED: &str = "2026-01-01T00:00:00Z";
 
     fn acceptance() -> AgentRestartAcceptance {
-        let agent_id = AgentId::new("agent-fixture");
+        let agent_id = AgentId("agent-fixture".into());
         AgentRestartAcceptance {
             operation_id: "restart-fixture".into(),
             agent_id: agent_id.clone(),
-            worktree_id: WorktreeId::new("worktree-fixture"),
+            worktree_id: WorktreeId("worktree-fixture".into()),
             revision: 7,
             accepted_at: "2026-01-01T00:01:00Z".into(),
             source: Some(AgentRestartSource {
                 conversation_id: "conversation-fixture".into(),
                 stop: AgentStopReceipt {
                     agent_id,
-                    workspace_id: WorkspaceId::new("workspace-fixture"),
+                    workspace_id: WorkspaceId("workspace-fixture".into()),
                     runtime: AgentRuntimeLineage {
-                        sandbox_id: SandboxId::new("sandbox-fixture"),
+                        sandbox_id: SandboxId("sandbox-fixture".into()),
                         generation: 2,
                         home_identity: "a".repeat(43),
                         boot_id: "b".repeat(32),
@@ -374,7 +374,7 @@ mod tests {
                 (
                     "worktree",
                     AgentRestartAcceptance {
-                        worktree_id: WorktreeId::new("unrelated-worktree"),
+                        worktree_id: WorktreeId("unrelated-worktree".into()),
                         ..accepted.clone()
                     },
                 ),

@@ -101,7 +101,7 @@ pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
             post(desktop_control::revoke).layer(DefaultBodyLimit::max(8192)),
         )
         .route("/runtime/agents/{agent_id}/history", get(history));
-    v4::routes(router).with_state(supervisor)
+    v4::routes(router.merge(ownership::sandbox_routes())).with_state(supervisor)
 }
 
 async fn liveness() -> &'static str {

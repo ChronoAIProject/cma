@@ -1,4 +1,4 @@
-use super::ledger_hold_tests::{due, prepare, preserved, worker, ReceiverEffect, CASES};
+use super::ledger_hold_tests::{due, prepare, preserved, worker, CASES};
 use super::*;
 use crate::sandbox::agent_worker::WorkerFailure;
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
@@ -52,10 +52,12 @@ async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_work
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(
-                matches!(marker.kind, AgentLogKind::WorkStepFailed { failure, .. }
-                if failure.class == AGENT_RUNTIME_STARTUP_HOLD)
-            );
+            assert!(matches!(
+                marker.kind,
+                AgentLogKind::LifecycleCapacityExhausted { failure }
+                    if failure.class == AGENT_RUNTIME_STARTUP_HOLD
+                        && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
+            ));
             at = due(&held);
         }
     }
@@ -65,50 +67,28 @@ async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_work
 async fn startup_hold_keeps_larger_bases_and_optional_policy_delays() {
     use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryFailure};
 
-    // Keep the policy checks at both receiver boundaries while the worker
-    // selects its retry budget from the admitted Agent's lifecycle status.
-    for (step, _, _) in CASES
-        .into_iter()
-        .filter(|(_, effect, _)| matches!(effect, ReceiverEffect::Stop | ReceiverEffect::Attach))
-    {
+    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut observed = h.admit("startup-hold-policy", Vec::new()).await;
+    let failure = WorkerFailure::retryable(
+        AGENT_RUNTIME_STARTUP_HOLD,
+        AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
+    );
+    // Stop uses the maintenance budget. Retained attachment uses the
+    // interactive budget after the Agent has reached Ready.
+    for status in [AgentStatus::Stopping, AgentStatus::Ready] {
+        observed.status = status;
         for enabled in [false, true] {
+            let worker = super::work_retry_policy_tests::worker(&h, "startup-base", enabled);
             for base in [1, 60, 600] {
-                let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-                let initial = prepare(&h, step).await;
-                let mut config = AgentWorkerConfig::new("startup-base", DEPLOYMENT_ID)
-                    .with_work_retry_policy(enabled);
-                config.retry_delay = Duration::from_secs(base);
-                let worker = AgentWorker::new(
-                    AgentWorkerDependencies {
-                        store: h.store.clone(),
-                        adapter: h.adapter.clone(),
-                        skills: Arc::new(EmptyAgentSkillResolver),
-                        registry: h.registry.clone(),
-                        updates: h.updates.clone(),
-                        operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-                    },
-                    config,
-                );
-                let mut at = due(&initial).max(h.now);
                 for attempt in 0..14 {
-                    let claimed = h
-                        .store
-                        .claim_agent_work(
-                            &initial.id,
-                            "startup-base",
-                            rfc3339_at(at),
-                            rfc3339_at(at + Duration::from_secs(60)),
-                        )
-                        .await
-                        .unwrap()
-                        .unwrap();
+                    observed.work.attempts = attempt;
                     let floor = Duration::from_secs(
                         (base.max(30) * (1_u64 << attempt.min(4))).min(base.max(300)),
                     );
                     let expected = if enabled {
                         floor.max(
                             work_retry_policy(
-                                crate::sandbox::work_retry::agent_class(claimed.status),
+                                crate::sandbox::work_retry::agent_class(status),
                                 WorkRetryFailure::Transient,
                                 attempt,
                                 Duration::from_secs(base),
@@ -118,22 +98,9 @@ async fn startup_hold_keeps_larger_bases_and_optional_policy_delays() {
                     } else {
                         floor
                     };
-                    worker
-                        .handle_failure(
-                            claimed,
-                            WorkerFailure::retryable(
-                                AGENT_RUNTIME_STARTUP_HOLD,
-                                AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
-                            ),
-                            at,
-                        )
-                        .await
-                        .unwrap();
-                    let held = h.stored(&initial.id).await;
-                    assert_eq!(due(&held), at + expected);
-                    assert_eq!(held.work.step, step);
-                    assert_eq!(held.work.attempts, attempt + 1);
-                    at = due(&held);
+                    let decision =
+                        worker.retry_decision(&observed, &failure, Duration::from_secs(base));
+                    assert_eq!(decision.delay, expected);
                 }
             }
         }

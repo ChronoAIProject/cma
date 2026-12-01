@@ -1,11 +1,12 @@
 //! Settle capacity failures and exact marked cleanup retries under the same fences.
 use std::time::{Duration, SystemTime};
 
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     agent_cleanup_capacity_retry_hint, plan_agent_cleanup_capacity_retry,
     plan_agent_log_capacity_failure, plan_agent_marked_cleanup_capacity_retry, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentPreparationStage, AgentStatus};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 
 use super::AgentWorker;
@@ -146,17 +147,27 @@ impl AgentWorker {
             if !claim_matches {
                 return Err(SandboxStoreError::Conflict);
             }
-            let fence = current.work.lease.as_ref().expect("claim checked").fence;
             let cleanup = matches!(
-                current.work.step,
-                AgentWorkStep::FenceInteraction
-                    | AgentWorkStep::CloseProcess
-                    | AgentWorkStep::PublishStopped
-                    | AgentWorkStep::EnsureProcessClosed
-                    | AgentWorkStep::RemoveHome
-                    | AgentWorkStep::RemoveWorktree
-                    | AgentWorkStep::PublishDeleted
+                current.status,
+                AgentStatus::Stopping | AgentStatus::Deleting
             );
+            let (fence, preparation_stage) = if cleanup {
+                (
+                    super::support::claimed_fence(&current, &self.config.holder)?,
+                    None,
+                )
+            } else {
+                let lease = current
+                    .operation_lease()
+                    .ok_or(SandboxStoreError::Conflict)?;
+                let stage = match lease.op_kind {
+                    // The remaining StartAgent caller is prepared Open/Ready publication.
+                    MajorOpKind::StartAgent => Some(AgentPreparationStage::PublishReady),
+                    MajorOpKind::Turn => None,
+                    _ => return Err(SandboxStoreError::Conflict),
+                };
+                (lease.op_fence, stage)
+            };
             let failure = super::support::WorkerFailure::retryable(
                 "agent_log_capacity",
                 "agent log capacity requires recovery",
@@ -199,6 +210,7 @@ impl AgentWorker {
                     &worktree,
                     &self.config.holder,
                     fence,
+                    preparation_stage,
                     &rfc3339_at(at),
                 )?
             };
@@ -215,7 +227,7 @@ impl AgentWorker {
                             fence,
                         );
                     }
-                    tracing::warn!(agent_id = %current.id, step = ?current.work.step, cleanup_retry = cleanup,
+                    tracing::warn!(agent_id = %current.id, status = ?current.status, cleanup_retry = cleanup,
                         "Agent log capacity failure settled");
                     return Ok(());
                 }
@@ -241,21 +253,23 @@ fn same_capacity_claim(claimed: &Agent, current: &Agent, holder: &str, at: Syste
         && current.origin == claimed.origin
         && current.conversation.conversation_id == claimed.conversation.conversation_id
         && current.conversation.runtime_generation == claimed.conversation.runtime_generation
-        && current.work.step == claimed.work.step
-        && current.work.next_fence == claimed.work.next_fence
-        && current.work.lease == claimed.work.lease
         && current.requested_stop_reason == claimed.requested_stop_reason
         && current.stopped_at == claimed.stopped_at
         && current.deleted_at == claimed.deleted_at
-        && (current.status == claimed.status
-            || claimed.work.step == AgentWorkStep::DispatchFirstMessage
-                && claimed.status.is_live()
-                && current.status.is_live())
-        && current.work.lease.as_ref().is_some_and(|lease| {
-            lease.holder == holder
-                && lease.fence > 0
-                && seconds_from_rfc3339(&lease.expires_at).is_some_and(|expires| {
-                    at < SystemTime::UNIX_EPOCH + Duration::from_secs(expires)
-                })
+        && current.operation_lease() == claimed.operation_lease()
+        && current.operation_lease().is_some_and(|lease| {
+            lease.owner_member == holder
+                && lease.op_fence > 0
+                && lease.phase == OpExecPhase::Executing
+                && u64::try_from(lease.lease_until_ms)
+                    .ok()
+                    .and_then(|expires| {
+                        SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(expires))
+                    })
+                    .is_some_and(|expires| at < expires)
+                && (current.status == claimed.status
+                    || lease.op_kind == MajorOpKind::Turn
+                        && current.status.is_live()
+                        && claimed.status.is_live())
         })
 }
