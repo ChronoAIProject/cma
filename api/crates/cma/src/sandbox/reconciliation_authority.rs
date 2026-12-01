@@ -275,7 +275,7 @@ pub(super) mod binding_fixture {
                 .await
                 .unwrap();
         }
-        let members = db.collection("cma_agent_manager_members");
+        let members = db.collection::<Document>("cma_agent_manager_members");
         let publication_client = if ambiguous {
             let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
                 .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name the fixture primary");
