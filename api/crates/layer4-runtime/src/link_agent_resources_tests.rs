@@ -168,14 +168,15 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
     };
     let mut supervisors = Vec::new();
     let mut cleanup = Vec::new();
-    for name in ["gh-one", "gh-two"] {
-        let transfer = root(&format!("{name}-transfer"));
+    let fixture_parent = std::env::temp_dir().canonicalize().unwrap();
+    for name in ["g1", "g2"] {
+        let home = fixture_parent.join(root(name).file_name().unwrap());
+        let transfer = home.with_extension("transfer");
         std::fs::create_dir_all(&transfer).unwrap();
-        let transfer = transfer.canonicalize().unwrap();
         let mut config = RuntimeConfig {
             home_identity: Some("a".repeat(43)),
             checkpoint_root: transfer.join("cma-checkpoints"),
-            ..RuntimeConfig::for_test(root(name))
+            ..RuntimeConfig::for_test(home)
         };
         config
             .process_env
@@ -187,6 +188,7 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
         )
         .unwrap();
         std::fs::create_dir_all(&config.home).unwrap();
+        std::fs::create_dir_all(&config.state_root).unwrap();
         cleanup.extend([config.home.clone(), config.state_root.clone(), transfer]);
         let supervisor =
             Supervisor::start(config, crate::writer_fence::SupervisorBoundary::default())

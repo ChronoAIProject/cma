@@ -385,10 +385,10 @@ mod mutation_tests {
                 |_, _, started, valid| {
                     Box::pin(async move {
                         assert!(!started && valid);
-                        Ok(Ok(true))
+                        Ok(Ok(serde_json::json!({"accepted": true})))
                     })
                 },
-                Some(MutationChecks::<bool, bool> {
+                Some(MutationChecks::<bool, serde_json::Value> {
                     before_admission: |_, valid| {
                         if *valid {
                             Ok(())
@@ -398,7 +398,7 @@ mod mutation_tests {
                     },
                     on_replay: |_, _, receipt| {
                         Box::pin(async move {
-                            assert!(*receipt);
+                            assert_eq!(receipt["accepted"], true);
                             Err(RuntimeError::rejected("stale_receipt", "fixture refusal"))
                         })
                     },
@@ -412,7 +412,10 @@ mod mutation_tests {
             dispatch(1, bad.clone(), false).await.unwrap_err().code,
             "invalid_plan"
         );
-        assert!(dispatch(1, good.clone(), true).await.unwrap().unwrap());
+        assert_eq!(
+            dispatch(1, good.clone(), true).await.unwrap().unwrap()["accepted"],
+            true
+        );
         assert_eq!(
             dispatch(2, good.clone(), true).await.unwrap_err().code,
             "stale_receipt"
