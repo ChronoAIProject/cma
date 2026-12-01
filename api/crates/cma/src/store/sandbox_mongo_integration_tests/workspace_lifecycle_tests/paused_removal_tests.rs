@@ -30,6 +30,49 @@ fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn workspace_removal_preempts_the_admitted_create_fence_once() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let (client, name) = database("workspace_preempt").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = sandbox("sbx_preempt");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let proposed = workspace(&parent, "wks_preempt", "project");
+    store
+        .admit_workspace(workspace_admission(proposed.clone()))
+        .await
+        .unwrap();
+
+    let read_lease = || async {
+        let row = store
+            .workspaces
+            .find_one(doc! {"_id": proposed.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        mongodb::bson::deserialize_from_bson::<ActiveOpLease>(row["op_lease"].clone()).unwrap()
+    };
+    let original = read_lease().await;
+    let now = mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+        .unwrap()
+        .timestamp_millis();
+    assert_eq!(original.op_kind, MajorOpKind::CreateWorkspace);
+    assert_eq!(original.op_fence, 1);
+    assert_eq!(original.deadline_at_ms, now + 180_000);
+
+    let remove = || store.begin_workspace_removal(&proposed.id, &proposed.owner, NOW.into());
+    let first = remove().await.unwrap();
+    let successor = read_lease().await;
+    assert_eq!(first.status, WorkspaceStatus::Removing);
+    assert_eq!(successor.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(successor.op_fence, original.op_fence + 1);
+    assert_ne!(successor.op_id, original.op_id);
+    assert_eq!(remove().await.unwrap(), first);
+    assert_eq!(read_lease().await, successor);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
     use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
