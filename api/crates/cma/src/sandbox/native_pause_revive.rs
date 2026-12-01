@@ -172,15 +172,8 @@ impl RetainedReviveRollback {
         next.lifecycle.runtime_provision = None;
         next.hydrate_pending_followup_update(None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        // The numbered rollback publishes directly from Reviving to Paused
-        // using the provider proof that was checked above.
-        next.status = SandboxStatus::Paused;
-        next.failure = None;
-        next.revision = next
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        next.updated_at = at.to_owned();
+        next.transition(SandboxStatus::Paused, at.to_owned(), None)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         next.validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(next)
