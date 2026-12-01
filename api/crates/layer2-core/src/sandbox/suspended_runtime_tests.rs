@@ -113,10 +113,11 @@ fn suspension_keeps_exact_runtime_and_home_authority_and_rejects_forged_publicat
         .unwrap()
         .runtime_id = "foreign".into();
     assert!(validate_lifecycle_mutation(&current, &[], &forged).is_err());
-    assert_eq!(
-        serde_json::from_slice::<Sandbox>(&serde_json::to_vec(&next).unwrap()).unwrap(),
-        next
-    );
+    let record = serde_json::to_vec(&next).unwrap();
+    let stored_lease = serde_json::to_vec(&next.operation_lease()).unwrap();
+    let mut loaded: Sandbox = serde_json::from_slice(&record).unwrap();
+    loaded.hydrate_operation_lease(serde_json::from_slice(&stored_lease).unwrap());
+    assert_eq!(loaded, next);
 }
 
 #[test]

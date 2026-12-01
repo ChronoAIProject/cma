@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox, NOW};
 use crate::sandbox::store::{
     SandboxEventStore, SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
     SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore, SandboxStoreError,
@@ -408,6 +408,7 @@ async fn model_rejections_return_the_exact_stored_aggregate() {
     let revive_store = InMemorySandboxStore::default();
     let mut paused = stored_sandbox();
     paused.id.0 = "sbx_overflowing_revive".into();
+    paused.lifecycle.home = Some(Box::new(retained_launch_home(&paused.id)));
     paused.status = SandboxStatus::Paused;
     paused.runtime = None;
     paused.lifecycle.checkpoints.latest = Some(checkpoint(3, "2026-09-05T00:29:00Z"));
@@ -449,6 +450,7 @@ fn operation(value: &crate::sandbox::Sandbox, kind: MajorOpKind) -> ActiveOpLeas
 
 fn stored_sandbox() -> crate::sandbox::Sandbox {
     let mut value = sandbox();
+    value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
     value.revision = 1;
     value
 }
