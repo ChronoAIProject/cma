@@ -123,7 +123,7 @@ pub(super) async fn retirement_across_restart_preserves_history_without_snapshot
     assert_eq!(
         restarted.seal_retirement(&request).await.unwrap(),
         RetirementOutcome::Retired {
-            receipt,
+            receipt: receipt.clone(),
             purge_after: expected.clone()
         }
     );
