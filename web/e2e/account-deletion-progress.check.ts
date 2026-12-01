@@ -63,8 +63,8 @@ for (const { theme, width } of [
     });
 
     await page.goto('/agent-manager');
-    const navigation = page.getByRole('button', { name: 'Show navigation', exact: true });
-    if (await navigation.isVisible()) await navigation.click();
+    if (width === 390)
+      await page.getByRole('button', { name: 'Show navigation', exact: true }).press('Enter');
     await page.getByRole('button', { name: /Account menu for/ }).press('Enter');
     await page.getByRole('menuitem', { name: 'Account deletion', exact: true }).press('Enter');
     await expect(page).toHaveURL(/\/account\/deletion$/);
