@@ -81,9 +81,7 @@ async fn workspace_renewal_refuses_a_retained_row_with_mismatched_parent_ownersh
     retained.status = W::Preparing;
     retained.ready_at = None;
     retained.resolved_commit = None;
-    retained
-        .work
-        .schedule(WorkspaceWorkStep::Prepare, NOW.into());
+    retained.work = WorkspaceWorkState::pending(NOW.into());
     retained
         .work
         .claim("worker".into(), NOW, EXPIRES.into())

@@ -365,7 +365,7 @@ pub(crate) mod tests {
         WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
     };
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
-    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState, WorkspaceWorkStep};
+    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState};
     use crate::WorkspaceProfileId;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
@@ -393,7 +393,7 @@ pub(crate) mod tests {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            work: WorkspaceWorkState::pending(NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,
