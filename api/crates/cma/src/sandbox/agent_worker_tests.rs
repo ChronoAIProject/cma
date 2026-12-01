@@ -108,7 +108,8 @@ mod lifecycle_mongo {
                 .expect("C3 MongoDB replica set fixture is required")
         };
         let fixture =
-            StartupFixture::with_client(Arc::new(EmptyAgentSkillResolver), 8, &uri, None).await;
+            StartupFixture::with_client(Arc::new(EmptyAgentSkillResolver), 8, &uri, None, false)
+                .await;
         let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let database = fixture.database.name();
         configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
@@ -426,7 +427,7 @@ mod lifecycle_mongo {
         async fn with_capacity(skills: Arc<dyn AgentSkillResolver>, max_owned_agents: u32) -> Self {
             let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
                 .expect("C3 MongoDB replica set fixture is required");
-            Self::with_client(skills, max_owned_agents, &uri, None).await
+            Self::with_client(skills, max_owned_agents, &uri, None, false).await
         }
 
         async fn with_client(
@@ -434,6 +435,7 @@ mod lifecycle_mongo {
             max_owned_agents: u32,
             uri: &str,
             pin_client: Option<mongodb::Client>,
+            production_controls: bool,
         ) -> Self {
             let client = mongodb::Client::with_uri_str(uri).await.unwrap();
             let name = format!("c3_open_{}", uuid::Uuid::new_v4().simple());
@@ -489,10 +491,15 @@ mod lifecycle_mongo {
                 AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
                     .with_ownership(Some(coordinator.clone())),
             );
+            let controls: Arc<dyn ScopedAgentControls> = if production_controls {
+                worker.mongo_controls(store)
+            } else {
+                effects.clone()
+            };
             worker
                 .install_scoped_operations(
                     ScopedAgentOperations {
-                        controls: effects.clone(),
+                        controls,
                         connections: effects.clone(),
                     },
                     AgentStartupWrites::new(pin_client, agents, effects.clone(), pin_ownership),
@@ -540,7 +547,8 @@ mod lifecycle_mongo {
         options.app_name = Some(app.clone());
         let pin_client = mongodb::Client::with_options(options).unwrap();
         let skills = Arc::new(HeldSkillResolution::default());
-        let fixture = StartupFixture::with_client(skills.clone(), 8, &uri, Some(pin_client)).await;
+        let fixture =
+            StartupFixture::with_client(skills.clone(), 8, &uri, Some(pin_client), false).await;
         let harness = &fixture.harness;
         let agent = harness.admit("unconfirmed-existing-pin", Vec::new()).await;
         let lease = fixture.admitted_lease(&agent.id).await;
@@ -1050,6 +1058,102 @@ mod lifecycle_mongo {
         assert!(snapshot.worktrees.is_empty());
         assert!(effects.ready.lock().unwrap().is_empty());
         database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_delete_during_open_never_resurrects() {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("C3 MongoDB replica set fixture is required");
+        let fixture =
+            StartupFixture::with_client(Arc::new(EmptyAgentSkillResolver), 8, &uri, None, true)
+                .await;
+        let harness = &fixture.harness;
+        let worker = &fixture.worker;
+        let admitted = harness.admit("delete-during-open", Vec::new()).await;
+        let startup = fixture.admitted_lease(&admitted.id).await;
+        let open_key = startup
+            .effect_keys(admitted.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let (settled, release) = harness
+            .backend
+            .pause_open_agent_complete_reply(&harness.runtime, open_key.as_str());
+        let routing = DispatchRouting::fixture();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = placement.work_scope().unwrap();
+        let now = SystemTime::now();
+        let candidates = worker.due_work_in(now, 2, &scope).await.unwrap();
+        let [candidate] = candidates.as_slice() else {
+            panic!("expected one startup candidate");
+        };
+        assert_eq!(candidate.id, admitted.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&admitted.id));
+        let opening = worker.run_scheduled_outcome_in(candidate, now, &attempt, &routing);
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::pin!(opening);
+            tokio::select! {
+                result = &mut opening => panic!("startup finished before its reply was held: {result:?}"),
+                settled = settled => settled.expect("the receiver must commit Open"),
+            }
+            let opened = harness.backend.snapshot(&harness.runtime).await.unwrap();
+            assert_eq!(opened.agents.len(), 1);
+            assert_eq!(opened.worktrees.len(), 1);
+
+            let current = harness.stored(&admitted.id).await;
+            assert_eq!(current.status, AgentStatus::Starting);
+            assert!(matches!(
+                harness.store.schedule_agent_delete(AgentDeleteRequest {
+                    target: AgentControlTarget::from(&current),
+                    requested_at: rfc3339_at(SystemTime::now()),
+                }).await.unwrap(),
+                layer2_core::sandbox::store::AgentControlResult::Scheduled(agent)
+                    if agent.status == AgentStatus::Deleting
+            ));
+            let delete = fixture.admitted_lease(&admitted.id).await;
+            assert!(delete.op_fence > startup.op_fence);
+            assert_eq!(delete.op_kind, layer2_core::sandbox::lifecycle::MajorOpKind::DeleteAgent);
+            let now = SystemTime::now();
+            let candidates = worker.due_work_in(now, 2, &scope).await.unwrap();
+            let [candidate] = candidates.as_slice() else {
+                panic!("expected one Delete candidate");
+            };
+            assert_eq!(candidate.id, admitted.id);
+            assert_eq!(
+                worker.run_scheduled_outcome_in(candidate, now, &attempt, &routing).await.unwrap(),
+                ScheduleOutcome::Completed
+            );
+            assert_eq!(harness.stored(&admitted.id).await.status, AgentStatus::Deleted);
+
+            release.send(()).expect("the Open reply must still be held");
+            assert_eq!(opening.await.unwrap(), ScheduleOutcome::Idle);
+        })
+        .await
+        .expect("Delete must settle before the delayed Open reply is delivered");
+
+        let deleted = harness.stored(&admitted.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert!(deleted.conversation.conversation_id.is_none());
+        assert!(fixture.effects.ready.lock().unwrap().is_empty());
+        let row = fixture
+            .database
+            .collection::<Document>("agents")
+            .find_one(doc! {"_id": admitted.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.contains_key("agent_delete_finality"));
+        assert!(!row.contains_key("startup_ready_receipt"));
+        let worktree = harness
+            .store
+            .get_worktree(&admitted.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(worktree.status, WorktreeStatus::Removed);
+        let physical = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        assert!(physical.agents.is_empty());
+        assert!(physical.worktrees.is_empty());
+        fixture.database.drop().await.unwrap();
     }
 
     #[tokio::test]
