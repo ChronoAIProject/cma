@@ -96,15 +96,18 @@ async fn retirement_preserves_checkpoint_custody_without_unblocking_claims() {
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (mut parent, workspace, agent) = capture_fixture(&store, "retiring").await;
+    let mut parent = active_sandbox("sbx_capture_retiring");
     let home = native_home(&parent.id);
-    let revision = parent.revision;
     parent.runtime.as_mut().unwrap().runtime_id = original_native_runtime_id(&home).unwrap();
     parent.lifecycle.home = Some(Box::new(home));
     parent.credential.current = None;
     parent.credential.delivered = false;
-    parent.revision += 1;
-    store.save_sandbox(revision, parent.clone()).await.unwrap();
+    parent.work = SandboxWorkState::settled(NOW.into());
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let agent = ready_agent(&parent, "agt_capture_retiring");
+    let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
+    store.create_workspace(workspace.clone()).await.unwrap();
+    insert_agent(&store, &agent, QUIET_AT).await;
     let capture = begin(&parent);
     let expected_capture = capture
         .sandbox
