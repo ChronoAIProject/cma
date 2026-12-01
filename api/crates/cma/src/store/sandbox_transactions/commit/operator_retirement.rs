@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, WriterError};
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
     guarded_error, unavailable, value,
 };
@@ -54,28 +55,51 @@ async fn require_clear_create_effects(
     }) else {
         return Ok(());
     };
-    if current.in_flight_operation().is_some()
+    let in_flight = current.in_flight_operation().is_some();
+    if in_flight
         && ["op_create_allocation_dispatch", "op_create_home_dispatch"]
             .iter()
             .any(|field| row.get(*field).is_some_and(|value| *value != Bson::Null))
     {
         return Err(conflict());
     }
-    let guard = create
-        .effect_keys(current.id.as_str())
-        .compensation_debt_key(CredentialRevoke);
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    let unresolved = database
-        .collection::<Document>("outbox_debts")
-        .find_one(doc! { "_id": guard, "status": { "$ne": "settled" } })
-        .projection(doc! { "_id": 1 })
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if unresolved.is_some() {
-        return Err(conflict());
+    let origin = Origin {
+        resource: DebtResource::Sandbox(current.id.clone()),
+        sandbox_id: current.id.clone(),
+        owner_id: current.owner.clone(),
+        op_id: create.op_id.clone(),
+        op_fence: create.originating_fence(),
+        write_fence: create.op_fence,
+    };
+    let guard = GuardRef {
+        debt_key: origin.debt_key(CredentialRevoke),
+        mint_key: origin.key_tree().credential_issuance_key(),
+        origin,
+    };
+    let dispatch_marker = row.get("mint_dispatch_guard_key");
+    let stored = match store.outbox_debts().read_guard(session, &guard).await {
+        Ok(stored) => stored,
+        Err(WriterError::Missing)
+            if dispatch_marker.is_none()
+                && !(in_flight && current.credential.source.is_managed()) =>
+        {
+            return Ok(());
+        }
+        Err(WriterError::Mongo(error)) => return Err(ApplyError::Driver(error)),
+        Err(_) => return Err(conflict()),
+    };
+    // Mint reservation writes both documents in the same transaction and
+    // contends with the guarded parent write below.
+    let prepared = stored.contains_key("prepared");
+    let matching_dispatch = match dispatch_marker {
+        None => !prepared,
+        Some(Bson::String(key)) => prepared && key == &guard.debt_key,
+        Some(_) => false,
+    };
+    match (matching_dispatch, stored.get_str("status").ok(), prepared) {
+        (true, Some("guard_pending"), false) | (true, Some("settled"), _) => Ok(()),
+        _ => Err(conflict()),
     }
-    Ok(())
 }
 
 fn predicate_revision(sandbox: &Sandbox) -> Result<i64, ApplyError> {
