@@ -106,6 +106,11 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     let client = Client::with_options(options).unwrap();
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut agent = idle_connection_fixture(&fixture, "foreign", AgentStatus::Paused).await;
+    let retained = fixture
+        .agent_log_entry(&agent.id, agent.conversation.last_seq)
+        .await
+        .unwrap()
+        .expect("the fixture has a durable log tail");
     let (left_store, left) = manager(&fixture, "left").await;
     let owner = left.acquire(&agent.id).await.unwrap().unwrap();
     for index in 0..7 {
@@ -173,9 +178,18 @@ async fn foreign_ownership_deferral_saves_checkouts_and_rechecks_after_handoff()
     let now = SystemTime::now();
     assert_eq!(right_enabled.reconcile_connections(now).await.unwrap(), 1);
     assert_eq!(right_enabled.reconcile_connections(now).await.unwrap(), 0);
-    let saved = fixture.get_agent(&agent.id).await.unwrap().unwrap();
+    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let saved = reopened.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(saved.revision, agent.revision + 1);
     assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(saved.conversation, agent.conversation);
+    assert_eq!(
+        reopened
+            .agent_log_entry(&saved.id, retained.seq)
+            .await
+            .unwrap(),
+        Some(retained)
+    );
     let successor = right.store.owner(&agent.id).await.unwrap().unwrap();
     assert_eq!(successor.token.instance_id, "right");
     assert!(successor.token.epoch > owner.token.epoch);
