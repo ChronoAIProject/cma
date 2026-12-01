@@ -1,3 +1,5 @@
+import type { SandboxSummary as WireSandboxSummary } from '@cma/client';
+import { runtimeUpdate, sandboxLifecycle } from '../api/rest/hierarchy';
 import type { SandboxLifecycle, SandboxStatus } from '../api/types';
 import { statusLabel, statusTone } from '../vocabulary/status';
 import {
@@ -7,7 +9,12 @@ import {
 
 type OperationKind = NonNullable<SandboxLifecycle['operation']>['opKind'];
 
-export type SandboxStatusObservation = SandboxRuntimeObservation;
+type WireStatusObservation = Pick<
+  WireSandboxSummary,
+  'agent_count' | 'status' | 'lifecycle' | 'runtime_update'
+>;
+
+export type SandboxStatusObservation = SandboxRuntimeObservation | WireStatusObservation;
 
 const operationStatus = {
   claim_prepared_sandbox: 'provisioning',
@@ -31,7 +38,7 @@ const groups = {
 } as const satisfies Record<SandboxStatus, string>;
 
 function effectiveStatus(
-  observation: SandboxStatusObservation,
+  observation: SandboxRuntimeObservation,
   deletionRequested: boolean,
 ): SandboxStatus {
   const { status, lifecycle } = observation;
@@ -49,8 +56,16 @@ export function sandboxStatusPresentation(
   observation: SandboxStatusObservation,
   deletionRequested = false,
 ) {
-  const status = effectiveStatus(observation, deletionRequested);
-  if (!deletionRequested && sandboxHasParkedRuntimeUpdate(observation))
+  const sandbox =
+    'agent_count' in observation
+      ? {
+          status: observation.status,
+          lifecycle: sandboxLifecycle(observation.lifecycle),
+          runtimeUpdate: observation.runtime_update && runtimeUpdate(observation.runtime_update),
+        }
+      : observation;
+  const status = effectiveStatus(sandbox, deletionRequested);
+  if (!deletionRequested && sandboxHasParkedRuntimeUpdate(sandbox))
     return {
       status,
       group: 'needs_attention' as const,
