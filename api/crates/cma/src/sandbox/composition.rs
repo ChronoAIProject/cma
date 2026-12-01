@@ -44,7 +44,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub credentials: Arc<dyn SandboxCredentialController>,
     pub managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
     pub credential_store: Arc<MongoSandboxCredentialStore>,
-    pub sandbox_receiver: Option<Arc<dyn SandboxReceiverCustody>>,
+    pub sandbox_receiver: Arc<dyn SandboxReceiverCustody>,
     pub registry: Arc<LiveAgentRegistry>,
     pub workspaces: Arc<WorkspaceService>,
     pub agents: Arc<AgentService>,
@@ -343,22 +343,20 @@ impl SandboxLifecycleComposition {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        if let Some(receiver) = dependencies.sandbox_receiver {
-            let receiver = SandboxReceiver(Some(receiver));
-            sandbox_worker
-                .install_scoped_operations(
-                    dependencies.store.clone(),
-                    receiver.clone(),
-                    RetainedSandboxEffects {
-                        worker: Arc::downgrade(&sandbox_worker),
-                        store: dependencies.store.clone(),
-                        managed_credentials: dependencies.managed_credentials,
-                        credential_store: dependencies.credential_store,
-                        receiver,
-                    },
-                )
-                .map_err(|error| error.to_string())?;
-        }
+        let receiver = SandboxReceiver(Some(dependencies.sandbox_receiver));
+        sandbox_worker
+            .install_scoped_operations(
+                dependencies.store.clone(),
+                receiver.clone(),
+                RetainedSandboxEffects {
+                    worker: Arc::downgrade(&sandbox_worker),
+                    store: dependencies.store.clone(),
+                    managed_credentials: dependencies.managed_credentials,
+                    credential_store: dependencies.credential_store,
+                    receiver,
+                },
+            )
+            .map_err(|error| error.to_string())?;
 
         Ok(Self {
             inline_lifecycle: None,
