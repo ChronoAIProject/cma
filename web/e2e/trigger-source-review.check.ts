@@ -1,5 +1,35 @@
 import { expect, test } from '@playwright/test';
+import type { Locator } from '@playwright/test';
 import { publisherFixture } from './public-journeys.fixture';
+
+const longSourceUrl = 'https://example.org/release?name=' + 'x'.repeat(460) + '#intro';
+
+async function expectReadableSource(review: Locator, label: string, url: string) {
+  const row = review.getByRole('listitem').filter({ hasText: url });
+  const labelText = row.getByText(label, { exact: true });
+  const urlText = row.getByText(url, { exact: true });
+  await expect(labelText).toBeVisible();
+  await expect(urlText).toBeVisible();
+  await expect
+    .poll(() =>
+      labelText.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length;
+      }),
+    )
+    .toBe(1);
+  expect(
+    await urlText.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const row = node.closest('li')!.getBoundingClientRect();
+      return [...range.getClientRects()].every(
+        (rect) => rect.left >= row.left - 1 && rect.right <= row.right + 1,
+      );
+    }),
+  ).toBe(true);
+}
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -47,15 +77,15 @@ for (const width of [390, 1600]) {
 
       const source = {
         label: 'Release  notes',
-        source_url: 'https://example.org/release?name=with%20space&sort=desc#intro',
+        source_url: longSourceUrl,
       };
+      expect(new TextEncoder().encode(source.source_url)).toHaveLength(499);
       await url.fill(source.source_url);
       await next.press('Enter');
       const publishHeading = page.getByRole('heading', { name: 'Publish', exact: true });
       const review = page.getByRole('region', { name: 'Source URLs', exact: true });
       await expect(publishHeading).toBeFocused();
-      await expect(review.getByText('Release notes', { exact: true })).toBeVisible();
-      await expect(review.getByText(source.source_url, { exact: true })).toBeVisible();
+      await expectReadableSource(review, 'Release notes', source.source_url);
 
       await page.getByRole('button', { name: 'Back', exact: true }).press('Enter');
       await expect(sourcesHeading).toBeFocused();
@@ -94,6 +124,51 @@ for (const width of [390, 1600]) {
           )
           .map((command) => command.path.split('/').at(-1)),
       ).toEqual(['placements', 'publish']);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+
+    test(`LOCAL reviews a saved long Trigger source at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+      await page.goto('/triggers/manage');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const repository = harness.fixture.publicJourneys.repository;
+      await page.getByLabel('GitHub repository (optional)').fill(repository.url);
+      await page.getByLabel('GitHub repository ref').fill(repository.reference);
+      const next = page.getByRole('button', { name: 'Next', exact: true });
+      await next.press('Enter');
+      await next.press('Enter');
+      await page.getByRole('textbox', { name: 'title', exact: true }).fill('Source review');
+      await next.press('Enter');
+      await page.getByRole('textbox', { name: 'Source label', exact: true }).fill('Release notes');
+      await page.getByRole('textbox', { name: 'Source URL', exact: true }).fill(longSourceUrl);
+      await page.getByRole('button', { name: 'Add source URL', exact: true }).click();
+      await expect(page.getByRole('button', { name: 'Remove Release notes' })).toBeVisible();
+      const label = page.getByRole('textbox', { name: 'Source label', exact: true });
+      const url = page.getByRole('textbox', { name: 'Source URL', exact: true });
+      await label.fill('Discard this draft');
+      await url.fill('https://example.org/discard');
+      await page.getByRole('button', { name: 'Discard pending source' }).press('Enter');
+      await expect(label).toBeFocused();
+      await expect(label).toHaveValue('');
+      await expect(url).toHaveValue('');
+      await next.press('Enter');
+      await expectReadableSource(
+        page.getByRole('region', { name: 'Source URLs', exact: true }),
+        'Release notes',
+        longSourceUrl,
+      );
+      await expect(page.getByText('Discard this draft', { exact: true })).toHaveCount(0);
+      expect(
+        harness.commands.filter((command) => command.path.endsWith('/placements')),
+      ).toHaveLength(1);
+      expect(harness.commands.some((command) => command.path.endsWith('/publish'))).toBe(false);
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
     });

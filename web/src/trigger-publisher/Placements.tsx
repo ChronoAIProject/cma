@@ -10,6 +10,7 @@ import type { TriggerPublisherClient } from './client';
 import {
   appendSource,
   emptySourceDraft,
+  hasSourceDraft,
   validateSourceDraft,
   type SourceDraft,
   type SourceError,
@@ -157,6 +158,17 @@ export function Placements({
       <Button icon={<IconPlusOutline16 />} disabled={locked || sources.length >= 32} onClick={add}>
         Add source URL
       </Button>
+      {hasSourceDraft(sourceDraft) ? (
+        <Button
+          disabled={locked}
+          onClick={() => {
+            labelInput.current?.focus();
+            onEdit(emptySourceDraft);
+          }}
+        >
+          Discard pending source
+        </Button>
+      ) : null}
       <Presence>
         {command.failure === undefined || command.failure.conflict ? null : (
           <div role="alert">

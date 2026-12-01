@@ -70,14 +70,18 @@ export function PublishReview({
           <ul className="trigger-placements">
             {sources.map((source) => (
               <li key={source.id}>
-                <strong>{source.label || 'Unlabeled placement'}</strong>
-                <p>{source.source_url}</p>
+                <div>
+                  <strong>{source.label || 'Unlabeled placement'}</strong>
+                  <p>{source.source_url}</p>
+                </div>
               </li>
             ))}
             {hasSourceDraft(sourceDraft) ? (
               <li>
-                <strong>{sourceDraft.label || 'Unlabeled placement'}</strong>
-                <p>{sourceDraft.source_url}</p>
+                <div>
+                  <strong>{sourceDraft.label || 'Unlabeled placement'}</strong>
+                  <p>{sourceDraft.source_url}</p>
+                </div>
               </li>
             ) : null}
           </ul>
