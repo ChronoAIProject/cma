@@ -4,8 +4,7 @@ use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus,
-    WorkspaceWorkStep, WorktreeStatus,
+    AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus, WorktreeStatus,
 };
 
 mod admission;
@@ -239,7 +238,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .workspaces
             .values()
             .filter(|workspace| {
-                workspace.work.is_due(now)
+                workspace.operation_is_due(now)
                     && after.is_none_or(|key| {
                         (&workspace.work.ready_at, &workspace.id) > (&key.after.0, &key.after.1)
                     })
@@ -303,7 +302,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .lock()
             .workspaces
             .values()
-            .filter(|workspace| workspace.work.is_due(now))
+            .filter(|workspace| workspace.operation_is_due(now))
             .map(|workspace| workspace.id.clone())
             .collect();
         ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
@@ -325,7 +324,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             .workspaces
             .values()
             .filter(|workspace| {
-                workspace.work.is_due(now)
+                workspace.operation_is_due(now)
                     && after.is_none_or(|key| {
                         (&workspace.work.ready_at, &workspace.id) > (&key.0, &key.1)
                     })
@@ -380,7 +379,9 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         {
             return Ok(None);
         }
-        if current.work.step != claimed.work.step
+        if current.status != claimed.status
+            || current.resolved_commit != claimed.resolved_commit
+            || current.work.prepare_recovery != claimed.work.prepare_recovery
             || current.owner != claimed.owner
             || current.sandbox_id != claimed.sandbox_id
         {

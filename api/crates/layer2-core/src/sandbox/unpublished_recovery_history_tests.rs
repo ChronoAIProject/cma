@@ -68,15 +68,8 @@ fn production_shape_admits_older_publication_without_process_receipts() {
     let live = &mut held.agents[0];
     live.conversation.runtime_generation = Some(4);
     live.conversation.first_message = Some(first_message(FirstMessageDelivery::Completed));
-    live.work.receipts = [AgentWorkStep::MaterializeHome, AgentWorkStep::AddWorktree]
-        .into_iter()
-        .map(|step| AgentWorkReceipt {
-            step,
-            operation_id: live.operation_id(step),
-            request_sha256: "d".repeat(64),
-            completed_at: NOW.into(),
-        })
-        .collect();
+    live.work.original_open = None;
+    live.work.receipts.clear();
     held.agents.extend((0..49).map(|index| {
         deleted_agent(
             index,
@@ -132,6 +125,7 @@ fn live_or_stopped_unfinished_dispatch_remains_a_refusal_for_every_work_fence() 
         FirstMessageDelivery::Queued,
     ] {
         let mut held = snapshot(false);
+        held.agents[0].work.original_open = None;
         held.agents[0].work.receipts.clear();
         held.agents[0].conversation.first_message = Some(first_message(state));
         held.validate().unwrap();
@@ -147,12 +141,12 @@ fn deleted_delivery_history_requires_settled_deletion_and_older_publication() {
         match case {
             0 => deleted.deleted_at = None,
             1 => deleted.deleted_at = Some("invalid".into()),
-            2 => deleted.work.cleanup_debt.push(AgentCleanupDebt {
-                step: AgentWorkStep::RemoveWorktree,
-                operation_id: deleted.operation_id(AgentWorkStep::RemoveWorktree),
-                request_sha256: "a".repeat(64),
-            }),
-            3 => deleted.work.schedule(AgentWorkStep::RemoveHome, NOW.into()),
+            2 => deleted.work.cleanup_debt.push(AgentCleanupDebt::worktree(
+                "deleted-worktree-cleanup".into(),
+                "a".repeat(64),
+            )),
+            3 => deleted
+                .hydrate_operation_lease(Some(recovery_fixture_lease(MajorOpKind::DeleteAgent))),
             4 => {
                 deleted.work.lease = Some(AgentWorkLease {
                     holder: HOLDER.into(),
