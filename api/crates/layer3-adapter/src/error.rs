@@ -40,6 +40,8 @@ pub enum AdapterError {
     /// Returned before receipt lookup when the runtime has newer authority.
     #[error("runtime authority fence is stale (current fence {current_fence})")]
     StaleFence { current_fence: u64 },
+    #[error("runtime discarded Workspace initialization: {}", .0.reason)]
+    InitializeWorkspaceDiscarded(crate::wire::v4::InitializeWorkspaceFailureEvidence),
     /// The admitted identity is intact, but the provider's current spec differs.
     #[error("Sandbox spec differs from its admitted configuration")]
     AdmittedSandboxSpecDrift,
@@ -125,6 +127,7 @@ impl AdapterError {
             guarded @ Self::NativeClaimNotReady(_) => guarded,
             Self::Rejected(message) => context(Self::Rejected, message, detail),
             stale @ Self::StaleFence { .. } => stale,
+            discarded @ Self::InitializeWorkspaceDiscarded(_) => discarded,
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
             Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,

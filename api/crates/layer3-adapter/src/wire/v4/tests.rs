@@ -147,6 +147,11 @@ fn workspace_posts_preserve_setup_publication_and_removal_scope() {
     assert_receipt::<InitializeWorkspaceResponse>(json!({
         "rt_op_id": OP, "workspace": published_workspace(), "setup_commands": []
     }));
+    assert_shape::<InitializeWorkspaceFailureResponse>(json!({
+        "code": "workspace_initialize_discarded",
+        "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "authority_fence": FENCE,
+        "reason": "workspace setup failed"
+    }));
     assert_request::<RemoveWorkspaceRequest>(json!({
         "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "agent_slots": ["agent-1"]
     }));
