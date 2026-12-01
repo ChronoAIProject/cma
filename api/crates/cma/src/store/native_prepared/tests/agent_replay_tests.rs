@@ -1,4 +1,5 @@
 use super::open_ready_fixture::{retained_step_completed, seed_retained_claim};
+use super::workspace_proof_tests::prepared_claim;
 use super::*;
 use layer3_adapter::{AgentHomeRequest, WorktreeRequest};
 
@@ -30,8 +31,12 @@ pub(super) async fn hierarchy_with_claims(
     };
     if installation_proof {
         let revision = parent.revision;
+        let previous_lease = parent.operation_lease().cloned();
+        let claim = prepared_claim(&parent, "prepared-parent");
+        parent.hydrate_operation_lease(Some(claim));
         parent.work.prepared_installation_digest =
             store.completed_installation_digest(&parent).await.unwrap();
+        parent.hydrate_operation_lease(previous_lease);
         assert!(parent.work.prepared_installation_digest.is_some());
         parent.revision += 1;
         store.save_sandbox(revision, parent.clone()).await.unwrap();

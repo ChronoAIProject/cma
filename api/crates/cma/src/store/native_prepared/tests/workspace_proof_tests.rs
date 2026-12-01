@@ -121,7 +121,7 @@ fn workspace_completion_rejects_each_changed_receipt_and_contract_identity() {
     }
 }
 
-fn prepared_claim(parent: &Sandbox) -> ActiveOpLease {
+pub(super) fn prepared_claim(parent: &Sandbox, holder: &str) -> ActiveOpLease {
     let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
         panic!("prepared lifecycle admission");
     };
@@ -129,7 +129,7 @@ fn prepared_claim(parent: &Sandbox) -> ActiveOpLease {
         None,
         operation_id.clone(),
         MajorOpKind::ClaimPreparedSandbox,
-        "proof-worker".into(),
+        holder.into(),
         mongodb::bson::DateTime::now().timestamp_millis(),
     )
     .unwrap()
@@ -146,7 +146,7 @@ fn owned(record: &mut Record) -> (Sandbox, Workspace) {
     parent.runtime = record.payload.runtime.clone();
     parent.lifecycle.home = record.payload.home.clone();
     parent.status = SandboxStatus::Provisioning;
-    let lease = prepared_claim(&parent);
+    let lease = prepared_claim(&parent, "proof-worker");
     parent.hydrate_operation_lease(Some(lease));
     parent.credential.delivered = true;
     record.payload.state = WarmSandboxState::Claimed;
@@ -286,7 +286,7 @@ async fn workspace_completion_survives_health_and_claim_with_old_record_fallback
     parent.work.step = SandboxWorkStep::CreateProfileWorkspace(0);
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
-    let lease = prepared_claim(&parent);
+    let lease = prepared_claim(&parent, "proof-worker");
     let seeded = store
         .sandboxes
         .update_one(
