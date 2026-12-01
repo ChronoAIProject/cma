@@ -333,7 +333,6 @@ pub fn validate_command_reservation(
         || !(matches!(
             parent.status,
             SandboxStatus::Active
-                | SandboxStatus::CredentialRotating
                 | SandboxStatus::Pausing
                 | SandboxStatus::Paused
                 | SandboxStatus::Reviving

@@ -227,7 +227,7 @@ fn validate_fresh(
     if !origin_matches
         || workspace.revision != 1
         || workspace.status != WorkspaceStatus::Preparing
-        || workspace.work.step != WorkspaceWorkStep::Prepare
+        || !workspace.work.is_unclaimed_initial_prepare()
         || workspace.resolved_commit.is_some()
         || workspace.ready_at.is_some()
         || workspace.failed.is_some()
