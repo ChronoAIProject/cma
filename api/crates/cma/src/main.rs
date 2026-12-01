@@ -42,6 +42,10 @@ mod image_manager_retirement;
 mod media_continuations;
 mod native_dispatch_evidence;
 #[cfg(test)]
+mod outbox {
+    mod debt_store_mongo_tests;
+}
+#[cfg(test)]
 use cma_am_auth::permissions;
 mod producer_token;
 mod profile_authoring;
