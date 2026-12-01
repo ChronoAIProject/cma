@@ -3359,6 +3359,30 @@ received, not as a projection of it.
 Synthetic management tests omit this extension. Unsupported/unavailable reads
 must fail explicitly; the gateway does not invent a context from the sealed ref.
 
+### CMA binding API verified sender line and replay
+
+For an existing-Agent binding with sender verification enabled, CMA prefixes the
+original input with `cma_verified_sender: `, a compact JSON object, and a single
+LF. The original input follows unchanged. For example, a verified custom event
+from a human in a custom conversation starts with this line:
+
+```text
+cma_verified_sender: {"v":1,"source_kind":"custom","platform":null,"actor_id":"example-actor","actor_kind":"human","conversation_kind":"custom","human_sender":true}
+```
+
+`source_kind` and `conversation_kind` come from the attested Activity. `actor_id`
+and `actor_kind` identify its sender. `human_sender` is true when `actor_kind` is
+`human`. `platform` is the provider platform, `lark` or `feishu` for native Lark,
+and null for a custom event. Control characters and Unicode line separators are
+escaped so the JSON remains on one line.
+
+Exact replay of admitted input never contacts the gateway. CMA compares the
+complete request, including its ExternalEvent, to the retained command using
+local deterministic prefix rendering. Only new admissions call attestation;
+reference expiry and gateway outages do not prevent exact replay. A changed
+request still conflicts. Disabled-policy turns retain ordinary admission;
+only a ledger conflict invokes the prefixed replay comparison.
+
 ### Verified sender context (CMA Responses v2 dialect)
 
 CMA's opaque `profile.environment.verified_sender_context:true` extension is
@@ -3366,8 +3390,8 @@ supported for existing-Agent bindings. The provider lists the enabled extension
 in `honoured`; omitted/false disables it. Profile targets refuse it by name.
 Other existing-Agent profile settings remain unapplied as before. Policy-only
 PUTs preserve the borrowed Agent, credentials, binding generation and history.
-See [the CMA binding API](API_REST.md) for the exact first-line format and replay
-contract. CMAEG forwards the profile and full Activity without interpreting this
+See [the CMA binding API](#cma-binding-api-verified-sender-line-and-replay) for
+the exact first-line format and replay contract. CMAEG forwards the profile and full Activity without interpreting this
 policy or any product workflow.
 
 These precise refusals without `x-cma-response-id` precede **durable turn admission**, including input
@@ -3394,13 +3418,6 @@ answers an event it cannot accept with a body of exactly `error:
 `application/json` and with no `x-cma-response-id`. Either refusal settles the
 consumer as refused, so the conversation's next queued event can start. Any
 other 400 remains `Unknown`.
-
-Exact replay of admitted input never contacts the gateway. CMA compares the
-complete request, including its ExternalEvent, to the retained command using
-local deterministic prefix rendering. Only new admissions call attestation;
-reference expiry and gateway outages do not prevent exact replay. A changed
-request still conflicts. Disabled-policy turns retain ordinary admission;
-only a ledger conflict invokes the prefixed replay comparison.
 
 Attestation has a **2-second** deadline; opted-in sender preflight has a
 **5-second** deadline and holds no Mongo transaction, binding lock or worker lease
