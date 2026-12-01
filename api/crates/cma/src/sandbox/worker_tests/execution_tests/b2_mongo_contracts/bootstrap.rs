@@ -168,7 +168,8 @@ pub(super) async fn exercise_bootstrap_replay(source: Source) {
             .unwrap(),
         1
     );
-    let debts = database.collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let debts =
+        database.collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS);
     if source == Source::Managed {
         assert_eq!(provider.mint_requests().len(), 1);
         assert_eq!(

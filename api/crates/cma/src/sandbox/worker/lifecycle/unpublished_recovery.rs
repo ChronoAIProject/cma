@@ -6,7 +6,6 @@ use layer2_core::{
         store::SandboxLifecycleAgentScope,
         work_retry::{WorkRetryFailure, WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET},
         Sandbox, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence,
-        SandboxWorkStep,
     },
 };
 use layer3_adapter::{
@@ -74,12 +73,7 @@ impl SandboxWorker {
             vec![],
             SandboxLifecycleAgentScope::Touched,
             stamp,
-            vec![
-                event,
-                SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                },
-            ],
+            vec![event],
         )
         .await
     }
