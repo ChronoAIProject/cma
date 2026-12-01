@@ -184,17 +184,18 @@ pub(super) async fn exercise_destructive_settlement() {
         20,
     )
     .unwrap();
+    let stop_mutation = super::mongo_contracts::stop_agent_mutation(&agent, at);
     for commit in [false, true] {
         let mut tx = client.start_session().await.unwrap();
         start_transaction(&mut tx).await.unwrap();
-        for (lease, status) in [(&turn, AgentStatus::Ready), (&stop, AgentStatus::Stopping)] {
+        for (lease, mutation) in [(&turn, doc! {}), (&stop, stop_mutation.clone())] {
             assert_eq!(
                 preempt_with_fence(
                     &store.agents,
                     &mut tx,
                     agent.id.as_str(),
                     mongodb::bson::serialize_to_document(lease).unwrap(),
-                    doc! {"$set": {"status": status.as_str()}},
+                    mutation,
                 )
                 .await
                 .unwrap(),
@@ -202,7 +203,7 @@ pub(super) async fn exercise_destructive_settlement() {
                     fence: lease.op_fence
                 },
             );
-            if status == AgentStatus::Ready {
+            if lease.op_kind == MajorOpKind::Turn {
                 assert!(matches!(
                     store
                         .settle_unfinished(
