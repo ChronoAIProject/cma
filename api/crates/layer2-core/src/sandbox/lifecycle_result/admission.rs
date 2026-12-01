@@ -34,7 +34,6 @@ impl SandboxLifecycleAdmission {
             return None;
         }
         let lease = sandbox.operation_lease()?;
-        let admitted_at = super::lease_started_at(lease)?.as_secs();
         let mut events = transitions.iter();
         let mut event = events.next()?;
         let failed_from = if let SandboxEventKind::StatusChanged {
@@ -59,7 +58,7 @@ impl SandboxLifecycleAdmission {
         if lease.op_kind != expected_kind
             || failed_from.is_some_and(|from| from != to)
             || event.sandbox_id != sandbox.id
-            || crate::seconds_from_rfc3339(&event.appended_at) != Some(admitted_at)
+            || crate::seconds_from_rfc3339(&event.appended_at).is_none()
             // Runtime loss may replace authority without a status transition.
             || sandbox.lifecycle.interruption.as_ref().is_some_and(|interruption| interruption.detected_at >= event.appended_at)
         {
@@ -117,6 +116,13 @@ impl SandboxLifecycleAdmission {
             }
             record.admitted_at.clone()
         } else {
+            // Without a command ID to join on, require the boundary to share
+            // the original admission time derived from the durable deadline.
+            if crate::seconds_from_rfc3339(&event.appended_at)
+                != Some(super::lease_started_at(lease)?.as_secs())
+            {
+                return None;
+            }
             event.appended_at.clone()
         };
         Some(Self {
