@@ -7,10 +7,7 @@ use layer3_adapter::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{
-    RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus,
-    SandboxWorkLease,
-};
+use super::{RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxModelError, SandboxStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,12 +40,20 @@ pub struct SandboxBackgroundCheckpoint {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct BackgroundCheckpointLease {
+    pub holder: String,
+    pub fence: u64,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BackgroundCheckpointWork {
     pub ready_at: String,
     pub next_fence: u64,
     pub attempts: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease: Option<SandboxWorkLease>,
+    pub lease: Option<BackgroundCheckpointLease>,
     #[serde(
         default,
         skip_serializing,
@@ -88,7 +93,7 @@ impl BackgroundCheckpointWork {
         }
         let fence = self.next_fence;
         self.next_fence = fence.checked_add(1).ok_or_else(invalid)?;
-        self.lease = Some(SandboxWorkLease {
+        self.lease = Some(BackgroundCheckpointLease {
             holder,
             fence,
             expires_at,
