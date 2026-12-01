@@ -56,7 +56,8 @@ async fn run(agent: &str, retry: Option<&str>) -> Result<serde_json::Value, &'st
                     .find_one(current_claim_park(agent))
                     .projection(
                         doc! {"_id": 0, format!("{FIELD}.id"): 1, format!("{FIELD}.phase"): 1,
-                        format!("{FIELD}.reason"): 1, format!("{FIELD}.step"): 1,
+                        format!("{FIELD}.reason"): 1, format!("{FIELD}.operation"): 1,
+                        format!("{FIELD}.fence"): 1, format!("{FIELD}.originating_fence"): 1,
                         format!("{FIELD}.retry"): 1, format!("{FIELD}.retry_claimed"): 1,
                         format!("{FIELD}.probe_at"): 1, format!("{FIELD}.epoch"): 1},
                     )
@@ -96,10 +97,14 @@ fn current_claim_park(agent: &str) -> Document {
         format!("{FIELD}.version"): 1_i64,
         format!("{FIELD}.inspection_confirmed"): {"$ne": true},
         "$expr": {"$and": [
-            {"$eq": [format!("{marker}.step"), "$record.work.step"]},
-            {"$eq": [format!("{marker}.fence"), "$record.work.next_fence"]},
-            {"$eq": [format!("{marker}.ready_at"), "$record.work.ready_at"]},
-            {"$eq": [format!("{marker}.attempts"), "$record.work.attempts"]},
+            {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+            {"$ne": ["$op_lease.op_id", ""]},
+            {"$eq": [format!("{marker}.operation"), "$op_lease.op_id"]},
+            {"$eq": [{"$type": "$op_lease.op_fence"}, "long"]},
+            {"$gt": ["$op_lease.op_fence", 0_i64]},
+            {"$eq": [format!("{marker}.fence"), "$op_lease.op_fence"]},
+            {"$eq": [format!("{marker}.originating_fence"),
+                {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]}]},
         ]},
     }
 }
