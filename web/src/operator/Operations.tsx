@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useOperationsTab } from './useOperationsTab';
 import { PageHeader } from '../ui/PageHeader';
+import { focusLostToDocument } from '../ui/focus';
 import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
@@ -10,6 +11,7 @@ import { BindingHolds } from './BindingHolds';
 import { PlatformSettings } from './PlatformSettings';
 import { WarmPools } from './WarmPools';
 import { Activity } from './Activity';
+import { EffectiveConfig } from './EffectiveConfig';
 import { operatorViews } from './capabilities';
 import { defaultSelection, type MetricsClient } from '../usage/metrics/model';
 import { prefetchUsageReport } from '../usage/metrics/useReport';
@@ -35,6 +37,7 @@ export function Operations({
   const id = useId();
   const tabListRef = useRef<HTMLDivElement>(null);
   const tabButtons = useRef(new Map<string, HTMLButtonElement>());
+  const focusedConfigurationControl = useRef<HTMLElement | null>(null);
   const availableIds = available.map((view) => view.id).join(',');
   const hasSandboxes = available.some((view) => view.id === 'sandboxes');
   const prefetchDefault = hasSandboxes && selectedView?.id !== 'sandboxes';
@@ -62,6 +65,12 @@ export function Operations({
       queueMicrotask(() => release?.());
     };
   }, [client.adminUsageMetrics, prefetchDefault, principal]);
+  useLayoutEffect(() => {
+    const focused = focusedConfigurationControl.current;
+    if (!focused || focused.isConnected) return;
+    focusedConfigurationControl.current = null;
+    if (selectedView && focusLostToDocument()) tabButtons.current.get(selectedView.id)?.focus();
+  }, [selectedView, principal.cacheKey]);
   if (selectedView === undefined) return null;
   const canControl = capabilities.includes('control_any_sandbox');
   return (
@@ -97,6 +106,10 @@ export function Operations({
             onFocus={() => {
               if (view.id === 'sandboxes') warmDefault();
             }}
+            onFocusCapture={(event) => {
+              focusedConfigurationControl.current =
+                view.id === 'effective_config' ? event.currentTarget : null;
+            }}
             onKeyDown={(event) => {
               const next =
                 event.key === 'ArrowRight'
@@ -130,6 +143,12 @@ export function Operations({
         id={`${id}-panel`}
         role="tabpanel"
         aria-labelledby={`${id}-${selectedView.id}`}
+        onFocus={(event) => {
+          focusedConfigurationControl.current =
+            selectedView.id === 'effective_config' && event.target instanceof HTMLElement
+              ? event.target
+              : null;
+        }}
       >
         {selectedView.id === 'sandboxes' ? (
           <>
@@ -152,6 +171,9 @@ export function Operations({
             client={client}
             canSearchActors={capabilities.includes('read_user_directory')}
           />
+        ) : null}
+        {selectedView.id === 'effective_config' ? (
+          <EffectiveConfig key={principal.cacheKey} client={client} />
         ) : null}
       </div>
     </section>

@@ -14,7 +14,7 @@ export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
       : route.kind === 'not_found'
         ? 'Page not found'
         : undefined,
-    route.kind === 'agent' && agentAvailable ? 'inherit' : 'product',
+    route.kind === 'sandbox' || (route.kind === 'agent' && agentAvailable) ? 'inherit' : 'product',
   );
 }
 

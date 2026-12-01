@@ -125,7 +125,9 @@ it('names a confirmed create collision, preserves the draft and opens the origin
   await user.tab();
   expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
   await user.keyboard('{Enter}');
-  expect(screen.getByRole('button', { name: 'Refresh files' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'New file' })).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'New folder' })).toHaveFocus();
   await user.click(originalFile);
   expect(await screen.findByRole('textbox', { name: 'Contents of hello.txt' })).toHaveValue(
     'hello',

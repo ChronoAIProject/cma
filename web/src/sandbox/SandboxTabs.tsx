@@ -76,7 +76,7 @@ export function SandboxTabs({
           <button
             key={tab.id}
             ref={(element) => {
-              if (tab.buttonRef) tab.buttonRef.current = element;
+              if (tab.buttonRef !== undefined) tab.buttonRef.current = element;
               if (element === null) buttons.current.delete(tab.id);
               else buttons.current.set(tab.id, element);
             }}

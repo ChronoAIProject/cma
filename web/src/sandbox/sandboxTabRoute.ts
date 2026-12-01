@@ -1,5 +1,3 @@
-import { useRef, useState } from 'react';
-import type { SandboxStatus } from '../api/types';
 import { routePath } from '../routing/routes';
 
 /** The Sandbox page's tabs, in display order — the shared style contracts*/
@@ -44,21 +42,4 @@ export function rememberSandboxTab(sandboxId: string, tab: SandboxTab): void {
 export function openSandboxTab(navigate: () => void, sandboxId: string, tab: SandboxTab): void {
   navigate();
   rememberSandboxTab(sandboxId, tab);
-}
-
-export function useSandboxTabSelection(sandboxId: string, status: SandboxStatus | undefined) {
-  const [chosen, setChosen] = useState(() => readSandboxTab(window.location.search));
-  const [initial, setInitial] = useState<SandboxTab>();
-  const progressTab = useRef<HTMLButtonElement>(null);
-  if (initial === undefined && status !== undefined)
-    setInitial(status === 'provisioning' || status === 'installing' ? 'activity' : 'overview');
-  const selectTab = (tab: SandboxTab) => {
-    setChosen(tab);
-    rememberSandboxTab(sandboxId, tab);
-  };
-  const viewProgress = () => {
-    progressTab.current?.focus();
-    selectTab('activity');
-  };
-  return { tab: chosen ?? initial ?? 'overview', selectTab, progressTab, viewProgress };
 }

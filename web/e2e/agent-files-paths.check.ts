@@ -180,7 +180,9 @@ for (const [width, theme] of [
       await page.keyboard.press('Tab');
       await expect(computer.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(computer.getByRole('button', { name: 'Refresh files' })).toBeFocused();
+      await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(computer.getByRole('button', { name: 'New folder', exact: true })).toBeFocused();
       expect(filesystem.contents.get(filePath)).toBe(text);
       expect(filesystem.conflicts).toEqual(['filesystem-overwrite-without-version']);
       await computer.locator('input[aria-label="Upload files"]').setInputFiles({

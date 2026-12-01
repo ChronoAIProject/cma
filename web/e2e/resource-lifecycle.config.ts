@@ -26,6 +26,7 @@ export default defineConfig({
     'files-batch-status.check.ts',
     'resource-lifecycle-shell.check.ts',
     'resource-lifecycle-overview.check.ts',
+    'resource-cpu-label.check.ts',
     'resource-lifecycle-history.check.ts',
     'resource-lifecycle-deletion.check.ts',
     'agent-stop-deletion.check.ts',

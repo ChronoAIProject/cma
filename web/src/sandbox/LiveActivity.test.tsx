@@ -351,3 +351,33 @@ it('shows a settled snapshot of activity once and clears the old sandbox on navi
   await act(async () => {});
   expect(client.readSandboxEvents).toHaveBeenCalledTimes(3);
 });
+
+it('announces synchronization and recovery through one status without moving focus', async () => {
+  vi.useFakeTimers();
+  let release!: (events: SandboxEvent[]) => void;
+  const first = new Promise<SandboxEvent[]>((resolve) => {
+    release = resolve;
+  });
+  const readSandboxEvents = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockRejectedValueOnce(new Error('Connection interrupted'))
+    .mockResolvedValue([]);
+  render(<SandboxActivity client={agentClient({ readSandboxEvents })} sandboxId="sbx_1" />);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Syncing recorded activity.');
+  const history = screen.getByRole('region', { name: 'Recorded activity' });
+  expect(history).toHaveAttribute('aria-live', 'off');
+  history.focus();
+  await act(async () => release([]));
+  expect(status).toHaveTextContent('Recorded activity is up to date.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates interrupted. Reconnecting.');
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(status).toHaveTextContent('Activity updates restored.');
+  expect(screen.getByRole('status')).toBe(status);
+  expect(history).toHaveFocus();
+});

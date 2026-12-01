@@ -42,7 +42,7 @@ export function SandboxSections({
   createReason,
   runtime,
   selected,
-  progressTab,
+  activityTab,
   onSelect,
   onAction,
   onNavigate,
@@ -60,7 +60,7 @@ export function SandboxSections({
   readonly createReason?: string;
   readonly runtime?: ReactNode;
   readonly selected: SandboxTab;
-  readonly progressTab?: RefObject<HTMLButtonElement | null>;
+  readonly activityTab?: RefObject<HTMLButtonElement | null>;
   readonly onSelect: (tab: SandboxTab) => void;
   readonly onAction: (action: TreeAction) => void;
   readonly onNavigate: (route: AppRoute) => void;
@@ -126,7 +126,7 @@ export function SandboxSections({
         {
           id: 'activity',
           label: 'Activity',
-          buttonRef: progressTab,
+          buttonRef: activityTab,
           lazy: true,
           content: (
             <section className="sandbox-page__band" aria-label="Activity">
