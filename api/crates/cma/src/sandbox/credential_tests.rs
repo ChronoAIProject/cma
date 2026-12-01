@@ -12,7 +12,7 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::{
     SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
 use layer2_core::{SandboxId, SandboxProfileId, ServiceId, SubjectId};
 
@@ -336,7 +336,7 @@ pub(in crate::sandbox) fn sandbox() -> layer2_core::sandbox::Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, now.clone()),
+        work: SandboxWorkState::settled(now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
@@ -384,7 +384,6 @@ async fn service_access_never_reuses_pregrant_or_stale_worker_custody() {
     before.credential.current = Some(initial.authority.clone());
     before.credential.delivered = true;
     before.status = SandboxStatus::Paused;
-    before.work.step = SandboxWorkStep::None;
     before.lifecycle.checkpoints.latest = Some(
         layer2_core::sandbox::SandboxCheckpointRef::seal(
             &layer3_adapter::CheckpointReceipt {

@@ -14,7 +14,7 @@ use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, CredentialPlan,
     MutationProvenance, RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource};
+use layer3_adapter::{RuntimeCredential, RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource};
 
 use crate::sandbox::credential::CredentialMaterial;
 
@@ -129,15 +129,14 @@ impl SandboxWorker {
             layer2_core::DeterministicKeyTree::new(parent.id.as_str(), "fixture-bootstrap", 1)
                 .supervisor_operation_key("bootstrap-runtime")
                 .to_string();
-        let frame = material.into_runtime_frame(rt_op_id.clone());
         let request = BootstrapRuntimeRequest::new_v4(
             1,
             BootstrapRuntimePayload {
                 rt_op_id,
                 credential: CredentialPlan {
-                    value: frame.value,
-                    custody_generation: frame.custody_generation,
-                    github_route: frame.github_route,
+                    value: RuntimeCredential::new(material.value.expose()),
+                    custody_generation: Some(material.authority.generation),
+                    github_route: material.github_route,
                 },
                 install: CommandPlan {
                     commands: parent.profile.content.software_install_commands.clone(),

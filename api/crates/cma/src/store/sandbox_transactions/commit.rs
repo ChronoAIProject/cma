@@ -165,6 +165,17 @@ use layer2_core::sandbox::store::{SandboxTransactionError, SandboxTransactionOut
 
 #[async_trait::async_trait]
 impl SandboxTransactionStore for MongoSandboxStore {
+    async fn retire_owned_sandbox(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        requested_at: &str,
+    ) -> Result<layer2_core::sandbox::Sandbox, SandboxStoreError> {
+        self.retire_owner_sandbox(sandbox, requested_at, |_, _| {
+            self.sandbox_admitted.notify_one();
+        })
+        .await
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
         Ok(self.commit_with_outcome(transaction).await.map(|_| ())?)
     }

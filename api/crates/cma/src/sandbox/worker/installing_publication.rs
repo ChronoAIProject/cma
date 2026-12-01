@@ -97,7 +97,12 @@ fn same_provisioning(observed: &Sandbox, current: &Sandbox, at: SystemTime) -> b
         && current.lifecycle.runtime_migration_admission
             == observed.lifecycle.runtime_migration_admission
         && current.lifecycle.suspended_runtime == observed.lifecycle.suspended_runtime
-        && current.lifecycle.operation == observed.lifecycle.operation
+        && current
+            .operation_lease()
+            .map(|lease| (lease.op_id.as_str(), lease.op_fence, lease.phase))
+            == observed
+                .operation_lease()
+                .map(|lease| (lease.op_id.as_str(), lease.op_fence, lease.phase))
         && current.lifecycle.checkpoint_capture.is_none()
         && !current.retirement_archive_pending()
 }

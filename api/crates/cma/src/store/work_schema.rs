@@ -86,7 +86,13 @@ pub(super) fn hydrate_sandbox_operation(
         Some(Bson::String(pin)) => Some(pin.clone()),
         Some(_) => return Err(invalid()),
     };
+    let owner_slot_released = match document.get("owner_slot_released") {
+        None => false,
+        Some(Bson::Boolean(released)) => *released,
+        Some(_) => return Err(invalid()),
+    };
     sandbox.hydrate_operation_lease(lease);
+    sandbox.hydrate_owner_slot_released(owner_slot_released);
     sandbox
         .hydrate_pending_followup_update(pending)
         .map_err(|_| invalid())

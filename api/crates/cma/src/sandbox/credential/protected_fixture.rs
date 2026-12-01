@@ -2,6 +2,7 @@ use super::*;
 use layer2_core::sandbox::store::{
     ClaimedWork, WorkAuthority, WorkAuthorityProtocol, WorkLeaseGrant,
 };
+use layer2_core::sandbox::SandboxWorkStep;
 
 impl MemoryCustody {
     pub(super) fn seed_retained(
