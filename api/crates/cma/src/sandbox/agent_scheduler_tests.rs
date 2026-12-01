@@ -229,6 +229,10 @@ async fn slow_authentication_does_not_block_new_work_or_connection_reconciliatio
     assert!(probe.completed.lock().unwrap().contains(&next));
     assert_eq!(probe.calls(&slow), 1);
     assert_eq!(probe.active.load(Ordering::SeqCst), 1);
+
+    tokio::time::advance(SWEEP_INTERVAL - Duration::from_secs(1)).await;
+    settle().await;
+    assert_eq!(probe.active.load(Ordering::SeqCst), 1);
     assert!(probe.reconciles.load(Ordering::SeqCst) >= 2);
     shutdown.send(true).unwrap();
     release.notify_one();
@@ -340,7 +344,7 @@ async fn blocked_discovery_does_not_block_reconciliation_or_shutdown() {
     let (shutdown, signal) = watch::channel(false);
     let scheduler = probe.scheduler(2).spawn(signal);
     settle().await;
-    tokio::time::advance(Duration::from_secs(2)).await;
+    tokio::time::advance(SWEEP_INTERVAL).await;
     settle().await;
     assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
     assert!(probe.reconciles.load(Ordering::SeqCst) >= 2);
