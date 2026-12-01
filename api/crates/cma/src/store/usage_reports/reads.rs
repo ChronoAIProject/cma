@@ -6,6 +6,14 @@ use layer2_core::sandbox_metrics::{
 
 #[async_trait]
 impl MetricsStore for ReportingStore {
+    async fn usage_receipt(
+        &self,
+        scope: &Scope,
+        sandbox: &str,
+        query: layer2_core::sandbox_metrics::ReceiptQuery,
+    ) -> Result<Option<layer2_core::sandbox_metrics::FrozenEvidenceReceipt>> {
+        self.read_usage_receipt(scope, sandbox, query).await
+    }
     async fn initial_snapshot_generation(&self, report: &Report) -> Result<u64> {
         self.verify_initial_snapshot(report).await
     }
