@@ -151,27 +151,13 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
         let previous = state.workspace_effects.get(id);
-        if let Some(failure) = workspace
+        if workspace
             .failed
             .as_ref()
-            .filter(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
+            .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
+            && previous.is_none_or(|effect| !effect.initialization_discarded())
         {
-            let confirmed = previous
-                .is_some_and(|effect| effect.lease.op_kind == MajorOpKind::CreateWorkspace)
-                && state
-                    .sandbox_events
-                    .get(&workspace.sandbox_id)
-                    .is_some_and(|events| {
-                        events.iter().rev().any(|event| {
-                            event.appended_at == workspace.work.ready_at
-                                && matches!(&event.kind,
-                            SandboxEventKind::WorkspaceFailed { workspace_id, failure: recorded }
-                                if workspace_id == id && recorded == failure)
-                        })
-                    });
-            if !confirmed {
-                return Err(SandboxStoreError::WorkspaceRecoveryConflict);
-            }
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
         if !reserves_workspace_name(&workspace)
             && state
