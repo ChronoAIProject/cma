@@ -177,20 +177,13 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
             .await,
         Err(SandboxStoreError::Conflict)
     ));
-    store
+    let current = store
         .admit_unpublished_runtime_recovery(request)
         .await
         .unwrap();
-    let current = store
-        .claim_sandbox_work(
-            &id,
-            "recovery-worker",
-            NOW.into(),
-            "2026-09-05T00:45:00Z".into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let lease = current.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
     let recovery = current.lifecycle.unpublished_recovery.as_ref().unwrap();
     let proof = &recovery.proof;
     let receipt = crate::sandbox::SandboxUnpublishedRecoveryQuiescence {
@@ -207,8 +200,8 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
     let mut next = current.clone();
     next.complete_unpublished_runtime_quiescence(
         receipt.clone(),
-        "recovery-worker",
-        current.work.lease.as_ref().unwrap().fence,
+        &lease.owner_member,
+        lease.op_fence,
         NOW.into(),
     )
     .unwrap();
