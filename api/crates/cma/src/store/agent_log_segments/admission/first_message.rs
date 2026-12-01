@@ -186,11 +186,6 @@ pub(in crate::store) async fn command_witness(
             pending: false,
         });
     }
-    let first = agent
-        .conversation
-        .first_message
-        .as_ref()
-        .ok_or_else(|| invalid("startup command has no admitted prompt"))?;
     let expected: AdmissionReceipt = mongodb::bson::deserialize_from_bson(value.clone())
         .map_err(|error| invalid(error.to_string()))?;
     let row = store
@@ -202,15 +197,29 @@ pub(in crate::store) async fn command_witness(
         .await?
         .ok_or_else(|| invalid("startup command is absent"))?;
     let command = agent_commands::read_command(&row).map_err(|error| invalid(error.to_string()))?;
-    let binding_disagrees = first
-        .common_binding
-        .as_ref()
-        .is_some_and(|binding| binding.receipt() != &expected);
-    if command.receipt != expected
-        || expected.envelope.agent_id != agent.id
-        || expected.envelope.command != AgentCommand::message(first.text.clone())
-        || binding_disagrees
-    {
+    let first = agent.conversation.first_message.as_ref();
+    let source_matches = match expected.envelope.source.kind {
+        AgentSourceKind::Api => {
+            let operation = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
+            let (command_id, response_id) = command_ids(&operation, agent);
+            expected.envelope.source.reference == operation
+                && expected.envelope.command_id == command_id
+                && expected.response_id.as_ref() == Some(&response_id)
+                && expected.envelope.actor.ordinary_subject() == Some(&agent.owner)
+                && matches!(expected.envelope.command, AgentCommand::Message { .. })
+                && first.is_none_or(|first| {
+                    first.common_binding.is_none()
+                        && expected.envelope.command == AgentCommand::message(first.text.clone())
+                })
+        }
+        _ => first.is_some_and(|first| {
+            first
+                .common_binding
+                .as_ref()
+                .is_some_and(|binding| binding.receipt() == &expected)
+        }),
+    };
+    if command.receipt != expected || expected.envelope.agent_id != agent.id || !source_matches {
         return Err(invalid("startup command disagrees with its admission"));
     }
     if let Ok(lease) = agent_row.get_document("op_lease") {

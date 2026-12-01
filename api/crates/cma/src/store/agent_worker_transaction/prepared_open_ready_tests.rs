@@ -16,7 +16,7 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
     use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
     use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::store::{
-        AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, StartupWorkFilter,
+        AgentStartupPublication, AgentWorkDiscovery, StartupWorkFilter,
     };
     let (client, name, store, admission, command_id) = c3b_startup_fixture("scoped_ready").await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
@@ -75,20 +75,7 @@ async fn c3b_shard_claim_and_ready_replay_preserve_lineage() {
         claim.first_command.as_ref().unwrap().envelope.command_id,
         command_id
     );
-    let proof = AgentStartupReady {
-        agent_id: agent.id.clone(),
-        effect_key: claim
-            .lease
-            .effect_keys(agent.id.as_str())
-            .supervisor_operation_key("open_agent_complete")
-            .to_string(),
-        authority_fence: claim.lease.op_fence,
-        runtime_generation: 1,
-        conversation_id: "fixture-conversation".into(),
-        worktree_path: claim.worktree.path.clone(),
-        worktree_branch: claim.worktree.branch.clone(),
-        worktree_base_commit: claim.workspace.resolved_commit.clone().unwrap(),
-    };
+    let proof = snapshot::startup_ready_proof(&claim);
     let at = layer2_core::rfc3339_at(now);
     let publish = |claim| store.publish_startup_ready(claim, &proof, &at);
     let mut wrong_epoch = claim.clone();

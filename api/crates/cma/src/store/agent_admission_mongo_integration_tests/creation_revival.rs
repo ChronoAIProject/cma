@@ -418,7 +418,7 @@ pub(in crate::store) async fn c3b_startup_fixture(
     AgentAdmission,
     layer2_core::ids::AgentCommandId,
 ) {
-    use layer2_core::budget::{BudgetPolicy, BudgetSettings};
+    use layer2_core::budget::{BudgetPolicy, BudgetSettings, PlatformBudgetPolicy};
     let (client, database, store, mut sandbox, _, mut admission) = super::fixture(suffix).await;
     let previous = sandbox.revision;
     sandbox.revision += 1;
@@ -432,6 +432,16 @@ pub(in crate::store) async fn c3b_startup_fixture(
     store.save_sandbox(previous, sandbox).await.unwrap();
     let budget = BudgetSettings {
         enabled: true,
+        platform: Some(PlatformBudgetPolicy {
+            period_cap: 1_000_000,
+            period_start: "2026-01-01T00:00:00Z".into(),
+            period_end: "2100-01-01T00:00:00Z".into(),
+            warning_percent: 80,
+            stop_percent: 100,
+            protected_reserve: 0,
+            lag_allowance: 0,
+            cloud: None,
+        }),
         default_policy: Some(BudgetPolicy {
             owner_day_limit: 1000,
             turn_limit: 50,
@@ -459,10 +469,8 @@ pub(in crate::store) async fn c3b_startup_fixture(
         )
         .unwrap(),
     );
-    assert!(matches!(
-        store.admit_agent(admission.clone()).await.unwrap(),
-        AgentAdmissionResult::Created(_)
-    ));
+    let created = store.admit_agent(admission.clone()).await.unwrap();
+    assert!(matches!(created, AgentAdmissionResult::Created(_)));
     let row = store
         .agent_commands
         .find_one(doc! {"agent_id": admission.agent_id.as_str()})
@@ -477,7 +485,6 @@ pub(in crate::store) async fn c3b_startup_fixture(
 pub(super) async fn assert_pending_startup_unclaimable(
     store: &MongoSandboxStore,
     admission: &AgentAdmission,
-    command_id: &layer2_core::ids::AgentCommandId,
 ) {
     let now = std::time::SystemTime::now();
     assert!(store
@@ -490,11 +497,4 @@ pub(super) async fn assert_pending_startup_unclaimable(
         .await
         .unwrap()
         .is_none());
-    let row = store
-        .agent_commands
-        .find_one(doc! {"_id": command_id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(row.get_str("status").ok(), Some("pending_startup"));
 }

@@ -175,9 +175,12 @@ fn valid_ready_proof(claim: &AgentStartupClaim, proof: &AgentStartupReady) -> bo
             .unwrap_or_default()
             .checked_add(1)
             == Some(proof.runtime_generation)
-        && !proof.conversation_id.trim().is_empty()
+        && !proof.conversation_id.is_empty()
+        && proof.conversation_id.len() <= 512
+        && proof.conversation_id.trim() == proof.conversation_id
+        && !proof.conversation_id.chars().any(char::is_control)
         && proof.worktree_path == claim.worktree.path
-        && proof.worktree_branch == claim.worktree.branch
+        && proof.worktree_branch == format!("cma/{}-{expected_effect}", claim.worktree.name)
         && claim.workspace.resolved_commit.as_ref() == Some(&proof.worktree_base_commit)
         && (claim.worktree.base_commit.is_empty()
             || claim.worktree.base_commit == proof.worktree_base_commit)
@@ -197,6 +200,7 @@ async fn apply_startup(
         };
     let worktree = &hierarchy.worktree;
     let mut tree = worktree.clone();
+    tree.branch.clone_from(&proof.worktree_branch);
     tree.base_commit.clone_from(&proof.worktree_base_commit);
     tree.transition(layer2_core::sandbox::WorktreeStatus::Ready)
         .map_err(invalid)?;
@@ -279,7 +283,7 @@ pub(in crate::store) async fn finish_startup(
             "$unset": {"op_lease.op_id": "", "op_lease.op_kind": "",
         "op_lease.owner_member": "", "op_lease.lease_until_ms": "",
         "op_lease.deadline_at_ms": "", "op_lease.phase": "", "op_lease.admitted_fence": "",
-        "startup_receiver_epoch": ""}},
+        "startup_receiver_epoch": "", "startup_open_payload": ""}},
     )
     .await?;
     if finished != TransitionOutcome::Applied {
