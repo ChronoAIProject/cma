@@ -1,9 +1,11 @@
-//! Exercise real AgentWorker recovery through the production Bridge transport.
+//! Exercise retained Agent output recovery through the production Bridge transport.
+use super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
 use super::*;
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome,
-};
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::store::{AgentStartupPublication, SandboxMutationGuard};
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
+use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+use layer3_adapter::{AgentOpenRequest, PromptIdentity};
 
 pub(super) mod recorder;
 mod transport;
@@ -46,19 +48,55 @@ async fn fixture_with_settings(
             (!configured).then_some("original input"),
         )
         .await;
-    for _ in 0..if configured { 5 } else { 6 } {
-        h.run(&admitted.id, h.now).await;
-    }
+    let claim = claim_memory_startup(&h, &admitted).await;
+    let proof = memory_startup_receipt(&h, &claim).await;
+    h.now = SystemTime::now();
+    assert_eq!(
+        h.store
+            .publish_startup_ready(&claim, &proof, &rfc3339_at(h.now))
+            .await
+            .unwrap(),
+        AgentStartupPublication::Committed
+    );
+    let ready = h.stored(&admitted.id).await;
     if configured {
+        let (request, identity) = attachment_request(&h, &ready, proof.authority_fence).await;
+        let (updates, receive) = mpsc::channel(16);
+        let channel = with_hosted_attachment_identity(
+            identity,
+            h.adapter.reconnect_agent(
+                &h.runtime,
+                proof.authority_fence,
+                &request,
+                &proof.conversation_id,
+                updates,
+            ),
+        )
+        .await
+        .unwrap();
+        let initial = h
+            .registry
+            .attach(
+                ready.id.clone(),
+                proof.conversation_id.clone(),
+                proof.runtime_generation,
+                proof.authority_fence,
+                ready.capabilities.clone(),
+                channel.input,
+                receive,
+                h.updates.clone(),
+            )
+            .unwrap();
+        h.registry.publish_and_activate(&initial).unwrap();
         let caller = layer2_core::Caller::new(
-            admitted.owner.clone(),
+            ready.owner.clone(),
             layer2_core::Authorization::new([layer2_core::Capability::UseOwnSandboxes]),
         );
         let operations = AgentOperationService::new(h.store.clone(), h.registry.clone());
         operations
             .update_settings(
                 &caller,
-                &admitted.id,
+                &ready.id,
                 layer2_core::sandbox::AgentSettings {
                     model: "gpt-6".into(),
                     reasoning_effort: ThinkingEffort::XHigh,
@@ -69,9 +107,11 @@ async fn fixture_with_settings(
             .await
             .unwrap();
         operations
-            .send_message(&caller, &admitted.id, "original input".into())
+            .send_message(&caller, &ready.id, "original input".into())
             .await
             .unwrap();
+    } else {
+        admit_retained_first_message(&h, ready).await;
     }
     let agent = h.stored(&admitted.id).await;
     assert_eq!(agent.status, AgentStatus::Working);
@@ -79,12 +119,13 @@ async fn fixture_with_settings(
     h.registry.fence(
         &agent.id,
         agent.conversation.runtime_generation,
-        agent.work.next_fence - 1,
+        proof.authority_fence,
     );
+    h.now = SystemTime::now();
     h.updates
         .record_update(
             &agent.id,
-            1,
+            proof.runtime_generation,
             &mut AgentMessageAssembly::default(),
             &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new("saved prefix".into()),
@@ -93,44 +134,208 @@ async fn fixture_with_settings(
         )
         .await
         .unwrap();
-    let agent = h.stored(&agent.id).await;
-    assert_eq!(
-        h.store
-            .schedule_agent_connection_recovery(
-                AgentConnectionRecoveryCandidate::from_agent(&agent)
-                    .unwrap()
-                    .restart_request(rfc3339_at(h.now))
-            )
-            .await
-            .unwrap(),
-        AgentConnectionRecoveryOutcome::Scheduled
-    );
+    let agent = h.stored(&admitted.id).await;
+    let bucket = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "fixture-recovery-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&bucket),
+        placement_revision: 1,
+    };
+    let page = h
+        .store
+        .live_agent_connections_in(&scope, None, 2)
+        .await
+        .unwrap();
+    let [observed] = page.candidates.as_slice() else {
+        panic!("expected one retained Agent observation");
+    };
+    assert!(scope.accepts(observed));
+    let candidate = &observed.id;
+    assert!(candidate.recovery_eligible);
+    assert_eq!(candidate.revision, agent.revision);
+    assert_eq!(candidate.conversation_id, proof.conversation_id);
+    assert_eq!(candidate.runtime_generation, proof.runtime_generation);
+    assert!(!h
+        .registry
+        .published_target_is_attached(&Harness::target(&agent)));
     let (backend, journal, server) =
         transport::start(&h, agent.clone(), chunks, bounded, policy, hold_handshake).await;
     install_worker(&mut h, backend.clone());
     (h, agent, backend, journal, server)
 }
 
+async fn admit_retained_first_message(h: &Harness, mut agent: Agent) {
+    let parent = h
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let stamp = rfc3339_at(SystemTime::now());
+    if agent.conversation.first_message.is_none() {
+        agent.conversation.first_message = Some(
+            FirstMessageRecord::new("active-recovery", "original input", stamp.clone()).unwrap(),
+        );
+        let previous = agent.revision;
+        agent.revision += 1;
+        h.store.save_agent(previous, agent.clone()).await.unwrap();
+    }
+    let expected_agent_revision = agent.revision;
+    let expected_last_seq = agent.conversation.last_seq;
+    let fence_sequence = expected_last_seq + 1;
+    let turn_sequence = expected_last_seq + 2;
+    let first = agent.conversation.first_message.as_mut().unwrap();
+    first
+        .fence_dispatch(turn_sequence, fence_sequence, stamp.clone())
+        .unwrap();
+    first.mark_write_confirmed(stamp.clone()).unwrap();
+    let origin_key = first.origin_key.clone();
+    agent
+        .transition(AgentStatus::Working, stamp.clone(), None)
+        .unwrap();
+    agent.conversation.active_turn = Some(turn_sequence);
+    agent.conversation.last_seq += 4;
+    h.store
+        .commit_agent_conversation(AgentConversationMutation {
+            settings_fence: None,
+            command_claim: None,
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: Some(SandboxMutationGuard::capture(&parent)),
+            expected_agent_revision,
+            expected_last_seq,
+            runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            agent,
+            appended_at: stamp,
+            agent_logs: vec![
+                AgentLogKind::FirstMessageChanged {
+                    state: FirstMessageDelivery::DispatchFenced,
+                    recovery_generation: 0,
+                },
+                AgentLogKind::TurnStarted {
+                    model: None,
+                    turn_sequence,
+                    origin_key: Some(origin_key),
+                },
+                AgentLogKind::OwnerMessage {
+                    content: "original input".into(),
+                },
+                AgentLogKind::FirstMessageChanged {
+                    state: FirstMessageDelivery::WriteConfirmed,
+                    recovery_generation: 0,
+                },
+            ],
+        })
+        .await
+        .unwrap();
+}
+
 fn install_worker(h: &mut Harness, backend: Arc<transport::Backend>) {
-    let adapter = Arc::new(CodexAdapter::new(
-        backend.clone(),
-        CodexSandboxSpec::default(),
-    ));
-    let mut config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID);
-    config.open_timeout = Duration::from_secs(2);
-    config.lease_duration = Duration::from_secs(30);
-    config.retry_delay = Duration::from_secs(1);
-    h.worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: h.store.clone(),
-            adapter,
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: h.registry.clone(),
-            updates: h.updates.clone(),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
-        config,
+    h.adapter = Arc::new(CodexAdapter::new(backend, CodexSandboxSpec::default()));
+}
+
+async fn attachment_request(
+    h: &Harness,
+    agent: &Agent,
+    fence: u64,
+) -> (AgentOpenRequest, HostedAttachmentIdentity) {
+    let parent = h
+        .store
+        .get_sandbox(&agent.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let tree = h
+        .store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = agent.work.original_open.as_ref().unwrap();
+    let options = crate::sandbox::runtime_options(agent, &parent, &tree);
+    let conversation = agent.conversation.conversation_id.as_deref().unwrap();
+    let identity = HostedAttachmentIdentity {
+        runtime: h.runtime.clone(),
+        slot: options.slot.clone(),
+        authority_fence: fence,
+        boot_id: parent.runtime.unwrap().boot_id.unwrap(),
+        rt_op_id: receipt.operation_id.clone(),
+        conversation_id: layer3_adapter::ConversationId::new(conversation),
+        stream_id: None,
+    };
+    let request = AgentOpenRequest::new(
+        &receipt.operation_id,
+        options,
+        agent.conversation.conversation_id.clone(),
     );
+    (request, identity)
+}
+
+async fn start_recovery(
+    h: &Harness,
+    agent: &Agent,
+    fence: u64,
+) -> tokio::task::JoinHandle<Result<(), String>> {
+    let target = Harness::target(agent);
+    let (request, mut identity) = attachment_request(h, agent, fence).await;
+    identity.stream_id = Some(uuid::Uuid::parse_str(transport::STREAM).unwrap());
+    let prompt = PromptIdentity::new(
+        &target.conversation_id,
+        target.runtime_generation,
+        agent.conversation.active_turn.unwrap(),
+    );
+    let runtime = h.runtime.clone();
+    let registry = h.registry.clone();
+    let adapter = h.adapter.clone();
+    let recorder = h.updates.clone();
+    let capabilities = agent.capabilities.clone();
+    let settings = agent.conversation.settings.clone();
+    tokio::spawn(async move {
+        let (updates, receive) = mpsc::channel(256);
+        let mut recovery = registry
+            .begin_recovery(&target, fence, capabilities, receive, recorder)
+            .map_err(|error| error.to_string())?;
+        let reconnect = async {
+            let channel = with_hosted_attachment_identity(
+                identity,
+                adapter.reconnect_agent_with_prompt(
+                    &runtime,
+                    fence,
+                    &request,
+                    &target.conversation_id,
+                    Some(prompt),
+                    updates,
+                ),
+            )
+            .await?;
+            if let Some(settings) = settings {
+                channel.input.send(settings.runtime_input()).await?;
+            }
+            Ok::<_, AdapterError>(channel)
+        };
+        let channel = tokio::select! {
+            biased;
+            result = tokio::time::timeout(Duration::from_secs(2), reconnect) => result
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?,
+            _ = recovery.stopped() => return Err("original receiver closed".into()),
+        };
+        assert_eq!(
+            channel.conversation_id.as_deref(),
+            Some(target.conversation_id.as_str())
+        );
+        let attachment = recovery
+            .finish(channel.input)
+            .map_err(|error| error.to_string())?;
+        registry
+            .publish_and_activate(&attachment)
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn recovery_fence(agent: &Agent) -> u64 {
+    agent.operation_fence().checked_add(1).unwrap()
 }
 
 #[tokio::test]
@@ -143,7 +348,11 @@ async fn active_recovery_drains_retained_backlog_with_the_worker_consumer() {
         (64, true, Legacy),
     ] {
         let (h, original, backend, journal, server) = fixture(chunks, bounded, policy, false).await;
-        h.run(&original.id, h.now).await;
+        start_recovery(&h, &original, recovery_fence(&original))
+            .await
+            .await
+            .unwrap()
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 if journal.acked.lock().unwrap().last() == Some(&(chunks + 3)) {
@@ -220,10 +429,7 @@ async fn active_recovery_keeps_pending_record_through_handoff_and_commit_retry()
         let (mut h, original, backend, journal, server) =
             fixture(chunks, true, Legacy, false).await;
         let gate = recorder::install(&mut h, backend.clone(), cursor, fault);
-        let worker = h.worker.clone();
-        let id = original.id.clone();
-        let now = h.now;
-        let run = tokio::spawn(async move { worker.run_one(&id, now).await });
+        let run = start_recovery(&h, &original, recovery_fence(&original)).await;
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
             .unwrap();
@@ -243,7 +449,7 @@ async fn active_recovery_keeps_pending_record_through_handoff_and_commit_retry()
             .expect("publication transfers the same held recorder without waiting for its write");
         }
         gate.release.notify_one();
-        assert!(run.await.unwrap().unwrap());
+        run.await.unwrap().unwrap();
         acknowledged(&journal).await;
         let finished = h.stored(&original.id).await;
         assert_eq!(finished.status, AgentStatus::Ready);
@@ -267,10 +473,14 @@ async fn active_recovery_keeps_pending_record_through_handoff_and_commit_retry()
 #[tokio::test]
 async fn active_recovery_open_timeout_retries_original_unacknowledged_turn() {
     let (h, original, backend, journal, server) = fixture(600, true, Legacy, true).await;
-    h.run(&original.id, h.now).await;
+    assert!(start_recovery(&h, &original, recovery_fence(&original))
+        .await
+        .await
+        .unwrap()
+        .is_err());
     let failed = h.stored(&original.id).await;
     assert!(failed.conversation.conversation_id.is_some());
-    assert!(!failed.work.is_settled());
+    assert_eq!(failed.work, original.work);
     assert!(failed.work.lease.is_none());
     assert_eq!(
         failed.conversation.active_turn,
@@ -280,9 +490,11 @@ async fn active_recovery_open_timeout_retries_original_unacknowledged_turn() {
     tokio::time::timeout(Duration::from_secs(3), journal.closed.notified())
         .await
         .unwrap();
-    let retry_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&failed.work.ready_at).unwrap());
-    h.run(&original.id, retry_at).await;
+    start_recovery(&h, &failed, recovery_fence(&original))
+        .await
+        .await
+        .unwrap()
+        .unwrap();
     acknowledged(&journal).await;
     assert_eq!(h.stored(&original.id).await.status, AgentStatus::Ready);
     use layer3_adapter::hosted::HostedControlTransport as _;
@@ -295,10 +507,7 @@ async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor()
     for cancel in [true, false] {
         let (mut h, original, backend, journal, server) = fixture(600, true, Legacy, false).await;
         let gate = recorder::install(&mut h, backend.clone(), 1, 1);
-        let worker = h.worker.clone();
-        let id = original.id.clone();
-        let now = h.now;
-        let run = tokio::spawn(async move { worker.run_one(&id, now).await });
+        let run = start_recovery(&h, &original, recovery_fence(&original)).await;
         tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
             .await
             .unwrap();
@@ -310,20 +519,23 @@ async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor()
             run.abort();
             let _ = run.await;
         } else {
-            let claimed = h.stored(&original.id).await;
             h.registry.fence(
                 &original.id,
                 original.conversation.runtime_generation,
-                claimed.work.lease.unwrap().fence,
+                recovery_fence(&original),
             );
-            assert!(run.await.unwrap().unwrap());
+            assert!(run.await.unwrap().is_err());
         }
         tokio::time::timeout(Duration::from_secs(3), journal.closed.notified())
             .await
             .unwrap();
         assert!(journal.acked.lock().unwrap().is_empty());
         gate.release.notify_one();
-        h.run(&original.id, h.now + Duration::from_secs(180)).await;
+        start_recovery(&h, &original, recovery_fence(&original) + 1)
+            .await
+            .await
+            .unwrap()
+            .unwrap();
         acknowledged(&journal).await;
         assert_eq!(h.stored(&original.id).await.status, AgentStatus::Ready);
         use layer3_adapter::hosted::HostedControlTransport as _;
@@ -336,7 +548,11 @@ async fn active_recovery_cancellation_and_fence_leave_output_for_the_successor()
 async fn active_recovery_consumes_backlog_while_replaying_persisted_settings() {
     let (h, original, backend, journal, server) =
         fixture_with_settings(600, true, Coordinated, false, true).await;
-    h.run(&original.id, h.now).await;
+    start_recovery(&h, &original, recovery_fence(&original))
+        .await
+        .await
+        .unwrap()
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         while journal.acked.lock().unwrap().last() != Some(&606) {
             tokio::task::yield_now().await;
@@ -364,12 +580,16 @@ async fn recovery_retries_a_late_failure_without_undoing_the_recorded_terminal()
     let (h, original, backend, journal, server) =
         fixture_with_settings(600, true, Legacy, false, true).await;
     journal.fail_settings.store(true, Ordering::SeqCst);
-    h.run(&original.id, h.now).await;
+    assert!(start_recovery(&h, &original, recovery_fence(&original))
+        .await
+        .await
+        .unwrap()
+        .is_err());
     let retry = h.stored(&original.id).await;
     assert_eq!(retry.status, AgentStatus::Ready);
     assert_eq!(retry.conversation.active_turn, None);
     assert!(retry.conversation.conversation_id.is_some());
-    assert!(!retry.work.is_settled());
+    assert_eq!(retry.work, original.work);
     assert!(
         retry.work.lease.is_none(),
         "late failure releases only the original claim"
@@ -392,16 +612,16 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
     use crate::sandbox::agent_worker::same_recovery_claim;
     for legacy_ready_at in [false, true] {
         let (h, original, _, _, server) = fixture(64, true, Legacy, false).await;
-        let mut claimed = h
-            .store
-            .claim_agent_work(
-                &original.id,
-                "agent-worker",
-                rfc3339_at(h.now),
-                rfc3339_at(h.now + Duration::from_secs(60)),
-            )
+        let mut claimed = original.clone();
+        claimed.work.lease = Some(layer2_core::sandbox::AgentWorkLease {
+            holder: "agent-worker".into(),
+            fence: recovery_fence(&original),
+            expires_at: rfc3339_at(h.now + Duration::from_secs(60)),
+        });
+        claimed.revision += 1;
+        h.store
+            .save_agent(original.revision, claimed.clone())
             .await
-            .unwrap()
             .unwrap();
         h.updates
             .record_update(
