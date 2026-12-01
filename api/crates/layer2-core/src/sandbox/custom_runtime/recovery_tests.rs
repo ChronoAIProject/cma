@@ -1,5 +1,7 @@
 use super::test_support::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::NOW;
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::*;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -57,9 +59,16 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
         automatic: true,
         requested_at: RECOVERY_AT.into(),
     };
-    let mut recovered = apply_unpublished_runtime_recovery(&snapshot, &request)
+    let admitted = lease(
+        snapshot.sandbox.operation_lease(),
+        "custom-recovery",
+        MajorOpKind::UpdateSandboxImage,
+        RECOVERY_AT,
+    );
+    let mut recovered = apply_unpublished_runtime_recovery(&snapshot, &request, admitted.clone())
         .unwrap()
         .sandbox;
+    assert_eq!(recovered.in_flight_operation(), Some(&admitted));
     assert_eq!(
         recovered.effective_custom_runtime_image(),
         Some(image('a').as_str())
@@ -134,7 +143,7 @@ fn custom_runtime_unpublished_recovery_preserves_admitted_pin_and_explicit_reque
     let mut wrong = request;
     wrong.automatic = false;
     wrong.target_runtime_version = image('c');
-    assert!(apply_unpublished_runtime_recovery(&snapshot, &wrong).is_err());
+    assert!(apply_unpublished_runtime_recovery(&snapshot, &wrong, admitted).is_err());
 }
 
 #[test]
