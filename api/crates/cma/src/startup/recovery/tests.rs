@@ -177,6 +177,9 @@ pub(super) mod mongo {
         use layer3_adapter::hosted::RuntimeRoutingStore;
 
         let fixture = Fixture::start(0, false).await;
+        let legacy_cutover = MongoRuntimeRouting::open(&fixture.db, "legacy-cutover", false)
+            .await
+            .unwrap();
         let native = MongoRuntimeRouting::open(&fixture.db, "fixture", true)
             .await
             .unwrap();
@@ -206,6 +209,17 @@ pub(super) mod mongo {
         assert!(!legacy.select(id, 1, true).await.unwrap());
         assert!(legacy.select(id, 2, false).await.unwrap());
         assert!(!legacy.select(id, 3, false).await.unwrap());
+        let unknown = historical_sandbox(4);
+        fixture
+            .db
+            .collection::<Document>("sandboxes")
+            .insert_one(unknown)
+            .await
+            .unwrap();
+        assert!(!legacy_cutover
+            .select("sbx_fixture_00004", 1, true)
+            .await
+            .unwrap());
         fixture.cleanup().await;
     }
 

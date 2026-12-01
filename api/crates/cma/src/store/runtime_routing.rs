@@ -25,6 +25,7 @@ pub(crate) struct MongoRuntimeRouting {
     rows: Collection<Document>,
     sandboxes: Collection<Document>,
     deployment: String,
+    legacy_backfill_pending: bool,
     default_pool_holds: Arc<DefaultPoolHolds>,
 }
 impl MongoRuntimeRouting {
@@ -46,7 +47,7 @@ impl MongoRuntimeRouting {
         super::schema::initialize_collections(db, &[COLLECTION])
             .await
             .map_err(|e| e.to_string())?;
-        let store = Self::for_database(db, deployment, default_pool_holds);
+        let mut store = Self::for_database(db, deployment, default_pool_holds);
         let initialized = store.initialized().await?;
         if allocate_new && !initialized {
             // A missing receipt permits native allocation only on an empty install.
@@ -65,6 +66,7 @@ impl MongoRuntimeRouting {
             }
             store.record_initialization().await?;
         }
+        store.legacy_backfill_pending = !allocate_new && !initialized;
         Ok(Arc::new(store))
     }
 
@@ -77,6 +79,7 @@ impl MongoRuntimeRouting {
             rows: super::durability::majority_collection(db, COLLECTION),
             sandboxes: super::durability::majority_collection(db, "sandboxes"),
             deployment: deployment.into(),
+            legacy_backfill_pending: false,
             default_pool_holds,
         }
     }
@@ -274,12 +277,25 @@ impl MongoRuntimeRouting {
         let sandbox = super::sandboxes::read_sandbox(&row).map_err(|_| {
             AdapterError::Unavailable("retained runtime authority is unreadable".into())
         })?;
-        Ok(sandbox.runtime.as_ref().and_then(|runtime| {
-            let bound = runtime
-                .provision_generation
-                .unwrap_or_else(|| sandbox.lifecycle.runtime_generation_high_water.max(1));
+        let latest_generation = sandbox.lifecycle.runtime_generation_high_water.max(1);
+        if let Some(backend) = sandbox.runtime.as_ref().and_then(|runtime| {
+            let bound = runtime.provision_generation.unwrap_or(latest_generation);
             (bound == generation).then(|| Backend::from_runtime_id(&runtime.runtime_id))
-        }))
+        }) {
+            return Ok(Some(backend));
+        }
+        if self.legacy_backfill_pending
+            && generation == latest_generation
+            && !self
+                .initialized()
+                .await
+                .map_err(AdapterError::Unavailable)?
+        {
+            // Reserve the legacy provider even if the reconciliation cursor
+            // has yet to reach this Sandbox.
+            return Ok(Some(Backend::Opensandbox));
+        }
+        Ok(None)
     }
 }
 #[async_trait::async_trait]
