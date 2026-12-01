@@ -1,25 +1,12 @@
-use super::{
-    ActiveImageUpdate, ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges,
-};
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use super::ActiveImageUpdate;
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
-use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStore, SandboxStoreError};
+use layer2_core::sandbox::store::SandboxStore;
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, Sandbox};
-use layer2_core::AgentId;
-use layer3_adapter::hosted::HostedAttachmentIdentity;
-use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
 use mongodb::bson::doc;
-use std::collections::BTreeMap;
-
-type FixtureChanges = (
-    Sandbox,
-    Vec<SandboxLifecycleAgentMutation>,
-    BTreeMap<AgentId, HostedAttachmentIdentity>,
-    Vec<RetainedDirectoryTombstone>,
-);
 
 impl MongoSandboxStore {
     pub(crate) async fn seed_worker_image_update_fixture(
@@ -161,64 +148,85 @@ impl MongoSandboxStore {
         next
     }
 
-    pub(crate) async fn record_image_update_fixture_dispatch(
+    pub(crate) async fn admit_updated_sandbox_pause_fixture(
         &self,
-        ctx: &OperationContext,
-        runtime_id: String,
-        receiver: RuntimeIdentity,
-        payload_sha256: String,
-        tombstones: Vec<RetainedDirectoryTombstone>,
-    ) -> ImageUpdateBatchDispatch {
-        let dispatch = ImageUpdateBatchDispatch {
-            runtime_id,
-            receiver,
-            payload_sha256,
-            tombstones,
+        current: &Sandbox,
+    ) -> OperationContext {
+        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+        use crate::store::sandbox_controls::atomic_pause_revive::{
+            RetainedPause, RetainedPauseCause,
         };
-        let confirmed = self
-            .confirm_image_update_batch_dispatch(ctx, &dispatch)
+        let at = layer2_core::now_rfc3339();
+        let mut session = self.client.start_session().await.unwrap();
+        let scope = TransactionScope::start(&mut session).await.unwrap();
+        let (session, _, lease) = self
+            .stage_retained_pause_with_agents(
+                scope,
+                current,
+                RetainedPause {
+                    operation_id: "fixture-pause-updated-sandbox",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    at: &at,
+                    cause: RetainedPauseCause::Manual,
+                    notice: None,
+                },
+            )
             .await
-            .unwrap();
+            .unwrap_or_else(|_| panic!("Active update must remain eligible for Pause"));
         assert!(matches!(
-            confirmed,
-            Confirmed::Applied(()) | Confirmed::Replayed(())
+            commit_transaction(session).await,
+            CommitOutcome::Committed
         ));
-        dispatch
+        let context = self
+            .read_admitted_sandbox_operation(
+                &current.id,
+                layer2_core::sandbox_shard_id(current.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(context.lease, lease);
+        context
     }
 
-    pub(crate) async fn publish_image_update_fixture_reopen(
+    pub(crate) async fn admit_updated_sandbox_revive_fixture(
         &self,
-        ctx: &OperationContext,
-        dispatch: &ImageUpdateBatchDispatch,
-        receipt_sha256: &str,
-        custody: &MongoSandboxCredentialStore,
-        material: &CredentialMaterial,
-        verify: impl FnOnce(
-            Sandbox,
-            Vec<Agent>,
-            BTreeMap<AgentId, uuid::Uuid>,
-        ) -> Result<FixtureChanges, SandboxStoreError>,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        self.publish_image_update_reopen(
-            ctx,
-            ImageUpdatePublication {
-                dispatch,
-                receipt_sha256,
-                custody,
-                credential: &material.authority,
-                rollback: None,
-            },
-            |snapshot| {
-                let (next, agents, attachments, tombstones) =
-                    verify(snapshot.sandbox, snapshot.agents, snapshot.output_streams)?;
-                Ok(ImageUpdateReopenChanges {
-                    next,
-                    agents,
-                    attachments,
-                    tombstones,
-                })
-            },
-        )
-        .await
+        current: &Sandbox,
+    ) -> OperationContext {
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use layer2_core::sandbox::SandboxReviveCause;
+        let at = layer2_core::now_rfc3339();
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let (_, lease) = self
+            .admit_same_image_revive(
+                &mut session,
+                current,
+                SameImageRevive {
+                    operation_id: "fixture-revive-updated-sandbox",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at: &at,
+                    pending_followup_update: None,
+                },
+            )
+            .await
+            .unwrap_or_else(|_| panic!("the updated image must remain admissible for Revive"));
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        let context = self
+            .read_admitted_sandbox_operation(
+                &current.id,
+                layer2_core::sandbox_shard_id(current.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(context.lease, lease);
+        context
     }
 }

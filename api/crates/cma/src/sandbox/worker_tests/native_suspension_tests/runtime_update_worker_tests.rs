@@ -1,19 +1,19 @@
 use super::release_race::{self, ReleaseRace};
 use super::{SandboxStatus, TARGET};
+use crate::sandbox::funding::NoopFundingAdapter;
+use crate::sandbox::native_image_update::{
+    ImageUpdateReceipt, ImageUpdateRollbackReceipt, NativeImageUpdate,
+};
 use crate::sandbox::worker::{
     execution::{CreatePath, SandboxOperationEffects},
     fenced_timeout::{
         Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof,
         RollbackCause, TimeoutPersistence,
     },
-    lifecycle::{
-        reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch},
-        support::retained_reopen_agent_mutations,
-    },
     SandboxWorker,
 };
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
-use crate::sandbox::CredentialMaterial;
+use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::agent_io::AgentCommandStore;
@@ -21,50 +21,35 @@ use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStore, SandboxEventStore, SandboxStore, SandboxStoreError, WorktreeStore,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, RuntimeBinding};
-use layer3_adapter::wire::v4::{AgentProcessPlan, ReopenAgent, RuntimeIdentity};
-use layer3_adapter::{
-    AdapterError, AgentSlot, ConversationId, ReleasedRuntimeSource, RuntimeHandle, SandboxAdapter,
-};
-use sha2::{Digest, Sha256};
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::Arc;
+use layer2_core::sandbox::{Agent, AgentStatus, Sandbox};
+use layer3_adapter::ReleasedRuntimeSource;
+use std::sync::{atomic::Ordering, Arc};
 use std::time::Duration;
 
-type Publication = Pin<Box<dyn Future<Output = Result<Confirmed<()>, SandboxStoreError>> + Send>>;
-type Receipt = Box<dyn FnOnce(OperationContext) -> Publication + Send>;
+#[path = "runtime_update_provider_tests.rs"]
+mod provider;
+use provider::UpdateRuntime;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReceiverBehavior {
-    Normal,
-    AdvanceCursorAfterReply,
-    Refuse,
-}
-
-struct UpdateEffects {
-    store: Arc<MongoSandboxStore>,
-    custody: Arc<MongoSandboxCredentialStore>,
-    material: CredentialMaterial,
-    provider: Arc<dyn SandboxAdapter>,
-    receiver: RuntimeIdentity,
-    behavior: ReceiverBehavior,
-}
+struct UpdateEffects(NativeImageUpdate);
 
 #[async_trait::async_trait]
 impl SandboxOperationEffects for UpdateEffects {
-    type Receipt = Receipt;
-    type RollbackReceipt = ();
+    type Receipt = ImageUpdateReceipt;
+    type RollbackReceipt = ImageUpdateRollbackReceipt;
 
-    async fn create(&self, _: &OperationContext, _: CreatePath) -> Result<Receipt, PhaseBError> {
+    async fn create(
+        &self,
+        _: &OperationContext,
+        _: CreatePath,
+    ) -> Result<Self::Receipt, PhaseBError> {
         unreachable!("only Op 8 is admitted");
     }
 
-    async fn pause(&self, _: &OperationContext) -> Result<Receipt, PhaseBError> {
+    async fn pause(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
         unreachable!("only Op 8 is admitted");
     }
 
-    async fn revive(&self, _: &OperationContext) -> Result<Receipt, PhaseBError> {
+    async fn revive(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
         unreachable!("only Op 8 is admitted");
     }
 
@@ -75,185 +60,33 @@ impl SandboxOperationEffects for UpdateEffects {
         unreachable!("only Op 8 is admitted");
     }
 
-    async fn update_image(&self, ctx: &OperationContext) -> Result<Receipt, PhaseBError> {
-        let (_, target) = self
-            .store
-            .read_image_update_target(ctx)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(target.target_image, TARGET);
-        if self.behavior == ReceiverBehavior::Refuse {
-            return Err(PhaseBError::Fatal);
-        }
-        let participants = self
-            .store
-            .read_image_update_participants(ctx)
-            .await
-            .unwrap()
-            .unwrap();
-        let slots = participants
-            .slots
-            .iter()
-            .map(|(agent, worktree)| {
-                (
-                    agent,
-                    ReopenAgent {
-                        agent_id: AgentSlot::new(agent.id.to_string()),
-                        conversation_id: ConversationId::new(
-                            agent.conversation.conversation_id.as_deref().unwrap(),
-                        ),
-                        cwd: worktree.path.clone(),
-                        home: "/home/fixture/agent".into(),
-                        launch: AgentProcessPlan {
-                            program: "fixture-agent".into(),
-                            args: Vec::new(),
-                            env: Default::default(),
-                        },
-                    },
-                )
-            })
-            .collect();
-        let now_ms = self
-            .store
-            .sandbox_phases("rotating")
-            .server_time_ms()
-            .await
-            .unwrap();
-        let batch = RetainedReopenBatch::new(
-            ReopenAuthority {
-                lease: &ctx.lease,
-                originating_fence: ctx.lease.originating_fence(),
-                owner_epoch: ctx.owner_epoch,
-                runtime: self.receiver.clone(),
-                attempt: ReopenAttempt::UpdateTarget,
-                now_ms,
-            },
-            self.material.clone().into_runtime_plan(),
-            participants.tombstones.clone(),
-            slots,
-        )
-        .unwrap();
-        let handle = RuntimeHandle::new(target.original.runtime_id);
-        let admitted = batch.dispatch_identity(&handle).unwrap();
-        let dispatch = self
-            .store
-            .record_image_update_fixture_dispatch(
-                ctx,
-                admitted.runtime_id.clone(),
-                self.receiver.clone(),
-                admitted.payload_sha256.clone(),
-                participants.tombstones,
-            )
-            .await;
-        let output = match batch.send(self.provider.as_ref(), &handle, &admitted).await {
-            Err(AdapterError::Unavailable(_)) => {
-                return Err(PhaseBError::RetryAfter(Duration::ZERO));
-            }
-            Err(AdapterError::Rejected(_)) => return Err(PhaseBError::Fatal),
-            result => result.unwrap(),
-        };
-        if self.behavior == ReceiverBehavior::AdvanceCursorAfterReply {
-            let [(agent, _)] = participants.slots.as_slice() else {
-                panic!("exactly one parked Agent is expected");
-            };
-            self.store.advance_image_update_fixture_cursor(agent).await;
-        }
-        let store = self.store.clone();
-        let custody = self.custody.clone();
-        let material = self.material.clone();
-        let receiver = self.receiver.clone();
-        let image = target.target_image;
-        Ok(Box::new(move |current| {
-            Box::pin(async move {
-                let bytes = serde_json::to_vec(output.receipt()).unwrap();
-                let digest = format!("{:x}", Sha256::digest(bytes));
-                let at = layer2_core::now_rfc3339();
-                store
-                    .publish_image_update_fixture_reopen(
-                        &current,
-                        &dispatch,
-                        &digest,
-                        &custody,
-                        &material,
-                        |mut parent, agents, output_streams| {
-                            let lease = parent.in_flight_operation().unwrap();
-                            let authority = ReopenAuthority {
-                                lease,
-                                originating_fence: lease.originating_fence(),
-                                owner_epoch: current.owner_epoch,
-                                runtime: receiver.clone(),
-                                attempt: ReopenAttempt::UpdateTarget,
-                                now_ms,
-                            };
-                            let verified = output
-                                .verify_publication(&authority, &handle, &agents)
-                                .map_err(|error| match error {
-                                    AdapterError::Rejected(_) => SandboxStoreError::Conflict,
-                                    other => SandboxStoreError::Corrupt(other.to_string()),
-                                })?;
-                            let changes = retained_reopen_agent_mutations(
-                                &verified,
-                                &agents,
-                                receiver.generation,
-                                &at,
-                            )?;
-                            let attachments = changes
-                                .iter()
-                                .filter_map(|change| {
-                                    let id = &change.agent.id;
-                                    verified
-                                        .attachment_identity(id, output_streams.get(id).copied())
-                                        .map(|attachment| (id.clone(), attachment))
-                                })
-                                .collect();
-                            parent.runtime = Some(RuntimeBinding {
-                                runtime_id: handle.0,
-                                runtime_version: image,
-                                provision_generation: Some(receiver.generation),
-                                boot_id: Some(receiver.boot_id),
-                                bound_at: at.clone(),
-                            });
-                            parent.lifecycle.suspended_runtime = None;
-                            parent.transition(SandboxStatus::Active, at, None).unwrap();
-                            parent.validate().unwrap();
-                            Ok((
-                                parent,
-                                changes,
-                                attachments,
-                                verified.acknowledged_tombstones().to_vec(),
-                            ))
-                        },
-                    )
-                    .await
-            })
-        }))
-    }
-
-    async fn commit_phase_c(
-        &self,
-        ctx: &OperationContext,
-        receipt: Receipt,
-    ) -> Result<Confirmed<()>, SandboxStoreError> {
-        receipt(ctx.clone()).await
+    async fn update_image(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+        self.0.execute_target(ctx).await
     }
 
     async fn fence_and_confirm(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<(QuiescenceProof, ())>, ExecError> {
-        assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
-        Ok(None)
+    ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
+        self.0.fence_and_recover(ctx).await
+    }
+
+    async fn commit_phase_c(
+        &self,
+        ctx: &OperationContext,
+        receipt: Self::Receipt,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.0.commit_target(ctx, receipt).await
     }
 
     async fn commit_phase_r(
         &self,
-        _: &OperationContext,
-        _: QuiescenceProof,
-        _: (),
-        _: RollbackCause,
+        ctx: &OperationContext,
+        proof: QuiescenceProof,
+        receipt: Self::RollbackReceipt,
+        cause: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
-        unreachable!("the provider has not yet established target finality");
+        self.0.commit_rollback(ctx, proof, receipt, cause).await
     }
 }
 
@@ -278,76 +111,64 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         .await
         .unwrap()
         .unwrap();
-    let command = store.seed_image_update_command(&rotating, &agent).await;
-    let command_id = &command.receipt.envelope.command_id;
+    let command = if release_race {
+        Some(store.seed_image_update_command(&rotating, &agent).await)
+    } else {
+        None
+    };
     let events = store.sandbox_events(&original.id, 0, 200).await.unwrap();
     let custody = Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &db).await);
-    let receiver = RuntimeIdentity {
-        sandbox_id: original.id.to_string(),
-        generation: target.generation,
-        home_identity: original
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .attachment()
-            .unwrap()
-            .identity()
-            .unwrap(),
-        boot_id: "b".repeat(32),
-    };
-    let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
-        receiver.clone(),
-        true,
-    ));
+    store.seed_image_update_custody(&original, &custody).await;
+    let adapter = Arc::new(UpdateRuntime::new(&original, &agent, !release_race));
+    let home_topology = adapter.topology();
     let worker = retained_worker(store.clone(), adapter.clone()).await;
-    let mut effects = UpdateEffects {
-        custody: custody.clone(),
-        material: store.seed_image_update_custody(&original, &custody).await,
-        store: store.clone(),
-        provider: adapter.clone(),
-        receiver,
-        behavior: ReceiverBehavior::Normal,
-    };
+    let credentials = Harness::new(Vec::new(), 0, Duration::from_secs(60))
+        .await
+        .credentials;
+    let effects = UpdateEffects(NativeImageUpdate::new(
+        store.clone(),
+        adapter.clone(),
+        Arc::new(NoopFundingAdapter),
+        credentials,
+        custody.clone(),
+        "test".into(),
+    ));
     let release = ReleaseRace::new(&client, &db).await;
     assert_eq!(release.source.snapshot().agent, TARGET);
-    assert_eq!(
-        worker
-            .execute_admitted(&store, &first, &effects)
-            .await
-            .unwrap(),
-        Outcome::RetryScheduled
-    );
-    assert_eq!(
-        store.get_sandbox(&original.id).await.unwrap(),
-        Some(rotating.clone())
-    );
-    assert_eq!(
-        store.get_agent(&agent.id).await.unwrap(),
-        Some(agent.clone())
-    );
-    assert_eq!(
-        store.get_command(command_id).await.unwrap(),
-        Some(command.clone())
-    );
-    assert_eq!(
-        store.sandbox_events(&original.id, 0, 200).await.unwrap(),
-        events
-    );
+    let mut retry = first.clone();
+    let transient_count = if release_race { 1 } else { 3 };
+    for _ in 0..transient_count {
+        assert_eq!(
+            worker
+                .execute_admitted(&store, &retry, &effects)
+                .await
+                .unwrap(),
+            Outcome::RetryScheduled,
+        );
+        assert_eq!(
+            store.get_sandbox(&original.id).await.unwrap(),
+            Some(rotating.clone())
+        );
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
+        if let Some(command) = &command {
+            let id = &command.receipt.envelope.command_id;
+            assert_eq!(store.get_command(id).await.unwrap().as_ref(), Some(command));
+        }
+        assert_eq!(
+            store.sandbox_events(&original.id, 0, 200).await.unwrap(),
+            events
+        );
+        retry = wait_for_retry(&store, &retry).await;
+    }
     release.promote_after_refusal().await;
     assert_eq!(
         release.source.refresh().await.unwrap().agent,
         release_race::NEXT
     );
-    let retry = store
-        .read_admitted_sandbox_operation(
-            &original.id,
-            layer2_core::sandbox_shard_id(original.id.as_str()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(retry.attempt, first.attempt + 1);
+    assert_eq!(retry.attempt, first.attempt + transient_count);
     assert_eq!(retry.lease, first.lease);
     assert_eq!(retry.keys(), first.keys());
     assert_eq!(
@@ -360,8 +181,9 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         target
     );
 
-    if release_race {
-        effects.behavior = ReceiverBehavior::AdvanceCursorAfterReply;
+    if let Some(command) = command {
+        let command_id = &command.receipt.envelope.command_id;
+        adapter.move_cursor_on_reply(store.clone(), agent.clone());
         assert!(matches!(
             worker.execute_admitted(&store, &retry, &effects).await,
             Err(ExecError::Store(SandboxStoreError::Conflict))
@@ -382,7 +204,7 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         );
 
         // R1 records the provider refusal while publication waits for finality.
-        effects.behavior = ReceiverBehavior::Refuse;
+        adapter.refuse_status.store(true, Ordering::SeqCst);
         assert_eq!(
             worker
                 .execute_admitted(&store, &retry, &effects)
@@ -458,7 +280,7 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         assert_ne!(current.boot_id, prior.boot_id);
         assert_eq!(
             current.boot_id.as_deref(),
-            Some(effects.receiver.boot_id.as_str())
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         );
         let reopened = store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(reopened.status, AgentStatus::Ready);
@@ -491,11 +313,16 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
             events.len() + 1
         );
     }
+    if !release_race {
+        let active = store.get_sandbox(&original.id).await.unwrap().unwrap();
+        verify_pause_and_revive_on_updated_image(&worker, &store, &custody, &active, &agent).await;
+    }
     assert_eq!(
         store.get_worktree(&agent.worktree_id).await.unwrap(),
         Some(worktree)
     );
-    assert_eq!(adapter.executions(), 1);
+    assert_eq!(adapter.mutations(), (true, true, true));
+    assert_eq!(adapter.topology(), home_topology);
     client.database(&db).drop().await.unwrap();
 }
 
@@ -507,4 +334,86 @@ fn assert_cursor_only(before: &Agent, after: &Agent) {
     let mut expected = before.clone();
     expected.conversation.last_seq = after.conversation.last_seq;
     assert_eq!(*after, expected);
+}
+
+async fn wait_for_retry(
+    store: &MongoSandboxStore,
+    previous: &OperationContext,
+) -> OperationContext {
+    let shard = layer2_core::sandbox_shard_id(previous.sandbox_id.as_str());
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            if let Some(next) = store
+                .read_admitted_sandbox_operation(&previous.sandbox_id, shard)
+                .await
+                .unwrap()
+            {
+                assert_eq!(next.attempt, previous.attempt + 1);
+                return next;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("Op 8 retry must become discoverable")
+}
+
+async fn verify_pause_and_revive_on_updated_image(
+    worker: &SandboxWorker,
+    store: &MongoSandboxStore,
+    custody: &Arc<MongoSandboxCredentialStore>,
+    active: &Sandbox,
+    original: &Agent,
+) {
+    let pause = store.admit_updated_sandbox_pause_fixture(active).await;
+    let reply = worker
+        .execute_retained_pause(store, &pause)
+        .await
+        .unwrap_or_else(|_| panic!("the updated runtime must accept retained Pause"));
+    assert_eq!(
+        worker
+            .publish_admitted_pause(store, &pause, reply, &layer2_core::now_rfc3339())
+            .await
+            .unwrap(),
+        Confirmed::Applied(()),
+    );
+    let paused = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+    assert_eq!(
+        paused.retained_runtime_binding().unwrap().runtime_version,
+        TARGET
+    );
+
+    let revive = store.admit_updated_sandbox_revive_fixture(&paused).await;
+    let reply = worker
+        .execute_retained_revive(store, &revive, None, custody)
+        .await
+        .unwrap_or_else(|_| panic!("the retained Home must reopen on the updated image"));
+    let now = store
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    assert_eq!(
+        reply
+            .publish(store, &revive, now, &layer2_core::now_rfc3339())
+            .await
+            .unwrap(),
+        Confirmed::Applied(()),
+    );
+    let active_again = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    assert_eq!(active_again.status, SandboxStatus::Active);
+    assert_eq!(active_again.lifecycle.home, active.lifecycle.home);
+    assert_eq!(
+        active_again.runtime.as_ref().unwrap().runtime_version,
+        TARGET
+    );
+    let agent = store.get_agent(&original.id).await.unwrap().unwrap();
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert_eq!(
+        agent.conversation.conversation_id,
+        original.conversation.conversation_id
+    );
+    assert_eq!(agent.worktree_id, original.worktree_id);
 }

@@ -1,0 +1,376 @@
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::{Agent, Sandbox};
+use layer3_adapter::wire::v4::{
+    AgentReopenOutcome, Reopened, RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest,
+    RestoreAndReopenBatchResponse,
+};
+use layer3_adapter::{
+    AdapterCapabilities, AdapterError, ResourceReading, Result, RetainedStartupPolicyControl,
+    RetainedStartupPolicyPredecessor, RetainedStartupPolicyReadback, RetainedStartupPolicyUpgrade,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
+    RuntimeStartupPolicyObservation, RuntimeStatus, RuntimeTransitionAction,
+    RuntimeTransitionPermit, SandboxAdapter, SandboxSpec,
+};
+use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RetainedTopology {
+    pub(super) home_identity: String,
+    pub(super) worktree: String,
+    pub(super) workspace: String,
+    pub(super) agent: String,
+}
+
+pub(super) struct UpdateRuntime {
+    handle: RuntimeHandle,
+    controller: String,
+    sandbox_id: String,
+    topology: RetainedTopology,
+    state: Mutex<RuntimeState>,
+    lose_suspend: AtomicBool,
+    lose_upgrade: AtomicBool,
+    lose_batch: AtomicBool,
+    pub(super) refuse_status: AtomicBool,
+    cursor_change: Mutex<Option<(Arc<MongoSandboxStore>, Agent)>>,
+}
+
+struct RuntimeState {
+    generation: u64,
+    boot: String,
+    suspended: bool,
+    image: String,
+    suspend_keys: BTreeMap<u64, String>,
+    upgrade_key: Option<String>,
+    batch: Option<RestoreAndReopenBatchReceipt>,
+}
+
+impl UpdateRuntime {
+    pub(super) fn new(sandbox: &Sandbox, agent: &Agent, lose_transitions: bool) -> Self {
+        let runtime = sandbox.runtime.as_ref().unwrap();
+        let home = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .attachment()
+            .unwrap();
+        let native = home.receipt.native_authority.as_ref().unwrap();
+        Self {
+            handle: RuntimeHandle::new(runtime.runtime_id.clone()),
+            controller: native.sandbox_uid.clone(),
+            sandbox_id: sandbox.id.to_string(),
+            topology: RetainedTopology {
+                home_identity: home.identity().unwrap(),
+                worktree: agent.worktree_id.to_string(),
+                workspace: agent.workspace_id.to_string(),
+                agent: agent.id.to_string(),
+            },
+            state: Mutex::new(RuntimeState {
+                generation: runtime.provision_generation.unwrap(),
+                boot: runtime.boot_id.clone().unwrap(),
+                suspended: false,
+                image: runtime.runtime_version.clone(),
+                suspend_keys: BTreeMap::new(),
+                upgrade_key: None,
+                batch: None,
+            }),
+            lose_suspend: AtomicBool::new(lose_transitions),
+            lose_upgrade: AtomicBool::new(lose_transitions),
+            lose_batch: AtomicBool::new(true),
+            refuse_status: AtomicBool::new(false),
+            cursor_change: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn topology(&self) -> RetainedTopology {
+        self.topology.clone()
+    }
+
+    pub(super) fn mutations(&self) -> (bool, bool, bool) {
+        let state = self.state.lock().unwrap();
+        (
+            !state.suspend_keys.is_empty(),
+            state.upgrade_key.is_some(),
+            state.batch.is_some(),
+        )
+    }
+
+    pub(super) fn move_cursor_on_reply(&self, store: Arc<MongoSandboxStore>, agent: Agent) {
+        *self.cursor_change.lock().unwrap() = Some((store, agent));
+    }
+
+    fn verify_home(&self, request: &RuntimeAdoptionRequest) {
+        assert_eq!(request.handle, self.handle);
+        assert_eq!(
+            request
+                .spec
+                .home_volume
+                .as_ref()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            self.topology.home_identity,
+        );
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for UpdateRuntime {
+    fn capabilities(&self) -> AdapterCapabilities {
+        AdapterCapabilities::default()
+    }
+
+    async fn provision(&self, _: &SandboxSpec) -> Result<RuntimeHandle> {
+        panic!("Op 8 must reuse the existing provider object")
+    }
+
+    async fn resources(&self, _: &RuntimeHandle) -> Result<ResourceReading> {
+        panic!("the retained update does not inspect resource use")
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
+        panic!("Op 8 must preserve the retained provider object")
+    }
+
+    async fn teardown_retained_runtime(&self, _: &RuntimeHandle) -> Result<()> {
+        panic!("Op 8 must preserve the retained Home")
+    }
+
+    async fn prepare_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        operation_id: &str,
+        action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        self.verify_home(request);
+        let state = self.state.lock().unwrap();
+        assert_eq!(request.generation, state.generation);
+        let version = if state.suspended { "2" } else { "1" };
+        Ok(RuntimeTransitionPermit {
+            runtime: self.handle.clone(),
+            generation: request.generation,
+            controller_uid: self.controller.clone(),
+            resource_version: version.into(),
+            operation_id: operation_id.into(),
+            action,
+        })
+    }
+
+    async fn suspend_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.verify_home(request);
+        assert_eq!(permit.runtime, self.handle);
+        assert_eq!(permit.action, RuntimeTransitionAction::Suspend);
+        let mut state = self.state.lock().unwrap();
+        assert_eq!(state.generation, request.generation);
+        if let Some(key) = state.suspend_keys.get(&request.generation) {
+            assert_eq!(*key, permit.operation_id);
+        } else {
+            state.suspended = true;
+            state
+                .suspend_keys
+                .insert(request.generation, permit.operation_id.clone());
+        }
+        if self.lose_suspend.swap(false, Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture lost Suspend acknowledgement".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn resume_runtime_with_permit(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        successor: &RuntimeProvisionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> Result<RuntimeHandle> {
+        self.verify_home(request);
+        assert_eq!(permit.runtime, self.handle);
+        assert_eq!(permit.action, RuntimeTransitionAction::Resume);
+        assert_eq!(permit.generation, request.generation);
+        assert_eq!(successor.spec.home_volume, request.spec.home_volume);
+        let mut state = self.state.lock().unwrap();
+        assert!(state.suspended);
+        assert_eq!(state.generation, request.generation);
+        assert_eq!(
+            successor.spec.runtime_image.as_deref(),
+            Some(state.image.as_str())
+        );
+        state.suspended = false;
+        state.generation = successor.generation;
+        state.boot = "c".repeat(32);
+        state.batch = None;
+        Ok(self.handle.clone())
+    }
+
+    async fn verify_suspended_runtime(&self, request: &RuntimeAdoptionRequest) -> Result<()> {
+        self.verify_home(request);
+        let state = self.state.lock().unwrap();
+        if !state.suspended || state.generation != request.generation {
+            return Err(AdapterError::Unavailable(
+                "fixture compute is still running".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn fence_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        _: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        self.verify_home(request);
+        Err(AdapterError::Unavailable(
+            "fixture awaits provider finality".into(),
+        ))
+    }
+
+    fn retained_startup_policy(&self) -> Option<&dyn RetainedStartupPolicyControl> {
+        Some(self)
+    }
+
+    async fn runtime_status(&self, handle: &RuntimeHandle) -> Result<RuntimeStatus> {
+        assert_eq!(*handle, self.handle);
+        if self.refuse_status.load(Ordering::SeqCst) {
+            return Err(AdapterError::Rejected(
+                "fixture receiver refused target boot".into(),
+            ));
+        }
+        let state = self.state.lock().unwrap();
+        assert!(!state.suspended);
+        Ok(serde_json::from_value(serde_json::json!({
+            "sandbox_id": self.sandbox_id,
+            "generation": state.generation,
+            "home_identity": self.topology.home_identity,
+            "boot_id": state.boot,
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": if state.batch.is_some() { 1 } else { 0 },
+        }))
+        .unwrap())
+    }
+
+    async fn restore_and_reopen_batch(
+        &self,
+        handle: &RuntimeHandle,
+        request: &RestoreAndReopenBatchRequest,
+    ) -> Result<RestoreAndReopenBatchResponse> {
+        assert_eq!(*handle, self.handle);
+        let identity = &request.provenance.as_ref().unwrap().runtime;
+        let receipt = {
+            let mut state = self.state.lock().unwrap();
+            assert_eq!(identity.generation, state.generation);
+            assert_eq!(identity.boot_id, state.boot);
+            assert_eq!(identity.home_identity, self.topology.home_identity);
+            let receipt = state
+                .batch
+                .get_or_insert_with(|| RestoreAndReopenBatchReceipt {
+                    rt_op_id: request.request.rt_op_id.clone(),
+                    agents: request
+                        .request
+                        .agents
+                        .iter()
+                        .map(|slot| {
+                            assert_eq!(slot.agent_id.as_str(), self.topology.agent);
+                            AgentReopenOutcome::Reopened(Reopened {
+                                agent_id: slot.agent_id.clone(),
+                                conversation_id: slot.conversation_id.clone(),
+                            })
+                        })
+                        .collect(),
+                });
+            assert_eq!(receipt.rt_op_id, request.request.rt_op_id);
+            receipt.clone()
+        };
+        if self.lose_batch.swap(false, Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture lost the reopen batch reply".into(),
+            ));
+        }
+        let cursor_change = self.cursor_change.lock().unwrap().take();
+        if let Some((store, agent)) = cursor_change {
+            store.advance_image_update_fixture_cursor(&agent).await;
+        }
+        Ok(RestoreAndReopenBatchResponse::new(
+            request.authority_fence,
+            receipt,
+        ))
+    }
+}
+
+#[async_trait::async_trait]
+impl RetainedStartupPolicyControl for UpdateRuntime {
+    async fn inspect_retained_startup_policy(
+        &self,
+        request: &RuntimeAdoptionRequest,
+    ) -> Result<RetainedStartupPolicyPredecessor> {
+        self.verify_suspended_runtime(request).await?;
+        let state = self.state.lock().unwrap();
+        Ok(RetainedStartupPolicyPredecessor {
+            uid: self.controller.clone(),
+            resource_version: "2".into(),
+            request_sha256: layer3_adapter::provider_request_digest(&(
+                &self.sandbox_id,
+                state.generation,
+                &state.image,
+                &self.topology.home_identity,
+            ))?,
+            home_identity: self.topology.home_identity.clone(),
+            image: state.image.clone(),
+            generation: state.generation,
+            journal_recovery: false,
+        })
+    }
+
+    async fn upgrade_retained_runtime_policy(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        successor: &RuntimeProvisionRequest,
+        admission: &RetainedStartupPolicyUpgrade<'_>,
+    ) -> Result<RuntimeHandle> {
+        self.verify_home(request);
+        assert_eq!(successor.spec.home_volume, request.spec.home_volume);
+        assert_eq!(successor.generation, admission.successor_generation);
+        assert_eq!(
+            successor.spec.runtime_image.as_deref(),
+            Some(admission.target_image)
+        );
+        assert_eq!(admission.predecessor.uid, self.controller);
+        let mut state = self.state.lock().unwrap();
+        if let Some(key) = &state.upgrade_key {
+            assert_eq!(key, admission.operation_id);
+            assert_eq!(state.generation, successor.generation);
+        } else {
+            assert!(state.suspended);
+            assert_eq!(state.generation, admission.predecessor.generation);
+            state.suspended = false;
+            state.generation = successor.generation;
+            state.image = admission.target_image.into();
+            state.boot = "b".repeat(32);
+            state.upgrade_key = Some(admission.operation_id.into());
+        }
+        if self.lose_upgrade.swap(false, Ordering::SeqCst) {
+            return Err(AdapterError::Unavailable(
+                "fixture lost upgrade acknowledgement".into(),
+            ));
+        }
+        Ok(self.handle.clone())
+    }
+
+    async fn verify_retained_startup_policy(
+        &self,
+        _: &RuntimeHandle,
+        _: &RetainedStartupPolicyReadback<'_>,
+    ) -> Result<RuntimeStartupPolicyObservation> {
+        panic!("the image-update path verifies the admitted boot through runtime status")
+    }
+}
