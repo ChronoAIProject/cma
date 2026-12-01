@@ -77,7 +77,6 @@ fn state(
     );
     state.native_whatsapp_writes_enabled = true;
     state.native_whatsapp_admission_enabled = true;
-    state.multi_consumer_writes_enabled = true;
     let graph = Arc::new(Graph {
         valid,
         oba: true,
@@ -235,7 +234,6 @@ async fn native_whatsapp_management_retains_exact_source_and_credentials_with_au
     let (mut disabled, graph) = state(&provider, &cma, &nyxid, false);
     disabled.native_whatsapp_writes_enabled = false;
     disabled.native_whatsapp_admission_enabled = false;
-    disabled.multi_consumer_writes_enabled = false;
     let (base, stop, task) = serve_app(disabled).await;
     input.as_object_mut().unwrap().remove("record_id");
     input["credentials"]
