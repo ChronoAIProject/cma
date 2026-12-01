@@ -442,19 +442,17 @@ impl AgentOperationClaim {
 
     fn expected_open_resources(&self) -> Option<PreparedAgentResources> {
         let startup = self.startup.as_deref()?;
-        let slot = startup.agent.id.as_str();
-        let sandbox_home = std::path::Path::new(&startup.workspace.path).parent()?;
-        let home = sandbox_home
-            .join(".cma")
-            .join("agents")
-            .join(slot)
-            .join("home");
+        let options = crate::sandbox::runtime_mapping::runtime_options(
+            &startup.agent,
+            &startup.sandbox,
+            &startup.worktree,
+        );
         Some(PreparedAgentResources {
-            agent_id: layer3_adapter::AgentSlot::new(slot),
-            worktree_path: startup.worktree.path.clone(),
+            agent_id: options.slot,
+            worktree_path: options.working_directory,
             branch: startup.worktree.branch.clone(),
             base_commit: startup.workspace.resolved_commit.clone()?,
-            home: home.to_str()?.to_owned(),
+            home: options.home_directory,
         })
     }
 
