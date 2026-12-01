@@ -1,4 +1,5 @@
 use super::*;
+use mongodb::bson::Bson;
 
 pub(super) async fn assert_migrated_home_requires_original_allocation_evidence() {
     let fixture = Fixture::open().await;
