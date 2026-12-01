@@ -55,6 +55,11 @@ impl AgentWorker {
         let installation = agent.work.live_skills.last().cloned().ok_or_else(|| {
             SandboxStoreError::Corrupt("skill work has no durable request".into())
         })?;
+        let origin = installation
+            .origin
+            .as_ref()
+            .filter(|origin| !origin.operation_id.is_empty() && origin.originating_fence > 0)
+            .ok_or(SandboxStoreError::Conflict)?;
         let references = vec![installation.reference.clone()];
         let material = match installation.material {
             Some(material) => vec![material],
@@ -150,14 +155,7 @@ impl AgentWorker {
         };
         let install = skill_request::request(&agent, runtime_skills[0].clone(), previous);
         let fence = claimed_fence(&agent, &self.config.holder)?;
-        let origin = installation
-            .origin
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if origin.operation_id.is_empty()
-            || origin.originating_fence == 0
-            || origin.originating_fence > fence
-        {
+        if origin.originating_fence > fence {
             return Err(SandboxStoreError::Conflict);
         }
         let runtime = context
