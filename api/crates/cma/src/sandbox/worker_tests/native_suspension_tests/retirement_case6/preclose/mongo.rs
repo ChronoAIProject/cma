@@ -108,7 +108,7 @@ async fn retirement_capture_completes_after_revocation_and_cancelled_waiter() {
         .unwrap();
     let sandbox = fixture.parent.clone();
     let (sent, received) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(async move {
+    let mut waiter = Box::pin(async move {
         let request = crate::sandbox::native_retire::RetireRequest {
             sandbox_id: &sandbox.id,
             owner: &sandbox.owner,
@@ -120,18 +120,16 @@ async fn retirement_capture_completes_after_revocation_and_cancelled_waiter() {
         sent.send(result).unwrap();
         std::future::pending::<()>().await;
     });
-    let RetirementOutcome::Sealed(receipt) =
-        tokio::time::timeout(Duration::from_secs(10), received)
-            .await
-            .unwrap()
-            .unwrap()
-    else {
+    let outcome = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(10), received) => result.unwrap().unwrap(),
+        () = &mut waiter => unreachable!("the waiter must remain suspended after the seal"),
+    };
+    let RetirementOutcome::Sealed(receipt) = outcome else {
         panic!("seal must commit before cancellation");
     };
     let snapshot = fixture.snapshot().await;
     authority.revoke();
-    task.abort();
-    assert!(task.await.unwrap_err().is_cancelled());
+    drop(waiter);
     let survivor = MongoSandboxStore::open(fixture.database.client(), fixture.database.name())
         .await
         .unwrap();
