@@ -97,7 +97,7 @@ impl AgentWorker {
             sandbox_id: candidate.sandbox_id.clone(),
         };
         let acquiring = tokio::time::Instant::now();
-        let acquired = ownership.acquire_target(&target).await;
+        let acquired = self.acquire_pending_work(ownership, &target).await;
         timing.ownership_acquire_ms = Some(elapsed_ms(acquiring));
         let Some(authority) =
             acquired.map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
@@ -190,16 +190,16 @@ impl AgentWorker {
                         if let Some(revision) = attempt.workspace_wait_revision() {
                             attempt.continuation(1);
                             let reading = tokio::time::Instant::now();
-                            let current = self.workspace_wait_retry_observation(&candidate.id).await;
+                            let current =
+                                self.workspace_wait_retry_observation(&candidate.id).await;
                             scheduled.record_continuation(attempt, reading, &current);
-                            return Ok(
-                                if matches!(current, Ok(agent) if agent.is_none_or(|agent| agent.revision > revision))
-                                {
-                                    ScheduleOutcome::WorkspaceWaitRetrySuperseded
-                                } else {
-                                    ScheduleOutcome::Idle
-                                },
-                            );
+                            let current = current
+                                .map_err(|error| attempt.store(Origin::ContinuationRead, error))?;
+                            return Ok(if current.is_none_or(|agent| agent.revision > revision) {
+                                ScheduleOutcome::WorkspaceWaitRetrySuperseded
+                            } else {
+                                ScheduleOutcome::Idle
+                            });
                         }
                         return self
                             .run_pending_skill_in(
@@ -230,12 +230,12 @@ impl AgentWorker {
                     let outcome = claim.execute(self, operations, &scope_is_current).await;
                     timing.execution_ms = Some(elapsed_ms(executing));
                     let outcome = outcome.map_err(|error| {
-                            let error = match error {
-                                ExecError::Store(error) => error,
-                                other => SandboxStoreError::Corrupt(other.to_string()),
-                            };
-                            attempt.store(Origin::Execute, error)
-                        })?;
+                        let error = match error {
+                            ExecError::Store(error) => error,
+                            other => SandboxStoreError::Corrupt(other.to_string()),
+                        };
+                        attempt.store(Origin::Execute, error)
+                    })?;
                     Ok(match outcome {
                         Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
                         _ => ScheduleOutcome::Completed,

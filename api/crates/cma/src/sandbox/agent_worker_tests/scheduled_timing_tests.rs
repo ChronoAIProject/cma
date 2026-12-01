@@ -42,7 +42,7 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     let (routing, candidate) = route(&coordinator, &agent);
     store.delay_read("get_agent", 2, Duration::from_millis(125));
     store.delay_read("get_agent", 3, Duration::from_millis(600));
-    let worker = runner(&h, store, Some(coordinator));
+    let worker = runner(&h, store.clone(), Some(coordinator));
     install_memory_startup(&worker, h.store.clone());
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
     assert_eq!(
@@ -62,6 +62,25 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
             .unwrap(),
         ScheduleOutcome::WorkspaceWaitRetrySuperseded
     );
+
+    let next_read = store.calls.lock().unwrap()["get_agent"] + 1;
+    store.fail(
+        "get_agent",
+        next_read,
+        SandboxStoreError::Unavailable("workspace wait observation".into()),
+    );
+    let unavailable = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
+        .with_workspace_wait_revision(agent.revision);
+    let failure = worker
+        .run_scheduled_outcome_in(&candidate, h.now, &unavailable, &routing)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.observation.origin, Origin::ContinuationRead);
+    assert_eq!(
+        failure.observation.cause_class,
+        CauseClass::StoreUnavailable
+    );
+    assert_eq!(failure.observation.continuation_index, 1);
 
     let held_agent = h.admit("scheduled-pacing-hold", vec![]).await;
     let (ownership, coordinator) = owner_with_pacing(true).await;
