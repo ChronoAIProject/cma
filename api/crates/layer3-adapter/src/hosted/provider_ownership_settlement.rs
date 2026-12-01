@@ -144,12 +144,13 @@ impl ReceiverFence {
             validate_acknowledgement(&reply, &self.owner, Phase::Revoke, status)?;
             Ok(ReceiverCleanup::Acknowledged)
         };
-        tokio::time::timeout(NEGOTIATION_DEADLINE, operation)
-            .await
-            .unwrap_or_else(|_| {
+        match tokio::time::timeout(NEGOTIATION_DEADLINE, operation).await {
+            Ok(outcome) => outcome,
+            Err(_) => {
                 let mut failure = OwnershipFailure::new(Phase::Revoke, Reason::Deadline);
                 failure.http_status = status.status();
                 Err(failure.into())
-            })
+            }
+        }
     }
 }
