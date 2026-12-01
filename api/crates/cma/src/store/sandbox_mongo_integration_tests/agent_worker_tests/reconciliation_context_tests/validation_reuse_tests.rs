@@ -158,10 +158,18 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
         .unwrap();
     registry.publish_and_activate(&attachment).unwrap();
     let attached = worker(store.clone(), registry.clone());
+    let attached_connections = attached.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "validation-reuse",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     for _ in 0..2 {
         assert_eq!(
-            attached
-                .reconcile_connections(SystemTime::now())
+            attached_connections
+                .reconcile_in(&scope, SystemTime::now())
                 .await
                 .unwrap(),
             0
@@ -174,8 +182,8 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
         agent.work.next_fence,
     );
     assert_eq!(
-        attached
-            .reconcile_connections(SystemTime::now())
+        attached_connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         1
@@ -193,9 +201,10 @@ async fn cached_candidates_keep_attachment_checks_and_two_replica_recovery_cas()
             .with_agent_connection_observations(true),
     );
     let other_worker = worker(other.clone(), Arc::new(LiveAgentRegistry::default()));
+    let other_connections = other_worker.scoped_connections(other.clone());
     let (a, b) = tokio::join!(
-        attached.reconcile_connections(SystemTime::now()),
-        other_worker.reconcile_connections(SystemTime::now())
+        attached_connections.reconcile_in(&scope, SystemTime::now()),
+        other_connections.reconcile_in(&scope, SystemTime::now())
     );
     assert_eq!(
         a.unwrap() + b.unwrap(),

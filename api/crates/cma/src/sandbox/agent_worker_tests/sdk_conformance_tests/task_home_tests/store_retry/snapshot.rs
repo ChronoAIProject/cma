@@ -78,7 +78,7 @@ mod tests {
     fn timing_reports_signed_offsets_without_raw_timestamps() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_millis(10_500);
         assert_eq!(
-            timing("1970-01-01T00:00:09Z", Some("1970-01-01T00:00:12Z"), now),
+            timing("1970-01-01T00:00:09Z", Some(12_000), now),
             "due_in_ms=Some(-1500) lease_present=true lease_in_ms=Some(1500)"
         );
         assert_eq!(

@@ -43,9 +43,7 @@ async fn fill_count_boundary(fixture: &Fixture, full: &Agent) {
                 agent_id: full.id.clone(),
                 seq,
                 appended_at: full.updated_at.clone(),
-                kind: AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
-                },
+                kind: retained_connection_completion(),
             };
             doc! {"_id":format!("{}:{seq:020}", full.id), "document_schema_version":1_i64,
             "agent_id":full.id.as_str(), "seq":seq as i64, "record":serialize_to_bson(&entry).unwrap()}
@@ -66,6 +64,16 @@ async fn fill_count_boundary(fixture: &Fixture, full: &Agent) {
         .await
         .unwrap();
     assert_eq!(result.matched_count, 1);
+}
+
+fn retained_connection_completion() -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_completed",
+            "step": "publish_connection",
+        }),
+        preparation_failure: None,
+    }
 }
 
 async fn assert_capacity_failure(fixture: &Fixture, full: &Agent) {
@@ -231,12 +239,7 @@ async fn check_publication(fixture: &Fixture, previous: &Agent, batch: i64) -> A
         })
         .collect();
     if batch == 1 {
-        assert_eq!(
-            kinds,
-            [AgentLogKind::WorkStepCompleted {
-                step: AgentWorkStep::PublishConnection
-            }]
-        );
+        assert_eq!(kinds, [retained_connection_completion()]);
     } else {
         assert_eq!(
             kinds,

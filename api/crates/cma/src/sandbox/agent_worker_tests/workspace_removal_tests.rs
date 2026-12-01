@@ -2,7 +2,9 @@ use super::*;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
-use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceAdmissionStore as _};
+use layer2_core::sandbox::store::{
+    SandboxStoreError, WorkspaceAdmissionStore as _, WorkspaceLifecycleStore,
+};
 use layer2_core::sandbox::SandboxEventKind;
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest, MutationProvenance,
@@ -12,7 +14,9 @@ use layer3_adapter::wire::v4::{
 mod settlement_fixture;
 mod settlement_tests;
 
-fn workspace_worker(harness: &Harness) -> Arc<WorkspaceWorker> {
+fn workspace_worker<S: FixtureStore + WorkspaceLifecycleStore>(
+    harness: &Harness<S>,
+) -> Arc<WorkspaceWorker> {
     WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
             store: harness.store.clone(),
@@ -222,7 +226,7 @@ fn preparing_workspace(harness: &Harness, name: &str, at: &str) -> Workspace {
     workspace.status = WorkspaceStatus::Preparing;
     workspace.ready_at = None;
     workspace.resolved_commit = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, at.into());
+    workspace.work = WorkspaceWorkState::pending(at.into());
     workspace
 }
 
@@ -308,7 +312,7 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
         agent
             .transition(AgentStatus::Stopped, at.clone(), Some(reason))
             .unwrap();
-        agent.work.schedule(AgentWorkStep::None, at.clone());
+        agent.work.settle(at.clone());
         store.save_agent(revision, agent.clone()).await.unwrap();
         agent
             .transition(AgentStatus::Deleted, at.clone(), None)

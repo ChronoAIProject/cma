@@ -115,7 +115,12 @@ async fn queued_message_recovers_closed_writer_without_binding_twice() {
     assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
     assert!(probe.inputs().is_empty());
     let recovering = harness.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+    assert!(recovering.revision > agent.revision);
+    assert!(
+        !AgentConnectionRecoveryCandidate::from_agent(&recovering)
+            .unwrap()
+            .recovery_eligible
+    );
     assert_eq!(recovering.conversation, agent.conversation);
 
     owner
@@ -353,7 +358,12 @@ async fn exercise<S: FixtureStore>(
     assert!(queued.work.dispatch.is_none() && queued.work.lease.is_none());
     assert!(probe.inputs().is_empty());
     let recovering = harness.stored(&agent.id).await;
-    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+    assert!(recovering.revision > agent.revision);
+    assert!(
+        !AgentConnectionRecoveryCandidate::from_agent(&recovering)
+            .unwrap()
+            .recovery_eligible
+    );
     assert_eq!(recovering.conversation, agent.conversation);
     assert_current_proof(database, &recovering).await;
 
@@ -510,7 +520,11 @@ async fn exercise<S: FixtureStore>(
     let scheduled = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let agent = harness.stored(&agent.id).await;
-            if agent.work.step == AgentWorkStep::PublishConnection {
+            if agent.revision > ready.revision
+                && !AgentConnectionRecoveryCandidate::from_agent(&agent)
+                    .unwrap()
+                    .recovery_eligible
+            {
                 break agent;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -518,7 +532,11 @@ async fn exercise<S: FixtureStore>(
     })
     .await
     .unwrap();
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
+    assert!(
+        !AgentConnectionRecoveryCandidate::from_agent(&scheduled)
+            .unwrap()
+            .recovery_eligible
+    );
     assert_eq!(scheduled.revision, ready.revision + 1);
     assert_eq!(scheduled.conversation, ready.conversation);
 }
