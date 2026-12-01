@@ -15,9 +15,10 @@ use layer2_core::{
         SandboxProfile, SandboxProfileContent, SandboxProfileRef, SandboxProfileStore,
     },
     sandbox::{
+        lifecycle::{MajorOpKind, OpExecPhase},
         CreateSandbox, FixedSandboxCredentialPrerequisite, InMemorySandboxStore, PageRequest,
         Sandbox, SandboxOrigin, SandboxPolicySource, SandboxService, SandboxServiceError,
-        SandboxStatus, SandboxWorkStep,
+        SandboxStatus,
     },
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Authorization, Caller,
     Capability, Page, PlatformSettings, PlatformSettingsService, PlatformSettingsStore,
@@ -227,9 +228,15 @@ async fn configured_two_refuses_third_without_changing_accepted_sandboxes() {
         .is_empty());
     for sandbox in [first, second] {
         assert_eq!(sandbox.status, SandboxStatus::Provisioning);
-        assert_eq!(sandbox.work.step, SandboxWorkStep::ProvisionRuntime);
         assert!(sandbox.runtime.is_none());
-        assert_eq!(service.read(&owner, &sandbox.id).await.unwrap(), sandbox);
+        let admitted = service.read(&owner, &sandbox.id).await.unwrap();
+        let lease = admitted
+            .operation_lease()
+            .expect("accepted creation retains its provisioning operation");
+        assert_eq!(lease.op_kind, MajorOpKind::ProvisionSandbox);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert_eq!(lease.op_fence, 1);
+        assert_eq!(admitted, sandbox);
         assert_eq!(
             service.read(&other, &sandbox.id).await,
             Err(SandboxServiceError::NotFound)
