@@ -32,7 +32,15 @@ async fn retire(store: &MongoSandboxStore, id: &SandboxId, retired: bool) {
     let mut parent = store.get_sandbox(id).await.unwrap().unwrap();
     let from = parent.status;
     let expected_revision = parent.revision;
-    parent.begin_retirement(MINUTE.into()).unwrap();
+    let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        parent.operation_lease(),
+        "publication-retire".into(),
+        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
+        "fixture".into(),
+        (layer2_core::seconds_from_rfc3339(MINUTE).unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    parent.begin_retirement(MINUTE.into(), lease).unwrap();
     store
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,

@@ -53,8 +53,10 @@ async fn runtime_loss_rolls_back_failed_log_writes_and_reconciles_ambiguous_comm
                 sandbox.runtime = None;
                 sandbox.work.settle(BEFORE.into());
                 let revision = sandbox.revision;
+                let lease =
+                    sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "retry-revive", BEFORE);
                 sandbox
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into())
+                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into(), lease)
                     .unwrap();
                 sandbox.runtime = Some(RuntimeBinding {
                     boot_id: None,

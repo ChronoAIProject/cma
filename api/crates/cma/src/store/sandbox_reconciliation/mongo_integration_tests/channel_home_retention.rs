@@ -1,7 +1,7 @@
 //! Exercise the real reconciler against Mongo and disposable home storage.
 use super::*;
 use crate::sandbox::SandboxReconciler;
-use layer2_core::sandbox::{SandboxHome, SandboxPolicy, SandboxWorkState};
+use layer2_core::sandbox::{SandboxHome, SandboxPolicy};
 use layer2_core::SandboxId;
 use layer3_adapter::{
     codex::{CodexAdapter, CodexSandboxSpec},
@@ -97,15 +97,13 @@ async fn root(
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id);
     sandbox.name = id.into();
     let at = sandbox.updated_at.clone();
-    sandbox.begin_retirement(at.clone()).unwrap();
-    sandbox.work = SandboxWorkState::settled(at.clone());
-    sandbox.hydrate_operation_lease(ActiveOpLease::successor(
-        None,
-        format!("retire:{id}"),
+    let lease = sandbox_operation(
+        &sandbox,
         MajorOpKind::RetireSandbox,
-        "fixture".into(),
-        (layer2_core::seconds_from_rfc3339(&at).unwrap() * 1_000) as i64,
-    ));
+        &format!("retire:{id}"),
+        &at,
+    );
+    sandbox.begin_retirement(at, lease).unwrap();
     let retained = home(homes, &sandbox.id).await;
     let mut current = retained.clone();
     match canonical {

@@ -236,9 +236,18 @@ async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_pa
                 bound_at: NOW.into(),
             });
             parent.lifecycle.runtime_generation_high_water = 1;
+            retain_test_home(&mut parent);
             store.create_sandbox(parent.clone()).await.unwrap();
             let rev = parent.revision;
-            parent.begin_pause(NOW.into(), None).unwrap();
+            let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+                parent.operation_lease(),
+                "removal-pause".into(),
+                layer2_core::sandbox::lifecycle::MajorOpKind::PauseSandbox,
+                "fixture".into(),
+                (layer2_core::seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
+            )
+            .unwrap();
+            parent.begin_pause(NOW.into(), None, lease).unwrap();
             store.save_sandbox(rev, parent.clone()).await.unwrap();
         }
 

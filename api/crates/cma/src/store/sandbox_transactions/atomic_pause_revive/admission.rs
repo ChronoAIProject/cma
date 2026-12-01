@@ -88,9 +88,8 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let mut next = expected.clone();
-        next.begin_pause(request.at.into(), request.notice)
+        next.begin_pause(request.at.into(), request.notice, lease.clone())
             .map_err(|_| conflict())?;
-        next.work.settle(request.at.into());
         if self
             .legacy_reuse_blocks_quiescence(expected, &next, session)
             .await
@@ -362,11 +361,8 @@ impl MongoSandboxStore {
             .checked_add(1)
             .ok_or_else(conflict)?;
         let mut next = expected.clone();
-        next.begin_revive(request.cause, request.at.into())
+        next.begin_revive(request.cause, request.at.into(), lease.clone())
             .map_err(|_| conflict())?;
-        // The embedded aggregate still validates against the historical shape.
-        // The Op 7 lease is the sole dispatcher authority for this admission.
-        next.work.settle(request.at.into());
         next.lifecycle.runtime_generation_high_water = generation;
         next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))
             .map_err(|_| conflict())?;

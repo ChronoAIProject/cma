@@ -1,7 +1,8 @@
 use super::{allocated::request, *};
 use layer2_core::sandbox::{
-    runtime_update_parked, RuntimeBinding, Sandbox, SandboxHome, SandboxNativePool,
-    SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, TypedFailure,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    runtime_update_parked, RuntimeBinding, Sandbox, SandboxHome, SandboxNativePool, SandboxStatus,
+    TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::*, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
@@ -113,78 +114,43 @@ fn active_sandbox(id: &str, owner: &str, name: &str, at: u64) -> Sandbox {
     sb
 }
 
-fn rotating_sandbox(id: &str, owner: &str, name: &str, at: u64, parked: bool) -> Sandbox {
+fn updating_sandbox(
+    id: &str,
+    owner: &str,
+    name: &str,
+    at: u64,
+    rollback_status: Option<SandboxStatus>,
+) -> Sandbox {
     let mut sb = active_sandbox(id, owner, name, at);
     sb.request_runtime_update("image-v2".into(), false, ts(at))
         .unwrap();
-    let identity = SandboxRotationIdentity::capture(&sb, &[]).unwrap();
-    sb.begin_image_rotation("image-v2".into(), identity, ts(at))
+    let lease = ActiveOpLease::successor(
+        sb.operation_lease(),
+        format!("usage-update:{id}"),
+        MajorOpKind::UpdateSandboxImage,
+        HOLDER.into(),
+        i64::try_from(at * 1_000).unwrap(),
+    )
+    .unwrap();
+    sb.begin_image_rotation("image-v2".into(), ts(at), lease.clone())
         .unwrap();
-    if parked {
-        let fence = sb.work.claim(HOLDER.into(), &ts(at), ts(at + 60)).unwrap();
+    if let Some(status) = rollback_status {
         sb.park_failed_runtime_update(
             TypedFailure {
                 class: "terminal_validation".into(),
-                detail: "synthetic parked rotation".into(),
+                detail: "synthetic parked update".into(),
             },
-            HOLDER,
-            fence,
+            &lease,
             ts(at),
         )
         .unwrap();
+        if status == SandboxStatus::Paused {
+            sb.lifecycle.suspended_runtime = sb.runtime.take().map(Box::new);
+        }
+        sb.transition(status, ts(at), None).unwrap();
     }
     sb.validate().unwrap();
-    assert_eq!(runtime_update_parked(&sb), parked);
-    sb
-}
-
-fn step_lifecycle(
-    sb: &mut Sandbox,
-    at: u64,
-    f: impl FnOnce(
-        &mut Sandbox,
-        u64,
-    ) -> std::result::Result<(), layer2_core::sandbox::SandboxModelError>,
-) {
-    let fence = sb.work.claim(HOLDER.into(), &ts(at), ts(at + 60)).unwrap();
-    f(sb, fence).unwrap();
-}
-
-fn parked_revive_sandbox(id: &str, owner: &str, name: &str, at: u64) -> Sandbox {
-    let mut sb = active_sandbox(id, owner, name, at);
-    sb.begin_pause(ts(at), Some("Paused for test.".into()))
-        .unwrap();
-    step_lifecycle(&mut sb, at, |v, f| {
-        v.complete_lifecycle_persistent_pause(HOLDER, f, ts(at))
-    });
-    step_lifecycle(&mut sb, at, |v, f| {
-        v.complete_lifecycle_agent_pause(HOLDER, f, ts(at))
-    });
-    step_lifecycle(&mut sb, at, |v, f| {
-        v.complete_lifecycle_runtime_suspension(HOLDER, f, ts(at))
-    });
-    step_lifecycle(&mut sb, at, |v, f| {
-        v.publish_lifecycle_paused(HOLDER, f, ts(at))
-    });
-    sb.begin_revive_with_managed_runtime(
-        SandboxReviveCause::ExplicitRequest,
-        Some("image-v2"),
-        ts(at),
-    )
-    .unwrap();
-    step_lifecycle(&mut sb, at, |v, f| {
-        v.park_failed_runtime_update(
-            TypedFailure {
-                class: "terminal_validation".into(),
-                detail: "synthetic parked revive".into(),
-            },
-            HOLDER,
-            f,
-            ts(at),
-        )
-    });
-    sb.validate().unwrap();
-    assert!(runtime_update_parked(&sb));
+    assert_eq!(runtime_update_parked(&sb), rollback_status.is_some());
     sb
 }
 
@@ -212,7 +178,13 @@ fn usage_state(id: usize, owner: &str, name: &str, status: &str, at: u64) -> San
 async fn insert_sandboxes(store: &ReportingStore, sandboxes: &[Sandbox]) {
     let docs: Vec<_> = sandboxes
         .iter()
-        .map(|sb| crate::store::sandboxes::sandbox_document(sb, 1).unwrap())
+        .map(|sb| {
+            let mut row = crate::store::sandboxes::sandbox_document(sb, 1).unwrap();
+            if let Some(lease) = sb.operation_lease() {
+                row.insert("op_lease", mongodb::bson::serialize_to_bson(lease).unwrap());
+            }
+            row
+        })
         .collect();
     store
         .collection("sandboxes")
@@ -290,9 +262,21 @@ async fn parked_runtime_updates_classify_sort_persist_without_lifecycle_and_hydr
 
     // id(1) is live Active while lagging sandbox_usage still says "rotating".
     let s1 = active_sandbox(&id(1), "owner-1", "Alpha Active", from);
-    let s2 = rotating_sandbox(&id(2), "owner-1", "Beta Live Rotating", from, false);
-    let s3 = rotating_sandbox(&id(3), "owner-1", "Gamma Parked Rotation", from, true);
-    let s4 = parked_revive_sandbox(&id(4), "owner-1", "Delta Parked Revive", from);
+    let s2 = updating_sandbox(&id(2), "owner-1", "Beta Live Rotating", from, None);
+    let s3 = updating_sandbox(
+        &id(3),
+        "owner-1",
+        "Gamma Parked Rotation",
+        from,
+        Some(SandboxStatus::Active),
+    );
+    let s4 = updating_sandbox(
+        &id(4),
+        "owner-1",
+        "Delta Parked Rollback",
+        from,
+        Some(SandboxStatus::Paused),
+    );
     let s5 = failed_sandbox(&id(5), "owner-1", "Epsilon Failed", from);
     // id(6) is retired & purged from `sandboxes`.
 
@@ -302,7 +286,7 @@ async fn parked_runtime_updates_classify_sort_persist_without_lifecycle_and_hydr
             usage_state(1, "owner-1", "Alpha Active", "rotating", from),
             usage_state(2, "owner-1", "Beta Live Rotating", "rotating", from),
             usage_state(3, "owner-1", "Gamma Parked Rotation", "rotating", from),
-            usage_state(4, "owner-1", "Delta Parked Revive", "reviving", from),
+            usage_state(4, "owner-1", "Delta Parked Rollback", "reviving", from),
             usage_state(5, "owner-1", "Epsilon Failed", "failed", from),
             usage_state(6, "owner-1", "Zeta Retired", "retired", from),
         ],
@@ -434,13 +418,13 @@ async fn parked_runtime_updates_classify_sort_persist_without_lifecycle_and_hydr
         ),
         (
             id(3),
-            "rotating",
-            json!({"availability": "authoritative", "status": "rotating", "operation_purpose": "image_rotation", "parked_runtime_update": true}),
+            "active",
+            json!({"availability": "authoritative", "status": "active", "parked_runtime_update": true}),
         ),
         (
             id(4),
-            "reviving",
-            json!({"availability": "authoritative", "status": "reviving", "operation_purpose": "revive", "parked_runtime_update": true}),
+            "paused",
+            json!({"availability": "authoritative", "status": "paused", "parked_runtime_update": true}),
         ),
         (
             id(6),

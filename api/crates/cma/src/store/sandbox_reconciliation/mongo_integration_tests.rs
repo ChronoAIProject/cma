@@ -37,6 +37,17 @@ mod retirement_custody;
 
 mod scoped;
 
+fn sandbox_operation(sandbox: &Sandbox, kind: MajorOpKind, id: &str, at: &str) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        id.into(),
+        kind,
+        "fixture-worker".into(),
+        (layer2_core::seconds_from_rfc3339(at).unwrap() * 1_000) as i64,
+    )
+    .unwrap()
+}
+
 fn loss(sandbox: &Sandbox) -> SandboxRuntimeLossRequest {
     SandboxRuntimeLossRequest {
         sandbox_id: sandbox.id.clone(),

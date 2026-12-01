@@ -189,24 +189,36 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
 async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_old_authority() {
     let (client, name, store) = database().await;
     for mode in ["pause", "revive", "rotation"] {
-        let (mut sandbox, agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
+        let (mut sandbox, _agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
         let revision = sandbox.revision;
         match mode {
-            "pause" => sandbox.begin_pause(BEFORE.into(), None).unwrap(),
+            "pause" => {
+                let lease =
+                    sandbox_operation(&sandbox, MajorOpKind::PauseSandbox, "loss-pause", BEFORE);
+                sandbox.begin_pause(BEFORE.into(), None, lease).unwrap();
+            }
             "rotation" => {
-                let identity =
-                    SandboxRotationIdentity::capture(&sandbox, std::slice::from_ref(&agent))
-                        .unwrap();
                 sandbox
-                    .begin_image_rotation("image-v2".into(), identity, BEFORE.into())
+                    .request_runtime_update("image-v2".into(), false, BEFORE.into())
+                    .unwrap();
+                let lease = sandbox_operation(
+                    &sandbox,
+                    MajorOpKind::UpdateSandboxImage,
+                    "loss-update",
+                    BEFORE,
+                );
+                sandbox
+                    .begin_image_rotation("image-v2".into(), BEFORE.into(), lease)
                     .unwrap();
             }
             "revive" => {
                 sandbox.status = SandboxStatus::Paused;
                 sandbox.runtime = None;
                 sandbox.work.settle(BEFORE.into());
+                let lease =
+                    sandbox_operation(&sandbox, MajorOpKind::ReviveSandbox, "loss-revive", BEFORE);
                 sandbox
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into())
+                    .begin_revive(SandboxReviveCause::ExplicitRequest, BEFORE.into(), lease)
                     .unwrap();
                 sandbox.runtime = Some(RuntimeBinding {
                     boot_id: None,

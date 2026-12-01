@@ -1,7 +1,20 @@
 //! Per-owner limits survive independent managers and fresh process state.
 use super::*;
 use crate::store::sandbox_admission::atomic_create::retirement_slot_release;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use mongodb::bson::Bson;
+
+fn retire_fixture(sandbox: &mut layer2_core::sandbox::Sandbox) {
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        format!("fixture-retire:{}", sandbox.id),
+        MajorOpKind::RetireSandbox,
+        "fixture".into(),
+        (layer2_core::seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
+    )
+    .unwrap();
+    sandbox.begin_retirement(NOW.into(), lease).unwrap();
+}
 
 async fn routed_store(client: &Client, name: &str) -> MongoSandboxStore {
     use crate::store::default_profiles::DefaultProfileSpec;
@@ -205,7 +218,7 @@ async fn retirement_reuses_scalar_slot_release_before_external_settlement() {
         panic!("expected new Sandbox");
     };
     let previous = parent.revision;
-    parent.begin_retirement(NOW.into()).unwrap();
+    retire_fixture(&mut parent);
     parent
         .credential
         .queue_revoke("fixture-key".into(), NOW.into());
@@ -276,7 +289,7 @@ async fn owner_physical_ceiling_releases_only_after_storage_finality() {
             panic!("each original Sandbox has its own admission");
         };
         let revision = sandbox.revision;
-        sandbox.begin_retirement(NOW.into()).unwrap();
+        retire_fixture(&mut sandbox);
         sandbox.lifecycle.home = Some(Box::new(
             layer2_core::sandbox::SandboxHome::reserve(
                 &sandbox.id,

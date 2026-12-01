@@ -283,14 +283,15 @@ async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption(
     let (client, name) = database("orphan_parent_failures").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_workspace_hold");
-    parent.begin_retirement(NOW.into()).unwrap();
-    parent.hydrate_operation_lease(layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
-        None,
+    let lease = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        parent.operation_lease(),
         "orphan-parent-retire".into(),
         layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
         "fixture".into(),
         (seconds_from_rfc3339(NOW).unwrap() * 1_000) as i64,
-    ));
+    )
+    .unwrap();
+    parent.begin_retirement(NOW.into(), lease).unwrap();
     parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
         format: 1,
         operation_id: uuid::Uuid::new_v4().to_string(),

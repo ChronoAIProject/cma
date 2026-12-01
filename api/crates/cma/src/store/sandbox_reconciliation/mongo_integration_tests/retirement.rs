@@ -23,16 +23,15 @@ pub(super) async fn retiring(store: &MongoSandboxStore, segmented: bool) -> (San
     sandbox.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:retiring:original-uid".into();
     store.create_sandbox(sandbox.clone()).await.unwrap();
     let revision = sandbox.revision;
-    sandbox.begin_retirement(BEFORE.into()).unwrap();
-    let retire = ActiveOpLease::successor(
-        None,
-        "retire-fixture".into(),
+    let retire = sandbox_operation(
+        &sandbox,
         MajorOpKind::RetireSandbox,
-        "retire-worker".into(),
-        (layer2_core::seconds_from_rfc3339(BEFORE).unwrap() * 1_000) as i64,
-    )
-    .unwrap();
-    sandbox.hydrate_operation_lease(Some(retire.clone()));
+        "retire-fixture",
+        BEFORE,
+    );
+    sandbox
+        .begin_retirement(BEFORE.into(), retire.clone())
+        .unwrap();
     store.save_sandbox(revision, sandbox.clone()).await.unwrap();
     store
         .sandboxes
