@@ -228,6 +228,23 @@ impl RuntimeEndpoint {
         self.with_path(&["runtime", "agents", agent_id, "conversation"], true)
     }
 
+    pub(super) fn conversation_for_receipt(
+        &self,
+        identity: &super::HostedAttachmentIdentity,
+    ) -> crate::Result<Url> {
+        let mut url = self.conversation(identity.slot.as_str())?;
+        let mut query = url.query_pairs_mut();
+        query
+            .append_pair("bootId", &identity.boot_id)
+            .append_pair("rtOpId", &identity.rt_op_id)
+            .append_pair("conversationId", identity.conversation_id.0.as_ref());
+        if let Some(stream_id) = identity.stream_id {
+            query.append_pair("streamId", &stream_id.to_string());
+        }
+        drop(query);
+        Ok(url)
+    }
+
     pub(super) fn conversation_for_capacity_recovery(
         &self,
         agent_id: &str,

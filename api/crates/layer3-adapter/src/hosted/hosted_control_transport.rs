@@ -5,6 +5,34 @@ use crate::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use crate::{AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle};
 use tokio::sync::mpsc;
 
+/// Identity from the accepted mutation receipt for one retained conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostedAttachmentIdentity {
+    pub runtime: RuntimeHandle,
+    pub slot: crate::AgentSlot,
+    pub authority_fence: u64,
+    pub boot_id: String,
+    pub rt_op_id: String,
+    pub conversation_id: crate::ConversationId,
+    pub stream_id: Option<uuid::Uuid>,
+}
+
+tokio::task_local! {
+    static ATTACHMENT_IDENTITY: HostedAttachmentIdentity;
+}
+
+/// Carry accepted receipt identity through the hosted backend to the WebSocket.
+pub async fn with_hosted_attachment_identity<F: std::future::Future>(
+    identity: HostedAttachmentIdentity,
+    attachment: F,
+) -> F::Output {
+    ATTACHMENT_IDENTITY.scope(identity, attachment).await
+}
+
+pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> {
+    ATTACHMENT_IDENTITY.try_with(Clone::clone).ok()
+}
+
 /// Contract-4 operations sent to an authenticated runtime.
 #[derive(Debug, Clone)]
 pub enum HostedMutation {

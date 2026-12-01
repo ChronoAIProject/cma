@@ -89,3 +89,37 @@ fn configured_provider_scheme_is_closed() {
     assert!(RuntimeEndpoint::parse("ftp://provider.example", "runtime.example").is_err());
     assert!(RuntimeEndpoint::parse("provider.example", "runtime.example").is_err());
 }
+
+#[test]
+fn conversation_for_receipt_encodes_the_exact_identity_and_stream() {
+    let endpoint = RuntimeEndpoint::parse(
+        "https://provider.example",
+        "runtime.example:9443/proxy/9090",
+    )
+    .unwrap();
+    let identity = crate::hosted::HostedAttachmentIdentity {
+        runtime: crate::RuntimeHandle::new("runtime"),
+        slot: crate::AgentSlot::new("agent"),
+        authority_fence: 7,
+        boot_id: "a".repeat(32),
+        rt_op_id: "b".repeat(64),
+        conversation_id: crate::ConversationId::new("retained?streamId=other&additional=1"),
+        stream_id: Some(uuid::Uuid::from_u128(1)),
+    };
+
+    let url = endpoint.conversation_for_receipt(&identity).unwrap();
+    assert_eq!(url.scheme(), "wss");
+    assert_eq!(url.path(), "/proxy/9090/runtime/agents/agent/conversation");
+    let expected = [
+        ("bootId", identity.boot_id),
+        ("rtOpId", identity.rt_op_id),
+        ("conversationId", identity.conversation_id.0.to_string()),
+        ("streamId", identity.stream_id.unwrap().to_string()),
+    ];
+    assert_eq!(
+        url.query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect::<Vec<_>>(),
+        expected.map(|(key, value)| (key.to_owned(), value))
+    );
+}

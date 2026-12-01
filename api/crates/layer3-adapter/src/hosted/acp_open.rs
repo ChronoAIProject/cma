@@ -295,15 +295,28 @@ impl Bridge {
             }
             _ => None,
         };
+        let declaration = match declaration {
+            ingress::IncomingFrame::Legacy(declaration) => declaration,
+            ingress::IncomingFrame::Admitted(declaration) => (*declaration).clone(),
+        };
+        let attachment = super::super::hosted_control_transport::current_attachment_identity();
+        let retained_boundary = attachment
+            .as_ref()
+            .map(|identity| validated_retained_boundary(&declaration, identity.stream_id))
+            .transpose()?;
         let output_stream = validate_ready(
-            match declaration {
-                ingress::IncomingFrame::Legacy(declaration) => declaration,
-                ingress::IncomingFrame::Admitted(declaration) => (*declaration).clone(),
-            },
+            declaration,
             expected_agent,
             output_json_budget,
             json_pools.as_ref(),
         )?;
+        if let Some((stream, _)) = retained_boundary {
+            if output_stream != Some(stream) {
+                return Err(AdapterError::Rejected(
+                    "runtime Ready changed the retained output stream".into(),
+                ));
+            }
+        }
         drop(ready_copy);
         if json_pools.is_some() && output_stream.is_none() {
             return Err(make(
@@ -488,5 +501,89 @@ impl Bridge {
             reader: reader_task,
             relay,
         })
+    }
+}
+
+fn validated_retained_boundary(
+    declaration: &Message,
+    expected_stream: Option<uuid::Uuid>,
+) -> crate::Result<(uuid::Uuid, u64)> {
+    use crate::agent_capacity_recovery::RetainedOutputBoundary;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ReadyEvidence {
+        reattached_output: RetainedOutputEvidence,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct RetainedOutputEvidence {
+        boundary: RetainedOutputBoundary,
+        acknowledged_payload_sha256: Option<String>,
+    }
+
+    let invalid =
+        || AdapterError::Rejected("runtime Ready has invalid retained output evidence".into());
+    let Message::Text(text) = declaration else {
+        return Err(invalid());
+    };
+    if text.len() > 4096 {
+        return Err(invalid());
+    }
+    let ready: ReadyEvidence = serde_json::from_str(text).map_err(|_| invalid())?;
+    let evidence = ready.reattached_output;
+    let boundary = evidence.boundary;
+    let stream = uuid::Uuid::parse_str(&boundary.stream_id).map_err(|_| invalid())?;
+    let valid_digest = match boundary.acknowledged_through {
+        0 => evidence.acknowledged_payload_sha256.is_none(),
+        _ => evidence
+            .acknowledged_payload_sha256
+            .as_deref()
+            .is_some_and(super::super::reply::valid_sha256),
+    };
+    if stream.is_nil()
+        || expected_stream.is_some_and(|expected| expected != stream)
+        || boundary.acknowledged_through.checked_add(1) != Some(boundary.first_retained)
+        || boundary.acknowledged_through > boundary.observed_through
+        || !valid_digest
+    {
+        return Err(invalid());
+    }
+    Ok((stream, boundary.acknowledged_through))
+}
+
+#[cfg(test)]
+mod retained_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
+        let stream = uuid::Uuid::from_u128(1);
+        let mut ready = serde_json::json!({
+            "reattachedOutput": {
+                "boundary": {
+                    "stream_id": stream,
+                    "acknowledged_through": 2,
+                    "first_retained": 3,
+                    "observed_through": 3,
+                },
+                "acknowledgedPayloadSha256": "b".repeat(64),
+            }
+        });
+        let declaration = |value: &serde_json::Value| Message::Text(value.to_string());
+        assert_eq!(
+            validated_retained_boundary(&declaration(&ready), Some(stream)).unwrap(),
+            (stream, 2)
+        );
+        assert!(
+            validated_retained_boundary(&declaration(&ready), Some(uuid::Uuid::from_u128(2)))
+                .is_err()
+        );
+        ready["reattachedOutput"]["boundary"]["first_retained"] = 4.into();
+        assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
+        ready["reattachedOutput"]["boundary"]["first_retained"] = 3.into();
+        ready["reattachedOutput"]["acknowledgedPayloadSha256"] = serde_json::Value::Null;
+        assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
     }
 }

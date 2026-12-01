@@ -315,11 +315,34 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 "invalid retained attachment authority".into(),
             ));
         }
+        let identity = super::super::hosted_control_transport::current_attachment_identity();
+        if let Some(identity) = &identity {
+            if &identity.runtime != handle
+                || &identity.slot != slot
+                || identity.authority_fence == 0
+                || identity.authority_fence > authority_fence
+                || identity.conversation_id.0.as_ref() != conversation_id
+                || identity.boot_id.len() != 32
+                || !identity
+                    .boot_id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                || !super::super::reply::valid_sha256(&identity.rt_op_id)
+                || identity.stream_id.is_some_and(|stream| stream.is_nil())
+            {
+                return Err(AdapterError::Rejected(
+                    "attachment differs from the accepted runtime receipt".into(),
+                ));
+            }
+        }
         let key = (handle.clone(), slot.clone());
         let epochs = self.open_epochs(&key).await;
         let endpoint = self.endpoint(handle).await?;
         let ownership = self.receiver_lease(&endpoint).await?;
-        let url = endpoint.conversation(slot.as_str())?;
+        let url = match &identity {
+            Some(identity) => endpoint.conversation_for_receipt(identity)?,
+            None => endpoint.conversation(slot.as_str())?,
+        };
         let socket = self
             .exchange_on_receiver(
                 &endpoint,
@@ -343,8 +366,11 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         };
         self.pin_output_policy(&mut settings);
         let prompt = settings.recovered_prompt.take();
+        let trace_identity = identity
+            .as_ref()
+            .map_or(conversation_id, |value| value.rt_op_id.as_str());
         let opened = super::super::startup_timing::with_operation(
-            conversation_id,
+            trace_identity,
             authority_fence,
             Bridge::open_with_relay_policy(
                 socket,
@@ -357,13 +383,24 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             ),
         )
         .await?;
-        if opened.channel.conversation_id.as_deref() != Some(conversation_id) {
+        let selected_receiver = match &ownership {
+            Some(lease) => lease.check_control(self, &endpoint, Some(slot)).await,
+            None => self.check_direct_mutation_receiver(&endpoint).await,
+        };
+        let exact_attachment = selected_receiver.and_then(|()| {
+            if opened.channel.conversation_id.as_deref() == Some(conversation_id) {
+                Ok(())
+            } else {
+                Err(AdapterError::Rejected(
+                    "runtime attached another conversation".into(),
+                ))
+            }
+        });
+        if let Err(error) = exact_attachment {
             opened.bridge.retire().await;
             opened.reader.abort();
             opened.relay.abort();
-            return Err(AdapterError::Rejected(
-                "runtime attached another conversation".into(),
-            ));
+            return Err(error);
         }
         self.register_link_with_fence(key, epochs, opened, ownership, Some(authority_fence))
             .await
