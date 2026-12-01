@@ -211,6 +211,10 @@ async fn background_checkpoint_mongo_publishes_without_reading_or_fencing_live_a
     let mut next = current.clone();
     next.publish_background_checkpoint(checkpoint.clone(), "export-worker", fence, NOW.into())
         .unwrap();
+    let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    let sealed = SandboxEventKind::CheckpointSealed {
+        object_reference: checkpoint.object_reference.clone(),
+    };
     let publication = SandboxCheckpointMutation {
         guard: SandboxMutationGuard::capture(&current),
         agents: vec![],
@@ -248,6 +252,10 @@ async fn background_checkpoint_mongo_publishes_without_reading_or_fencing_live_a
         .unwrap();
     assert_eq!(reopened.get_sandbox(&parent.id).await.unwrap(), Some(next));
     assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(agent));
+    let events_after = reopened.sandbox_events(&parent.id, 0, 100).await.unwrap();
+    assert_eq!(events_after.len(), events_before.len() + 1);
+    assert!(events_after.starts_with(&events_before));
+    assert_eq!(events_after.last().unwrap().kind, sealed);
     assert_eq!(
         store
             .checkpoints
