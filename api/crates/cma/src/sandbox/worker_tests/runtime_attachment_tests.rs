@@ -76,7 +76,7 @@ async fn another_replica_retires_a_runtime_even_after_it_has_disappeared() {
 
 pub(super) mod fenced_rollback {
     use super::{Arc, SystemTime};
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
     use crate::sandbox::worker::execution::{CreatePath, SandboxOperationEffects};
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof,
@@ -95,6 +95,7 @@ pub(super) mod fenced_rollback {
     use layer2_core::sandbox_shard_id;
     use mongodb::bson::doc;
     use std::time::Duration;
+    use tokio::sync::Notify;
     use tokio::time::Instant;
 
     const BEFORE_R3: &str = "fixture stopped after quiescence proof";
@@ -263,7 +264,7 @@ pub(super) mod fenced_rollback {
         }
     }
 
-    fn routing(fixture: &Fixture) -> DispatchRouting {
+    fn routing(fixture: &Fixture) -> (Arc<ShardRouter>, DispatchRouting) {
         let member = fixture.ctx.lease.owner_member.clone();
         let (router, routing) = DispatchRouting::standalone(member.clone());
         let now = Instant::now();
@@ -290,7 +291,7 @@ pub(super) mod fenced_rollback {
                 now,
             )
             .unwrap();
-        routing
+        (router, routing)
     }
 
     async fn installed_worker(
@@ -311,7 +312,7 @@ pub(super) mod fenced_rollback {
     pub(in crate::sandbox::worker_tests) async fn assert_restarts_through_scoped_worker(
         fixture: &Fixture,
     ) {
-        let routing = routing(fixture);
+        let (_, routing) = routing(fixture);
         let worker = installed_worker(fixture, ProviderState::PodPresent).await;
         assert_eq!(
             worker
@@ -396,5 +397,52 @@ pub(super) mod fenced_rollback {
                 .unwrap(),
             Confirmed::Replayed(())
         );
+    }
+
+    struct WaitingReceiver {
+        entered: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxReceiverCustody for WaitingReceiver {
+        async fn confirm_epoch(
+            &self,
+            scope: &WorkScope<'_>,
+            incumbent: &OperationContext,
+        ) -> Result<Option<u64>, SandboxStoreError> {
+            assert_eq!(scope.member_instance_id, incumbent.lease.owner_member);
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(Some(incumbent.owner_epoch))
+        }
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn assert_withdrawn_placement_cannot_take_over(
+        fixture: &Fixture,
+    ) {
+        let (router, routing) = routing(fixture);
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let worker = fixture.worker().await;
+        worker
+            .install_scoped_operations(
+                Arc::new(fixture.store.clone()),
+                WaitingReceiver {
+                    entered: entered.clone(),
+                    release: release.clone(),
+                },
+                TimedOutRevive::new(fixture, ProviderState::PodPresent),
+            )
+            .unwrap();
+        let (result, ()) = tokio::join!(worker.run_due_in(SystemTime::now(), &routing), async {
+            tokio::time::timeout(Duration::from_secs(10), entered.notified())
+                .await
+                .unwrap();
+            router.drain();
+            release.notify_one();
+        });
+        assert_eq!(result.unwrap(), 0);
+        assert_eq!(fixture.read_lease().await, fixture.ctx.lease);
     }
 }

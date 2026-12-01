@@ -26,6 +26,7 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
 
     async fn claim_in(
         &self,
+        routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
     ) -> Result<Option<OperationContext>, SandboxStoreError>;
@@ -91,6 +92,7 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
 
     async fn claim_in(
         &self,
+        routing: &DispatchRouting,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
@@ -115,6 +117,10 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
         let Some(epoch) = self.custody.confirm_epoch(scope, &incumbent).await? else {
             return Ok(None);
         };
+        // Receiver confirmation can outlive the placement that selected it.
+        if !placement_accepts(routing, candidate) {
+            return Ok(None);
+        }
         if available {
             return Ok(
                 match phases
@@ -149,6 +155,13 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
                 other => SandboxStoreError::Corrupt(other.to_string()),
             })
     }
+}
+
+fn placement_accepts(routing: &DispatchRouting, candidate: &ScopedCandidate<SandboxId>) -> bool {
+    routing
+        .snapshot(tokio::time::Instant::now())
+        .and_then(|view| view.work_scope().map(|scope| scope.accepts(candidate)))
+        .unwrap_or(false)
 }
 
 #[derive(Default)]
@@ -242,6 +255,7 @@ mod paging_tests {
 
         async fn claim_in(
             &self,
+            _: &DispatchRouting,
             scope: &WorkScope<'_>,
             candidate: &ScopedCandidate<SandboxId>,
         ) -> Result<Option<OperationContext>, SandboxStoreError> {
@@ -377,7 +391,7 @@ impl SandboxWorker {
                 else {
                     return first_error.map_or(Ok(completed), Err);
                 };
-                let claim = match work.claim_in(&current_scope, &candidate).await {
+                let claim = match work.claim_in(routing, &current_scope, &candidate).await {
                     Ok(Some(claim)) => claim,
                     Ok(None) => continue,
                     Err(error) => {
@@ -393,11 +407,7 @@ impl SandboxWorker {
                     ));
                     continue;
                 }
-                if !routing
-                    .snapshot(tokio::time::Instant::now())
-                    .and_then(|view| view.work_scope().map(|scope| scope.accepts(&candidate)))
-                    .unwrap_or(false)
-                {
+                if !placement_accepts(routing, &candidate) {
                     return first_error.map_or(Ok(completed), Err);
                 }
                 match work.execute_claimed(self, &claim).await {
