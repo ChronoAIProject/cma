@@ -479,27 +479,15 @@ async fn reconcile(
             let Some(retirement) = retirement else {
                 return Ok(true);
             };
-            let (receipt, mut filter) = match retirement {
-                RetirementOutcome::Sealed(receipt) | RetirementOutcome::Replayed(receipt) => (
-                    receipt,
-                    doc! { "status": { "$in": ["retiring", "retired"] } },
-                ),
-                RetirementOutcome::Retired {
-                    receipt,
-                    purge_after,
-                } => (
-                    receipt,
-                    doc! { "status": "retired", "purge_after": purge_after },
-                ),
-            };
-            let expected_receipt = mongodb::bson::serialize_to_document(receipt)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            filter.extend(doc! {
+            let receipt = retirement.receipt();
+            let filter = doc! {
                 "_id": receipt.sandbox_id.as_str(),
                 "owner": receipt.owner.as_str(),
+                "status": { "$in": ["retiring", "retired"] },
                 "owner_slot_released": true,
-                "retirement_seal.receipt": &expected_receipt,
-            });
+                "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+            };
             let row = store
                 .sandboxes
                 .find_one(filter)
@@ -510,35 +498,13 @@ async fn reconcile(
             let Some(row) = row else {
                 return Ok(false);
             };
-            if row
-                .get_document("retirement_seal")
-                .and_then(|seal| seal.get_document("receipt"))
-                .ok()
-                != Some(&expected_receipt)
-            {
-                return Ok(false);
+            if matches!(
+                repository_failure::qualify_retirement_snapshot(&row, retirement.clone())?,
+                RetirementOutcome::Retired { .. }
+            ) {
+                *retirement_wake = None;
             }
-            let sandbox = read_sandbox(&row)?;
-            let Some(lease) = sandbox.operation_lease() else {
-                return Ok(false);
-            };
-            let seal = atomic_retire::Seal::read(&row, &sandbox.id, &sandbox.owner, lease)
-                .map_err(|error| match error {
-                    ApplyError::Domain(error) => error,
-                    ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
-                })?;
-            if seal.receipt != *receipt {
-                return Ok(false);
-            }
-            use layer2_core::sandbox::SandboxStatus;
-            Ok(match (sandbox.status, row.get_str("status").ok()) {
-                (SandboxStatus::Retiring, Some("retiring")) => true,
-                (SandboxStatus::Retired, Some("retired")) => {
-                    *retirement_wake = None;
-                    true
-                }
-                _ => false,
-            })
+            Ok(true)
         }
         _ => Err(SandboxStoreError::Corrupt(
             "transaction receipt kind does not match its command".into(),
