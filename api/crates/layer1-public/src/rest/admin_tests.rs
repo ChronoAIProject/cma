@@ -393,6 +393,79 @@ async fn send(
         .unwrap()
 }
 
+#[tokio::test]
+async fn operator_sandbox_events_skip_historical_rows_and_audit_requested_page() {
+    use layer2_core::{DetailKey, MAX_PAGE_SIZE};
+
+    let fixture = fixture(false);
+    let value = sandbox("sbx_event_replay", "owner-a", "v1");
+    fixture
+        .sandboxes
+        .create_sandbox(value.clone())
+        .await
+        .unwrap();
+    let start = fixture
+        .sandboxes
+        .append_sandbox_event(&value.id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
+    let historical = serde_json::from_value::<SandboxEventKind>(json!({
+        "type": "checkpoint_sealed",
+        "object_reference": "historical-checkpoint"
+    }))
+    .unwrap();
+    for _ in 0..MAX_PAGE_SIZE {
+        fixture
+            .sandboxes
+            .append_sandbox_event(&value.id, NOW.into(), historical.clone())
+            .await
+            .unwrap();
+    }
+    let expected = fixture
+        .sandboxes
+        .append_sandbox_event(
+            &value.id,
+            NOW.into(),
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Active,
+            },
+        )
+        .await
+        .unwrap();
+
+    let after = start.seq.to_string();
+    let path = format!(
+        "/api/v1/admin/sandboxes/{}/events?after={after}&limit=1",
+        value.id
+    );
+    let denied = send(&fixture.app, Method::GET, &path, None, []).await;
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    assert!(fixture.activity.records.lock().unwrap().is_empty());
+
+    let page = send(
+        &fixture.app,
+        Method::GET,
+        &path,
+        None,
+        [Capability::ReadAllSandboxes],
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = response_json(page).await;
+    assert_eq!(page.as_array().unwrap().len(), 1);
+    assert_eq!(page[0]["seq"], expected.seq);
+    assert_eq!(page[0]["kind"]["type"], "status_changed");
+
+    let records = fixture.activity.records.lock().unwrap();
+    let [record] = records.as_slice() else {
+        panic!("expected one audit record, got {}", records.len());
+    };
+    assert_eq!(record.action, ActivityAction::Read);
+    assert_eq!(record.detail.get(DetailKey::Cursor), Some(after.as_str()));
+    assert_eq!(record.detail.get(DetailKey::Limit), Some("1"));
+}
+
 #[path = "admin/warm_pools_tests.rs"]
 mod warm_pool_tests;
 
