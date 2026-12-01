@@ -1,7 +1,5 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
-};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, QuiescenceTarget};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use std::time::{Duration, SystemTime};
