@@ -1,16 +1,16 @@
 //! Explicit test selection; production format selection is a separate boundary.
 use super::*;
+use crate::install::InstallIntent;
 use crate::mutation_journal::Operation;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedRequest, WireFailure};
+use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, CredentialFrame, HomeFile,
-    RuntimeCredential, WorkspaceReceipt, WorkspaceRequest, WorkspaceSource, WorktreeReceipt,
+    AgentCloseRequest, AgentSlot, HomeFile, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
     WorktreeRef, WorktreeRequest,
 };
 #[path = "supervisor_indexed_fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 use crate::mutation_ledger::Ledger;
-use crate::mutation_store::{Begin as StoredBegin, Store};
+use crate::mutation_store::Store;
 use fixture::*;
 #[path = "supervisor_ledger_recovery_tests.rs"]
 mod recovery_faults;
@@ -36,19 +36,13 @@ async fn indexed(config: &RuntimeConfig, pages: u32) -> (Arc<Supervisor>, Arc<Le
     Arc::get_mut(&mut supervisor).unwrap().mutations =
         Store::new(config.clone(), Some(Arc::clone(&ledger)));
     if create {
-        assert!(matches!(
-            supervisor
-                .dispatch(RequestFrame::Install(InstallRequest::new(
-                    "install-indexed-test",
-                    Vec::new()
-                )))
-                .await,
-            ResponseFrame::Install(_)
-        ));
-    } else {
-        supervisor.recover_journals().await.unwrap();
+        crate::install::run(
+            config,
+            &InstallIntent::new("install-indexed-test", Vec::new()),
+        )
+        .await
+        .unwrap();
     }
-    credential(&supervisor).await;
     (supervisor, ledger)
 }
 async fn close_store(supervisor: Arc<Supervisor>, ledger: Arc<Ledger>) {
@@ -64,316 +58,258 @@ async fn close_store(supervisor: Arc<Supervisor>, ledger: Arc<Ledger>) {
 #[path = "supervisor_indexed_restart_teardown_tests.rs"]
 mod restart_teardown;
 
+use crate::mutation_ledger::{
+    Descendants, Mutation, MutationEntry, MutationLifetime, MutationScope,
+};
+use axum::http::StatusCode;
+use layer3_adapter::wire::v4::{
+    MutationRefusal, OpenAgentCompletePayload, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
+};
+use sha2::{Digest, Sha256};
+
+fn open_mutation(
+    supervisor: &Supervisor,
+    origin: u64,
+    request: &OpenAgentCompletePayload,
+) -> Mutation {
+    Mutation {
+        scope: MutationScope::AgentSlot {
+            workspace: WORKSPACE.into(),
+            slot: SLOT.into(),
+        },
+        action: "open_agent_complete",
+        rt_op_id: request.rt_op_id.clone(),
+        originating_fence: origin,
+        fingerprint: Sha256::digest(serde_json::to_vec(request).unwrap()).into(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: supervisor.boot_id().into(),
+        },
+        historical_workspace: Some(PROJECT.into()),
+        historical_worktree: Some(SLOT.into()),
+    }
+}
+
 #[tokio::test]
-async fn indexed_same_runtime_restart_recovers_an_interrupted_close_for_the_exact_process() {
-    use crate::mutation_ledger::ProcessFilter;
+async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
+    use restart_teardown::{open_agent, restart_agent, restarted, stop_agent, stopped};
 
-    let mut config = indexed_config();
-    config.agent_process_restart_enabled = true;
-    config.home_identity = Some("a".repeat(43));
-    std::fs::create_dir_all(&config.home).unwrap();
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
-    let home = home_plan("agent-1", b"retained conversation fixture");
-    assert!(matches!(
-        supervisor.dispatch(materialize_home_request(home)).await,
-        ResponseFrame::MaterializeAgentHome(_)
-    ));
-    let mut launch = launch(&config, &worktree, "while IFS= read -r line; do :; done");
-    assert!(matches!(
-        supervisor
-            .dispatch(open_agent_request(launch.clone()))
-            .await,
-        ResponseFrame::OpenAgent(_)
-    ));
-    let old = AgentCloseRequest::new("agent:agent-1:close:v1", launch.agent_id.clone());
-    let old_close = RequestFrame::CloseAgent(FencedRequest::new(2, old));
-    let closed = supervisor.dispatch(old_close.clone()).await;
-    assert!(matches!(closed, ResponseFrame::CloseAgent(_)));
-    launch.operation_id = "agent:agent-1:open:2:v1".into();
-    launch.request_sha256 = "c".repeat(64);
-    let pinned = super::persistent_home_tests::restart_open(&supervisor, 3, &launch);
-    let opened = supervisor.dispatch(pinned.clone()).await;
-    assert!(matches!(opened, ResponseFrame::OpenAgent(_)), "{opened:?}");
-    // An uncertain caller can replay the same request while its bridge remains live.
-    assert_eq!(supervisor.dispatch(pinned.clone()).await, opened);
-    assert_eq!(supervisor.dispatch(old_close.clone()).await, closed);
-    assert!(ledger
-        .active(ProcessFilter::Agent("agent-1".into()))
-        .await
-        .unwrap());
-    close_store(supervisor, ledger).await;
-
-    config.agent_process_restart_enabled = false;
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let opened = open_agent(&supervisor, 1, 10, base.clone()).await;
+    stopped(stop_agent(&supervisor, 2, 2, 11).await);
+    let reopened = restarted(restart_agent(&supervisor, 3, 3, 12, &opened, &base).await);
     assert_eq!(
-        failure(supervisor.dispatch(pinned).await).code,
-        "agent_process_restart_runtime_changed"
+        reopened.receipt.reopened.conversation_id,
+        opened.receipt.conversation_id
     );
-    assert!(supervisor.bridge("agent-1").await.is_none());
-    assert_eq!(supervisor.dispatch(old_close).await, closed);
-    assert!(ledger.active(ProcessFilter::Any).await.unwrap());
-    let close = AgentCloseRequest::new("agent:agent-1:close:2:v1", launch.agent_id);
-    let operation = Operation::close_agent(&close);
-    ledger.admit(4, vec![operation.clone()]).await.unwrap();
-    assert!(ledger.begin(operation.clone()).await.unwrap().new);
-    close_store(supervisor, ledger).await;
+    assert_eq!(
+        restarted(restart_agent(&supervisor, 3, 3, 12, &opened, &base).await),
+        reopened
+    );
+    let bridge = supervisor.bridge(SLOT).await.unwrap();
+    assert!(!bridge.is_ended());
 
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let response = supervisor
-        .dispatch(RequestFrame::CloseAgent(FencedRequest::new(4, close)))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::CloseAgent(_)),
-        "{response:?}"
-    );
-    assert!(ledger.completed(operation).await.unwrap());
-    assert!(!ledger.active(ProcessFilter::Any).await.unwrap());
-    assert!(config.agent_home("agent-1").join("config.toml").is_file());
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+    let request = layer3_adapter::wire::v4::StopAgentPayload {
+        rt_op_id: id(13),
+        slot: AgentSlot::new(SLOT),
+    };
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    let permit = ledger
+        .admit_mutation(
+            4,
+            Mutation {
+                scope: MutationScope::AgentSlot {
+                    workspace: WORKSPACE.into(),
+                    slot: SLOT.into(),
+                },
+                action: "stop_agent",
+                rt_op_id: request.rt_op_id.clone(),
+                originating_fence: 4,
+                fingerprint: Sha256::digest(serde_json::to_vec(&request).unwrap()).into(),
+                descendants: Descendants::Preserve,
+                lifetime: MutationLifetime::Runtime {
+                    boot_id: supervisor.boot_id().into(),
+                },
+                historical_workspace: Some(PROJECT.into()),
+                historical_worktree: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&permit).await.unwrap().unwrap(),
+        MutationEntry::New
+    ));
+    let result = stopped(stop_agent(&supervisor, 4, 4, 13).await);
+    assert_eq!(stopped(stop_agent(&supervisor, 4, 4, 13).await), result);
+    assert!(bridge.is_ended());
+    assert!(supervisor.bridge(SLOT).await.is_none());
+
+    let supervisor = restart_after_ledger_release(supervisor).await;
+    let wrong_boot = restart_agent(&supervisor, 4, 3, 12, &opened, &base).await;
+    assert_eq!(wrong_boot.1["code"], "runtime_mutation_runtime_changed");
+    let old_stop = stop_agent(&supervisor, 4, 4, 13).await;
+    assert_eq!(old_stop.1["code"], "runtime_mutation_runtime_changed");
+    let fresh_stop = stopped(stop_agent(&supervisor, 5, 5, 14).await);
+    assert_eq!(fresh_stop.authority_fence, 5);
+    assert!(supervisor.bridge(SLOT).await.is_none());
+    assert!(fixture
+        .config
+        .agent_home(SLOT)
+        .join("config.toml")
+        .is_file());
 }
 
 #[tokio::test]
 async fn indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_open() {
-    let config = indexed_config();
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
-    let plan = home_plan("agent-1", b"preserved home");
-    let home = supervisor
-        .dispatch(materialize_home_request(plan.clone()))
-        .await;
-    assert!(matches!(home, ResponseFrame::MaterializeAgentHome(_)));
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let request = open_payload(10, base);
+    let dispatch = |request| slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 1, 1, request);
+    let opened: OpenAgentCompleteResponse = receipt(dispatch(request.clone()).await);
+    let bridge = supervisor.bridge(SLOT).await.unwrap();
     assert_eq!(
-        supervisor.dispatch(materialize_home_request(plan)).await,
-        home
-    );
-    let launch = launch(
-        &config,
-        &worktree,
-        "while IFS= read -r line; do printf '%s\\n' \"$line\"; done",
-    );
-    let opened = supervisor
-        .dispatch(open_agent_request(launch.clone()))
-        .await;
-    assert!(matches!(opened, ResponseFrame::OpenAgent(_)), "{opened:?}");
-    assert_eq!(
-        supervisor
-            .dispatch(open_agent_request(launch.clone()))
-            .await,
+        receipt::<OpenAgentCompleteResponse>(dispatch(request.clone()).await),
         opened
     );
-    supervisor
-        .bridge("agent-1")
-        .await
-        .unwrap()
-        .terminate()
-        .await
-        .unwrap();
-    assert_eq!(
-        failure(supervisor.dispatch(open_agent_request(launch)).await).code,
-        "agent_process_not_live"
-    );
-    let remove_home =
-        AgentHomeRemoveRequest::new("agent:agent-1:home:remove:v1", AgentSlot::new("agent-1"));
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(remove_home_request(remove_home.clone()))
-                .await
-        )
-        .code,
-        "agent_running"
-    );
-    let remove_worktree =
-        WorktreeRef::new("worktree:project:agent-1:remove:v1", "project", "agent-1");
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(remove_worktree_request(remove_worktree.clone()))
-                .await
-        )
-        .code,
-        "worktree_agent_open"
-    );
-    let close = AgentCloseRequest::new("agent:agent-1:close:v1", AgentSlot::new("agent-1"));
-    let closed = supervisor
-        .dispatch(close_agent_request(close.clone()))
-        .await;
-    assert!(matches!(closed, ResponseFrame::CloseAgent(_)), "{closed:?}");
-    let removed = supervisor
-        .dispatch(remove_home_request(remove_home.clone()))
-        .await;
-    assert!(
-        matches!(removed, ResponseFrame::RemoveAgentHome(_)),
-        "{removed:?}"
-    );
-    assert!(matches!(
-        supervisor
-            .dispatch(remove_worktree_request(remove_worktree))
-            .await,
-        ResponseFrame::RemoveWorktree(_)
+    assert!(Arc::ptr_eq(
+        &bridge,
+        &supervisor.bridge(SLOT).await.unwrap()
     ));
-    close_store(supervisor, ledger).await;
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
+    let agent_home = fixture.config.agent_home(SLOT);
     assert_eq!(
-        supervisor.dispatch(close_agent_request(close)).await,
-        closed
+        std::fs::read(agent_home.join("spawned")).unwrap(),
+        b"spawn\n"
     );
-    assert_eq!(
-        supervisor.dispatch(remove_home_request(remove_home)).await,
-        removed
-    );
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+    bridge.terminate().await.unwrap();
+    let dead_bridge = dispatch(request).await;
+    assert_ne!(dead_bridge.0, StatusCode::OK);
+    assert_eq!(dead_bridge.1["code"], "agent_process_not_live");
+    let removed = purge_slot(&supervisor, 2, 2, 11).await;
+    fixture.assert_slot_absent();
+
+    let supervisor = restart_after_ledger_release(supervisor).await;
+    assert_eq!(purge_slot(&supervisor, 2, 2, 11).await, removed);
+    fixture.assert_slot_absent();
 }
 
 #[tokio::test]
 async fn indexed_started_open_recreation_is_indeterminate_and_never_spawns() {
-    let config = indexed_config();
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
-    assert!(matches!(
-        supervisor
-            .dispatch(materialize_home_request(home_plan("agent-1", b"preserved")))
-            .await,
-        ResponseFrame::MaterializeAgentHome(_)
-    ));
-    let launch = launch(
-        &config,
-        &worktree,
-        "touch \"$HOME/spawned\"; while IFS= read -r line; do printf '%s\\n' \"$line\"; done",
-    );
-    let operation = Operation::open_agent(&launch);
-    supervisor
-        .mutations
-        .admit(1, std::slice::from_ref(&operation))
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let request = open_payload(10, base);
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    let permit = ledger
+        .admit_mutation(1, open_mutation(&supervisor, 1, &request))
         .await
+        .unwrap()
         .unwrap();
     assert!(matches!(
-        supervisor
-            .mutations
-            .begin::<AgentOpenReceipt>(&operation)
-            .await
-            .unwrap(),
-        StoredBegin::New(_)
+        ledger.begin_mutation(&permit).await.unwrap().unwrap(),
+        MutationEntry::New
     ));
-    close_store(supervisor, ledger).await;
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    assert!(!config.agent_home("agent-1").join("spawned").exists());
-    assert!(supervisor.bridge("agent-1").await.is_none());
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(open_agent_request(launch.clone()))
-                .await
-        )
-        .code,
-        "agent_open_outcome_unknown"
-    );
-    let mut changed = launch;
-    changed.args.push("changed".into());
-    assert_eq!(
-        failure(supervisor.dispatch(open_agent_request(changed)).await).code,
-        "mutation_authority_conflict"
-    );
-    assert!(!config.agent_home("agent-1").join("spawned").exists());
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+
+    let supervisor = restart_after_ledger_release(supervisor).await;
+    let interrupted =
+        slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 1, 1, request.clone()).await;
+    assert_ne!(interrupted.0, StatusCode::OK);
+    assert_eq!(interrupted.1["code"], "runtime_mutation_runtime_changed");
+    let mut changed = request;
+    changed.launch.args.push("changed".into());
+    let conflicting = slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 1, 1, changed).await;
+    assert_eq!(conflicting.1["code"], "runtime_mutation_replay_mismatch");
+    fixture.assert_slot_absent();
+    assert!(supervisor.bridge(SLOT).await.is_none());
 }
 
 #[tokio::test]
-async fn indexed_capacity_refuses_the_whole_preparation_pair_before_effects() {
-    let config = indexed_config();
-    let (supervisor, ledger) = indexed(&config, 16_384).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    for i in 0..100 {
-        let operation = Operation::close_agent(&AgentCloseRequest::new(
-            format!("agent:fill-{i}:close:v1"),
-            AgentSlot::new(format!("fill-{i}")),
+async fn indexed_preparation_admits_after_1024_unresolved_operations() {
+    use layer3_adapter::RuntimeLedgerStatus;
+
+    let fixture = RuntimeFixture::new();
+    let supervisor = fixture.start().await;
+    let ledger_ref = supervisor.mutations.mutation_ledger().unwrap();
+    let mutation = |rank| Mutation {
+        scope: MutationScope::AgentSlot {
+            workspace: "project".into(),
+            slot: "agent-1".into(),
+        },
+        action: "prepare_agent_resources",
+        rt_op_id: format!("{rank:064x}"),
+        originating_fence: rank,
+        fingerprint: [9; 32],
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: supervisor.boot_id().into(),
+        },
+        historical_workspace: Some("project".into()),
+        historical_worktree: Some("agent-1".into()),
+    };
+    for rank in 1..=1024 {
+        let permit = ledger_ref
+            .admit_mutation(rank, mutation(rank))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            ledger_ref.begin_mutation(&permit).await.unwrap().unwrap(),
+            MutationEntry::New
         ));
-        if let Err(error) = supervisor.mutations.admit(1, &[operation]).await {
-            assert_eq!(error.code, "mutation_ledger_capacity");
-            break;
-        }
     }
-    let before = ledger.snapshot().await.unwrap();
-    let worktree = WorktreeRequest::new(
-        "worktree:project:agent-1:add:v1",
-        "project",
-        "agent-1",
-        workspace.resolved_commit,
-    );
-    let result = supervisor
-        .dispatch(RequestFrame::PrepareAgentResources(FencedRequest::new(
-            1,
-            layer3_adapter::wire::AgentResourcesPlan {
-                worktree,
-                home: home_plan("agent-1", b"must not publish"),
-            },
-        )))
-        .await;
-    assert_eq!(failure(result).code, "mutation_ledger_capacity");
-    assert_eq!(ledger.snapshot().await.unwrap(), before);
-    assert!(!crate::worktree::expected_path(&config.home, "project", "agent-1").exists());
-    assert!(!config.agent_home("agent-1").exists());
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+    let permit = ledger_ref
+        .admit_mutation(1025, mutation(1025))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger_ref.begin_mutation(&permit).await.unwrap().unwrap(),
+        MutationEntry::New
+    ));
+    let RuntimeLedgerStatus::Indexed { counters } = ledger_ref.observation().await.unwrap() else {
+        panic!("expected an indexed runtime");
+    };
+    assert_eq!(counters.started, 1025);
+    assert_eq!(counters.terminal, 0);
+    fixture.assert_slot_absent();
 }
 
 #[tokio::test]
 async fn indexed_cleanup_admission_supersedes_started_create_before_resource_recovery() {
-    let config = indexed_config();
-    let (supervisor, ledger) = indexed(&config, 32_768).await;
-    let workspace = prepare_workspace(&supervisor).await;
-    let request = WorktreeRequest::new(
-        "worktree:project:agent-1:add:v1",
-        "project",
-        "agent-1",
-        workspace.resolved_commit,
-    );
-    let operation = Operation::add_worktree(&request);
-    supervisor
-        .mutations
-        .admit(1, std::slice::from_ref(&operation))
+    let fixture = RuntimeFixture::new();
+    let (supervisor, base) = fixture.provision().await;
+    let request = open_payload(10, base);
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    let permit = ledger
+        .admit_mutation(1, open_mutation(&supervisor, 1, &request))
         .await
+        .unwrap()
         .unwrap();
     assert!(matches!(
-        supervisor
-            .mutations
-            .begin::<WorktreeReceipt>(&operation)
-            .await
-            .unwrap(),
-        StoredBegin::New(_)
+        ledger.begin_mutation(&permit).await.unwrap().unwrap(),
+        MutationEntry::New
     ));
-    let cleanup_request =
-        WorktreeRef::new("worktree:project:agent-1:remove:v1", "project", "agent-1");
-    let response = supervisor
-        .dispatch(RequestFrame::RemoveWorktree(FencedRequest::new(
-            2,
-            cleanup_request,
-        )))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::RemoveWorktree(_)),
-        "{response:?}"
-    );
-    assert!(!crate::worktree::expected_path(&config.home, "project", "agent-1").exists());
-    assert!(
-        matches!(supervisor.mutations.begin::<WorktreeReceipt>(&operation).await.unwrap(),StoredBegin::Failed(error) if error.code=="mutation_authority_superseded")
+    let purged = purge_slot(&supervisor, 2, 2, 11).await;
+    assert_eq!(purged.receipt.slot.as_str(), SLOT);
+    let stale = slot_request(&supervisor, OPEN_AGENT_COMPLETE_PATH, 1, 1, request).await;
+    assert_eq!(stale.0, StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_value::<MutationRefusal>(stale.1).unwrap(),
+        MutationRefusal::StaleFence { current_fence: 2 }
     );
     assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::AddWorktree(FencedRequest::new(3, request)))
-                .await
-        )
-        .code,
-        "mutation_authority_retired"
+        supervisor
+            .mutations
+            .mutation_ledger()
+            .unwrap()
+            .publish_mutation(&permit, || -> Result<()> {
+                panic!("purged slot attempted to publish")
+            })
+            .await
+            .unwrap(),
+        Err(MutationRefusal::StaleFence { current_fence: 2 })
     );
-    close_store(supervisor, ledger).await;
-    cleanup(&config);
+    fixture.assert_slot_absent();
+    assert!(supervisor.bridge(SLOT).await.is_none());
 }
