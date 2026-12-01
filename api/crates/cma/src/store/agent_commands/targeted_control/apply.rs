@@ -93,12 +93,14 @@ impl MongoSandboxStore {
             || paused.sandbox_id != previous.sandbox_id
             || paused.owner != previous.owner
             || paused.conversation.conversation_id != previous.conversation.conversation_id
+            || paused.conversation.runtime_generation != previous.conversation.runtime_generation
             || paused.conversation.active_turn.is_some()
             || paused.conversation.last_seq < cutoff.seq
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         require_interrupt_event(self, &row, cutoff, tx).await?;
+        records::require_interrupted_turn_budget(self, previous, tx).await?;
         let generation =
             signed(generation, "runtime generation").map_err(|_| CommandLedgerError::Invalid)?;
         let turn_sequence =
@@ -261,6 +263,7 @@ impl MongoSandboxStore {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         require_interrupt_event(self, &agent_row, cutoff, tx).await?;
+        records::require_interrupted_turn_budget(self, previous, tx).await?;
         let source_row = self
             .agent_commands
             .find_one(doc! {"_id": selected.response_command_id.as_str()})

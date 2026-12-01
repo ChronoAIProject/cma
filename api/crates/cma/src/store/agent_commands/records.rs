@@ -277,6 +277,7 @@ impl MongoSandboxStore {
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
+        require_interrupted_turn_budget(self, agent, tx).await?;
         let mut rows = self
             .agent_commands
             .find(doc! { "agent_id": agent.id.as_str(), "status": { "$in": UNFINISHED } })
@@ -355,6 +356,42 @@ impl MongoSandboxStore {
         );
         Ok(commands.len() as u64)
     }
+}
+
+pub(super) async fn require_interrupted_turn_budget(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    tx: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let Some(turn) = agent.conversation.active_turn else {
+        return Ok(());
+    };
+    let Some(row) = crate::store::stale_turns::find_with_proof_budget(
+        &store.model_budget,
+        doc! {"_id": super::super::budget::turn_key(agent, turn)},
+        tx,
+        false,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    #[derive(serde::Deserialize)]
+    struct TurnBudgetLineage {
+        owner: layer2_core::SubjectId,
+        agent_id: layer2_core::AgentId,
+        turn_sequence: Option<u64>,
+        runtime_generation: Option<u64>,
+    }
+    let lineage: TurnBudgetLineage = read_record(&row).map_err(|_| CommandLedgerError::Corrupt)?;
+    if lineage.owner != agent.owner
+        || lineage.agent_id != agent.id
+        || lineage.turn_sequence != Some(turn)
+        || lineage.runtime_generation != agent.conversation.runtime_generation
+    {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
+    Ok(())
 }
 
 pub(super) async fn interrupt(
