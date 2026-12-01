@@ -377,7 +377,7 @@ fn settled_predecessor(
         || previous.attachment.operation_id != effect.as_str()
         || response.receipt.rt_op_id != effect.as_str()
         || response.receipt.reopened.agent_id.as_str() != scope.agent_id.as_str()
-        || response.receipt.reopened.conversation_id.as_str() != source.conversation_id
+        || response.receipt.reopened.conversation_id.0.as_ref() != source.conversation_id
         || attachment.get_str("rt_op_id").ok() != Some(effect.as_str())
         || attachment.get_str("runtime_id").ok() != Some(scope.runtime.runtime_id.as_str())
         || attachment.get_i64("authority_fence").ok()

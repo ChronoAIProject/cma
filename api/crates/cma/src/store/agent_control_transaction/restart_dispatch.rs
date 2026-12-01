@@ -13,7 +13,7 @@ use crate::store::{
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartAcceptance, AgentRestartDispatch, AgentRestartWork},
-    AgentCleanupDebt, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus,
+    AgentCleanupDebt, AgentStatus, AgentWorkReceipt, SandboxStatus, WorkspaceStatus,
 };
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use mongodb::{
@@ -174,12 +174,9 @@ async fn apply(
         .checked_add(1)
         .ok_or(SandboxStoreError::Conflict)?;
     next.updated_at.clone_from(&request.dispatched_at);
-    next.work.receipts.retain(|receipt| {
-        !matches!(
-            receipt.step,
-            AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess,
-        )
-    });
+    next.work
+        .receipts
+        .retain(|receipt| !receipt.is_process_effect());
     next.work.cleanup_debt.push(AgentCleanupDebt::open(
         request.open.operation_id.clone(),
         request.open.request_sha256.clone(),
@@ -317,12 +314,11 @@ pub(super) fn read_restart_record(
                 && matches!(agent.work.cleanup_debt.as_slice(), [debt]
                 if debt.is_open()
                 && debt.operation_id == open.operation_id && debt.request_sha256 == open.request_sha256)
-                && !agent.work.receipts.iter().any(|receipt| {
-                    matches!(
-                        receipt.step,
-                        AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
-                    )
-                }) => {}
+                && !agent
+                    .work
+                    .receipts
+                    .iter()
+                    .any(AgentWorkReceipt::is_process_effect) => {}
         None if agent.work.cleanup_debt.is_empty() => {}
         _ => return Err(invalid()),
     }
