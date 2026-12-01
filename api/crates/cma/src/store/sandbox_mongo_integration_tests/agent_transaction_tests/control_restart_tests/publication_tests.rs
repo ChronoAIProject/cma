@@ -96,6 +96,10 @@ async fn publish_ready(segmented: bool) {
         .unwrap()
         .unwrap();
     let work = store.agent_restart_work(&claimed).await.unwrap();
+    assert_eq!(
+        work.acceptance.source.as_ref().unwrap().stop.runtime,
+        source.stop.runtime
+    );
     let sandbox = store
         .get_sandbox(&claimed.sandbox_id)
         .await
@@ -111,12 +115,11 @@ async fn publish_ready(segmented: bool) {
         .await
         .unwrap()
         .unwrap();
-    let mut open = AgentOpenRequest::new(
+    let open = AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(claimed.id.as_str(), accepted.next_incarnation),
         crate::sandbox::runtime_options(&claimed, &sandbox, &worktree),
         Some(source.conversation_id.clone()),
     );
-    open.restart_runtime = Some(source.runtime);
     let armed = store
         .prepare_agent_restart_dispatch(AgentRestartDispatch {
             claimed,
