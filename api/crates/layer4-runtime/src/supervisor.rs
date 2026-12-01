@@ -115,23 +115,7 @@ impl Supervisor {
             // Recover the durable result without invoking the installer.
             let intent =
                 crate::install::InstallIntent::from_plan(request.rt_op_id, request.install);
-            match crate::install_state::inspect(&self.config)? {
-                Some(crate::install_state::InstallRecord::Completed {
-                    request, receipt, ..
-                }) if request == intent => receipt,
-                Some(crate::install_state::InstallRecord::Completed { .. }) => {
-                    return Err(RuntimeError::rejected(
-                        "install_replay_mismatch",
-                        "the completed installation belongs to a different operation or plan",
-                    ));
-                }
-                _ => {
-                    return Err(RuntimeError::unavailable(
-                        "prepared_bootstrap_proof_unavailable",
-                        "the started preparation has no completed installation proof",
-                    ));
-                }
-            }
+            self.replay_prepared_install(&intent)?
         } else {
             crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?
         };
@@ -147,6 +131,52 @@ impl Supervisor {
             install_request_sha256: installed.request_sha256,
             install_commands: installed.commands,
         }))
+    }
+
+    fn replay_prepared_install(
+        &self,
+        intent: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        use crate::install_state::InstallRecord;
+
+        let Some(record) = crate::install_state::inspect(&self.config)? else {
+            return Err(RuntimeError::unavailable(
+                "prepared_bootstrap_proof_unavailable",
+                "the started preparation has no published installation proof",
+            ));
+        };
+        const INTENT_CONFLICT: &str =
+            "ordinary installation does not match the admitted installation mode or request";
+        if record
+            .install_request()
+            .is_some_and(|request| request != intent)
+        {
+            return Err(RuntimeError::rejected(
+                "install_replay_mismatch",
+                INTENT_CONFLICT,
+            ));
+        }
+        match record {
+            InstallRecord::Started { .. } => Err(RuntimeError::unavailable(
+                "install_in_progress",
+                "the admitted installation has not recorded an outcome yet",
+            )),
+            InstallRecord::Completed { receipt, .. } => Ok(receipt),
+            InstallRecord::Failed {
+                code,
+                detail,
+                retryable,
+                ..
+            } => Err(RuntimeError::recorded(code, detail, retryable)),
+            InstallRecord::Indeterminate { .. } => Err(RuntimeError::rejected(
+                "install_outcome_unknown",
+                "a prior installation stopped without recording its outcome",
+            )),
+            InstallRecord::Inherited { .. } => Err(RuntimeError::rejected(
+                "install_mode_conflict",
+                INTENT_CONFLICT,
+            )),
+        }
     }
 
     pub(crate) fn stale_turn_seal_enabled(&self) -> bool {

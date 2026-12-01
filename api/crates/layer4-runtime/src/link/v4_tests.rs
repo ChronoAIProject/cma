@@ -56,7 +56,7 @@ impl Fixture {
         (fixture, supervisor)
     }
 
-    async fn start(&mut self) -> Arc<Supervisor> {
+    fn runtime_config(&self) -> RuntimeConfig {
         let transfer = self.root.join("transfer");
         let mut config = RuntimeConfig::for_test(self.root.join("home"));
         config.home_identity = Some(HOME.into());
@@ -64,6 +64,12 @@ impl Fixture {
         config
             .process_env
             .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        config
+    }
+
+    async fn start(&mut self) -> Arc<Supervisor> {
+        let config = self.runtime_config();
+        let transfer = self.root.join("transfer");
         for path in [&config.home, &config.state_root, &transfer] {
             std::fs::create_dir_all(path).unwrap();
         }
@@ -520,7 +526,7 @@ async fn interrupt_prepared_bootstrap(
     origin: u64,
     request: &Value,
     install: bool,
-) -> Option<BootstrapPreparedRuntimeReceipt> {
+) -> Option<crate::failure::Result<BootstrapPreparedRuntimeReceipt>> {
     use crate::failure::RuntimeError;
     use crate::mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime, MutationScope};
     use crate::supervisor::mutation_fingerprint;
@@ -548,11 +554,11 @@ async fn interrupt_prepared_bootstrap(
                 Box::pin(async move {
                     assert!(!started);
                     if install {
-                        let receipt = supervisor
+                        let outcome = supervisor
                             .bootstrap_prepared_runtime_effect(permit, started, payload)
-                            .await?
-                            .unwrap();
-                        send.send(receipt).unwrap();
+                            .await
+                            .map(|receipt| receipt.expect("the original fence owns the effect"));
+                        send.send(outcome).unwrap();
                     }
                     Err(RuntimeError::unavailable(
                         "fixture_settlement_interrupted",
@@ -579,6 +585,7 @@ async fn prepared_bootstrap_settles_started_install_after_restart_and_adoption()
     let payload = prepared_bootstrap_payload(1);
     let expected = interrupt_prepared_bootstrap(&supervisor, 1, &payload, true)
         .await
+        .unwrap()
         .unwrap();
 
     let mut mismatched = payload.clone();
@@ -655,6 +662,105 @@ async fn prepared_bootstrap_started_without_completed_proof_cannot_run_commands(
         .await;
     }
     assert!(!fixture.root.join("home/install-runs").exists());
+}
+
+async fn assert_prepared_bootstrap_terminal_failure(
+    fixture: &Fixture,
+    payload: &Value,
+    fences: [u64; 2],
+    code: &str,
+    detail: &str,
+) {
+    for fence in fences {
+        let response = fixture
+            .post(
+                BOOTSTRAP_PREPARED_RUNTIME_PATH,
+                &fixture.envelope(fence, 1, false, payload.clone()),
+                None,
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["code"], code);
+        assert_eq!(body["detail"], detail);
+        assert_eq!(body["retryable"], false);
+    }
+}
+
+#[tokio::test]
+async fn prepared_bootstrap_replays_the_original_terminal_install_failure() {
+    let (mut fixture, supervisor) = Fixture::new_with_supervisor().await;
+    let mut payload = prepared_bootstrap_payload(1);
+    payload["install"]["commands"] = json!(["printf 'once\\n' >> install-runs; exit 9"]);
+    let original = interrupt_prepared_bootstrap(&supervisor, 1, &payload, true)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(original.code, "command_failed");
+    assert!(!original.retryable);
+    drop(supervisor);
+    fixture.restart().await;
+
+    assert_prepared_bootstrap_terminal_failure(
+        &fixture,
+        &payload,
+        [2, 3],
+        &original.code,
+        &original.detail,
+    )
+    .await;
+    assert_eq!(
+        std::fs::read(fixture.root.join("home/install-runs")).unwrap(),
+        b"once\n"
+    );
+}
+
+#[tokio::test]
+async fn prepared_bootstrap_replays_the_indeterminate_install_after_restart() {
+    use crate::install::InstallIntent;
+    use crate::install_state::{self, InstallRecord};
+
+    let (mut fixture, supervisor) = Fixture::new_with_supervisor().await;
+    let payload = prepared_bootstrap_payload(1);
+    assert!(
+        interrupt_prepared_bootstrap(&supervisor, 1, &payload, false)
+            .await
+            .is_none()
+    );
+    let config = fixture.runtime_config();
+    let typed: BootstrapPreparedRuntimePayload = serde_json::from_value(payload.clone()).unwrap();
+    let intent = InstallIntent::from_plan(typed.rt_op_id, typed.install);
+    assert!(
+        install_state::write_initial(&config, &InstallRecord::started(&config, &intent)).unwrap()
+    );
+
+    failure(
+        fixture
+            .post(
+                BOOTSTRAP_PREPARED_RUNTIME_PATH,
+                &fixture.envelope(2, 1, false, payload.clone()),
+                None,
+            )
+            .await,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "install_in_progress",
+    )
+    .await;
+    drop(supervisor);
+    fixture.restart().await;
+    assert!(matches!(
+        install_state::inspect(&config).unwrap(),
+        Some(InstallRecord::Indeterminate { .. })
+    ));
+    assert_prepared_bootstrap_terminal_failure(
+        &fixture,
+        &payload,
+        [3, 4],
+        "install_outcome_unknown",
+        "a prior installation stopped without recording its outcome",
+    )
+    .await;
+    assert!(!config.home.join("install-runs").exists());
 }
 
 #[tokio::test]
