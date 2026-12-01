@@ -23,6 +23,7 @@ export default defineConfig({
     'usage-history.check.ts',
     'usage-coverage.check.ts',
     'usage-evidence.check.ts',
+    'usage-receipt.check.ts',
     'usage-backoff.check.ts',
     'usage-ranges.check.ts',
     'usage-sign-in.check.ts',
