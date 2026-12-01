@@ -147,17 +147,36 @@ async fn route_request(
     } else {
         None
     };
+    let file_owner = request
+        .extensions_mut()
+        .remove::<file_identity::VerifiedOwner>();
+    let peer = match (file_owner.is_some(), proof) {
+        (false, Some(raw)) => match relay
+            .verify_peer(&request, &bytes, &id, diagnostic.as_mut())
+            .await
+        {
+            Ok(verified) => Some((raw, verified)),
+            Err(refusal) => return refusal,
+        },
+        (false, None) if private => {
+            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
+        }
+        _ => None,
+    };
     let Ok(slot) = relay.acquire(class) else {
-        return peer_live_refusal(
-            diagnostic.as_ref(),
-            Refusal::ObserverSlotsExhausted,
-            capacity::refused(observer),
-        );
+        let response = capacity::refused(observer);
+        return if observer {
+            peer_live_refusal(
+                diagnostic.as_ref(),
+                Refusal::ObserverSlotsExhausted,
+                response,
+            )
+        } else {
+            response
+        };
     };
     let (destination, reports_handoff) = if let Some(file_identity::VerifiedOwner(destination)) =
-        request
-            .extensions_mut()
-            .remove::<file_identity::VerifiedOwner>()
+        file_owner
     {
         if !relay.coordinator.is_ready()
             || !destination.authority.is_current()
@@ -173,14 +192,7 @@ async fn route_request(
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
         (destination, true)
-    } else if let Some(raw) = proof {
-        let verified = match relay
-            .verify_peer(&request, &bytes, &id, diagnostic.as_mut())
-            .await
-        {
-            Ok(verified) => verified,
-            Err(refusal) => return refusal,
-        };
+    } else if let Some((raw, verified)) = peer {
         let reports_handoff = file_read && verified.reports_file_handoff();
         let reports_file_write = file_write && verified.reports_file_write_handoff();
         if reports_file_write && relay.coordinator.is_draining() {
@@ -258,9 +270,6 @@ async fn route_request(
         }
         (destination, reports_handoff)
     } else {
-        if private {
-            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
-        }
         match relay.destination(&id).await {
             Ok(value) => (value, false),
             Err(reason) if serves_without_owner(request.uri().path(), reason) => {
