@@ -93,8 +93,17 @@ impl HomeInventory {
 
     #[cfg(test)]
     pub(super) fn install_runtime_scan(&mut self, scan: RuntimeScan) {
+        self.install_runtime_scan_at(scan, None);
+    }
+
+    #[cfg(test)]
+    pub(super) fn install_runtime_scan_at(
+        &mut self,
+        scan: RuntimeScan,
+        started_at: Option<Instant>,
+    ) {
         self.runtime_scan = Some(PendingRuntimeScan {
-            started_at: None,
+            started_at,
             read: scan,
         });
     }

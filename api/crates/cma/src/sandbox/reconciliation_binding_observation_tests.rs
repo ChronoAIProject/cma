@@ -19,21 +19,13 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
         agent_sandbox::{AgentSandboxClient, AgentSandboxConfig},
         codex::{CodexAdapter, CodexSandboxSpec},
         hosted::{
-            AgentSandboxBackend, CheckpointArchiveStore, CheckpointArchiveStoreFactory,
-            ProviderHostedBackend, ProviderHostedControlTransport, RuntimeBackends,
-            RuntimeRoutingStore,
+            AgentSandboxBackend, ProviderHostedBackend, ProviderHostedControlTransport,
+            RuntimeBackends, RuntimeRoutingStore,
         },
         provider::SandboxClient,
         RoutedHomeVolumes,
     };
     use serde_json::json;
-
-    struct UnusedArchives;
-    impl CheckpointArchiveStoreFactory for UnusedArchives {
-        fn for_sandbox(&self, _: &str) -> layer3_adapter::Result<Arc<dyn CheckpointArchiveStore>> {
-            panic!("exact runtime lookup does not open archives");
-        }
-    }
 
     struct NoAllocation;
     #[async_trait::async_trait]
@@ -45,16 +37,20 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
 
     #[derive(Clone, Copy)]
     enum RouteReply {
-        Present,
+        OpenSandboxPresent,
+        NativePresent,
         Absent,
-        Incomplete,
+        OpenSandboxIncomplete,
+        NativeUnavailable,
         LeaderLost,
     }
 
     for reply in [
-        RouteReply::Present,
+        RouteReply::OpenSandboxPresent,
+        RouteReply::NativePresent,
         RouteReply::Absent,
-        RouteReply::Incomplete,
+        RouteReply::OpenSandboxIncomplete,
+        RouteReply::NativeUnavailable,
         RouteReply::LeaderLost,
     ] {
         let (_, mut reconciler) = setup(0, Duration::ZERO).await;
@@ -80,15 +76,45 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
                 async move {
                     assert_eq!(method, Method::GET, "cleanup fixture uses read-only provider routes");
                     let path = uri.path();
-                    calls.lock().unwrap().push(path.to_owned());
+                    calls.lock().unwrap().push(uri.clone());
                     let mut status = StatusCode::OK;
-                    let value = if path.ends_with("/sandboxclaims") || path.ends_with("/sandboxes") && path.starts_with("/apis/") {
-                        let kind = if path.ends_with("/sandboxclaims") { "SandboxClaimList" } else { "SandboxList" };
-                        json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": kind,
+                    let value = if path.ends_with("/sandboxclaims") {
+                        json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "SandboxClaimList",
                                "metadata": {"resourceVersion": "1"}, "items": []})
+                    } else if path.starts_with("/apis/") && path.ends_with("/sandboxes") {
+                        if matches!(reply, RouteReply::NativeUnavailable) {
+                            status = StatusCode::SERVICE_UNAVAILABLE;
+                            json!({"apiVersion": "v1", "kind": "Status", "status": "Failure",
+                                   "code": 503, "reason": "ServiceUnavailable", "message": "fixture native lookup unavailable"})
+                        } else {
+                            let items = if matches!(reply, RouteReply::NativePresent) {
+                                vec![json!({
+                                    "apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+                                    "metadata": {
+                                        "name": "fixture-runtime",
+                                        "namespace": "fixture",
+                                        "uid": "fixture-runtime-uid",
+                                        "resourceVersion": "1",
+                                        "labels": {"cma/control-plane": "fixture"},
+                                        "annotations": {
+                                            "cma/sandbox": sandbox_id,
+                                            "cma/spec-sha256": "a".repeat(43),
+                                            "cma/image-sha256": "b".repeat(43),
+                                            "cma/runtime-generation": "1",
+                                            "cma/runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                                        }
+                                    },
+                                    "spec": {"replicas": 1}
+                                })]
+                            } else {
+                                vec![]
+                            };
+                            json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "SandboxList",
+                                   "metadata": {"resourceVersion": "1"}, "items": items})
+                        }
                     } else if path == "/v1/sandboxes" {
                         match reply {
-                            RouteReply::Present => json!({"items": [{
+                            RouteReply::OpenSandboxPresent => json!({"items": [{
                                 "id": "fixture-runtime",
                                 "status": {"state": "Running"},
                                 "metadata": {
@@ -100,15 +126,16 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
                                     "cma/runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
                                 }
                             }]}),
-                            RouteReply::Absent => json!({"items": []}),
-                            RouteReply::Incomplete
-                                if uri.query().is_none_or(|query| !query.contains("page=2")) =>
+                            RouteReply::Absent | RouteReply::NativePresent | RouteReply::NativeUnavailable =>
+                                json!({"items": []}),
+                            RouteReply::OpenSandboxIncomplete
+                                if !uri.query().is_some_and(|query| query.split('&').any(|param| param == "page=2")) =>
                             {
                                 json!({"items": [], "pagination": {
                                     "page": 1, "pageSize": 100, "hasNextPage": true,
                                 }})
                             }
-                            RouteReply::Incomplete => {
+                            RouteReply::OpenSandboxIncomplete => {
                                 status = StatusCode::SERVICE_UNAVAILABLE;
                                 json!({"message": "fixture next page unavailable"})
                             }
@@ -147,15 +174,13 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
         )
         .unwrap();
         let provider = SandboxClient::new(base_url, "fixture");
+        let native_transport =
+            Arc::new(ProviderHostedControlTransport::for_agent_sandbox(native.clone()).unwrap());
         let transport = Arc::new(
-            ProviderHostedControlTransport::new(provider.clone(), Arc::new(UnusedArchives))
-                .unwrap(),
+            ProviderHostedControlTransport::for_retained_opensandbox(provider.clone()).unwrap(),
         );
         let routes = RuntimeBackends {
-            agent_sandbox: Some(Arc::new(AgentSandboxBackend::new(
-                native,
-                transport.clone(),
-            ))),
+            agent_sandbox: Some(Arc::new(AgentSandboxBackend::new(native, native_transport))),
             opensandbox: Some(Arc::new(
                 ProviderHostedBackend::new(provider, transport, "fixture").unwrap(),
             )),
@@ -168,10 +193,10 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
                 .with_home_volumes(storage),
         );
         let mut inventory = HomeInventory::new(lease, Default::default());
-        inventory.install_runtime_scan(Box::pin(async {
-            tokio::time::sleep(Duration::from_secs(6)).await;
-            Ok(Vec::new())
-        }));
+        inventory.install_runtime_scan_at(
+            Box::pin(async { Ok(Vec::new()) }),
+            Some(Instant::now() - Duration::from_secs(6)),
+        );
         let mut terminal = HomeInventoryStep::Yielded;
         for _ in 0..12 {
             terminal = inventory
@@ -187,22 +212,43 @@ async fn routed_lookup_requires_absence_on_both_providers_before_home_release() 
         } else {
             assert_eq!(terminal, HomeInventoryStep::Complete);
         }
-        let removed = homes.removed.lock().unwrap();
+        let calls = calls.lock().unwrap().clone();
+        let saw_native = calls
+            .iter()
+            .any(|uri| uri.path().starts_with("/apis/") && uri.path().ends_with("/sandboxes"));
+        let saw_open_sandbox = calls.iter().any(|uri| uri.path() == "/v1/sandboxes");
+        let removed = homes.removed.lock().unwrap().clone();
         if matches!(reply, RouteReply::Absent) {
-            assert_eq!(*removed, [homes.rows[0].request.volume_id.clone()]);
-            assert!(calls
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|path| path.starts_with("/apis/") && path.ends_with("/sandboxes")));
+            assert_eq!(removed, [homes.rows[0].request.volume_id.clone()]);
+            assert!(saw_native && saw_open_sandbox);
         } else {
             assert!(removed.is_empty());
         }
-        assert!(calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|path| path == "/v1/sandboxes"));
+        match reply {
+            RouteReply::OpenSandboxPresent | RouteReply::NativePresent => {
+                assert!(if matches!(reply, RouteReply::NativePresent) {
+                    saw_native
+                } else {
+                    saw_open_sandbox
+                });
+                assert!(reconciler
+                    .adapter
+                    .runtime_exists_for_sandbox(&homes.rows[0].request.sandbox_id)
+                    .await
+                    .unwrap());
+            }
+            RouteReply::OpenSandboxIncomplete => {
+                assert!(calls.iter().any(|uri| {
+                    uri.path() == "/v1/sandboxes"
+                        && uri.query().is_some_and(|query| {
+                            query.split('&').any(|parameter| parameter == "page=2")
+                        })
+                }));
+            }
+            RouteReply::NativeUnavailable => assert!(saw_native),
+            RouteReply::LeaderLost => assert!(saw_open_sandbox),
+            RouteReply::Absent => {}
+        }
         server.abort();
     }
 }
