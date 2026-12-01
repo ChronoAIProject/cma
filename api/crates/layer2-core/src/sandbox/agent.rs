@@ -383,6 +383,15 @@ impl Agent {
         Ok(())
     }
 
+    /// Whether deletion and all remaining cleanup authority have settled.
+    pub fn deletion_is_settled(&self) -> bool {
+        self.status == AgentStatus::Deleted
+            && self.work.step == AgentWorkStep::None
+            && self.work.lease.is_none()
+            && self.work.cleanup_debt.is_empty()
+            && self.requested_stop_reason.is_none()
+    }
+
     /// Schedule terminal cleanup without publishing `Deleted`.
     pub fn request_delete(&mut self, at: String) -> Result<(), SandboxModelError> {
         if !matches!(self.status, AgentStatus::Stopped | AgentStatus::Failed)

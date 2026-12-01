@@ -7,6 +7,40 @@ const NOW: &str = "2026-09-05T00:00:00Z";
 const LATER: &str = "2026-09-05T00:00:01Z";
 
 #[test]
+fn deleted_agent_requires_settled_cleanup_for_reuse() {
+    use super::{AgentCleanupDebt, AgentStatus};
+
+    let mut agent = super::tests::agent();
+    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    agent.status = AgentStatus::Stopped;
+    assert!(!agent.deletion_is_settled());
+    agent.status = AgentStatus::Deleted;
+    assert!(agent.deletion_is_settled());
+
+    let mut pending = agent.clone();
+    pending
+        .work
+        .schedule(AgentWorkStep::RemoveWorktree, NOW.into());
+    assert!(!pending.deletion_is_settled());
+    pending
+        .work
+        .claim("worker".into(), NOW, LATER.into())
+        .unwrap();
+    pending.work.step = AgentWorkStep::None;
+    assert!(!pending.deletion_is_settled());
+
+    let mut pending = agent.clone();
+    pending.work.cleanup_debt.push(AgentCleanupDebt {
+        step: AgentWorkStep::RemoveWorktree,
+        operation_id: "retained-delete".into(),
+        request_sha256: "a".repeat(64),
+    });
+    assert!(!pending.deletion_is_settled());
+    agent.requested_stop_reason = Some(AgentStopReason::Owner);
+    assert!(!agent.deletion_is_settled());
+}
+
+#[test]
 fn lifecycle_interruption_settles_the_original_task_once() {
     use super::task_acceptance::{
         TaskAcceptance, TaskAcceptanceAction, TaskAcceptanceIntent, TaskAcceptanceReason,
