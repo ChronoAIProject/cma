@@ -285,11 +285,12 @@ impl HomeInventory {
     ) -> Result<(), SandboxStoreError> {
         if self.use_exact_proof {
             let started_at = Instant::now();
+            #[cfg(not(test))]
             let read = reconciler.adapter.runtime_exists_for_sandbox(&sandbox_id);
             #[cfg(test)]
             let read = match self.exact_runtime_read.take() {
                 Some(fixture_read) => fixture_read(sandbox_id.clone()),
-                None => read,
+                None => reconciler.adapter.runtime_exists_for_sandbox(&sandbox_id),
             };
             let present = tokio::time::timeout(EXACT_RUNTIME_READ, read)
                 .await
@@ -467,7 +468,6 @@ impl SandboxReconciler {
     }
 }
 
-// Historical overlap fixtures exercise effect custody independently of rank.
 #[cfg(test)]
 mod fixture_guard {
     use super::*;
