@@ -1,5 +1,4 @@
-import { Mark, Node, createInlineMarkdownSpec } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
+import { Mark, Node, createInlineMarkdownSpec, type Extensions } from '@tiptap/core';
 import { Markdown } from '@tiptap/markdown';
 import { TableKit } from '@tiptap/extension-table';
 import Image from '@tiptap/extension-image';
@@ -8,6 +7,8 @@ import TaskItem from '@tiptap/extension-task-item';
 import { Details, DetailsContent, DetailsSummary } from '@tiptap/extension-details';
 import { DocumentCodeBlock } from './DocumentCodeBlock';
 import { DocumentLink } from './DocumentLink';
+import { DocumentClipboard, DocumentStarterKit } from './DocumentClipboard';
+import { documentTable } from './DocumentTable';
 
 export function safeDocumentImage(value: string): string | undefined {
   if (
@@ -101,17 +102,19 @@ const SafeImage = Image.extend({
       ? helpers.createNode('image', { src: token.href, title: token.title, alt: token.text })
       : helpers.createTextNode(String(token.text ?? 'Image')),
 });
-export function documentExtensions() {
-  return [
-    StarterKit.configure({
+export function documentExtensions(): Extensions {
+  const extensions: Extensions = [
+    DocumentStarterKit.configure({
       codeBlock: false,
       heading: { HTMLAttributes: { tabindex: '-1' } },
       link: false,
     }),
     DocumentCodeBlock,
     DocumentLink,
+    DocumentClipboard,
     Markdown,
-    TableKit.configure({ table: { resizable: true } }),
+    TableKit.configure({ table: false }),
+    documentTable(() => extensions),
     SafeImage.configure({ allowBase64: true }),
     TaskList,
     TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
@@ -121,4 +124,5 @@ export function documentExtensions() {
     DocumentFont,
     DocumentDate,
   ];
+  return extensions;
 }

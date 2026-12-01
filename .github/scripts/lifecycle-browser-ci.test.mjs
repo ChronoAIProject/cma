@@ -166,6 +166,7 @@ const documentFiles = [
   "documents-image-insertion.check.ts",
   "documents-outline.check.ts",
   "documents-quota.check.ts",
+  "documents-paste.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
 
