@@ -54,7 +54,7 @@ async fn full_parent_member_refuses_claim_without_rerouting() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn cooperative_handoff_waits_for_capacity_on_the_parent_member() {
     for policy in [
         MaintenancePolicy::Legacy,
@@ -86,7 +86,12 @@ async fn cooperative_handoff_waits_for_capacity_on_the_parent_member() {
             winner(&store, &parent, &store.membership().await.unwrap()),
             destination
         );
-        assert!(coordinator.maintain().await.unwrap().is_empty());
+        let MaintenanceStep::Confirmed { hints, next_at } =
+            coordinator.maintain_step().await.unwrap()
+        else {
+            panic!("the incumbent should confirm the full destination membership");
+        };
+        assert!(hints.is_empty());
         assert!(authority.is_current());
         assert_eq!(
             store.owner(&agent).await.unwrap().unwrap().token,
@@ -98,6 +103,7 @@ async fn cooperative_handoff_waits_for_capacity_on_the_parent_member() {
             winner(&store, &parent, &store.membership().await.unwrap()),
             destination
         );
+        tokio::time::sleep_until(next_at).await;
         let handoffs = coordinator.maintain().await.unwrap();
         let [candidate] = handoffs.as_slice() else {
             panic!("the incumbent should be eligible for handoff");
