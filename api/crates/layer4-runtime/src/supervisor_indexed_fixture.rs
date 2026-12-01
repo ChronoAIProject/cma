@@ -152,7 +152,12 @@ impl RuntimeFixture {
         );
         let reply: BootstrapRuntimeResponse =
             receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
-        layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt(&request, &reply).unwrap();
+        layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+            &request,
+            &reply,
+            &self.config.home,
+        )
+        .unwrap();
         (supervisor, reply.receipt.default_workspace.resolved_commit)
     }
 

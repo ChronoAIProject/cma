@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::install::InstallIntent;
 use layer3_adapter::runtime_bootstrap::{
-    validate_bootstrap_receipt, validate_reopen_batch_receipt,
+    validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
 use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeResponse, ControlRequest, ControlResponse,
@@ -116,7 +116,7 @@ async fn bootstrap_home(
         },
     );
     let response = receipt(submit(supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
-    validate_bootstrap_receipt(&request, &response).unwrap();
+    validate_bootstrap_receipt_for_home(&request, &response, &supervisor.config.home).unwrap();
     response
 }
 
