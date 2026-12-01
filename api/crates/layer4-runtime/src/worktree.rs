@@ -103,25 +103,15 @@ async fn add_at(
     })
 }
 
-pub(crate) async fn preflight_add(
+pub(crate) fn matches_retained_incarnation(
     home: &Path,
-    allow_local_git: bool,
-    request: &WorktreeRequest,
-) -> Result<()> {
-    validate_add_request(request)?;
-    let target = WorktreeTarget {
-        workspace: request.workspace.clone(),
-        name: request.name.clone(),
-    };
-    preflight_resource(
-        home,
-        allow_local_git,
-        &target,
-        &request.base,
-        &branch_name(&target.name),
-    )
-    .await
-    .map(|_| ())
+    workspace: &str,
+    name: &str,
+    incarnation_id: &str,
+) -> Result<bool> {
+    safe_component(workspace, "workspace name")?;
+    safe_component(name, "worktree name")?;
+    crate::supervisor::Supervisor::matches_retained_worktree(home, workspace, name, incarnation_id)
 }
 
 async fn preflight_resource(

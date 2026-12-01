@@ -1071,6 +1071,7 @@ async fn started_process_mutations_reconcile_without_repeating_side_effects() {
         AgentProcess {
             launch: launch.clone(),
             bridge: Arc::clone(&bridge),
+            slot: None,
         },
     );
     wait_for_file(&starts).await;
