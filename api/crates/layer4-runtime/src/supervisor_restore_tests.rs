@@ -489,3 +489,216 @@ async fn old_workspace_tombstone_keeps_a_same_name_successor() {
         b"retained"
     );
 }
+
+mod batch {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
+    use layer3_adapter::wire::{v4::*, FencedRequest};
+    use layer3_adapter::AgentSlot;
+
+    use super::{bootstrap, credential, receipt, Fixture, Supervisor};
+
+    const AGENT: &str = r#"
+while IFS= read -r request; do
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
+    case "$request" in
+        *session/new*)
+            mkdir -p "$HOME/sessions" || exit 16
+            printf '{"payload":{"id":"%s"}}\n' "$1" > "$HOME/sessions/retained.jsonl" || exit 17
+            result=$(printf '{"sessionId":"%s"}' "$1") ;;
+        *session/load*)
+            if [ -d "$2/deleted-project" ]; then exit 13; fi
+            case "$request" in *"\"sessionId\":\"$1\""*) ;; *) exit 14 ;; esac
+            printf 'load\n' >> "$3/$1"
+            if [ "$1" = bad ]; then
+                printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"unreadable fixture"}}\n' "$id"
+                continue
+            fi
+            attempts=0
+            until [ -s "$3/left" ] && [ -s "$3/right" ]; do
+                attempts=$((attempts + 1))
+                [ "$attempts" -lt 300 ] || exit 15
+                sleep 0.02
+            done
+            result='{}' ;;
+        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+    esac
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done
+"#;
+
+    fn launch(fixture: &Fixture, slot: &str) -> AgentProcessPlan {
+        AgentProcessPlan {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                AGENT.into(),
+                "fixture-agent".into(),
+                slot.into(),
+                fixture.config.home.to_str().unwrap().into(),
+                fixture.root.to_str().unwrap().into(),
+            ],
+            env: BTreeMap::new(),
+        }
+    }
+
+    async fn retained_batch() -> (
+        Fixture,
+        Arc<Supervisor>,
+        FencedRequest<RestoreAndReopenBatchPayload>,
+    ) {
+        let mut fixture = Fixture::new();
+        let original = fixture.start_before_sweeper().await;
+        let install = fixture.request(&original, 1, bootstrap(11, vec![]));
+        let initialized: BootstrapRuntimeResponse =
+            receipt(&original, BOOTSTRAP_RUNTIME_PATH, &install).await;
+        let workspace = initialized.receipt.default_workspace;
+        let mut agents = Vec::new();
+        for (index, name) in ["left", "bad", "right"].into_iter().enumerate() {
+            let slot = AgentSlot::new(name);
+            let launch = launch(&fixture, name);
+            let mut open = fixture.request(
+                &original,
+                2,
+                OpenAgentCompletePayload {
+                    rt_op_id: format!("{:064x}", 20 + index),
+                    resources: AgentResourcePlan {
+                        agent_id: slot.clone(),
+                        worktree: WorktreeTarget {
+                            workspace: workspace.name.clone(),
+                            name: name.into(),
+                        },
+                        base: workspace.resolved_commit.clone(),
+                        files: vec![],
+                        symlinks: vec![],
+                        skills: vec![],
+                    },
+                    launch: launch.clone(),
+                },
+            );
+            open.provenance.as_mut().unwrap().workspace_id = Some(workspace.workspace_id.clone());
+            let opened: OpenAgentCompleteResponse =
+                receipt(&original, OPEN_AGENT_COMPLETE_PATH, &open).await;
+            let mut stop = fixture.request(
+                &original,
+                3,
+                StopAgentPayload {
+                    rt_op_id: format!("{:064x}", 30 + index),
+                    slot: slot.clone(),
+                },
+            );
+            stop.provenance.as_mut().unwrap().workspace_id = Some(workspace.workspace_id.clone());
+            let response: ControlResponse = receipt(
+                &original,
+                "/runtime/control",
+                &ControlRequest::StopAgent(stop),
+            )
+            .await;
+            let ControlResponse::StopAgent(stopped) = response else {
+                panic!("missing strict Stop receipt");
+            };
+            assert_eq!(stopped.receipt.live_processes, 0);
+            agents.push(ReopenAgent {
+                agent_id: slot,
+                conversation_id: opened.receipt.conversation_id,
+                cwd: opened.receipt.resources.worktree_path,
+                home: opened.receipt.resources.home,
+                launch,
+            });
+        }
+        drop(original);
+
+        let deleted = fixture.config.home.join("deleted-project");
+        std::fs::create_dir_all(deleted.join(".git/info")).unwrap();
+        std::fs::write(
+            deleted.join(".git/info/cma-workspace-id"),
+            b"retired-workspace",
+        )
+        .unwrap();
+        fixture.config.generation += 1;
+        // The test inspects the rename before the background sweeper reclaims it.
+        let successor = fixture.start_before_sweeper().await;
+        let request = fixture.request(
+            &successor,
+            4,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: format!("{:064x}", 40),
+                credential: credential(),
+                pending_dir_tombstones: vec![RetainedDirectoryTombstone {
+                    home_identity: fixture.config.home_identity.clone().unwrap(),
+                    incarnation_id: "retired-workspace".into(),
+                    path: deleted.to_str().unwrap().into(),
+                }],
+                agents,
+            },
+        );
+        (fixture, successor, request)
+    }
+
+    #[tokio::test]
+    async fn v4_restore_tombstones_precede_concurrent_reopen() {
+        let (fixture, supervisor, request) = retained_batch().await;
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        assert!(!fixture.config.home.join("deleted-project").exists());
+        let mut entries = std::fs::read_dir(fixture.config.home.join(".trash")).unwrap();
+        let directory = entries.next().unwrap().unwrap().path();
+        assert_eq!(
+            std::fs::read(directory.join(".git/info/cma-workspace-id")).unwrap(),
+            b"retired-workspace"
+        );
+        assert_eq!(std::fs::read(fixture.root.join("left")).unwrap(), b"load\n");
+        assert_eq!(
+            std::fs::read(fixture.root.join("right")).unwrap(),
+            b"load\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn v4_restore_one_bad_session_keeps_two_original_conversations() {
+        let (fixture, supervisor, request) = retained_batch().await;
+        let response: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &response).unwrap();
+        let [AgentReopenOutcome::Reopened(left), AgentReopenOutcome::AgentFault(bad), AgentReopenOutcome::Reopened(right)] =
+            response.receipt.agents.as_slice()
+        else {
+            panic!("expected two healthy slots and an isolated bad slot");
+        };
+        assert_eq!(
+            left.conversation_id,
+            request.request.agents[0].conversation_id
+        );
+        assert_eq!(
+            right.conversation_id,
+            request.request.agents[2].conversation_id
+        );
+        assert_eq!(bad.agent_id.as_str(), "bad");
+        assert!(supervisor.bridge("bad").await.is_none());
+        assert!(fixture.config.agent_home("bad").is_dir());
+    }
+
+    #[tokio::test]
+    async fn v4_batch_reply_loss_cannot_reopen_an_agent_twice() {
+        let (fixture, supervisor, mut request) = retained_batch().await;
+        let first: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        let left = supervisor.bridge("left").await.unwrap();
+        request.authority_fence = 5;
+        let replay: RestoreAndReopenBatchResponse =
+            receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+        validate_reopen_batch_receipt(&request, &replay).unwrap();
+        assert_eq!(replay.receipt, first.receipt);
+        assert_eq!(replay.authority_fence, 5);
+        assert!(Arc::ptr_eq(
+            &left,
+            &supervisor.bridge("left").await.unwrap()
+        ));
+        for slot in ["left", "right", "bad"] {
+            assert_eq!(std::fs::read(fixture.root.join(slot)).unwrap(), b"load\n");
+        }
+    }
+}
