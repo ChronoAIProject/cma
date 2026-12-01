@@ -135,11 +135,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         ) {
             return Err(SandboxStoreError::Conflict);
         }
-        let operation = sandbox
-            .lifecycle
-            .operation
-            .as_ref()
-            .map(|operation| &operation.authority().operation_id);
+        let operation = sandbox.operation_lease().map(|lease| &lease.op_id);
         Ok(state
             .runtime_loss_images
             .get(&sandbox.id)
