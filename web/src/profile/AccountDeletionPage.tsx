@@ -12,6 +12,7 @@ import { Button } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import '../services/Services.css';
+import './AccountDeletionPage.css';
 
 type StatusReader = NonNullable<CmaWebClient['accountDeletion']>;
 type Reading =
@@ -41,7 +42,7 @@ export function AccountDeletionPage({ onBack }: { readonly onBack: () => void })
           Deleting your CMA account is permanent. Access to CMA resources is revoked when a request
           is accepted.
         </p>
-        <ul>
+        <ul className="account-deletion-scope">
           <li>Your Sandboxes and their stored Workspace files</li>
           <li>Your retained Agent conversations, saved documents and other CMA account records</li>
           <li>CMA-managed credentials associated with your account</li>

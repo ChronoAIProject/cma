@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { DocumentsClient, DocumentView, DocumentComment } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
+
+const MAX_COMMENT_BYTES = 8192;
 
 export function DocumentComments({
   client,
@@ -27,7 +29,11 @@ export function DocumentComments({
   const [wasOpen, setWasOpen] = useState(open);
   const [comments, setComments] = useState<readonly DocumentComment[]>([]);
   const [text, setText] = useState('');
-  const [error, setError] = useState<string>();
+  const lengthErrorId = useId();
+  const body = text.trim();
+  const exceedsLimit = new TextEncoder().encode(body).length > MAX_COMMENT_BYTES;
+  const [readError, setReadError] = useState<string>();
+  const [postError, setPostError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
@@ -42,7 +48,7 @@ export function DocumentComments({
       setCursor(undefined);
       setNext(null);
       setLoading(true);
-      setError(undefined);
+      setReadError(undefined);
     }
   }
   const request = useRef<AbortController | undefined>(undefined);
@@ -64,11 +70,11 @@ export function DocumentComments({
               : page.items,
           );
           setNext(page.next);
-          setError(undefined);
+          setReadError(undefined);
         },
         (cause) => {
           if (!read.signal.aborted)
-            setError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
+            setReadError(cause instanceof Error ? cause.message : 'Comments could not be loaded.');
         },
       )
       .finally(() => {
@@ -77,24 +83,17 @@ export function DocumentComments({
     return () => read.abort();
   }, [client, document.id, shareToken, cursor, reload, open]);
   const post = async () => {
-    if (
-      !open ||
-      request.current ||
-      document.access === 'read' ||
-      !text.trim() ||
-      new TextEncoder().encode(text.trim()).length > 8192
-    )
-      return;
+    if (!open || request.current || document.access === 'read' || !body || exceedsLimit) return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
-      text: text.trim(),
+      text: body,
       revision: document.source_revision,
     };
     const mutation = new AbortController();
     request.current = mutation;
     setBusy(true);
     setIntent(retained);
-    setError(undefined);
+    if (intent === undefined) setPostError(undefined);
     try {
       const value = await client.comment(
         document.id,
@@ -103,6 +102,7 @@ export function DocumentComments({
       );
       if (mutation.signal.aborted) return;
       onUpdated(value.document);
+      setPostError(undefined);
       setIntent(undefined);
       setText('');
       setCursor(undefined);
@@ -111,7 +111,7 @@ export function DocumentComments({
       if (!mutation.signal.aborted) {
         if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
           setIntent(undefined);
-        setError(
+        setPostError(
           cause instanceof Error
             ? cause.message
             : 'Comment could not be confirmed. Retry the same request.',
@@ -162,7 +162,7 @@ export function DocumentComments({
             More comments
           </Button>
         ) : null}
-        {error ? (
+        {readError ? (
           <Alert
             tone="error"
             actions={
@@ -171,7 +171,7 @@ export function DocumentComments({
               </Button>
             }
           >
-            {error}
+            {readError}
           </Alert>
         ) : null}
       </div>
@@ -189,18 +189,22 @@ export function DocumentComments({
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
-            maxLength={4000}
+            aria-invalid={exceedsLimit || undefined}
+            aria-describedby={exceedsLimit ? lengthErrorId : undefined}
             disabled={busy || intent !== undefined}
             onChange={(event) => setText(event.target.value)}
           />
-          {new TextEncoder().encode(text.trim()).length > 8192 ? (
-            <p role="alert">Keep your comment within 8 KiB.</p>
+          {exceedsLimit ? (
+            <p id={lengthErrorId} role="alert">
+              Shorten your comment to 8 KiB or less.
+            </p>
           ) : null}
+          {postError ? <Alert tone="error">{postError}</Alert> : null}
           <Button
             type="submit"
             size="sm"
             variant="primary"
-            disabled={busy || !text.trim() || new TextEncoder().encode(text.trim()).length > 8192}
+            disabled={busy || !body || exceedsLimit}
           >
             {busy ? 'Posting…' : intent ? 'Retry comment' : 'Comment'}
           </Button>

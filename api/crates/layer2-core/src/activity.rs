@@ -1,6 +1,7 @@
 //! Generic, secret-safe activity records.
 
 use serde::{Deserialize, Serialize};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{now_rfc3339, ActivityDetail, DetailKey, ServiceId, SkillId, SubjectId};
 
@@ -234,21 +235,18 @@ impl ActivityQuery {
         Ok(())
     }
 
-    /// The inclusive lower and exclusive upper bounds on persistence time.
+    /// The inclusive lower and exclusive upper bounds on millisecond timestamps.
     pub fn recorded_bounds_ms(&self) -> Result<(Option<i64>, Option<i64>), crate::CoreError> {
-        use time::{format_description::well_known::Rfc3339, OffsetDateTime};
-
-        let parse = |value: &str| {
-            OffsetDateTime::parse(value, &Rfc3339)
-                .map(|at| at.unix_timestamp_nanos().div_euclid(1_000_000))
-                .ok()
-                .and_then(|milliseconds| i64::try_from(milliseconds).ok())
-                .ok_or_else(|| {
-                    crate::CoreError::InvalidRequest("activity time must be RFC 3339".into())
-                })
-        };
-        let from = self.recorded_from.as_deref().map(parse).transpose()?;
-        let before = self.recorded_before.as_deref().map(parse).transpose()?;
+        let from = self
+            .recorded_from
+            .as_deref()
+            .map(parse_recorded_bound)
+            .transpose()?;
+        let before = self
+            .recorded_before
+            .as_deref()
+            .map(parse_recorded_bound)
+            .transpose()?;
         if from
             .zip(before)
             .is_some_and(|(from, before)| from >= before)
@@ -257,13 +255,119 @@ impl ActivityQuery {
                 "activity start must precede its end".into(),
             ));
         }
-        Ok((from, before))
+        // For a stored millisecond t, both t >= from and t < before
+        // preserve their meaning when the respective bound is rounded up.
+        let to_millis = |(nanos, subnanosecond): (i128, &str)| {
+            i64::try_from(recorded_millis_at_or_after(
+                nanos + i128::from(!subnanosecond.is_empty()),
+            ))
+            .map_err(|_| crate::CoreError::InvalidRequest("activity time must be RFC 3339".into()))
+        };
+        Ok((
+            from.map(to_millis).transpose()?,
+            before.map(to_millis).transpose()?,
+        ))
     }
+}
+
+fn parse_recorded_bound(value: &str) -> Result<(i128, &str), crate::CoreError> {
+    let instant = OffsetDateTime::parse(value, &Rfc3339)
+        .map_err(|_| crate::CoreError::InvalidRequest("activity time must be RFC 3339".into()))?;
+    // The parser accepts extra fractional digits but truncates to nanoseconds.
+    // Keep the significant tail so comparisons can distinguish those instants.
+    let fraction = value
+        .split_once('.')
+        .and_then(|(_, fraction)| fraction.split(['Z', 'z', '+', '-']).next())
+        .unwrap_or_default();
+    let subnanosecond = fraction.get(9..).unwrap_or_default().trim_end_matches('0');
+    Ok((instant.unix_timestamp_nanos(), subnanosecond))
+}
+
+pub(crate) fn recorded_millis_at_or_after(nanos: i128) -> i128 {
+    const NANOS_PER_MILLISECOND: i128 = 1_000_000;
+    nanos.div_euclid(NANOS_PER_MILLISECOND)
+        + i128::from(nanos.rem_euclid(NANOS_PER_MILLISECOND) != 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_time_bounds_preserve_fractional_instants() {
+        let recorded_at = 0;
+        for after_record in [
+            "1970-01-01T00:00:00.000001Z",
+            "1970-01-01T00:00:00.0000000001Z",
+        ] {
+            let mut query = ActivityQuery {
+                recorded_before: Some(after_record.into()),
+                ..Default::default()
+            };
+            let (_, before) = query.recorded_bounds_ms().unwrap();
+            assert!(recorded_at < before.unwrap());
+
+            query.recorded_from = query.recorded_before.take();
+            let (from, _) = query.recorded_bounds_ms().unwrap();
+            assert!(recorded_at < from.unwrap());
+        }
+    }
+
+    #[test]
+    fn activity_time_bounds_keep_exact_milliseconds_and_ceil_negative_values() {
+        let query = ActivityQuery {
+            recorded_from: Some("1969-12-31T23:59:59.998999Z".into()),
+            recorded_before: Some("1970-01-01T08:00:00.000+08:00".into()),
+            ..Default::default()
+        };
+        assert_eq!(query.recorded_bounds_ms().unwrap(), (Some(-1), Some(0)));
+    }
+
+    #[test]
+    fn activity_time_bounds_validate_order_before_reducing_precision() {
+        for (from, before) in [
+            (
+                "1970-01-01T00:00:00.000001Z",
+                "1970-01-01T08:00:00.000002+08:00",
+            ),
+            (
+                "1970-01-01T00:00:00.0000000001Z",
+                "1970-01-01T08:00:00.00000000011+08:00",
+            ),
+        ] {
+            let mut query = ActivityQuery {
+                recorded_from: Some(from.into()),
+                recorded_before: Some(before.into()),
+                ..Default::default()
+            };
+            assert_eq!(query.recorded_bounds_ms().unwrap(), (Some(1), Some(1)));
+
+            (query.recorded_from, query.recorded_before) =
+                (query.recorded_before, query.recorded_from);
+            assert!(matches!(
+                query.recorded_bounds_ms(),
+                Err(crate::CoreError::InvalidRequest(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn activity_time_bounds_reject_equal_instants_and_invalid_dates() {
+        let mut query = ActivityQuery {
+            recorded_from: Some("1970-01-01T00:00:00.00000000010Z".into()),
+            recorded_before: Some("1970-01-01T08:00:00.0000000001+08:00".into()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            query.recorded_bounds_ms(),
+            Err(crate::CoreError::InvalidRequest(_))
+        ));
+        query.recorded_from = Some("1970-02-30T00:00:00Z".into());
+        assert!(matches!(
+            query.recorded_bounds_ms(),
+            Err(crate::CoreError::InvalidRequest(_))
+        ));
+    }
 
     #[test]
     fn a_record_carries_only_explicit_safe_detail() {

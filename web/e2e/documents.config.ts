@@ -18,6 +18,7 @@ export default defineConfig({
     'documents-quota.check.ts',
     'documents-saved-export.check.ts',
     'documents-read-failure.check.ts',
+    'documents-editor-validation.check.ts',
   ],
   workers: 1,
   retries: 0,
