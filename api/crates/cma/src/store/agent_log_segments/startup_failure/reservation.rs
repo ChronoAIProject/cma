@@ -123,7 +123,9 @@ impl Rollback<'_> {
         };
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
-        if current != self.claim.agent || !self.pin_hierarchy(store, scope, &current).await? {
+        if !self.matches_agent_record(&current)?
+            || !self.pin_hierarchy(store, scope, &current).await?
+        {
             return Ok(TransitionOutcome::Superseded);
         }
         // Allow an incumbent to reuse the exact reservation and a successor
@@ -240,7 +242,9 @@ impl Rollback<'_> {
             return Ok(Confirmed::Superseded);
         };
         let current = read_agent(&row)?;
-        if current != *agent || !self.pin_hierarchy(store, scope, &current).await? {
+        if !self.matches_agent_record(&current)?
+            || !self.pin_hierarchy(store, scope, &current).await?
+        {
             return Ok(Confirmed::Superseded);
         }
 
@@ -256,7 +260,8 @@ impl Rollback<'_> {
             .checked_add(1)
             .ok_or_else(|| invalid("Agent revision overflow"))?;
         next.work.attempts = next.work.attempts.saturating_add(1);
-        next.work.ready_at = ready_at;
+        next.updated_at = layer2_core::now_rfc3339().max(current.updated_at.clone());
+        next.work.ready_at = ready_at.clone();
         let origin = signed(lease.originating_fence(), "original Agent fence").map_err(invalid)?;
         let mut logs = Vec::new();
         let marker_seq = if let Some(marker) = row.get(STARTUP_HOLD) {
@@ -282,7 +287,7 @@ impl Rollback<'_> {
             logs.push(AgentLogEntry {
                 agent_id: current.id.clone(),
                 seq,
-                appended_at: current.updated_at.clone(),
+                appended_at: next.updated_at.clone(),
                 kind: AgentLogKind::LifecycleCapacityExhausted {
                     failure: TypedFailure {
                         class: AGENT_RUNTIME_STARTUP_HOLD.into(),
@@ -319,7 +324,7 @@ impl Rollback<'_> {
                 .supervisor_operation_key(&format!("startup_hold_{revision}"))
                 .to_string(),
             fingerprint: publication::request_digest(&marker)?,
-            appended_at: current.updated_at.clone(),
+            appended_at: next.updated_at.clone(),
         };
         projection::publish_starting_change(
             store,
@@ -351,6 +356,8 @@ impl Rollback<'_> {
         Ok(Confirmed::Applied(doc! {
             "_id": agent.id.as_str(), "revision": revision, "status": "starting",
             "op_lease.op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
+            "work_ready_at": &ready_at, "record.work.ready_at": &ready_at,
+            "record.work.attempts": i64::from(next.work.attempts),
             (STARTUP_HOLD): marker,
         }))
     }

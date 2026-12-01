@@ -107,7 +107,10 @@ pub(super) async fn exercise_startup_hold_deadline() {
         first.lease.originating_fence()
     );
     assert_eq!(recovered.lease.deadline_at_ms, deadline);
-    assert_eq!(recovered.agent, held);
+    assert_eq!(recovered.agent.revision, held.revision);
+    assert_eq!(recovered.agent.work.ready_at, held.work.ready_at);
+    assert_eq!(recovered.agent.work.attempts, held.work.attempts);
+    assert_eq!(recovered.agent.conversation, held.conversation);
     let recovered_context = AgentOperationClaim::from_startup(recovered.clone())
         .unwrap()
         .context;

@@ -120,6 +120,13 @@ impl Rollback<'_> {
         })
     }
 
+    fn matches_agent_record(&self, current: &Agent) -> Result<bool, ApplyError> {
+        // The claim carries hydrated custody. The row's lease is checked
+        // separately, so compare the fields that belong to the Agent record.
+        Ok(record_bson(current).map_err(invalid)?
+            == record_bson(&self.claim.agent).map_err(invalid)?)
+    }
+
     async fn pin_hierarchy(
         &self,
         store: &MongoSandboxStore,
@@ -233,7 +240,9 @@ impl Failure<'_> {
         }
         filter.insert("startup_purge_reservation", &reservation);
         let current = read_agent(&row)?;
-        if current != claim.agent || !self.rollback.pin_hierarchy(store, scope, &current).await? {
+        if !self.rollback.matches_agent_record(&current)?
+            || !self.rollback.pin_hierarchy(store, scope, &current).await?
+        {
             return Ok(Confirmed::Superseded);
         }
         let projection = FailedProjection::new(&current, &claim.worktree, self)?;
