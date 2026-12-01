@@ -10,7 +10,10 @@ use crate::store::{
     transaction_terminal::GuardedTerminal as _,
 };
 use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus as LifecycleSandboxStatus},
+    SandboxStatus,
+};
 use mongodb::{
     bson::{doc, Bson, Document},
     ClientSession,
@@ -230,15 +233,25 @@ pub(super) fn retirement_lease(row: &Document) -> Result<Option<ActiveOpLease>, 
         .filter(|lease| **lease != Bson::Null)
         .map(|lease| mongodb::bson::deserialize_from_bson::<ActiveOpLease>(lease.clone()))
         .transpose()
-        .map_err(|_| Error::InvalidRecord("sandbox operation lease"))?
-        .filter(|lease| lease.op_kind == MajorOpKind::RetireSandbox);
-    if lease.is_none()
-        && (row.contains_key("retirement_seal")
-            || row.contains_key("retirement_expected_debt_groups"))
+        .map_err(|_| Error::InvalidRecord("sandbox operation lease"))?;
+    if lease
+        .as_ref()
+        .is_some_and(|lease| lease.op_kind == MajorOpKind::RetireSandbox)
     {
+        return Ok(lease);
+    }
+    let native_evidence = [
+        "retirement_seal",
+        "retirement_expected_debt_groups",
+        "retirement_no_effect_proofs",
+        "retirement_preemption",
+    ]
+    .iter()
+    .any(|field| row.contains_key(*field));
+    if native_evidence || (lease.is_some() && row.get_str("status").ok() == Some("retired")) {
         return Err(Error::InvalidRecord("retirement lease"));
     }
-    Ok(lease)
+    Ok(None)
 }
 
 pub(super) async fn settled_retirement(
@@ -248,7 +261,7 @@ pub(super) async fn settled_retirement(
     row: &Document,
     lease: &ActiveOpLease,
 ) -> Result<bool, Error> {
-    if row.get_str("status").ok() != Some(SandboxStatus::Retired.as_str()) {
+    if row.get_str("status").ok() != Some(LifecycleSandboxStatus::Retired.as_str()) {
         return Ok(false);
     }
     let invalid = |_| Error::InvalidRecord("retirement settlement").attribute(owner.as_str());
