@@ -4,11 +4,122 @@ use crate::store::agent_log_segments::read_format;
 use crate::store::agents::read_agent;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, ready_agent};
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentLogStore, SandboxEventStore, SandboxLifecycleCommandStore, SandboxStore,
 };
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_runtime_transition_stages_only_in_the_scope_that_owns_the_session() {
+    use layer2_core::sandbox::RetainedRuntimeTransitionRequest;
+    use layer3_adapter::RetainedStartupPolicyPredecessor;
+
+    let (client, name, store) = database().await;
+    let current = store
+        .seed_retained_paused_sandbox("sbx_retained_scope")
+        .await;
+    let attachment = current
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let image = current
+        .retained_runtime_binding()
+        .unwrap()
+        .runtime_version
+        .clone();
+    let request = RetainedRuntimeTransitionRequest {
+        sandbox_id: current.id.clone(),
+        owner: current.owner.clone(),
+        expected_revision: current.revision,
+        grant_id: "scope-fixture-grant".into(),
+        policy_revision: 1,
+        predecessor: RetainedStartupPolicyPredecessor {
+            uid: attachment
+                .receipt
+                .native_authority
+                .as_ref()
+                .unwrap()
+                .sandbox_uid
+                .clone(),
+            resource_version: "1".into(),
+            request_sha256: "a".repeat(64),
+            home_identity: attachment.identity().unwrap(),
+            image: image.clone(),
+            generation: current.lifecycle.runtime_generation_high_water,
+            journal_recovery: false,
+        },
+        target_image: image.clone(),
+        target_config_digest: format!("sha256:{}", "b".repeat(64)),
+        journal_recovery: true,
+    };
+    let mut session = client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    let now = store
+        .sandbox_phases("paused")
+        .server_time_ms()
+        .await
+        .unwrap();
+    let lease = ActiveOpLease::successor(
+        current.operation_lease(),
+        "scope-fixture-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        now,
+    )
+    .unwrap();
+    let mut next = current.clone();
+    let transition = next
+        .begin_retained_runtime_transition(request, &[], layer2_core::now_rfc3339(), lease.clone())
+        .unwrap();
+    scope
+        .stage_retained_runtime_transition(&store, &current, &next, &lease, 1)
+        .await
+        .unwrap();
+    let row = scope
+        .find_one(&store.sandboxes, doc! { "_id": current.id.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read_sandbox(&row).unwrap(), next);
+    assert_eq!(row.get_str("runtime_image").unwrap(), image);
+    assert_eq!(
+        row.get_i64("runtime_generation").unwrap(),
+        i64::try_from(transition.successor_generation).unwrap(),
+    );
+    let event = scope
+        .find_one(
+            &store.sandbox_events,
+            doc! { "_id": sandbox_events::event_id(&current.id, 1) },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        sandbox_events::read_event(&event).unwrap().kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Paused,
+            to: SandboxStatus::Reviving,
+        }
+    );
+    assert_eq!(
+        store.get_sandbox(&current.id).await.unwrap(),
+        Some(current.clone())
+    );
+    scope.release().abort_guarded().await.unwrap();
+    assert!(store
+        .sandbox_events(&current.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(current));
+    client.database(&name).drop().await.unwrap();
+}
 
 impl MongoSandboxStore {
     pub(crate) async fn seed_prepaid_pause_fixture(&self) -> (Sandbox, Vec<Agent>) {

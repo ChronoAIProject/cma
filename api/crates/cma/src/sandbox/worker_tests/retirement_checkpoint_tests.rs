@@ -3,6 +3,7 @@ use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
 use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
 use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxCheckpointRef};
 use layer3_adapter::{CheckpointReceipt, WriterState};
@@ -151,9 +152,17 @@ async fn unavailable_runtime_observations_preserve_historical_retirement_authori
     let retirement_at = SystemTime::now();
     let agent = lifecycle_queue_tests::ready_agent(&active, retirement_at);
     harness.store.create_agent(agent.clone()).await.unwrap();
+    let lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        format!("retire:{}", active.id),
+        MajorOpKind::RetireSandbox,
+        "test".into(),
+        DateTime::from_system_time(retirement_at).timestamp_millis(),
+    )
+    .unwrap();
     let mut retiring = active.clone();
     retiring
-        .begin_retirement(rfc3339_at(retirement_at))
+        .begin_retirement(rfc3339_at(retirement_at), lease)
         .unwrap();
     harness
         .store
