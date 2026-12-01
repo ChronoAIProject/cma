@@ -2033,7 +2033,7 @@ impl MongoSandboxStore {
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())
             .ok_or_else(conflict)?;
-        if !crate::agent_lifecycle_image::valid_immutable_image(image)
+        if !crate::agent_lifecycle::valid_immutable_image(image)
             || request.pending_followup_update.is_some_and(|target| {
                 target == image || request.cause != SandboxReviveCause::ExplicitRequest
             })

@@ -1,3 +1,5 @@
+use super::SandboxWorker;
+
 mod checkpoint;
 mod checkpoint_retry;
 mod conversations;
