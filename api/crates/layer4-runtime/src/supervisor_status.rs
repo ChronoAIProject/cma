@@ -98,10 +98,6 @@ impl Supervisor {
             agent_skill_install: true,
             agent_skill_upgrade: false,
             agent_model_catalog: true,
-            // Advertised only by the negotiated HTTP status response. Embedded
-            // status in legacy Workspace protocols must retain its original shape.
-            agent_resource_preparation: false,
-            agent_process_restart: false,
             exact_github_credential_route: false,
             github_repository_scope: false,
             sandbox_id: request.sandbox_id.clone(),
