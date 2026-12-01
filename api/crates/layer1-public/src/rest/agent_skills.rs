@@ -72,7 +72,7 @@ impl From<Agent> for AgentSkillsView {
             .work
             .receipts
             .iter()
-            .any(|r| r.effect == AgentEffect::MaterializeHome);
+            .any(|receipt| receipt.effect == AgentEffect::MaterializeHome);
         let mut items = agent
             .work
             .resolved_skills
