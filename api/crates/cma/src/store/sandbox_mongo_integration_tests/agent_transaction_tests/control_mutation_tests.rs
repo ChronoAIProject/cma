@@ -21,6 +21,7 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
     }
     let mut scheduled_count = 0;
     let mut winner = None;
+    let mut replays = Vec::new();
     for task in tasks {
         match task.await.unwrap() {
             AgentControlResult::Scheduled(agent) => {
@@ -28,15 +29,20 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
                 winner = Some(agent);
             }
             AgentControlResult::Existing(agent) => {
-                winner.get_or_insert(agent);
+                replays.push(agent);
             }
         };
     }
     assert_eq!(scheduled_count, 1);
     let winner = winner.unwrap();
+    assert_eq!(replays.len(), 15);
+    assert!(replays.iter().all(|replay| replay == &winner));
     assert_eq!(winner.requested_stop_reason, Some(AgentStopReason::Owner));
     assert_eq!(winner.work.step, AgentWorkStep::FenceInteraction);
     assert!(winner.work.lease.is_none());
+    let key = doc! { "_id": winner.id.as_str() };
+    let sealed = store.agents.find_one(key.clone()).await.unwrap().unwrap();
+    assert!(sealed.contains_key(STOP_RECEIPT_FIELD));
     assert_eq!(
         store.schedule_agent_stop(request.clone()).await.unwrap(),
         AgentControlResult::Existing(winner.clone())
@@ -47,6 +53,7 @@ async fn agent_control_concurrent_stop_schedules_once_and_replays_exactly() {
         store.schedule_agent_stop(changed).await,
         Err(AgentControlStoreError::StopReasonConflict)
     );
+    assert_eq!(store.agents.find_one(key).await.unwrap(), Some(sealed));
     assert_eq!(store.get_agent(&winner.id).await.unwrap(), Some(winner));
 
     client.database(&name).drop().await.unwrap();
