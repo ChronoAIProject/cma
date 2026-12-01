@@ -4,6 +4,11 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::admit_delete;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
+use crate::store::agent_ownership::MongoAgentOwnership;
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::agent_ownership::{
+    AgentPlacementTarget, Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::hosted::HostedMutation;
@@ -85,7 +90,7 @@ async fn removal_retry_case(full: bool) {
     assert!(!scope
         .row(&initial.id)
         .await
-        .contains_key("agent_settled_operation"));
+        .contains_key("agent_delete_finality"));
     make_retry_due(&scope, &initial.id).await;
 
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
@@ -134,21 +139,90 @@ async fn new_holder_retries_at_deadline_without_resetting_attempts() {
     let f = Fixture::new().await;
     let initial = admit_delete(&f.scope, "removal-takeover").await;
     let original = f.scope.lease(&initial.id).await;
+    let candidate = f.scope.candidate(&initial.id).await;
+    let target = AgentPlacementTarget {
+        agent_id: initial.id.clone(),
+        sandbox_id: initial.sandbox_id.clone(),
+    };
+    let ownership = Arc::new(MongoAgentOwnership::open(&f.client, &f.name).await.unwrap());
+    let incumbent = f
+        .scope
+        .coordinator
+        .acquire_target(&target)
+        .await
+        .unwrap()
+        .unwrap();
+    f.scope
+        .coordinator
+        .handoff(&incumbent, incumbent.revoke_transports())
+        .await
+        .unwrap();
+    let mut at = hold::due(&initial);
     let mut previous_fence = 0;
     for (attempt, expected_delay) in [30, 60, 120, 240, 300].into_iter().enumerate() {
-        let old = f.claim(&initial.id).await;
-        assert!(old.lease.op_fence > previous_fence);
-        previous_fence = old.lease.op_fence;
-        assert_eq!(old.lease.originating_fence(), original.originating_fence());
+        let holder = format!("purge-retry-holder-{attempt}");
+        let coordinator = OwnershipCoordinator::register(
+            ownership.clone(),
+            Member {
+                instance_id: holder.clone(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://fixture.invalid".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 8,
+            },
+        )
+        .await
+        .unwrap();
+        let authority = coordinator.acquire_target(&target).await.unwrap().unwrap();
+        let scope = WorkScope {
+            member_instance_id: &holder,
+            protocol: PROTOCOL_VERSION,
+            buckets: std::slice::from_ref(&candidate.shard_id),
+            placement_revision: candidate.placement_revision,
+        };
         let store = MongoSandboxStore::open(&f.client, &f.name)
             .await
             .unwrap()
-            .enable_agent_ownership(old.lease.owner_member.clone())
+            .enable_agent_ownership(holder.clone())
             .await
             .unwrap();
+        assert!(authority
+            .run(store.claim_scoped_agent_control(&scope, &candidate, at - Duration::from_secs(1),))
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none());
+        let (agent, _, _, _, lease, _, _) = authority
+            .run(store.claim_scoped_agent_control(&scope, &candidate, at))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.owner_member, holder);
+        assert!(lease.op_fence > previous_fence);
+        previous_fence = lease.op_fence;
+        assert_eq!(lease.op_id, original.op_id);
+        assert_eq!(lease.originating_fence(), original.originating_fence());
+        let tail = store
+            .agent_log_entry(&agent.id, agent.conversation.last_seq)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            f.retry(&store, &old).await.unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+            authority
+                .run(store.retry_scoped_agent_control(
+                    &agent,
+                    &lease,
+                    Some(&tail),
+                    "agent_cleanup_receiver_unavailable",
+                    Duration::from_secs(30),
+                ))
+                .await
+                .unwrap()
+                .unwrap(),
+            TransitionOutcome::Applied,
         );
         let current = f.scope.harness.stored(&initial.id).await;
         assert_eq!(current.work.attempts, attempt as u32 + 1);
@@ -157,9 +231,14 @@ async fn new_holder_retries_at_deadline_without_resetting_attempts() {
                 - layer2_core::seconds_from_rfc3339(&current.updated_at).unwrap(),
             expected_delay,
         );
-        make_retry_due(&f.scope, &initial.id).await;
+        at = hold::due(&current);
+        hold::expire_custody_for_takeover(&f.scope, &current, &lease).await;
+        coordinator
+            .handoff(&authority, authority.revoke_transports())
+            .await
+            .unwrap();
     }
-    let candidate = f.scope.candidate(&initial.id).await;
+    make_retry_due(&f.scope, &initial.id).await;
     assert_eq!(f.scope.run(&candidate).await, ScheduleOutcome::Completed);
     let deleted = f.scope.harness.stored(&initial.id).await;
     assert_eq!(deleted.status, AgentStatus::Deleted);
