@@ -10,7 +10,7 @@ use crate::store::{
         trigger_protocol, ApplyError,
     },
     agent_admission_records::{replay_in_transaction, AdmissionReceipt, CreatedReceipt},
-    agents::agent_document,
+    agents::{agent_document, insert_startup_lease},
     sandbox_events::append_in_transaction,
     sandbox_mongo::MongoSandboxStore,
     sandboxes::read_sandbox,
@@ -22,7 +22,7 @@ use layer2_core::sandbox::{
     AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus,
 };
 use mongodb::bson::doc;
-mod first_message;
+pub(in crate::store) mod first_message;
 mod history;
 pub(in crate::store) mod replay;
 mod reuse;
@@ -80,8 +80,7 @@ pub(in crate::store) async fn apply_catalogue(
     }
 
     // Retained admissions replay above with their original execution identity.
-    let path = first_message::AdmissionPath::classify(admission, common_launch.is_some())
-        .map_err(ApplyError::Domain)?;
+    let path = first_message::AdmissionPath::classify(admission).map_err(ApplyError::Domain)?;
     if let Some(launch) = &persisted_launch {
         let database = store.client.database(&store.agents.namespace().db);
         if !crate::store::trigger_definitions::fence_new_agent_publisher(
@@ -154,14 +153,13 @@ pub(in crate::store) async fn apply_catalogue(
         scope.session(),
     )
     .await?;
-    // Keep the bounded publication future off the admission caller stack.
     if let Some(creation) = Box::pin(reuse_profile_agent(
         store,
         admission,
         &workspace,
         &sandbox,
         reuse_existing,
-        common_launch,
+        persisted_launch.as_ref(),
         scope,
     ))
     .await?
@@ -245,6 +243,9 @@ pub(in crate::store) async fn apply_catalogue(
         .map_err(ApplyError::Domain)?,
     };
     creation.validate_replay().map_err(ApplyError::Domain)?;
+    if path == first_message::AdmissionPath::NonLifecycle {
+        creation.agent.conversation.first_message = None;
+    }
     let provenance = crate::store::agent_provenance::record_creation(
         store,
         admission,
@@ -284,12 +285,8 @@ pub(in crate::store) async fn apply_catalogue(
         | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
-    let destination = store
-        .managed_resume_destination(&sandbox, scope.session())
-        .await
-        .map_err(ApplyError::Domain)?;
     let revival = admission
-        .record_parent_admission(&mut next_sandbox, &workspace, cause, destination.as_deref())
+        .record_parent_admission(&mut next_sandbox, &workspace, cause, None)
         .map_err(ApplyError::Domain)?;
     advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
     advance_sandbox(store, &sandbox, &next_sandbox, scope.session()).await?;
@@ -301,6 +298,9 @@ pub(in crate::store) async fn apply_catalogue(
         .await
         .map_err(classify_aggregate_insert)?;
     let mut agent_document = agent_document(&creation.agent).map_err(ApplyError::Domain)?;
+    insert_startup_lease(&creation.agent, &mut agent_document).map_err(ApplyError::Domain)?;
+    let input = first_message::input_evidence(admission).map_err(ApplyError::Domain)?;
+    agent_document.insert(first_message::ADMISSION_INPUT, input.clone());
     agent_document.insert("agent_log_integrity_v1", integrity.integrity);
     store
         .agents
@@ -319,13 +319,13 @@ pub(in crate::store) async fn apply_catalogue(
     if path.attaches() {
         Box::pin(crate::store::trigger_first_messages::attach(
             store,
-            common_launch,
+            persisted_launch.as_ref(),
             admission,
             &mut creation.agent,
+            Some(1),
             scope.session(),
         ))
-        .await
-        .map_err(ApplyError::from)?;
+        .await?;
     }
     if path == first_message::AdmissionPath::Onboarding
         && creation
@@ -339,6 +339,39 @@ pub(in crate::store) async fn apply_catalogue(
             "lifecycle first-message binding was not attached",
         )));
     }
+    let startup_command = match path {
+        first_message::AdmissionPath::NoFirstMessage => None,
+        first_message::AdmissionPath::Trigger | first_message::AdmissionPath::Onboarding => {
+            let receipt = creation
+                .agent
+                .conversation
+                .first_message
+                .as_ref()
+                .and_then(|first| first.common_binding.as_ref())
+                .map(|binding| binding.receipt().clone())
+                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+            Some(receipt)
+        }
+        first_message::AdmissionPath::NonLifecycle => Some(
+            Box::pin(first_message::reserve(
+                store,
+                admission,
+                &creation.agent,
+                &next_sandbox,
+                scope.session(),
+            ))
+            .await?,
+        ),
+    };
+    let startup_hold = first_message::record(
+        store,
+        &creation.agent,
+        startup_command.as_ref(),
+        input,
+        1,
+        scope.session(),
+    )
+    .await?;
     let revival_event = match revival {
         Some(event) => Some(
             append_in_transaction(
@@ -378,10 +411,74 @@ pub(in crate::store) async fn apply_catalogue(
     Ok(AdmissionReceipt::Created(Box::new(CreatedReceipt {
         provenance,
         creation,
+        startup_command,
+        startup_hold,
         workspace: next_workspace,
         sandbox: next_sandbox,
         revival_event,
         worktree_event,
         agent_event,
     })))
+}
+
+use cma_am_mongo_primitives::guarded::GuardedWriteError;
+
+pub(in crate::store) async fn startup_source(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+    proof: &layer2_core::sandbox::store::AgentStartupReady,
+    scope: &mut TransactionScope<'_>,
+) -> Result<
+    crate::store::agent_worker_transaction::prepared_open_ready::StartupSource,
+    GuardedWriteError,
+> {
+    crate::store::agent_worker_transaction::prepared_open_ready::verify_startup_source(
+        store,
+        claim,
+        proof,
+        scope.session(),
+    )
+    .await
+}
+
+pub(in crate::store) async fn finish_startup(
+    store: &MongoSandboxStore,
+    claim: &layer2_core::sandbox::store::AgentStartupClaim,
+    worktree: &layer2_core::sandbox::Worktree,
+    tree: &layer2_core::sandbox::Worktree,
+    next: &layer2_core::sandbox::Agent,
+    at: &str,
+    scope: &mut TransactionScope<'_>,
+) -> Result<layer2_core::sandbox::store::AgentStartupPublication, GuardedWriteError> {
+    crate::store::agent_worker_transaction::prepared_replay::finish_startup(
+        store,
+        claim,
+        worktree,
+        tree,
+        next,
+        at,
+        scope.session(),
+    )
+    .await
+}
+
+pub(in crate::store) async fn write_startup_legacy(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    current: &layer2_core::sandbox::Agent,
+    next: &layer2_core::sandbox::Agent,
+    logs: &[layer2_core::sandbox::AgentLogEntry; 2],
+    fields: mongodb::bson::Document,
+    filter: mongodb::bson::Document,
+) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, GuardedWriteError> {
+    crate::store::agent_worker_transaction::segmented::write_startup_legacy(
+        store,
+        scope.session(),
+        current,
+        next,
+        logs,
+        fields,
+        filter,
+    )
+    .await
 }
