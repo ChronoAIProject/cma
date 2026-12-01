@@ -366,7 +366,28 @@ pub(super) fn verify_worktree_publication(
         registration_record(&dir, name)?.ok_or_else(invalid_slot_record)
     };
     let reference = Path::new(&reference);
-    let tip = read_ref(reference)?;
+    let loose_ref = repository.join(reference);
+    let tip = match std::fs::symlink_metadata(loose_ref) {
+        Ok(_) => read_ref(reference)?.trim_end().to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if !crate::agent_home::existing_parents_are_directories(&config.home, &repository)? {
+                return Err(invalid_slot_record());
+            }
+            let repository = open_directory(&repository)?;
+            let packed = bounded_registration_record(&repository, "packed-refs", 8 * 1024 * 1024)?
+                .ok_or_else(invalid_slot_record)?;
+            let mut matches = packed.lines().filter_map(|line| {
+                let (oid, name) = line.split_once(' ')?;
+                (Some(name) == reference.to_str()).then_some(oid)
+            });
+            let tip = matches.next().ok_or_else(invalid_slot_record)?;
+            if matches.next().is_some() {
+                return Err(invalid_slot_record());
+            }
+            tip.to_owned()
+        }
+        Err(error) => return Err(slot_record_io(error)),
+    };
     let reflog = read_ref(&Path::new("logs").join(reference))?;
     let marker = Supervisor::slot_branch_marker(operation);
     let (change, message) = reflog
@@ -375,7 +396,7 @@ pub(super) fn verify_worktree_publication(
         .ok_or_else(invalid_slot_record)?;
     let mut fields = change.split_ascii_whitespace();
     let zero = "0".repeat(resources.base_commit.len());
-    if tip.trim_end() != resources.base_commit
+    if tip != resources.base_commit
         || fields.next() != Some(zero.as_str())
         || fields.next() != Some(resources.base_commit.as_str())
         || message != marker
@@ -384,4 +405,45 @@ pub(super) fn verify_worktree_publication(
         return Err(invalid_slot_record());
     }
     Ok(())
+}
+
+pub(super) fn read_git_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
+    bounded_registration_record(directory, name, 4096)
+}
+
+fn bounded_registration_record(
+    directory: &std::fs::File,
+    name: &str,
+    limit: u64,
+) -> Result<Option<String>> {
+    use receipts::slot_record_io;
+    use std::io::Read as _;
+
+    let file = match crate::agent_attachment::open_at(
+        directory,
+        name,
+        libc::O_RDONLY | libc::O_NONBLOCK,
+        0,
+    ) {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ELOOP) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(slot_record_io(error)),
+    };
+    let stat = file.metadata().map_err(slot_record_io)?;
+    if !stat.is_file() || stat.nlink() != 1 || stat.len() > limit {
+        return Ok(None);
+    }
+    let mut contents = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut contents)
+        .map_err(slot_record_io)?;
+    if contents.len() as u64 > limit {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(contents).ok())
 }

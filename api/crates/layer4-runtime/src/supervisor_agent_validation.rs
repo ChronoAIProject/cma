@@ -299,33 +299,7 @@ fn interrupted_git_registration(
 }
 
 pub(super) fn registration_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
-    let file = match crate::agent_attachment::open_at(
-        directory,
-        name,
-        libc::O_RDONLY | libc::O_NONBLOCK,
-        0,
-    ) {
-        Ok(file) => file,
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                || error.raw_os_error() == Some(libc::ELOOP) =>
-        {
-            return Ok(None);
-        }
-        Err(error) => return Err(slot_record_io(error)),
-    };
-    let stat = file.metadata().map_err(slot_record_io)?;
-    if !stat.is_file() || stat.nlink() != 1 || stat.len() > 4096 {
-        return Ok(None);
-    }
-    let mut contents = Vec::new();
-    file.take(4097)
-        .read_to_end(&mut contents)
-        .map_err(slot_record_io)?;
-    if contents.len() > 4096 {
-        return Ok(None);
-    }
-    Ok(String::from_utf8(contents).ok())
+    super::agent::read_git_record(directory, name)
 }
 
 pub(super) fn publish_worktree(
@@ -460,6 +434,26 @@ mod tests {
             conversation: None,
             writer: None,
         };
+        let repository = config.home.join(&binding.worktree.workspace);
+        crate::git::GitRunner::new(config.allow_local_git)
+            .checked(
+                &repository,
+                ["pack-refs", "--all", "--prune"],
+                "pack slot ref",
+            )
+            .await
+            .unwrap();
+        let branch = &binding.resources.as_ref().unwrap().branch;
+        assert!(!repository.join(".git/refs/heads").join(branch).exists());
+        let directory = std::fs::File::open(&registration).unwrap();
+        super::super::agent::verify_worktree_publication(
+            config,
+            &binding,
+            &stage,
+            &directory,
+            &registration,
+        )
+        .unwrap();
         std::fs::rename(&stage, &target).unwrap();
         let foreign = config.home.join("retained-fixture");
         std::fs::write(&foreign, b"preserved").unwrap();
