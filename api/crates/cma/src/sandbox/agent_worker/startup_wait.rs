@@ -419,10 +419,7 @@ fn same_bootstrap_lineage(
         (before.status, after.status),
         (
             SandboxStatus::Provisioning,
-            SandboxStatus::Provisioning | SandboxStatus::Installing | SandboxStatus::Active
-        ) | (
-            SandboxStatus::Installing,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         ) | (SandboxStatus::Active, SandboxStatus::Active)
     ) && agent.status == AgentStatus::Starting
         && agent.work.step == AgentWorkStep::WaitForWorkspace

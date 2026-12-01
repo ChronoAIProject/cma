@@ -80,7 +80,7 @@ async fn current_activation_refuses_changed_native_identity_parent_intent_and_fe
                 .request_sha256 = "0".repeat(64)
         },
         |f| f.sandbox.status = SandboxStatus::Retiring,
-        |f| f.sandbox.status = SandboxStatus::CredentialRotating,
+        |f| f.sandbox.status = SandboxStatus::Rotating,
         |f| f.agent.work.next_fence -= 1,
         |f| f.agent.work.step = AgentWorkStep::PublishConnection,
         |f| f.agent.requested_stop_reason = Some(AgentStopReason::Owner),
