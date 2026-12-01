@@ -66,6 +66,7 @@ impl Sandbox {
             authority_protocol: self.work.authority_protocol,
             execution: self.work.execution,
             prepared_installation_digest: self.work.prepared_installation_digest.clone(),
+            retirement_credential_recovery: self.work.retirement_credential_recovery,
             next_fence: self.work.next_fence,
             ..SandboxWorkState::settled(at.clone())
         };
