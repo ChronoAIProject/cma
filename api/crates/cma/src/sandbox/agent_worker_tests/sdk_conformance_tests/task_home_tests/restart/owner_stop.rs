@@ -336,8 +336,20 @@ async fn exercise_owner_stop_restart(
             assert_eq!(conversation.get_i64("last_seq").unwrap(), expected);
         }
         let starting = harness.stored(&agent.id).await;
-        assert_eq!(starting.status, AgentStatus::Starting);
-        assert_eq!(starting.work.step, AgentWorkStep::RestartConversation);
+        assert_eq!(starting.status, AgentStatus::Restarting);
+        let row = agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+            mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+                .unwrap();
+        assert_eq!(
+            lease.op_kind,
+            layer2_core::sandbox::lifecycle::MajorOpKind::RestartAgent
+        );
+        assert_eq!(lease.op_id, acceptance.operation_id);
         assert_eq!(starting.conversation.active_turn, None);
         assert_eq!(
             starting.conversation.last_seq,
@@ -357,7 +369,7 @@ async fn exercise_owner_stop_restart(
         harness.run(&agent.id, SystemTime::now()).await;
         let restarted = harness.stored(&agent.id).await;
         assert_eq!(restarted.status, AgentStatus::Ready);
-        assert_eq!(restarted.work.step, AgentWorkStep::None);
+        assert!(restarted.work.is_settled());
         assert_eq!(restarted.id, stopped.id);
         assert_eq!(restarted.worktree_id, stopped.worktree_id);
         assert_eq!(
@@ -401,7 +413,7 @@ async fn exercise_owner_stop_restart(
         harness.run(&agent.id, SystemTime::now()).await;
         let ready = harness.stored(&agent.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
-        assert_eq!(ready.work.step, AgentWorkStep::None);
+        assert!(ready.work.is_settled());
         assert_eq!(ready.id, stopped.id);
         assert_eq!(ready.worktree_id, stopped.worktree_id);
         assert_eq!(

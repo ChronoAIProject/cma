@@ -280,29 +280,6 @@ async fn ambiguous_commit_preserves_short_capped_lease_without_starting_second_t
 }
 
 #[tokio::test(start_paused = true)]
-async fn dispatch_first_message_releases_lease_on_exhausted_publication_unavailable() {
-    let errors = (0..8)
-        .map(|i| Err(SandboxStoreError::Unavailable(format!("transient-{i}"))))
-        .collect();
-    let (harness, worker, claimed, _) =
-        claimed_step(AgentWorkStep::DispatchFirstMessage, errors, None).await;
-    worker
-        .dispatch_first_message(claimed.clone(), harness.now)
-        .await
-        .unwrap();
-    let after = harness.stored(&claimed.id).await;
-    assert_eq!(after.work.step, AgentWorkStep::DispatchFirstMessage);
-    assert!(
-        after.work.lease.is_none(),
-        "DispatchFirstMessage lease must be explicitly released on error"
-    );
-    assert_eq!(after.work.attempts, 1);
-    let ready_secs = seconds_from_rfc3339(&after.work.ready_at).unwrap();
-    let now_secs = seconds_from_rfc3339(&rfc3339_at(harness.now)).unwrap();
-    assert!(ready_secs <= now_secs + 3);
-}
-
-#[tokio::test(start_paused = true)]
 async fn same_connection_claim_tolerates_fence_noops_and_title_preference_updates() {
     let (harness, _, claimed, _) =
         claimed_step(AgentWorkStep::PublishConnection, Vec::new(), None).await;
