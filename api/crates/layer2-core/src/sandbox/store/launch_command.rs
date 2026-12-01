@@ -196,11 +196,6 @@ async fn apply_repair(
         .await?;
     let expected_revision = current.revision;
     let mut sandbox = current.clone();
-    let lease = memory_lifecycle_lease(
-        &current,
-        MajorOpKind::ProvisionSandbox,
-        &command.requested_at,
-    )?;
     sandbox
         .repair_service_grant_failure(&command.launch_id, command.requested_at.clone(), lease)
         .map_err(|error| {

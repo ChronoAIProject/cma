@@ -302,9 +302,11 @@ fn runtime_update_failure_retries_same_exact_phase_and_old_pinned_target() {
         value.admitted_runtime_update_target(),
         Some(image('b').as_str())
     );
+    let parked = value.clone();
     assert!(value
         .request_runtime_update(image('b'), false, NOW.into())
         .is_err());
+    assert_eq!(value, parked);
     let successor = original
         .take_over("new-holder".into(), original.lease_until_ms)
         .unwrap();
@@ -322,13 +324,17 @@ fn runtime_update_process_loss_retains_same_home_and_explicit_target() {
     let home = value.lifecycle.home.clone();
     let binding = value.runtime.clone();
     let lease = value.in_flight_operation().unwrap().clone();
-    let renewed = lease.reacquire_expired(lease.lease_until_ms).unwrap();
-    value.hydrate_operation_lease(Some(renewed.clone()));
+    value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
     assert_readback(&value);
     assert_eq!(value.lifecycle.home, home);
-    assert_eq!(value.retained_runtime_binding(), binding.as_ref());
-    assert_eq!(value.in_flight_operation(), Some(&renewed));
-    assert_eq!(renewed.deadline_at_ms, lease.deadline_at_ms);
+    assert_eq!(
+        value.lifecycle.suspended_runtime.as_deref(),
+        binding.as_ref()
+    );
+    assert!(value.runtime.is_none());
+    let recovery = value.in_flight_operation().unwrap();
+    assert_eq!(recovery.op_kind, lease.op_kind);
+    assert!(recovery.op_fence >= lease.op_fence);
     assert_eq!(
         value.admitted_runtime_update_target(),
         Some(image('b').as_str())
@@ -354,6 +360,8 @@ fn parked_runtime_update_can_retire_without_retrying_or_releasing_home() {
     assert_eq!(value.status, SandboxStatus::Retiring);
     assert_eq!(value.in_flight_operation(), Some(&retirement));
     assert!(retirement.op_fence > old.op_fence);
+    assert!(value.work.lease.is_none());
+    assert!(value.lifecycle.operation.is_none());
     assert!(!value.retirement_released_owner_slot());
     assert_eq!(value.lifecycle.home, parked.lifecycle.home);
     assert_eq!(value.runtime, parked.runtime);
