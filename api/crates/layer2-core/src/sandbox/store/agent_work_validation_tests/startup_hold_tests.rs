@@ -48,7 +48,7 @@ fn startup_hold_keeps_each_supported_step_pending_and_reuses_only_its_exact_tail
         assert_eq!(first.agent.work.attempts, current.work.attempts + 1);
         assert_eq!(first.agent.conversation.last_seq, 10_001);
         assert!(
-            matches!(&first.agent_logs[..], [AgentLogKind::WorkStepFailed { failure, .. }]
+            matches!(&first.agent_logs[..], [AgentLogKind::LifecycleCapacityExhausted { failure }]
             if failure.class == AGENT_RUNTIME_STARTUP_HOLD && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL)
         );
         validate_agent_cleanup_capacity_log(&current, &first, None).unwrap();
