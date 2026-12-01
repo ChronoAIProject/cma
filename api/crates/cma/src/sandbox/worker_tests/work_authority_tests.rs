@@ -14,6 +14,68 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn routed_sweep_settles_a_sealed_retirement_without_receiver_custody() {
+        use crate::agent_manager::shard_router::DispatchRouting;
+        use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+        use layer2_core::sandbox::store::SandboxStore as _;
+        use std::sync::Arc;
+        use std::time::{Duration, SystemTime};
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let harness = super::Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let parent = harness.create().await;
+        fixture.store.create_sandbox(parent.clone()).await.unwrap();
+        let request = RetireRequest {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: "routed-retirement-fixture",
+            member: "original-retire-member",
+            now_ms: fixture.now_ms - 60_000,
+        };
+        let outcome = fixture.store.seal_retirement(&request).await.unwrap();
+        assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
+        let filter = doc! { "_id": parent.id.as_str() };
+        let sealed = fixture
+            .rows
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(sealed.get("owner_epoch").is_none());
+        assert!(sealed.get("op_quiescence_target").is_none());
+
+        harness
+            .worker
+            .install_sealed_retirements(Arc::new(fixture.store.clone()))
+            .unwrap();
+        let router = DispatchRouting::fixture();
+        assert_eq!(
+            harness
+                .worker
+                .run_due_in(SystemTime::now(), &router)
+                .await
+                .unwrap(),
+            1,
+        );
+        let settled = fixture.rows.find_one(filter).await.unwrap().unwrap();
+        assert_eq!(settled.get_str("status").unwrap(), "retired");
+        assert_eq!(
+            settled.get("retirement_seal"),
+            sealed.get("retirement_seal")
+        );
+        assert_eq!(
+            harness
+                .worker
+                .run_due_in(SystemTime::now(), &router)
+                .await
+                .unwrap(),
+            0,
+        );
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn terminal_receipt_binds_generation_change_and_same_session_companions() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
         let phases = fixture.store.sandbox_phases("reviving");

@@ -148,11 +148,57 @@ pub(super) mod admitted {
     use futures_util::TryStreamExt as _;
     use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
     use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
-    use layer2_core::{sandbox_shard_id, SandboxId};
+    use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
 
     pub(crate) type DueKey = (i64, SandboxId);
 
+    #[derive(serde::Deserialize)]
+    pub(crate) struct SealedRetirement {
+        #[serde(rename = "_id")]
+        pub(crate) sandbox_id: SandboxId,
+        pub(crate) owner: SubjectId,
+        pub(crate) shard_id: u16,
+        pub(crate) op_lease: layer2_core::sandbox::lifecycle::ActiveOpLease,
+    }
+
     impl MongoSandboxStore {
+        pub(crate) async fn due_sealed_retirements(
+            &self,
+            scope: &WorkScope<'_>,
+            after: Option<&ScopedCursor<SandboxId>>,
+            limit: u16,
+        ) -> Result<Vec<SealedRetirement>, SandboxStoreError> {
+            if limit == 0
+                || limit > MAX_PAGE_SIZE
+                || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
+            {
+                return Err(SandboxStoreError::InvalidPage);
+            }
+            if scope.buckets.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut filter = doc! {
+                "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
+                "status": "retiring",
+                "op_lease.op_kind": "retire_sandbox",
+                "retirement_seal.receipt": { "$type": "object" },
+            };
+            if let Some(cursor) = after {
+                filter.insert("_id", doc! { "$gt": cursor.after.as_str() });
+            }
+            self.sandboxes
+                .clone_with_type::<SealedRetirement>()
+                .find(super::super::sandbox_quarantine::exclude(filter))
+                .projection(doc! { "_id": 1, "owner": 1, "shard_id": 1, "op_lease": 1 })
+                .sort(doc! { "_id": 1 })
+                .limit(i64::from(limit))
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .try_collect()
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+        }
+
         pub(crate) async fn due_sandbox_operations(
             &self,
             scope: &WorkScope<'_>,
@@ -174,7 +220,7 @@ pub(super) mod admitted {
             }
             let mut predicates = vec![
                 doc! { "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() } },
-                doc! { "status": { "$in": ["provisioning", "pausing", "reviving", "rotating", "retiring"] } },
+                doc! { "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] } },
                 doc! { "op_lease.phase": { "$in": ["executing", "fencing_rollback"] } },
                 doc! { "$or": [
                     { "op_retry_at_ms": null },

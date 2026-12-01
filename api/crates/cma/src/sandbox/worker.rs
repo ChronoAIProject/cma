@@ -257,6 +257,7 @@ impl SandboxWorkerConfig {
 pub(crate) struct SandboxWorker {
     scoped_operations: std::sync::OnceLock<Arc<dyn scheduling::ScopedSandboxOperations>>,
     scoped_inflight: scheduling::ScopedInFlight,
+    sealed_retirements: std::sync::OnceLock<scheduling::SealedRetirements>,
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
@@ -286,6 +287,7 @@ impl SandboxWorker {
         Arc::new(Self {
             scoped_operations: std::sync::OnceLock::new(),
             scoped_inflight: scheduling::ScopedInFlight::default(),
+            sealed_retirements: std::sync::OnceLock::new(),
             dependencies,
             config,
             funding,

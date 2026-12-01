@@ -62,23 +62,30 @@ impl MongoSandboxStore {
         if shard_id != layer2_core::sandbox_shard_id(id.as_str()) {
             return Err(SandboxStoreError::Conflict);
         }
-        let Some(row) = self.sandboxes.find_one(doc! {
-            "_id": id.as_str(),
-            "shard_id": i32::from(shard_id),
-            "status": { "$in": ["provisioning", "pausing", "reviving", "rotating", "retiring"] },
-            "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
-            "$or": [
-                { "op_retry_at_ms": null },
-                { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
-            ],
-        }).read_concern(ReadConcern::majority()).projection(doc! {
-            "status": 1,
-            "op_lease": 1,
-            "op_attempt": 1,
-            "owner_epoch": 1,
-            "runtime_generation": 1,
-            "op_quiescence_target": 1,
-        }).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))? else {
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": id.as_str(),
+                "shard_id": i32::from(shard_id),
+                "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
+                "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
+                "$or": [
+                    { "op_retry_at_ms": null },
+                    { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
+                ],
+            })
+            .read_concern(ReadConcern::majority())
+            .projection(doc! {
+                "status": 1,
+                "op_lease": 1,
+                "op_attempt": 1,
+                "owner_epoch": 1,
+                "runtime_generation": 1,
+                "op_quiescence_target": 1,
+            })
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
             return Ok(None);
         };
         let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());

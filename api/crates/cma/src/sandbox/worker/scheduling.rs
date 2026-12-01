@@ -3,8 +3,10 @@ use super::execution::{persisted_sandbox_status, SandboxOperationEffects};
 use super::fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome};
 use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
+use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use std::collections::HashSet;
@@ -14,6 +16,11 @@ use tokio::sync::Mutex as AsyncMutex;
 
 const SWEEP_PAGES: usize = 4;
 type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
+
+pub(super) struct SealedRetirements {
+    store: Arc<MongoSandboxStore>,
+    cursor: AsyncMutex<Option<ScopedCursor<SandboxId>>>,
+}
 
 #[async_trait::async_trait]
 pub(super) trait ScopedSandboxOperations: Send + Sync {
@@ -106,6 +113,9 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
         else {
             return Ok(None);
         };
+        if incumbent.lease.op_kind == MajorOpKind::RetireSandbox {
+            return Ok(None);
+        }
         let phases = self
             .store
             .sandbox_phases(persisted_sandbox_status(incumbent.lease.op_kind)?.as_str());
@@ -316,6 +326,22 @@ mod paging_tests {
 }
 
 impl SandboxWorker {
+    pub(crate) fn install_sealed_retirements(
+        &self,
+        store: Arc<MongoSandboxStore>,
+    ) -> Result<(), SandboxStoreError> {
+        self.sealed_retirements
+            .set(SealedRetirements {
+                store,
+                cursor: AsyncMutex::default(),
+            })
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction(
+                    "Sandbox retirement settlement is already registered",
+                )
+            })
+    }
+
     /// Register the admitted operations and receiver custody once, before the
     /// scheduler starts its first scoped sweep.
     pub(crate) fn install_scoped_operations<C, E>(
@@ -354,12 +380,6 @@ impl SandboxWorker {
         let Some(scope) = initial.work_scope() else {
             return Ok(0);
         };
-        let work = self
-            .scoped_operations
-            .get()
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "Sandbox operation handlers are unregistered",
-            ))?;
         let millis = now
             .duration_since(SystemTime::UNIX_EPOCH)
             .ok()
@@ -367,8 +387,19 @@ impl SandboxWorker {
             .ok_or(SandboxStoreError::InvalidTransaction(
                 "Sandbox discovery time is out of range",
             ))?;
-        let mut completed = 0;
-        let mut first_error = None;
+        let (mut completed, mut first_error) =
+            match self.run_sealed_retirements(routing, &scope, millis).await {
+                Ok(completed) => (completed, None),
+                Err(error) => (0, Some(error)),
+            };
+        let Some(work) = self.scoped_operations.get() else {
+            if self.sealed_retirements.get().is_none() {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Sandbox operation handlers are unregistered",
+                ));
+            }
+            return first_error.map_or(Ok(completed), Err);
+        };
         for _ in 0..SWEEP_PAGES {
             let Some(page) = work
                 .next_due_page(routing, scope.placement_revision, millis)
@@ -420,6 +451,86 @@ impl SandboxWorker {
             }
             if !has_next {
                 break;
+            }
+        }
+        first_error.map_or(Ok(completed), Err)
+    }
+
+    async fn run_sealed_retirements(
+        &self,
+        routing: &DispatchRouting,
+        scope: &WorkScope<'_>,
+        now_ms: i64,
+    ) -> Result<usize, SandboxStoreError> {
+        let Some(retirements) = self.sealed_retirements.get() else {
+            return Ok(0);
+        };
+        let rows = {
+            let mut cursor = retirements.cursor.lock().await;
+            let after = cursor.as_ref().filter(|after| scope.accepts_cursor(after));
+            let rows = retirements
+                .store
+                .due_sealed_retirements(scope, after, super::WORK_BATCH_SIZE)
+                .await?;
+            *cursor = rows
+                .last()
+                .filter(|_| rows.len() == usize::from(super::WORK_BATCH_SIZE))
+                .map(|row| ScopedCursor {
+                    placement_revision: scope.placement_revision,
+                    after: row.sandbox_id.clone(),
+                });
+            rows
+        };
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let retention = self
+            .config
+            .policy
+            .current_sandbox_policy()
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .retention_grace;
+        let mut completed = 0;
+        let mut first_error = None;
+        for row in rows {
+            let candidate = ScopedCandidate {
+                id: row.sandbox_id.clone(),
+                sandbox_id: row.sandbox_id,
+                shard_id: row.shard_id,
+                placement_revision: scope.placement_revision,
+            };
+            if !placement_accepts(routing, &candidate) {
+                continue;
+            }
+            let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
+                continue;
+            };
+            // The seal already fenced receiver effects and released the owner
+            // slot. Only the exact current seal and settled debt can publish.
+            let target = RetireTarget {
+                sandbox_id: &candidate.sandbox_id,
+                owner: &row.owner,
+                op_id: &row.op_lease.op_id,
+                write_fence: row.op_lease.op_fence,
+            };
+            match super::retirement::resume_retirement(
+                &retirements.store,
+                &target,
+                now_ms,
+                retention,
+            )
+            .await
+            {
+                Ok(RetirementPublication::Retired { .. }) => completed += 1,
+                Ok(
+                    RetirementPublication::Pending
+                    | RetirementPublication::StaleFence
+                    | RetirementPublication::Superseded,
+                ) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
             }
         }
         first_error.map_or(Ok(completed), Err)
