@@ -56,7 +56,7 @@ impl Fixture {
         (fixture, supervisor)
     }
 
-    fn runtime_config(&self) -> RuntimeConfig {
+    pub(super) fn runtime_config(&self) -> RuntimeConfig {
         let transfer = self.root.join("transfer");
         let mut config = RuntimeConfig::for_test(self.root.join("home"));
         config.home_identity = Some(HOME.into());
@@ -179,7 +179,7 @@ impl Fixture {
         );
     }
 
-    async fn bootstrap(&self) -> BootstrapRuntimeResponse {
+    pub(super) async fn bootstrap(&self) -> BootstrapRuntimeResponse {
         let request: BootstrapRuntimeRequest = serde_json::from_value(self.envelope(
             1,
             1,
