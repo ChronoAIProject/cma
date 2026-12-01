@@ -4,10 +4,7 @@ use layer3_adapter::RetainedStartupPolicyPredecessor;
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{
-    runtime_update_agents_are_idle, Agent, Sandbox, SandboxModelError, SandboxRotationIdentity,
-    SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, SandboxStatus,
-};
+use super::{Agent, Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,108 +130,6 @@ impl Sandbox {
         *self = next;
         Ok(())
     }
-
-    /// The store must validate and consume the scoped grant and fence the complete
-    /// Agent and Workspace sets in the transaction that persists this successor.
-    pub fn begin_retained_runtime_transition(
-        &mut self,
-        request: RetainedRuntimeTransitionRequest,
-        agents: &[Agent],
-        at: String,
-        lease: ActiveOpLease,
-    ) -> Result<RetainedRuntimeTransition, SandboxModelError> {
-        self.validate()?;
-        let binding = self
-            .lifecycle
-            .suspended_runtime
-            .as_ref()
-            .ok_or_else(invalid)?;
-        let home = self
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .ok_or_else(invalid)?;
-        let predecessor = &request.predecessor;
-        if request.sandbox_id != self.id
-            || request.owner != self.owner
-            || request.expected_revision != self.revision
-            || request.policy_revision == 0
-            || !crate::operation::valid_idempotency_key(request.grant_id.as_bytes())
-            || self.status != SandboxStatus::Paused
-            || self.revive_eligibility().is_err()
-            || !self.supports_retained_runtime_update()
-            || self.in_flight_operation().is_some()
-            || self.lifecycle.unpublished_recovery.is_some()
-            || self
-                .runtime_update_request()
-                .is_some_and(|request| request.completed_at.is_none())
-            || !runtime_update_agents_are_idle(agents)
-            || agents.iter().any(|agent| agent.owner != self.owner)
-            || home
-                .receipt
-                .native_authority
-                .as_ref()
-                .is_none_or(|origin| origin.sandbox_uid != predecessor.uid)
-            || home.identity().map_err(|_| invalid())? != predecessor.home_identity
-            || binding.provision_generation != Some(predecessor.generation)
-            || binding.runtime_version != predecessor.image
-            || !crate::profiles::valid_runtime_image(&predecessor.image)
-            || !super::store::valid_admission_fingerprint(&predecessor.request_sha256)
-            || !valid_resource_version(&predecessor.resource_version)
-            || !request
-                .target_config_digest
-                .strip_prefix("sha256:")
-                .is_some_and(super::store::valid_admission_fingerprint)
-            || request.target_image.len() > 512
-            || !crate::profiles::valid_runtime_image(&request.target_image)
-            || (predecessor.image == request.target_image
-                && predecessor.journal_recovery == request.journal_recovery)
-        {
-            return Err(invalid());
-        }
-
-        self.validate_operation_successor(&lease, MajorOpKind::ReviveSandbox)?;
-        SandboxRotationIdentity::capture(self, agents)?;
-        let successor_generation = next_replacement_runtime_generation(
-            self.lifecycle.runtime_generation_high_water,
-            agents,
-        )?;
-        let transition = RetainedRuntimeTransition {
-            request,
-            successor_generation,
-            operation_id: lease.op_id.clone(),
-        };
-        let mut next = self.clone();
-        next.begin_revive(
-            super::SandboxReviveCause::ExplicitRequest,
-            at.clone(),
-            lease,
-        )?;
-        let target_version = transition.request.target_image.clone();
-        next.hydrate_pending_followup_update(Some(target_version.clone()))?;
-        let state =
-            next.lifecycle
-                .runtime_update
-                .get_or_insert_with(|| SandboxRuntimeUpdateState {
-                    checked_at: at.clone(),
-                    observed_version: target_version.clone(),
-                    request: None,
-                });
-        state.request = Some(SandboxRuntimeUpdateRequest {
-            target_version,
-            requested_at: at.clone(),
-            automatic: false,
-            started_at: Some(at),
-            completed_at: None,
-            failure: None,
-            retained_transition: Some(Box::new(transition.clone())),
-        });
-        next.lifecycle.runtime_generation_high_water = successor_generation;
-        next.validate()?;
-        *self = next;
-        Ok(transition)
-    }
 }
 
 /// The reserved runtime generation must exceed existing Agent and operation authority.
@@ -250,11 +145,7 @@ pub fn next_replacement_runtime_generation(
     highest.checked_add(1).ok_or_else(invalid)
 }
 
-fn valid_resource_version(version: &str) -> bool {
-    !version.is_empty() && version.len() <= 512 && !version.chars().any(char::is_control)
-}
-
-fn invalid() -> SandboxModelError {
+pub(super) fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.retained_runtime_transition")
 }
 
