@@ -6,6 +6,7 @@ pub(super) mod mongo {
     use base64::Engine as _;
     use cma_service_migrations::{lifecycle_v2, Release};
     use dependency::profile;
+    pub(in crate::startup::recovery) use generation::tests::bind_test_address;
     use mongodb::{bson::Document, options::ClientOptions, Client, Database};
     use std::process::Stdio;
 
@@ -246,17 +247,10 @@ pub(super) mod mongo {
             .unwrap()
     }
 
-    pub(in crate::startup::recovery) fn bind_test_address() -> String {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string()
-    }
-
     fn historical_sandbox(number: u32) -> Document {
         const AT: &str = "2020-01-01T00:00:00Z";
         let id = format!("sbx_fixture_{number:05}");
+        let name = format!("retained fixture {number:05}");
         let status = ["active", "paused", "failed", "retired"][(number % 4) as usize];
         let owner = if number < 4 {
             "fixture-owner"
@@ -264,7 +258,7 @@ pub(super) mod mongo {
             "retained-fixture-owner"
         };
         let mut record = doc! {
-            "id": &id, "owner": owner, "status": status, "name": "retained fixture",
+            "id": &id, "owner": owner, "status": status, "name": &name,
             "origin": {"type": "manual"},
             "profile": {"id": "sbp_fixture", "revision": 1_i64, "digest": "a".repeat(64),
                 "content": {"cpu_millis": 1000, "memory_mib": 2048, "agent_provider": "codex",
@@ -294,14 +288,18 @@ pub(super) mod mongo {
             .validate()
             .unwrap();
         }
+        let null = mongodb::bson::Bson::Null;
         doc! {
-            "_id": &id, "owner": owner, "document_schema_version": 1_i64, "status": status,
+            "_id": &id, "owner": owner, "name": &name, "document_schema_version": 1_i64, "status": status,
             "shard_id": i32::from(lifecycle_v2::sandbox_shard_id(&id)), "origin_type": "manual",
+            "origin_launch_id": &null, "origin_operation_id": &null,
+            "admission_name": &null, "admission_fingerprint": &null, "runtime_version": &null,
+            "retired_at": record.get("retired_at").unwrap_or(&null), "purge_after": &null,
+            "work_lease_expires_at": &null,
             "work_pending": false, "work_ready_at": AT, "updated_at": AT,
             "revision": 1_i64, "last_seq": 1_i64, "record": record,
         }
     }
-
     async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> url::Url {
         let role_name = role.get_str("createRole").unwrap().to_owned();
         db.run_command(role).await.unwrap();
@@ -386,15 +384,16 @@ pub(super) mod mongo {
             )
             .await
             .unwrap();
+            if count > 0 {
+                generation::tests::prepare_historical_store(&db).await;
+            }
             let sandboxes = db.collection::<Document>("sandboxes");
             for batch in (0..count).step_by(1000) {
                 let rows = (batch..(batch + 1000).min(count)).map(historical_sandbox);
                 sandboxes.insert_many(rows).await.unwrap();
             }
-            assert_eq!(
-                sandboxes.estimated_document_count().await.unwrap(),
-                u64::from(count)
-            );
+            let observed_count = sandboxes.estimated_document_count().await.unwrap();
+            assert_eq!(observed_count, u64::from(count));
             let role = generation::tests::test_runtime_role(db.name(), omit_ledger);
             let mut uri = fixture_user(&db, &uri, "fixture", role).await;
             uri.query_pairs_mut().append_pair("appName", profile::APP);
@@ -448,6 +447,7 @@ pub(super) mod mongo {
                 .env("CMA_E1_PROCESS_CHILD", "1")
                 .env("CHRONO_SERVER_BIND", bind)
                 .env("CHRONO_METRICS_BIND", "127.0.0.1:0")
+                .env("CHRONO_SERVER_PUBLIC_URL", "https://fixture.example")
                 .env("CHRONO_MONGODB_URI", &self.uri)
                 .env("CHRONO_MONGODB_DATABASE", self.db.name())
                 .env("CHRONO_MONGODB_AUTHORITY_MODE", authority)
