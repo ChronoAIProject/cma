@@ -201,9 +201,11 @@ pub(super) fn pending_startup(state: &State, command: &AdmittedAgentCommand) -> 
     state
         .agent_startup
         .get(&envelope.agent_id)
+        .filter(|startup| startup.lease.is_some())
         .and_then(|startup| startup.first_command.as_ref())
         .is_some_and(|first| {
-            first.record.receipt.envelope.command_id == envelope.command_id
+            !command.status.is_terminal()
+                && first.record.receipt.envelope.command_id == envelope.command_id
                 && first.release_fence.is_none()
         })
 }
@@ -245,6 +247,20 @@ pub(super) fn settle_pending_startup_for_stop(
     }
     startup.lease = None;
     Ok(())
+}
+
+pub(super) fn routed_epoch(agent_id: &AgentId, member: &str) -> Option<Option<u64>> {
+    use crate::agent_ownership::{execution_authority, PROTOCOL_VERSION};
+    let Some(authority) = execution_authority() else {
+        return Some(None);
+    };
+    let token = &authority.token;
+    (token.agent_id == *agent_id
+        && token.instance_id == member
+        && token.protocol == PROTOCOL_VERSION
+        && token.epoch > 0
+        && authority.is_current())
+    .then_some(Some(token.epoch))
 }
 
 fn stage_first_command(
@@ -336,17 +352,10 @@ fn command_error(error: crate::sandbox::agent_io::CommandLedgerError) -> Sandbox
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
-pub(super) fn bind_fixture_runtime(parent: &mut Sandbox) {
-    parent.lifecycle.runtime_generation_high_water = 1;
-    parent.runtime = Some(crate::sandbox::RuntimeBinding {
-        runtime_id: "fixture-runtime".into(),
-        boot_id: None,
-        runtime_version: "fixture-version".into(),
-        provision_generation: Some(1),
-        bound_at: "2026-09-05T00:00:00Z".into(),
-    });
-    parent.validate().expect("valid startup fixture runtime");
-}
+mod open_tests;
+#[cfg(test)]
+pub(super) use open_tests::{bind_fixture_runtime, fixture_startup_proof};
+pub(super) mod open;

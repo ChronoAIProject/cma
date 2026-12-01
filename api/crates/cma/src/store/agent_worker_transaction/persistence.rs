@@ -192,11 +192,16 @@ fn invalid_startup(error: impl std::fmt::Display) -> GuardedWriteError {
     GuardedWriteError::Invalid(error.to_string())
 }
 
-pub(super) fn is_effect_free_workspace_wait_requeue(mutation: &AgentWorkMutation) -> bool {
+pub(super) fn is_effect_free_workspace_wait_requeue(
+    current: &Agent,
+    mutation: &AgentWorkMutation,
+) -> bool {
     // An ordinary wait is immediately due. A requeue after a confirmed abort may be delayed.
-    mutation.agent.work.step == AgentWorkStep::WaitForWorkspace
+    current.status == AgentStatus::Starting
+        && mutation.agent.status == AgentStatus::Starting
+        && numbered_publication(current, mutation, MajorOpKind::StartAgent)
+        && current.has_no_runtime_effects()
         && mutation.agent.work.ready_at >= mutation.appended_at
-        && mutation.agent.work.lease.is_none()
         && mutation.agent_logs.is_empty()
         && mutation.worktree.is_none()
         && mutation.sandbox_event.is_none()
@@ -207,14 +212,11 @@ pub(super) fn fence_publication_only_work_lease(
     current: &Agent,
     mutation: &AgentWorkMutation,
 ) {
-    if matches!(
-        current.work.step,
-        AgentWorkStep::WaitForWorkspace | AgentWorkStep::FenceInteraction
-    ) || (current.work.step == AgentWorkStep::CloseProcess
-        && mutation.agent.work.step == AgentWorkStep::PublishStopped
-        && current.status != AgentStatus::Paused
-        && !current.has_no_runtime_effects()
-        && current.work.receipts == mutation.agent.work.receipts)
+    if (numbered_publication(current, mutation, MajorOpKind::StartAgent)
+        && current.has_no_runtime_effects())
+        || (publishes_stop(current, mutation)
+            && !current.has_no_runtime_effects()
+            && current.work.receipts == mutation.agent.work.receipts)
     {
         filter.insert(
             "$expr",
@@ -364,6 +366,15 @@ pub(super) fn fence_retired_sandbox<'a>(
             .transpose()
             .map_err(ApplyError::Domain)?
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        let no_runtime_proof =
+            layer2_core::sandbox::store::retiring_sandbox_process_is_absent(current, &sandbox);
+        if publishes_stop(current, mutation)
+            && !no_runtime_proof
+            && layer2_core::sandbox::store::missing_runtime_stop_is_eligible(current, &sandbox)
+            && (!store.missing_runtime_stop_enabled || current.operation_lease().is_none())
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
         validate_agent_work_mutation_with_sandbox(
             current,
             current_worktree,

@@ -239,10 +239,14 @@ fn build_scoped(
         // Both union arms inherit this predicate before their sort and limit.
         // An explicit control on a held ID remains eligible immediately.
         let ids: Vec<_> = filter.receiver_holds.iter().map(|id| id.as_str()).collect();
-        let steps = layer2_core::sandbox::AgentWorkStep::RECEIVER_PACED
-            .map(|step| step.operation_name())
-            .to_vec();
-        excluded.push(doc! {"_id": {"$in": ids}, "record.work.step": {"$in": steps}});
+        excluded.push(doc! {
+            "_id": {"$in": ids},
+            "record.status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+            "$or": [
+                {"op_lease": Bson::Null},
+                {"op_lease.op_kind": {"$in": ["start_agent", "turn"]}},
+            ],
+        });
     }
     if let Some(cooldowns) = filter.acquisition_cooldowns {
         // Both arms match the current task before their limits. A replacement

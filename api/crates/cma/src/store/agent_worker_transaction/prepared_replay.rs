@@ -5,6 +5,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_am_mongo_primitives::guarded_update;
+use layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication as StartupOutcome, AgentStartupReady,
@@ -46,21 +47,8 @@ pub(super) async fn fence(
         .transpose()
         .map_err(ApplyError::Domain)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    // At intent publication validate the proposed debt digests. At completion
-    // validate the persisted debts, which full mutation validation binds to
-    // both proposed receipts.
-    let proof_agent = if mutation.agent.work.step == AgentWorkStep::AddWorktree {
-        &mutation.agent
-    } else {
-        agent
-    };
     let revision = crate::store::native_prepared::replay_proof_revision(
-        store,
-        proof_agent,
-        &sandbox,
-        &workspace,
-        tree,
-        session,
+        store, agent, &sandbox, &workspace, tree, session,
     )
     .await
     .map_err(ApplyError::Domain)?
@@ -230,8 +218,17 @@ async fn apply_startup(
     next.conversation.runtime_generation = Some(proof.runtime_generation);
     next.transition(AgentStatus::Ready, at.to_owned(), None)
         .map_err(invalid)?;
-    next.work.step = AgentWorkStep::None;
-    next.work.lease = None;
+    next.work.settle(at.to_owned());
+    next.hydrate_operation_fence(claim.lease.op_fence);
+    next.work.original_open = Some(
+        OriginalOpenReceipt::from_startup(
+            claim.lease.op_id.clone(),
+            claim.lease.originating_fence(),
+            proof,
+            at.to_owned(),
+        )
+        .ok_or_else(|| invalid("invalid original Agent Open receipt"))?,
+    );
     let logs = ready_logs(&current, proof, at)?;
     next.conversation.last_seq = logs[1].seq;
     next.validate_conversation().map_err(invalid)?;
