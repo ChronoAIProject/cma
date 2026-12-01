@@ -45,6 +45,25 @@ export function agentHeaderMenu(
       href: action.route ? routePath(action.route) : undefined,
     }),
   );
+  const { sandbox, viewerId, stale } = context;
+  if (
+    status === 'paused' &&
+    permissions.pauseSandbox &&
+    !stale &&
+    !context.busy &&
+    viewerId !== undefined &&
+    sandbox?.owner === viewerId &&
+    sandbox.status === 'paused' &&
+    sandbox.lifecycle?.revive.allowed === true &&
+    !sandbox.lifecycle.operation &&
+    !rows.some((row) => row.id === OPEN_SANDBOX_TO_RESUME)
+  ) {
+    rows.push({
+      id: OPEN_SANDBOX_TO_RESUME,
+      label: 'Open Sandbox to resume',
+      href: routePath({ kind: 'sandbox', sandboxId: sandbox.id }),
+    });
+  }
   const safe = rows.filter((row) => row.danger !== true);
   const destructive = rows.filter((row) => row.danger === true);
   return safe.length > 0 && destructive.length > 0
