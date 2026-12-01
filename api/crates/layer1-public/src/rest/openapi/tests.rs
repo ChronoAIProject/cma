@@ -283,9 +283,6 @@ fn profile_authoring_documents_read_only_queries_and_exact_response_shapes() {
     }
 }
 
-#[path = "tests/admin_contract_tests.rs"]
-mod admin_contract_tests;
-
 #[test]
 fn every_owner_hierarchy_route_is_documented_and_authenticated() {
     let document = document();
@@ -371,55 +368,6 @@ fn every_owner_hierarchy_route_is_documented_and_authenticated() {
     }
 }
 
-#[test]
-fn only_public_discovery_previews_and_bounded_diagnostics_are_anonymous() {
-    let document = serde_json::to_value(document()).expect("OpenAPI serializes");
-    let authenticated = serde_json::json!([
-        {"bearerAuth": []},
-        {"sessionCookie": []},
-    ]);
-    let mut anonymous = BTreeSet::new();
-
-    for (path, item) in document["paths"].as_object().expect("paths object") {
-        for method in ["get", "put", "post", "delete", "patch"] {
-            let Some(operation) = item.get(method) else {
-                continue;
-            };
-            let security = &operation["security"];
-            if security.as_array().is_some_and(Vec::is_empty) {
-                anonymous.insert(format!("{method} {path}"));
-            } else if path == crate::rest::worker_credentials::WORKER_CLASSIFIER_PATH {
-                assert_eq!(method, "post");
-                assert_eq!(security, &serde_json::json!([{ "bearerAuth": [] }]));
-            } else {
-                assert_eq!(security, &authenticated, "security for {method} {path}");
-            }
-        }
-    }
-
-    assert_eq!(
-        anonymous,
-        BTreeSet::from([
-            "get /api/v1/agui/capabilities".to_owned(),
-            "get /api/v1/conformance".to_owned(),
-            "get /api/v1/triggers/public/{public_id}".to_owned(),
-            "get /api/v1/triggers/public/{public_id}/badge.svg".to_owned(),
-            "get /api/v1/triggers/public/{public_id}/open/{placement_id}".to_owned(),
-            "post /api/v1/triggers/public/{public_id}/entry-intent".to_owned(),
-            "get /auth/signup-options".to_owned(),
-            "post /api/v1/telemetry/browser".to_owned(),
-        ])
-    );
-    assert_eq!(
-        operation(
-            &document,
-            "post",
-            "/api/v1/triggers/public/{public_id}/launches",
-        )["security"],
-        authenticated
-    );
-}
-
 fn schema_ref(value: &serde_json::Value) -> &str {
     value["$ref"]
         .as_str()
@@ -497,3 +445,6 @@ mod trigger_routes;
 
 #[path = "tests/trigger_schemas.rs"]
 mod trigger_schemas;
+
+#[path = "tests/access_contract.rs"]
+mod access_contract;

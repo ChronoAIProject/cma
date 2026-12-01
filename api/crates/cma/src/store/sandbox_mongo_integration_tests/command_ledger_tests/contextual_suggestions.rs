@@ -179,7 +179,7 @@ async fn seed_completed_answer(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             NOW.into(),

@@ -13,7 +13,7 @@ impl AgentUpdateRecorder for Recorder {
         _: &AgentId,
         _: u64,
         _: &mut AgentMessageAssembly,
-        _: ConversationUpdate,
+        _: &ConversationUpdate,
         _: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         panic!("sending cancellation is not terminal evidence")

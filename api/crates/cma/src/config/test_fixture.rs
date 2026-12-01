@@ -6,7 +6,7 @@ use std::{
 
 use uuid::Uuid;
 
-use super::Config;
+use super::{Config, StartupConfig};
 
 pub(super) const TEST_API_KEY: &str = "sandbox-secret-never-print";
 pub(super) const TEST_IMAGE: &str = concat!(
@@ -67,7 +67,13 @@ fn configured_with_removed_key(
     overrides: &[(&str, &str)],
     removed_key: Option<&str>,
 ) -> Result<Config, String> {
-    with_lookup(overrides, removed_key, |lookup| Config::from_lookup(lookup))
+    let names = overrides
+        .iter()
+        .filter(|(key, _)| Some(*key) != removed_key)
+        .map(|(key, _)| (*key).to_owned());
+    with_lookup(overrides, removed_key, |lookup| {
+        execution(StartupConfig::from_lookup_with_names(lookup, names)?)
+    })
 }
 
 pub(super) fn with_lookup<T>(
@@ -122,4 +128,25 @@ pub(super) fn with_lookup<T>(
         values.remove(key);
     }
     run(&mut |key| Ok(values.get(key).cloned()))
+}
+
+fn execution(startup: StartupConfig) -> Result<Config, String> {
+    match startup {
+        StartupConfig::Execution(config) => Ok(*config),
+        StartupConfig::BackendFree(_) => {
+            Err("an execution backend is required for runtime configuration".into())
+        }
+    }
+}
+
+impl Config {
+    pub(crate) fn from_env() -> Result<Self, String> {
+        execution(StartupConfig::from_env()?)
+    }
+
+    pub(super) fn from_lookup(
+        lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    ) -> Result<Self, String> {
+        execution(StartupConfig::from_lookup(lookup)?)
+    }
 }

@@ -37,7 +37,7 @@ async fn model_catalogue_contract_preserves_scoped_auth_and_typed_503_without_re
         } else {
             request.respond(503, "synthetic unavailable");
             let (result, failure) = finish(task).await;
-            assert!(matches!(result, Err(AgentModelCatalogError::Unavailable)));
+            assert!(matches!(result, Err(AgentModelCatalogError::Transient)));
             assert_eq!(
                 failure,
                 Some(Failure::new(
@@ -70,7 +70,7 @@ async fn model_catalogue_stalled_headers_and_body_fail_at_fifteen_seconds() {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
         tokio::time::advance(Duration::from_secs(15)).await;
         let (result, failure) = finish(task).await;
-        assert!(matches!(result, Err(AgentModelCatalogError::Unavailable)));
+        assert!(matches!(result, Err(AgentModelCatalogError::Transient)));
         // Headers can still be in flight when virtual time advances. Either
         // timeout phase must produce the same typed, bounded failure.
         let expected = Failure::new(Dependency::ModelGateway, Reason::Timeout);

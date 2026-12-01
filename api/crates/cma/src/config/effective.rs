@@ -22,6 +22,8 @@ mod scalars;
 
 cma_effective_config::settings! {
     SPECIAL {
+        NUMBERED_FEATURE_BUNDLES: SecretSlot = Setting::secret_slot("bundle.feature_switches.parts", Scope::Serve, ReadPhase::Conditional);
+        CHRONO_RUNTIME_SWITCH_SOURCE: Labels = Setting::labels("CHRONO_RUNTIME_SWITCH_SOURCE", Scope::Serve, ReadPhase::Startup, &["environment", "platform"]);
         CHRONO_FEATURE_SWITCHES: Bundle = Setting::bundle("CHRONO_FEATURE_SWITCHES", Scope::Serve, ReadPhase::Startup);
         CHRONO_REPOSITORY_RUNTIME_IMAGES: Bundle = Setting::bundle("CHRONO_REPOSITORY_RUNTIME_IMAGES", Scope::Execution, ReadPhase::Startup);
         CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED: bool = Setting::boolean("CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED", Scope::Execution, ReadPhase::Startup);
@@ -78,6 +80,7 @@ impl Input {
             .or_else(|| protected::input(name))
             .or_else(|| {
                 Some(match name {
+                    "CHRONO_RUNTIME_SWITCH_SOURCE" => Self::Labels(&CHRONO_RUNTIME_SWITCH_SOURCE),
                     "CHRONO_FEATURE_SWITCHES" => Self::Bundle(&CHRONO_FEATURE_SWITCHES),
                     "CHRONO_REPOSITORY_RUNTIME_IMAGES" => {
                         Self::Bundle(&CHRONO_REPOSITORY_RUNTIME_IMAGES)
@@ -190,6 +193,17 @@ where
     }
 
     fn read(&mut self, name: &str) -> input::LookupResult {
+        if name.starts_with(super::feature_switches::PART_PREFIX) {
+            let value =
+                self.lookup
+                    .dynamic_secret(&NUMBERED_FEATURE_BUNDLES, name, &mut self.registration);
+            let value = input::unicode(name, value)?;
+            self.sources.select(
+                NUMBERED_FEATURE_BUNDLES.descriptor().name(),
+                standalone_origin(value.is_some()),
+            );
+            return Ok(value);
+        }
         let binding = Input::lookup(name).ok_or("startup setting is not registered")?;
         let (value, origin) = binding.read(&mut self.registration, &mut self.lookup)?;
         self.sources.select(binding.descriptor().name(), origin);
@@ -222,16 +236,30 @@ where
 }
 
 pub(crate) fn parse(log_filter: Origin) -> Result<(StartupConfig, Recorder), String> {
-    parse_from(ProcessEnv::unicode(), log_filter)
+    parse_with_names(
+        ProcessEnv::unicode(),
+        super::feature_switches::env_names(),
+        log_filter,
+    )
 }
 
+#[cfg(test)]
 fn parse_from(
     lookup: RegisteredLookup<impl FnMut(&str) -> Result<String, VarError>>,
+    log_filter: Origin,
+) -> Result<(StartupConfig, Recorder), String> {
+    parse_with_names(lookup, [], log_filter)
+}
+
+fn parse_with_names(
+    lookup: RegisteredLookup<impl FnMut(&str) -> Result<String, VarError>>,
+    names: impl IntoIterator<Item = String>,
     log_filter: Origin,
 ) -> Result<(StartupConfig, Recorder), String> {
     let input = RefCell::new(CapturedInput::new(lookup));
     let config = StartupConfig::parse(
         |name| input.borrow_mut().read(name),
+        names,
         &|name, origin| input.borrow_mut().observe_selection(name, origin),
         Some(&mut |kind, name| input.borrow_mut().billing_credential(kind, name)),
     )?;
@@ -265,6 +293,28 @@ fn parse_from(
         } else {
             recorder.mark(setting, State::NotApplicable(Reason::ConditionDisabled));
         }
+    }
+    if let Some(origin) = reads.origin(&NUMBERED_FEATURE_BUNDLES) {
+        recorder.observe_dynamic_secret(&NUMBERED_FEATURE_BUNDLES, origin);
+    } else {
+        recorder.mark(
+            &NUMBERED_FEATURE_BUNDLES,
+            State::NotApplicable(Reason::ConditionDisabled),
+        );
+    }
+    let switch_source = match &config {
+        StartupConfig::Execution(c) => c.runtime_switch_source,
+        StartupConfig::BackendFree(c) => c.runtime_switch_source,
+    };
+    if let Some(origin) = reads.origin(&CHRONO_RUNTIME_SWITCH_SOURCE) {
+        recorder.resolve_label(
+            &CHRONO_RUNTIME_SWITCH_SOURCE,
+            usize::from(matches!(
+                switch_source,
+                cma_runtime_policy::SourceMode::Platform
+            )),
+            origin,
+        );
     }
     flags::observe(&config, &reads, &mut recorder);
     scalars::observe(&config, &reads, &mut recorder);

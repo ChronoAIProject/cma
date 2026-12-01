@@ -216,7 +216,7 @@ export function ConsoleContent({
         onNavigate={onNavigate}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
-      <AgentAccessPending state={agentAccess.state} onRetry={agentAccess.reload} />
+      <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
     ) : route.kind === 'agent' ? (
       <CharacterColorContext value={located?.sandbox.color}>
         <AgentSurface
@@ -346,7 +346,7 @@ export function ConsoleContent({
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
         phoneTitle="Agent Manager"
-        mainContentId="agent-manager-main"
+        mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
         workspaceDetails={panel !== 'details'}
         detailsOpen={showAgentPanel && panel !== undefined}
@@ -404,7 +404,7 @@ export function ConsoleContent({
             newAgent={
               canStartNewAgent
                 ? {
-                    current:
+                    active:
                       canCreateInScope && (route.kind === 'home' || route.kind === 'agent_manager'),
                     onCreate: () => onCreate?.({ kind: 'new_agent' }),
                     unavailableReason: newAgentUnavailable,

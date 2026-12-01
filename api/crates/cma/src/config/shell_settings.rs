@@ -2,6 +2,11 @@
 use super::*;
 use cma_service_auth::mongodb_authority::MongoAuthorityMode;
 
+pub(crate) enum StartupConfig {
+    Execution(Box<Config>),
+    BackendFree(Box<BackendFreeConfig>),
+}
+
 pub(crate) struct ServerSettings {
     pub bind: SocketAddr,
     pub metrics_bind: SocketAddr,
@@ -130,6 +135,9 @@ pub(crate) struct BackendFreeConfig {
     pub nyxid_proxy: bool,
     pub nyxid_proxy_require_request_proof: bool,
     pub silent_sign_in: bool,
+    pub runtime_switch_source: cma_runtime_policy::SourceMode,
+    pub runtime_switch_writes: bool,
+    pub activity_gateway_audit_subject: Option<layer2_core::SubjectId>,
     pub browser_session_join: bool,
     pub model_budget_writes: bool,
     pub model_request_budget_writes: bool,
@@ -173,6 +181,11 @@ impl BackendFreeConfig {
                 "CHRONO_NYXID_PROXY_REQUIRE_REQUEST_PROOF",
             )?,
             silent_sign_in: flag(&mut lookup, "CHRONO_SILENT_SIGN_IN_ENABLED")?,
+            runtime_switch_source: crate::runtime_policy::source_mode(
+                lookup("CHRONO_RUNTIME_SWITCH_SOURCE")?.as_deref(),
+            )?,
+            runtime_switch_writes: flag(&mut lookup, "CHRONO_RUNTIME_SWITCH_WRITES_ENABLED")?,
+            activity_gateway_audit_subject: super::activity::gateway_audit_subject(&mut lookup)?,
             browser_session_join: browser_session::from_lookup(&mut lookup)?,
             model_budget_writes: flag(&mut lookup, "CHRONO_MODEL_BUDGET_WRITES_ENABLED")?,
             model_request_budget_writes: flag(

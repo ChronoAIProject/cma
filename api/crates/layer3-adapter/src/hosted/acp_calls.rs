@@ -1,5 +1,5 @@
 //! RPC response deadlines advance only when startup output is durably acknowledged.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE, SIGN_IN_DEADLINE};
 use crate::hosted::retained_json::JsonFrame;
@@ -84,6 +84,19 @@ impl Bridge {
             None
         };
         let mut waiting = self.begin(method, params).await?;
+        let initialize = (method == "initialize").then(|| {
+            let attempt_id = uuid::Uuid::new_v4();
+            let sent_at = Instant::now();
+            tracing::info!(
+                parent: None,
+                event = "acp_startup",
+                phase = "initialize_request_sent",
+                agent_sha256 = %self.agent_correlation_digest,
+                %attempt_id,
+                "ACP initialize request sent"
+            );
+            (attempt_id, sent_at)
+        });
         let waiting = async {
             let lost = |_| {
                 make(
@@ -117,14 +130,27 @@ impl Bridge {
         };
         // Progress is durable ACK progress, never merely producer activity. An
         // absolute bound still limits a peer that keeps emitting output forever.
-        tokio::time::timeout(SIGN_IN_DEADLINE, waiting)
+        let frame = tokio::time::timeout(SIGN_IN_DEADLINE, waiting)
             .await
             .map_err(|_| {
                 make(
                     AdapterError::Unavailable,
                     format_args!("{method} exceeded its recovery deadline"),
                 )
-            })?
+            })??;
+        if let Some((attempt_id, sent_at)) = initialize {
+            tracing::info!(
+                parent: None,
+                event = "acp_startup",
+                phase = "initialize_reply_received",
+                agent_sha256 = %self.agent_correlation_digest,
+                %attempt_id,
+                elapsed_ms = sent_at.elapsed().as_millis(),
+                outcome = if frame.get("error").is_some() { "error" } else { "ok" },
+                "ACP initialize reply received"
+            );
+        }
+        Ok(frame)
     }
 }
 

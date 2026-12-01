@@ -67,6 +67,7 @@ mod tests {
                     }
                     .map(str::to_owned))
                 },
+                [],
                 |key, source| observations.push((key.to_owned(), source)),
             )
             .unwrap();

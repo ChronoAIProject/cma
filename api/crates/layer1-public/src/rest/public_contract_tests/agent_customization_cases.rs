@@ -43,6 +43,19 @@ struct RuntimeSupport(bool, bool, bool);
 
 #[async_trait]
 impl AgentModelRuntimeSupport for RuntimeSupport {
+    async fn observe(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<crate::rest::ModelRuntimeStatus, layer2_core::sandbox::RuntimeCapacityError> {
+        Ok(
+            if AgentModelRuntimeSupport::checked_supported(self, sandbox).await? {
+                crate::rest::ModelRuntimeStatus::Supported
+            } else {
+                crate::rest::ModelRuntimeStatus::Unsupported
+            },
+        )
+    }
+
     async fn checked_supported(
         &self,
         _: &Sandbox,

@@ -51,7 +51,7 @@ async fn finish_turn(store: &Arc<MongoSandboxStore>, agent: &Agent) {
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await

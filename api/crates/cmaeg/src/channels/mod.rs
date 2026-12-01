@@ -30,6 +30,7 @@ pub mod routing_update;
 pub mod source_check;
 pub(crate) mod state;
 mod test_turn;
+pub(crate) mod update_replay;
 pub mod write_gate;
 
 pub use definition::{

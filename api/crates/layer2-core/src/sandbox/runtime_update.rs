@@ -336,7 +336,7 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
     })
 }
 
-fn valid_version(value: &str) -> bool {
+pub(super) fn valid_version(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 fn invalid() -> SandboxModelError {

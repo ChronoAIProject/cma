@@ -156,7 +156,7 @@ async fn exercise_settlement(
                     &agent.id,
                     1,
                     &mut assembly,
-                    output(
+                    &output(
                         1,
                         ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                             ContentChunk::new(ContentBlock::from("retained prefix")),
@@ -171,7 +171,7 @@ async fn exercise_settlement(
                     &agent.id,
                     1,
                     &mut assembly,
-                    output(2, boundary_effect),
+                    &output(2, boundary_effect),
                     layer2_core::now_rfc3339(),
                 )
                 .await
@@ -184,7 +184,7 @@ async fn exercise_settlement(
                             &agent.id,
                             1,
                             &mut assembly,
-                            output(
+                            &output(
                                 cursor,
                                 ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                                     ContentChunk::new(ContentBlock::from(std::mem::take(
@@ -201,7 +201,7 @@ async fn exercise_settlement(
                             &agent.id,
                             1,
                             &mut assembly,
-                            output(
+                            &output(
                                 cursor + 1,
                                 ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
                                     AvailableCommandsUpdate::new(vec![]),
@@ -219,7 +219,7 @@ async fn exercise_settlement(
                         &agent.id,
                         1,
                         &mut assembly,
-                        output(
+                        &output(
                             final_cursor,
                             ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
                                 AvailableCommandsUpdate::new(vec![]),
@@ -390,7 +390,7 @@ async fn exercise_settlement(
                     &agent.id,
                     1,
                     &mut assembly,
-                    output(
+                    &output(
                         3,
                         ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
                             AvailableCommandsUpdate::new(vec![]),

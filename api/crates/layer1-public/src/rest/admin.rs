@@ -35,6 +35,7 @@ pub mod effective_config;
 mod pending_homes;
 pub(super) mod profiles;
 pub(super) mod runtime_migration;
+pub mod runtime_switches;
 pub(super) mod runtime_update;
 pub(super) mod sandboxes;
 pub(super) mod settings;

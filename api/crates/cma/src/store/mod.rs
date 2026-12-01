@@ -201,6 +201,7 @@ mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod retirement_stop_wake;
 mod retirement_wake;
+pub(crate) mod runtime_switches;
 mod sandbox_admission;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;

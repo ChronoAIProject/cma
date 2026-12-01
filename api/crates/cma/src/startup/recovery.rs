@@ -255,3 +255,27 @@ async fn retry_delay(gate: &Gate, backoff: Duration) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) async fn supervise_fixture(
+    config: &Config,
+    listener: TcpListener,
+) -> Result<(), String> {
+    let settings = effective_config::Publication::empty();
+    // The disposable provider has no native pools. Keep all recovery and
+    // membership transitions on the same path as the process listener.
+    NO_NATIVE_WARM_POOL_FIXTURE
+        .scope(
+            (),
+            serve_on(
+                listener,
+                config.clone(),
+                &settings,
+                telemetry::task_cohort::Cache::default(),
+                Instant::now(),
+                #[cfg(feature = "qualification-hooks")]
+                None,
+            ),
+        )
+        .await
+}

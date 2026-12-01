@@ -4,6 +4,7 @@ import { PERMISSION_CHOICES } from './permissionModes';
 
 type Effort = AgentSettingsView['reasoning_effort'];
 type Permission = AgentSettingsView['permission_mode'];
+const PROVIDER_DEFAULT = 'Provider default';
 
 /**
  * Every effort level the settings contract accepts, in order.
@@ -46,7 +47,7 @@ function modelNames(models: readonly AgentModelOption[]): Map<string, string> {
 
 /** The catalog's name for a model, disambiguated with its ID when needed. */
 export function modelLabel(models: readonly AgentModelOption[], model: string): string {
-  return modelNames(models).get(model) ?? model;
+  return model === '' ? PROVIDER_DEFAULT : (modelNames(models).get(model) ?? model);
 }
 
 /**
@@ -61,9 +62,12 @@ export function modelEntries(models: readonly AgentModelOption[], current: strin
       : [
           {
             id: current,
-            label: current,
+            label: current === '' ? PROVIDER_DEFAULT : current,
             disabled: true,
-            reason: 'Current model is not in the available catalog.',
+            reason:
+              current === ''
+                ? 'The runtime chooses the model.'
+                : 'Current model is not in the available catalog.',
           },
         ]),
     ...models.map((model) => ({

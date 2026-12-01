@@ -105,24 +105,11 @@ impl AgentWorker {
                         updates_open = false;
                         continue;
                     };
-                    // Reliable frames are bounded at the retained runtime journal and
-                    // adapter ingress. Replaying more than 256 is valid after a detach.
-                    if !matches!(&update, ConversationUpdate::RuntimeOutput { .. }) {
-                        received += 1;
-                    }
-                    if received > UPDATE_BUFFER {
-                        return Err(WorkerFailure::terminal("agent_startup_update_limit", "runtime emitted too many startup updates"));
-                    }
-                    match update {
-                        ConversationUpdate::SignInRequired { url, code, message } => {
-                            self.record_startup_notice(agent, sandbox, AgentLogKind::SignInRequired { url, code, message }, now + started.elapsed()).await?;
-                        }
-                        ConversationUpdate::RetainedEffect(ref effect)
-                            if matches!(effect.effect(), ConversationUpdate::SignInRequired { .. }) => {
-                            let ConversationUpdate::SignInRequired { url, code, message } = effect.effect() else { unreachable!() };
-                            self.record_startup_notice(agent, sandbox, AgentLogKind::SignInRequired { url: url.clone(), code: code.clone(), message: message.clone() }, now + started.elapsed()).await?;
-                        }
-                        other => buffered.push(other),
+                    if let Some(notice) = classify_startup_update(&update, &mut received)? {
+                        self.record_startup_notice(agent, sandbox, notice, now + started.elapsed())
+                            .await?;
+                    } else {
+                        buffered.push(update);
                     }
                 }
                 opened = &mut opening => {
@@ -179,6 +166,35 @@ impl AgentWorker {
             .await?;
         Ok(agent)
     }
+}
+
+fn classify_startup_update(
+    update: &ConversationUpdate,
+    received: &mut usize,
+) -> Result<Option<AgentLogKind>, WorkerFailure> {
+    let delivery = update.delivery();
+    // Reliable frames are bounded at the retained runtime journal and
+    // adapter ingress. Replaying more than 256 is valid after a detach.
+    if delivery.receipt.is_some() {
+        return Ok(None);
+    }
+    *received += 1;
+    if *received > UPDATE_BUFFER {
+        return Err(WorkerFailure::terminal(
+            "agent_startup_update_limit",
+            "runtime emitted too many startup updates",
+        ));
+    }
+    Ok(match delivery.effect {
+        Some(ConversationUpdate::SignInRequired { url, code, message }) => {
+            Some(AgentLogKind::SignInRequired {
+                url: url.clone(),
+                code: code.clone(),
+                message: message.clone(),
+            })
+        }
+        _ => None,
+    })
 }
 
 fn prepend_updates(
@@ -238,5 +254,79 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(1), upstream.closed())
             .await
             .expect("detaching the consumer releases an otherwise idle upstream receiver");
+    }
+
+    #[test]
+    fn admitted_retained_runtime_output_bypasses_startup_limit_and_keeps_receipt() {
+        use layer3_adapter::ingress_budget::{
+            AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+        };
+        use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
+
+        let root = IngressBudget::new(512 * 1024);
+        let plan = |n| AllocationPlan::new("startup open fixture", &[n]).unwrap();
+        let policy = IngressOwnershipPolicy::new(
+            root,
+            ClassBounds::new(512 * 1024, plan(16 * 1024), plan(16 * 1024)).unwrap(),
+        )
+        .unwrap();
+        let (ack, _rx) = mpsc::channel(1);
+        let mut received = 0;
+
+        for cursor in 1..=(UPDATE_BUFFER as u64 + 10) {
+            let effect = (cursor == 1).then(|| {
+                RuntimeOutputUpdate::new(
+                    ConversationUpdate::SignInRequired {
+                        url: "https://example.invalid/receipted".into(),
+                        code: Some("RECEIPTED".into()),
+                        message: None,
+                    },
+                    true,
+                )
+            });
+            let admitted = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::from_admitted(
+                policy
+                    .reserve(IngressClass::Data, plan(1024))
+                    .unwrap()
+                    .initialize(|| ConversationUpdate::RuntimeOutput {
+                        receipt: RuntimeOutputReceipt::new(
+                            RuntimeOutputSource {
+                                stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+                                cursor,
+                                native_conversation_id: "conversation-1".into(),
+                                payload_sha256: format!("{cursor:064x}"),
+                            },
+                            ack.clone(),
+                        ),
+                        update: effect,
+                    }),
+            ));
+            // Admitted RuntimeOutput (even wrapping SignInRequired) must be buffered for receipt ACK.
+            assert!(classify_startup_update(&admitted, &mut received)
+                .unwrap()
+                .is_none());
+            assert_eq!(received, 0);
+        }
+
+        // Unreceipted RetainedEffect(SignInRequired) is recorded as a startup notice and counted.
+        let retained_notice = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::new(
+            ConversationUpdate::SignInRequired {
+                url: "https://example.invalid/bootstrap".into(),
+                code: Some("BOOT".into()),
+                message: None,
+            },
+            true,
+        ));
+        assert!(matches!(
+            classify_startup_update(&retained_notice, &mut received).unwrap(),
+            Some(AgentLogKind::SignInRequired { code, .. }) if code.as_deref() == Some("BOOT")
+        ));
+        assert_eq!(received, 1);
+
+        // Exceeding UPDATE_BUFFER on unreceipted frames still fails terminally.
+        received = UPDATE_BUFFER;
+        let err = classify_startup_update(&ConversationUpdate::Lost { frames: 1 }, &mut received)
+            .unwrap_err();
+        assert!(err.to_string().contains("agent_startup_update_limit"));
     }
 }

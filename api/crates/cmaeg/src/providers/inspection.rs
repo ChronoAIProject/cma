@@ -17,8 +17,27 @@ pub struct ConversationInspection {
     pub agent_id: String,
     pub state: String,
     pub agent_status: Option<String>,
+    #[serde(default, skip_serializing)]
+    #[schema(ignore)]
+    pub(crate) reset_advice: Option<ResetAdvice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_drift: Option<BindingProfileDrift>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ResetAdvice {
+    pub eligible: bool,
+    #[schema(required = true)]
+    pub reason: Option<String>,
+}
+
+impl ResetAdvice {
+    pub(crate) fn blocked(reason: &str) -> Self {
+        Self {
+            eligible: false,
+            reason: Some(reason.into()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]

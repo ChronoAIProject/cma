@@ -89,30 +89,39 @@ export function FileExplorerFrame({
 
 export function FileExplorerAlerts({
   error,
+  renameRefreshFailed,
   notice,
   downloading,
   confirm,
+  restoreFocus,
   onDismissError,
   onDismissNotice,
   onCancel,
   onConfirm,
 }: {
   readonly error?: string;
+  readonly renameRefreshFailed: boolean;
   readonly notice?: string;
   readonly downloading: boolean;
   readonly confirm?: string;
+  readonly restoreFocus: () => void;
   readonly onDismissError: () => void;
   readonly onDismissNotice: () => void;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
+  const dismiss = (close: () => void) => {
+    // Move focus before the active Dismiss button is removed.
+    restoreFocus();
+    close();
+  };
   return (
     <>
       {error ? (
         <Alert
           tone="error"
           actions={
-            <Button size="sm" onClick={onDismissError}>
+            <Button size="sm" onClick={() => dismiss(onDismissError)}>
               Dismiss
             </Button>
           }
@@ -124,13 +133,16 @@ export function FileExplorerAlerts({
         <Alert
           tone="success"
           actions={
-            <Button size="sm" onClick={onDismissNotice}>
+            <Button size="sm" onClick={() => dismiss(onDismissNotice)}>
               Dismiss
             </Button>
           }
         >
           {notice}
         </Alert>
+      ) : null}
+      {renameRefreshFailed ? (
+        <Alert tone="error">Directory refresh failed. Use Refresh files to try again.</Alert>
       ) : null}
       {downloading ? <p role="status">Downloading file…</p> : null}
       {confirm ? (

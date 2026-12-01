@@ -63,6 +63,7 @@ declare_flags! {
     CHRONO_AGENT_ENVIRONMENT_ASYNC_ENABLED => Execution, |c: &Config| Some(c.features.agent_environment_async), |_| None;
     CHRONO_AGENT_EVENT_PAGE_SINGLE_FENCE_ENABLED => Execution, |c: &Config| Some(c.features.single_fence_event_pages), |_| None;
     CHRONO_AGENT_EVENT_STREAM_WAKE_ENABLED => Execution, |c: &Config| Some(c.features.agent_event_stream_wake), |_| None;
+    CHRONO_AGENT_FILE_RENAME_ENABLED => Execution, |c: &Config| Some(c.features.agent_file_rename), |_| None;
     CHRONO_AGENT_FILE_PREVIEW_PEER_IDENTITY_ENABLED => Execution, |c: &Config| Some(c.features.agent_file_preview_peer_identity), |_| None;
     CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED => Execution, |c: &Config| Some(c.features.agent_file_read_timings), |_| None;
     CHRONO_AGENT_FILE_SINGLE_EXCHANGE_ENABLED => Execution, |c: &Config| Some(c.features.agent_file_single_exchange), |_| None;
@@ -178,6 +179,7 @@ declare_flags! {
     CHRONO_RUNTIME_PERMISSION_BOUNDS_ENABLED => Execution, |c: &Config| Some(c.features.bounded_permission_state), |_| None;
     CHRONO_RUNTIME_POINTER_ENABLED => Execution, |c: &Config| Some(c.runtime.runtime_pointer.as_ref().is_some_and(|p| p.can_follow())), |_| None;
     CHRONO_RUNTIME_RAW_OUTPUT_BOUNDS_ENABLED => Execution, |c: &Config| Some(c.features.bounded_raw_output), |_| None;
+    CHRONO_RUNTIME_SWITCH_WRITES_ENABLED => Serve, |c: &Config| Some(c.runtime_switch_writes), |c: &BackendFreeConfig| Some(c.runtime_switch_writes);
     CHRONO_RUNTIME_SHARED_OUTPUT_ENABLED => Execution, |c: &Config| Some(c.features.shared_runtime_output), |_| None;
     CHRONO_RUNTIME_UPDATE_RELAY_BOUNDED_ENABLED => Execution, |c: &Config| Some(c.features.bounded_update_relay), |_| None;
     CHRONO_RUNTIME_UPDATE_REOPEN_OUTPUT_REFUSAL_ENABLED => Execution, |c: &Config| Some(c.features.reopen_output_refusal_enabled), |_| None;
