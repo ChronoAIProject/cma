@@ -7,7 +7,7 @@ use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SubjectId;
 
-use crate::sandbox::fenced_timeout::OperationContext;
+use super::fenced_timeout::OperationContext;
 
 /// A settlement wake prompts a review of durable debt. It grants no authority
 /// to call the receiver or publish a terminal parent.

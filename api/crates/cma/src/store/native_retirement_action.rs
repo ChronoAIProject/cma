@@ -1,6 +1,6 @@
 //! Local retirement companions and readers for historical runtime custody.
 use crate::sandbox::native_retire::{
-    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    mark_home_released, RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
 use crate::store::sandbox_transactions::atomic_retire::{
     publish_in_transaction, seal_in_transaction,
@@ -17,12 +17,10 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
 use super::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, start_transaction, CommitOutcome,
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
-use super::sandboxes::read_sandbox;
 
 pub(super) const FIELD: &str = "native_retirement_action_v1";
 pub(crate) mod capture;
@@ -31,9 +29,7 @@ mod parent_write;
 pub(super) use parent_write::preserve_custody;
 mod reconciliation;
 mod transaction;
-pub(in crate::store) use capture::{
-    debt_writer_error, validate_expected_debts, RetirementInventory,
-};
+pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use transaction::slot_release_origin;
 
@@ -163,42 +159,6 @@ fn participants(
     Ok(children)
 }
 
-impl MongoSandboxStore {
-    pub(crate) async fn retirement_observation(
-        &self,
-        id: &SandboxId,
-    ) -> Result<Option<(RetirementObservation, RetirementFences)>, SandboxStoreError> {
-        let row = self
-            .sandboxes
-            .find_one(doc! {"_id": id.as_str()})
-            .projection(doc! {OBSERVATION:1, CHILD_WRITE_FENCE:1, WORKSPACE_ADMISSION_FENCE:1})
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(unavailable)?;
-        let Some(row) = row else { return Ok(None) };
-        observation_from(&row)?
-            .map(|observation| writer_fences(&row).map(|fences| (observation, fences)))
-            .transpose()
-    }
-
-    pub(crate) async fn retirement_action(
-        &self,
-        id: &SandboxId,
-    ) -> Result<Option<RetirementAction>, SandboxStoreError> {
-        let row = self
-            .sandboxes
-            .find_one(doc! {"_id": id.as_str()})
-            .projection(doc! {FIELD:1})
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(unavailable)?;
-        row.as_ref()
-            .map(action_from)
-            .transpose()
-            .map(Option::flatten)
-    }
-}
-
 pub(super) fn action_from(row: &Document) -> Result<Option<RetirementAction>, SandboxStoreError> {
     row.get(FIELD)
         .cloned()
@@ -210,50 +170,77 @@ pub(super) fn action_from(row: &Document) -> Result<Option<RetirementAction>, Sa
         .transpose()
 }
 
-fn observation_from(row: &Document) -> Result<Option<RetirementObservation>, SandboxStoreError> {
-    row.get(OBSERVATION)
-        .cloned()
-        .map(|observation| {
-            mongodb::bson::deserialize_from_bson(observation).map_err(|_| {
-                SandboxStoreError::Corrupt("native retirement receiver is invalid".into())
-            })
-        })
-        .transpose()
-}
-
-fn writer_fences(row: &Document) -> Result<RetirementFences, SandboxStoreError> {
-    let mut fences = [None, None];
-    for (index, key) in [CHILD_WRITE_FENCE, WORKSPACE_ADMISSION_FENCE]
-        .into_iter()
-        .enumerate()
-    {
-        fences[index] = match row.get(key) {
-            None => None,
-            Some(mongodb::bson::Bson::Int64(value)) if *value >= 0 => Some(*value),
-            Some(mongodb::bson::Bson::Int32(value)) if *value >= 0 => Some(i64::from(*value)),
-            Some(_) => {
-                return Err(SandboxStoreError::Corrupt(
-                    "retirement writer fence is invalid".into(),
-                ))
-            }
-        };
-    }
-    Ok(fences)
-}
-
-fn encoded(action: &RetirementAction) -> Result<mongodb::bson::Bson, SandboxStoreError> {
-    record_bson(action).map_err(SandboxStoreError::Corrupt)
-}
-
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
 pub(super) fn retryable_body_error(error: &mongodb::error::Error) -> bool {
-    is_transient(error)
-        || error
-            .get_custom::<capture::OutboxIdentityCollision>()
-            .is_some()
+    is_transient(error) || error.get_custom::<OutboxIdentityCollision>().is_some()
+}
+
+#[derive(Debug)]
+struct OutboxIdentityCollision(mongodb::error::Error);
+
+pub(in crate::store) fn debt_writer_error(
+    error: crate::store::outbox_debts::WriterError,
+) -> crate::store::sandbox_transactions::ApplyError {
+    use crate::store::outbox_debts::WriterError;
+    use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
+    match error {
+        WriterError::Mongo(error) if is_outbox_identity_collision(&error) => {
+            RetirementApplyError::Driver(mongodb::error::Error::custom(OutboxIdentityCollision(
+                error,
+            )))
+        }
+        WriterError::Mongo(error) => RetirementApplyError::Driver(error),
+        WriterError::StaleFence | WriterError::Superseded => {
+            RetirementApplyError::Domain(SandboxStoreError::Conflict)
+        }
+        error => RetirementApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())),
+    }
+}
+
+fn is_outbox_identity_collision(error: &mongodb::error::Error) -> bool {
+    use mongodb::error::{ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
+    let matches = |code, message: &str| {
+        code == 11000
+            && message
+                .split_once(" collection: ")
+                .is_some_and(|(_, constraint)| {
+                    constraint
+                        .split_once(" index: ")
+                        .is_some_and(|(ns, index)| {
+                            ns.rsplit_once('.')
+                                .is_some_and(|(_, name)| name == "outbox_debts")
+                                && index
+                                    .split_once(" dup key:")
+                                    .is_some_and(|(key, _)| matches!(key, "_id_" | "debt_key_1"))
+                        })
+                })
+    };
+    if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
+        return false;
+    }
+    match error.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(write)) => matches(write.code, &write.message),
+        ErrorKind::Command(command) => matches(command.code, &command.message),
+        ErrorKind::InsertMany(batch) if batch.write_concern_error.is_none() => {
+            batch.write_errors.as_ref().is_some_and(|writes| {
+                !writes.is_empty()
+                    && writes
+                        .iter()
+                        .all(|write| matches(write.code, &write.message))
+            })
+        }
+        ErrorKind::BulkWrite(batch) if batch.write_concern_errors.is_empty() => {
+            !batch.write_errors.is_empty()
+                && batch
+                    .write_errors
+                    .values()
+                    .all(|write| matches(write.code, &write.message))
+        }
+        _ => false,
+    }
 }
 
 async fn prepare_terminal_log(
@@ -377,7 +364,7 @@ pub(in crate::store) fn settled_home_fields(
     if let Some(original) = lifecycle.get("home").filter(|home| **home != Bson::Null) {
         let mut home: SandboxHome =
             bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
-        mark_home_released(&mut home, sandbox_id)?;
+        mark_home_released(&mut home, sandbox_id).map_err(transaction::child_error)?;
         fields.insert(
             "record.lifecycle.home",
             record_bson(&home).map_err(transaction::child_error)?,
@@ -387,7 +374,7 @@ pub(in crate::store) fn settled_home_fields(
         let mut homes: Vec<SandboxSupersededHome> =
             bson::deserialize_from_bson(original.clone()).map_err(transaction::child_error)?;
         for entry in &mut homes {
-            mark_home_released(&mut entry.home, sandbox_id)?;
+            mark_home_released(&mut entry.home, sandbox_id).map_err(transaction::child_error)?;
         }
         fields.insert(
             "record.lifecycle.superseded_homes",
@@ -395,33 +382,6 @@ pub(in crate::store) fn settled_home_fields(
         );
     }
     Ok(fields)
-}
-
-fn mark_home_released(
-    home: &mut SandboxHome,
-    sandbox_id: &SandboxId,
-) -> Result<(), crate::store::sandbox_transactions::ApplyError> {
-    home.validate(sandbox_id)
-        .map_err(transaction::child_error)?;
-    let attachment = home.attachment();
-    if let Some(native) = home.native_pool.as_mut() {
-        if native.cleanup.is_none() {
-            native.cleanup = Some(match attachment.as_ref() {
-                Some(attachment) if attachment.receipt.native_authority.is_some() => {
-                    crate::sandbox::home::native_retirement_cleanup(attachment)
-                        .map_err(transaction::child_error)?
-                }
-                _ => layer3_adapter::agent_sandbox::NativePoolCleanup {
-                    request: native.request.clone(),
-                    claim: native.claim.clone(),
-                    members: Vec::new(),
-                },
-            });
-        }
-        native.cleaned = true;
-    }
-    home.released = true;
-    home.validate(sandbox_id).map_err(transaction::child_error)
 }
 
 impl MongoSandboxStore {

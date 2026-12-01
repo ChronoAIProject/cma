@@ -144,3 +144,30 @@ pub(crate) fn native_retirement_cleanup(
     cleanup.validate()?;
     Ok(cleanup)
 }
+
+pub(crate) fn mark_home_released(
+    home: &mut SandboxHome,
+    sandbox_id: &SandboxId,
+) -> Result<(), AdapterError> {
+    let invalid =
+        |error: layer2_core::sandbox::SandboxModelError| AdapterError::Rejected(error.to_string());
+    home.validate(sandbox_id).map_err(invalid)?;
+    let attachment = home.attachment();
+    if let Some(native) = home.native_pool.as_mut() {
+        if native.cleanup.is_none() {
+            native.cleanup = Some(match attachment.as_ref() {
+                Some(attachment) if attachment.receipt.native_authority.is_some() => {
+                    native_retirement_cleanup(attachment)?
+                }
+                _ => NativePoolCleanup {
+                    request: native.request.clone(),
+                    claim: native.claim.clone(),
+                    members: Vec::new(),
+                },
+            });
+        }
+        native.cleaned = true;
+    }
+    home.released = true;
+    home.validate(sandbox_id).map_err(invalid)
+}
