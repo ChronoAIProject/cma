@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -171,6 +171,36 @@ it('keeps the conversation mounted through explicit panel choices and resets on 
   expect(screen.queryByRole('complementary', { name: 'Agent computer' })).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this unsent draft');
   expect(runAgent).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Screen', 'Close computer'],
+  ['Files', 'Close files'],
+])('returns keyboard focus to the Computer button when closing %s', async (tab, closeLabel) => {
+  const actor = userEvent.setup();
+  render(
+    <CmaClientProvider client={agentClient()}>
+      <Console
+        user={OWNER}
+        route={{ kind: 'agent', agentId: 'agt_1' }}
+        onNavigate={vi.fn()}
+        onSignOut={vi.fn()}
+      />
+    </CmaClientProvider>,
+  );
+  const opener = await screen.findByRole('button', { name: 'Show Agent computer' });
+  opener.focus();
+  await actor.keyboard('{Enter}');
+  const computer = within(screen.getByRole('complementary', { name: 'Agent computer' }));
+  const selected = computer.getByRole('tab', { name: tab });
+  selected.focus();
+  await actor.keyboard('{Enter}');
+  computer.getByRole('button', { name: closeLabel }).focus();
+  await actor.keyboard('{Enter}');
+  expect(opener).toHaveAccessibleName('Show Agent computer');
+  expect(opener).toHaveFocus();
+  await actor.tab();
+  expect(screen.getByRole('button', { name: 'More Agent actions' })).toHaveFocus();
 });
 
 import './test/connectedAccounts';
