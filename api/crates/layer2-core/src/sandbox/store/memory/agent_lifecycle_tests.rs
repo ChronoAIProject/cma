@@ -108,6 +108,15 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
     assert_eq!(store.get_agent(&stored.id).await.unwrap(), Some(unchanged));
 }
 
+fn startup_scope<'a>(member: &'a str, buckets: &'a [u16]) -> crate::agent_ownership::WorkScope<'a> {
+    crate::agent_ownership::WorkScope {
+        member_instance_id: member,
+        protocol: crate::agent_ownership::PROTOCOL_VERSION,
+        buckets,
+        placement_revision: 1,
+    }
+}
+
 fn startup_candidate(
     agent: &crate::sandbox::Agent,
 ) -> crate::agent_ownership::ScopedCandidate<crate::AgentId> {
