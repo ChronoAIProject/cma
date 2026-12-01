@@ -240,4 +240,209 @@ mod slots {
         assert!(fixture.supervisor.bridge(SLOT).await.is_none());
         assert!(!fixture.supervisor.config.agent_home(SLOT).exists());
     }
+    #[tokio::test]
+    async fn v4_slot_adoption_resumes_after_home_exchange() {
+        for interruption in 0..3 {
+            resume_historical_adoption(interruption).await;
+        }
+    }
+
+    async fn resume_historical_adoption(interruption: u8) {
+        use crate::supervisor::agent::receipts::{DirectoryIdentity, HomeAdoption, SlotBinding};
+        use layer3_adapter::wire::v4::{CredentialPlan, PrepareAgentResourcesPayload};
+
+        let fixture = Supervisor::slot_fixture().await;
+        let opened = fixture.opened().await.receipt;
+        let original_stream = fixture
+            .supervisor
+            .bridge(SLOT)
+            .await
+            .unwrap()
+            .retained_output
+            .stream_id();
+        fixture.stop(2).await;
+        let mut plan = fixture.open(3, 'c', "1").request.resources;
+        plan.files[0].bytes = b"adopted".to_vec();
+        let operation = "c".repeat(64);
+        let slot = &plan.agent_id;
+        let home = fixture.supervisor.config.agent_home(SLOT);
+        let stage = crate::agent_home::staging_path(&fixture.supervisor.config, SLOT, &operation);
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("profile"), b"adopted").unwrap();
+        crate::conversation::stage_retained(&home, &stage, &opened.conversation_id.0).unwrap();
+        let mut binding = SlotBinding::read(&fixture.supervisor.config, slot)
+            .unwrap()
+            .unwrap();
+        binding.home_adoption = Some(HomeAdoption {
+            operation: operation.clone(),
+            replacement: DirectoryIdentity::inspect(&stage).unwrap().unwrap(),
+            populated: true,
+            stage_attempt: 0,
+            plan_digest: crate::supervisor::agent_resources::slot_home_plan(
+                &operation,
+                plan.clone(),
+            )
+            .request_sha256,
+        });
+        binding.write(&fixture.supervisor.config).unwrap();
+        let record = home.with_file_name("slot.json");
+        let mut historical = serde_json::to_value(&binding).unwrap();
+        historical["home_adoption"]
+            .as_object_mut()
+            .unwrap()
+            .remove("populated");
+        std::fs::write(record, serde_json::to_vec(&historical).unwrap()).unwrap();
+        if interruption > 0 {
+            let temporary = stage.with_extension("exchange");
+            std::fs::rename(&home, &temporary).unwrap();
+            std::fs::rename(&stage, &home).unwrap();
+            std::fs::rename(&temporary, &stage).unwrap();
+        }
+        if interruption == 2 {
+            std::fs::rename(&stage, stage.with_extension("isolated")).unwrap();
+        }
+
+        let adoption = ControlRequest::PrepareAgentResources(Box::new(fixture.request(
+            3,
+            3,
+            PrepareAgentResourcesPayload {
+                rt_op_id: operation.clone(),
+                resources: plan,
+                conversation_id: opened.conversation_id.clone(),
+                credential: CredentialPlan {
+                    value: layer3_adapter::RuntimeCredential::new("fixture"),
+                    custody_generation: Some(1),
+                    github_route: None,
+                },
+                launch: fixture.open(3, 'c', "1").request.launch,
+            },
+        )));
+        let response: ControlResponse = fixture
+            .post("/runtime/control", &adoption)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ControlResponse::PrepareAgentResources(receipt) = response else {
+            panic!("expected prepared-adoption receipt");
+        };
+        assert_eq!(receipt.receipt.rt_op_id, operation);
+        assert_eq!(receipt.receipt.conversation_id, opened.conversation_id);
+        assert_ne!(receipt.receipt.output_stream_id, original_stream);
+        assert_eq!(
+            receipt.receipt.output_stream_id,
+            fixture
+                .supervisor
+                .bridge(SLOT)
+                .await
+                .unwrap()
+                .retained_output
+                .stream_id()
+        );
+        assert_eq!(std::fs::read(home.join("profile")).unwrap(), b"adopted");
+        assert_eq!(
+            std::fs::read(home.join("conversation-effects")).unwrap(),
+            b"loaded\n"
+        );
+        assert!(!stage.exists());
+        fixture.stop(4).await;
+    }
+    #[tokio::test]
+    async fn v4_slot_skill_install_requires_current_home_and_preserves_foreign_stage() {
+        use layer3_adapter::wire::{v4::InstallSkillPayload, FencedRequest};
+        use layer3_adapter::{AgentSkill, AgentSkillInstallRequest, SkillArchive};
+        use sha2::{Digest, Sha256};
+        use std::io::Write as _;
+
+        let fixture = Supervisor::slot_fixture().await;
+        let config = &fixture.supervisor.config;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("SKILL.md", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"skill fixture").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let archive = SkillArchive {
+            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            bytes,
+        };
+        crate::skills::cache_archive(config, &archive).unwrap();
+        let install = AgentSkillInstallRequest::new(
+            AgentSlot::new(SLOT),
+            AgentSkill {
+                id: "fixture-skill".into(),
+                name: None,
+                version: None,
+                archive_sha256: archive.sha256,
+                source_url: "https://example.invalid/skills/fixture".into(),
+            },
+        );
+        let request = |fence, key: char, workspace| {
+            let mut provenance = fixture.provenance(fence);
+            provenance.workspace_id = Some(workspace);
+            ControlRequest::InstallSkill(FencedRequest::new_v4(
+                fence,
+                InstallSkillPayload {
+                    rt_op_id: key.to_string().repeat(64),
+                    install: install.clone(),
+                },
+                provenance,
+            ))
+        };
+        let workspace = fixture.provenance(1).workspace_id.unwrap();
+        let home = config.agent_home(SLOT);
+        assert!(!fixture
+            .post("/runtime/control", &request(1, 'b', workspace.clone()))
+            .await
+            .status()
+            .is_success());
+        assert!(!home.exists());
+        fixture.opened().await;
+        let skills = home.join("skills");
+        std::fs::create_dir_all(&skills).unwrap();
+        let stage = skills.join(format!(".cma-skill-{}", install.request_sha256));
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("owner"), b"preserved").unwrap();
+        assert!(!fixture
+            .post(
+                "/runtime/control",
+                &request(2, 'c', "another-workspace".into())
+            )
+            .await
+            .status()
+            .is_success());
+        let target = skills.join("fixture-skill/SKILL.md");
+        assert!(!target.exists());
+
+        let old_home = home.with_file_name("owned-home");
+        std::fs::rename(&home, &old_home).unwrap();
+        std::fs::create_dir_all(&skills).unwrap();
+        assert!(!fixture
+            .post("/runtime/control", &request(3, 'd', workspace.clone()))
+            .await
+            .status()
+            .is_success());
+        assert!(!target.exists());
+        std::fs::remove_dir(&skills).unwrap();
+        std::fs::remove_dir(&home).unwrap();
+        std::fs::rename(&old_home, &home).unwrap();
+
+        let install_request = request(4, 'e', workspace);
+        for _ in 0..2 {
+            let result: ControlResponse = fixture
+                .post("/runtime/control", &install_request)
+                .await
+                .error_for_status()
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            assert!(matches!(result, ControlResponse::InstallSkill(reply)
+                if reply.authority_fence == 4 && reply.receipt.rt_op_id == "e".repeat(64)));
+        }
+        assert_eq!(std::fs::read(target).unwrap(), b"skill fixture");
+        assert_eq!(std::fs::read(stage.join("owner")).unwrap(), b"preserved");
+        fixture.stop(5).await;
+    }
 }

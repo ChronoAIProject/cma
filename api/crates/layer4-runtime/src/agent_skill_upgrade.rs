@@ -150,13 +150,23 @@ pub(crate) fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallReque
     Ok(())
 }
 
-pub(crate) async fn install(
+#[cfg(test)]
+async fn install(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
 ) -> Result<AgentSkillInstallReceipt> {
+    install_guarded(config, client, request, &|| Ok(())).await
+}
+
+pub(crate) async fn install_guarded(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    request: &AgentSkillInstallRequest,
+    check: &(impl Fn() -> Result<()> + Sync),
+) -> Result<AgentSkillInstallReceipt> {
     crate::agent_skill_install::validate(request)?;
-    let result = replace(config, client, request).await;
+    let result = replace(config, client, request, check).await;
     let evidence = config
         .state_root
         .join("skill-upgrades")
@@ -173,6 +183,7 @@ async fn replace(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
+    check: &(impl Fn() -> Result<()> + Sync),
 ) -> Result<AgentSkillInstallReceipt> {
     let upgrade = request
         .upgrade
@@ -192,6 +203,7 @@ async fn replace(
     // the optional cleanup evidence is damaged. Never report the previous version.
     if tree::receipt_matches(&target, &receipt).unwrap_or(false) {
         let proof = load_proof(&evidence, request).ok().flatten();
+        check()?;
         return finish_published(
             config,
             request,
@@ -205,7 +217,7 @@ async fn replace(
     let evidence = proof_path(config, request)?;
     let proof = match load_proof(&evidence, request).map_err(|_| recovery_conflict())? {
         Some(proof) => proof,
-        None => prepare(config, client, request, &target, &stage, &evidence).await?,
+        None => prepare(config, client, request, (&target, &stage, &evidence), check).await?,
     };
     // Without this request's receipt, only the two proved trees permit exchange.
     // Every other observed state fails terminally with the previous version;
@@ -221,6 +233,7 @@ async fn replace(
     crate::fs_durability::sync_file(&evidence).map_err(|_| recovery_conflict())?;
     crate::fs_durability::sync_parent(&evidence).map_err(|_| recovery_conflict())?;
     root(config, request).map_err(|_| recovery_conflict())?;
+    check()?;
     if tree::exchange(config, request, &stage).is_err()
         && !tree::receipt_matches(&target, &receipt).unwrap_or(false)
     {
@@ -244,15 +257,16 @@ async fn prepare(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
-    target: &Path,
-    stage: &Path,
-    evidence: &Path,
+    paths: (&Path, &Path, &Path),
+    check: &(impl Fn() -> Result<()> + Sync),
 ) -> Result<Proof> {
+    let (target, stage, evidence) = paths;
     let result: Result<Proof> = async {
         let upgrade = request.upgrade.as_ref().expect("upgrade intent checked");
         let receipt = AgentSkillInstallReceipt::from_request(request);
         let candidate = stage.join("new");
         let expected = stage.join("previous");
+        check()?;
         preflight(config, request)?;
         preparation::begin(evidence, request)?;
         retention::prepare(stage)?;
@@ -265,6 +279,7 @@ async fn prepare(
                         "Previous archive is absent from the warm cache and cannot be fetched; restore access to that exact version or its checksum-verified cache before a new attempt.")
                 } else { error }
             })?;
+        check()?;
         point(config, "previous_extracted")?;
         // A profile installation has no marker. Live installations must carry
         // the exact previous receipt; a marker alone never proves its files.
@@ -278,6 +293,7 @@ async fn prepare(
         }
         let previous_tree = previous.digest();
         crate::skills::install_prepared(config, client, &request.skill, &candidate).await?;
+        check()?;
         point(config, "new_extracted")?;
         let new_tree = tree::digest(&candidate, None)?;
         write_new(

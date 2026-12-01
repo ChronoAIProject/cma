@@ -137,15 +137,9 @@ impl SlotProcess {
             SlotCustody::Unconfirmed(Some(cgroup)) => {
                 cgroup.kill_and_wait_empty().await.map_err(finality)?
             }
-            SlotCustody::Unconfirmed(None) => {
-                if let Some(Ok(group)) = self
-                    .bridge
-                    .writer_session_root()
-                    .map(|root| SlotProcessGroup::capture(root, None))
-                {
-                    group.quiesce(siblings).await.map_err(finality)?;
-                }
-            }
+            // The numeric PID has no spawn-time identity. Only the original
+            // child reaper and an independent namespace scan can clear it.
+            SlotCustody::Unconfirmed(None) => {}
         }
         tokio::time::timeout(REAP_TIMEOUT, self.bridge.wait_reaped())
             .await
@@ -343,9 +337,8 @@ impl Supervisor {
             #[cfg(not(target_os = "linux"))]
             let siblings = [];
             process.quiesce(&siblings).await?;
-            if let Some(mut binding) = binding.take() {
-                binding.writer = None;
-                if let Err(refusal) = self.write_slot_binding(permit, binding).await? {
+            if let Some(binding) = binding.take() {
+                if let Err(refusal) = self.clear_slot_writer(permit, binding).await? {
                     return Ok(Err(refusal));
                 }
             }
@@ -362,9 +355,8 @@ impl Supervisor {
             self.browsers.lock().await.remove(slot);
         } else if let Some(writer) = writer {
             self.require_prior_writer_absence(&writer.boot)?;
-            if let Some(mut binding) = binding {
-                binding.writer = None;
-                if let Err(refusal) = self.write_slot_binding(permit, binding).await? {
+            if let Some(binding) = binding {
+                if let Err(refusal) = self.clear_slot_writer(permit, binding).await? {
                     return Ok(Err(refusal));
                 }
             }

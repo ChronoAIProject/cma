@@ -298,7 +298,7 @@ fn interrupted_git_registration(
     Ok(matching)
 }
 
-fn registration_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
+pub(super) fn registration_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
     let file = match crate::agent_attachment::open_at(
         directory,
         name,
@@ -363,14 +363,18 @@ pub(super) fn publish_worktree(
         .take(4097)
         .read_to_string(&mut recorded)
         .map_err(slot_record_io)?;
-    if Path::new(recorded.trim_end()) == canonical {
-        return identity.require(target);
-    }
-    if Path::new(recorded.trim_end()) != stage.join(".git") {
+    let linked = Path::new(recorded.trim_end()) == canonical;
+    if !linked && Path::new(recorded.trim_end()) != stage.join(".git") {
         return Err(invalid_slot_record());
     }
-    if DirectoryIdentity::inspect(target)?.is_none() {
-        identity.require(&stage)?;
+    let already_moved = DirectoryIdentity::inspect(target)?.is_some();
+    let checkout = if already_moved { target } else { &stage };
+    identity.require(checkout)?;
+    super::agent::verify_worktree_publication(config, binding, checkout, &directory, metadata)?;
+    if linked {
+        return identity.require(target);
+    }
+    if !already_moved {
         crate::fs_durability::rename_noreplace(&stage, target).map_err(slot_record_io)?;
     }
     identity.require(target)?;
@@ -426,6 +430,10 @@ mod tests {
         )
         .await
         .unwrap();
+        inspect_staged_worktree(config, &worktree, &stage, &operation, &tree.base_commit)
+            .await
+            .unwrap()
+            .unwrap();
         let registration = slot_registration(&config.home, &worktree, &stage, &operation)
             .unwrap()
             .unwrap();

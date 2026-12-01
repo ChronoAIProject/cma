@@ -35,7 +35,7 @@ impl Supervisor {
         for agent in agents {
             let binding = SlotBinding::read(&self.config, &agent.agent_id);
             match binding {
-                Ok(Some(binding)) if matches_retained_plan(&binding, agent) => {
+                Ok(Some(binding)) if matches_retained_plan(&self.config, &binding, agent) => {
                     if binding
                         .writer
                         .as_ref()
@@ -368,13 +368,31 @@ fn capacity_error(error: CapacityRecoveryError) -> RuntimeError {
     }
 }
 
-fn matches_retained_plan(binding: &SlotBinding, agent: &ReopenAgent) -> bool {
+fn matches_retained_plan(
+    config: &crate::config::RuntimeConfig,
+    binding: &SlotBinding,
+    agent: &ReopenAgent,
+) -> bool {
     binding.home_adoption.is_none()
         && binding.conversation.as_ref() == Some(&agent.conversation_id)
         && binding.resources.as_ref().is_some_and(|resources| {
             resources.agent_id == agent.agent_id
                 && resources.home == agent.home
                 && resources.worktree_path == agent.cwd
+                && matches!(
+                    workspace_removal_paths::inspect_live(
+                        &config.home,
+                        &binding.workspace,
+                        &binding.worktree.workspace
+                    ),
+                    Ok(Presence::Original)
+                )
+                && binding
+                    .home_identity
+                    .is_some_and(|identity| identity.require(Path::new(&agent.home)).is_ok())
+                && binding
+                    .worktree_identity
+                    .is_some_and(|identity| identity.require(Path::new(&agent.cwd)).is_ok())
         })
 }
 

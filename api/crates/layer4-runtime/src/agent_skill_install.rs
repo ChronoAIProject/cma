@@ -126,29 +126,44 @@ pub(crate) fn recover(
     Ok(Some(receipt))
 }
 
+#[cfg(test)]
 pub(crate) async fn install(
     config: &RuntimeConfig,
     client: &reqwest::Client,
     request: &AgentSkillInstallRequest,
 ) -> Result<AgentSkillInstallReceipt> {
+    install_guarded(config, client, request, &|| Ok(())).await
+}
+
+pub(crate) async fn install_guarded(
+    config: &RuntimeConfig,
+    client: &reqwest::Client,
+    request: &AgentSkillInstallRequest,
+    check: &(impl Fn() -> Result<()> + Sync),
+) -> Result<AgentSkillInstallReceipt> {
+    check()?;
     if request.upgrade.is_some() {
-        return crate::agent_skill_upgrade::install(config, client, request).await;
+        return crate::agent_skill_upgrade::install_guarded(config, client, request, check).await;
     }
     if let Some(receipt) = recover(config, request)? {
         return Ok(receipt);
     }
     let parent = root(config, request)?;
     let target = parent.join(&request.skill.id);
-    let staging = parent.join(format!(".cma-skill-{}", request.request_sha256));
-    match std::fs::symlink_metadata(&staging) {
-        Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
-            crate::fs_durability::remove_dir_all(&staging).map_err(io_error)?
-        }
-        Ok(_) => return Err(rejected("skill staging path is not a real directory")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io_error(error)),
-    }
+    let prefix = format!(".cma-skill-{}", request.request_sha256);
+    let reservation = crate::agent_attachment::staging_names(prefix)
+        .find_map(|name| {
+            let path = parent.join(name);
+            match crate::fs_durability::create_dir(&path) {
+                Ok(()) => Some(Ok(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(io_error(error))),
+            }
+        })
+        .ok_or_else(|| rejected("no vacant skill stage"))??;
+    let staging = reservation.join("candidate");
     crate::skills::install_prepared(config, client, &request.skill, &staging).await?;
+    check()?;
     // The archive cannot supply or overwrite our publication proof.
     let receipt = AgentSkillInstallReceipt::from_request(request);
     let mut marker = std::fs::OpenOptions::new()
@@ -168,8 +183,10 @@ pub(crate) async fn install(
     marker.sync_all().map_err(io_error)?;
     crate::fs_durability::sync_tree(&staging).map_err(io_error)?;
     root(config, request)?;
+    check()?;
     rename_new(&staging, &target).map_err(io_error)?;
     crate::fs_durability::sync_parent(&target).map_err(io_error)?;
+    crate::fs_durability::remove_dir(&reservation).map_err(io_error)?;
     Ok(receipt)
 }
 

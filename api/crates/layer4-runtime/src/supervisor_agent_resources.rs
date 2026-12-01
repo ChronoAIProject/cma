@@ -1,13 +1,10 @@
 //! Ordered preparation under the supervisor's existing mutation critical section.
-use super::agent::receipts::{
-    invalid_slot_record, owned_if_present, remove_slot_branch, DirectoryIdentity, SlotBinding,
-};
+use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, SlotBinding};
 use super::agent_validation::publish_worktree;
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
-use crate::workspace_source::trash::{self as workspace_trash, OwnedPath};
 use layer3_adapter::wire::v4::{
     AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, OpenAgentCompletePayload,
     OpenAgentCompleteReceipt, PreparedAgentResources, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
@@ -62,8 +59,35 @@ impl Supervisor {
             return Ok(Err(refusal));
         }
         self.require_credentialed().await?;
-        let installed =
-            crate::agent_skill_install::install(&self.config, &self.http, &request.install).await?;
+        let slot = &request.install.agent_id;
+        let workspace = slot_workspace(permit, slot)?;
+        let binding = SlotBinding::read(&self.config, slot)?.ok_or_else(invalid_slot_record)?;
+        binding.require_workspace(workspace)?;
+        let expected_home = binding.home_identity.ok_or_else(invalid_slot_record)?;
+        let check = || {
+            let current = SlotBinding::read(&self.config, slot)?.ok_or_else(invalid_slot_record)?;
+            if !current.same_writer_lineage(&binding)
+                || current.home_adoption.is_some()
+                || workspace_removal_paths::inspect_live(
+                    &self.config.home,
+                    workspace,
+                    &binding.worktree.workspace,
+                )? != Presence::Original
+            {
+                return Err(invalid_slot_record());
+            }
+            expected_home.require(&self.config.agent_home(slot.as_str()))
+        };
+        let installed = crate::agent_skill_install::install_guarded(
+            &self.config,
+            &self.http,
+            &request.install,
+            &check,
+        )
+        .await?;
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
         Ok(Ok(InstallSkillReceipt {
             rt_op_id: request.rt_op_id,
             installed,
@@ -102,7 +126,8 @@ impl Supervisor {
         if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
             return Ok(Err(refusal));
         }
-        if let Some(binding) = binding {
+        if let Some(mut binding) = binding {
+            binding.writer = None;
             if let Err(refusal) = self
                 .trash_slot_artifacts(permit, &request.rt_op_id, binding)
                 .await?
@@ -136,27 +161,12 @@ impl Supervisor {
     ) -> Fenced<OpenAgentCompleteReceipt> {
         self.require_preparation().await?;
         self.validate_slot_launch_plan(&request.launch)?;
-        let slot = request.resources.agent_id.clone();
         let binding = match self
             .prepare_slot_artifacts(permit, &request.rt_op_id, request.resources)
-            .await
+            .await?
         {
-            Ok(Ok(binding)) => binding,
-            Ok(Err(refusal)) => return Ok(Err(refusal)),
-            Err(error) if !error.retryable => {
-                if let Some(binding) = SlotBinding::read(&self.config, &slot)?
-                    .filter(|binding| binding.operation == request.rt_op_id)
-                {
-                    if let Err(refusal) = self
-                        .trash_slot_artifacts(permit, &request.rt_op_id, binding)
-                        .await?
-                    {
-                        return Ok(Err(refusal));
-                    }
-                }
-                return Err(error);
-            }
-            Err(error) => return Err(error),
+            Ok(binding) => binding,
+            Err(refusal) => return Ok(Err(refusal)),
         };
         let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
         let conversation = match self
@@ -276,16 +286,7 @@ impl Supervisor {
                 Err(refusal) => return Ok(Err(refusal)),
             };
         }
-        let config = self.config.clone();
-        let checkpoint = binding.clone();
-        if let Err(refusal) = self
-            .mutations
-            .mutation_ledger()?
-            .publish_mutation(permit, move || {
-                publish_worktree(&config, &checkpoint, &worktree)
-            })
-            .await?
-        {
+        if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {
             return Ok(Err(refusal));
         }
         if binding.home_identity.is_none() {
@@ -353,7 +354,35 @@ impl Supervisor {
                 expected.require(&home)?;
             }
         }
+        if let Err(refusal) = self.publish_slot_worktree(permit, &binding).await? {
+            return Ok(Err(refusal));
+        }
         Ok(Ok(binding))
+    }
+
+    async fn publish_slot_worktree(
+        &self,
+        permit: &MutationPermit,
+        binding: &SlotBinding,
+    ) -> Fenced<()> {
+        let config = self.config.clone();
+        let expected = binding.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                let current =
+                    SlotBinding::read(&config, &expected.slot)?.ok_or_else(invalid_slot_record)?;
+                if !current.same_writer_lineage(&expected) {
+                    return Err(invalid_slot_record());
+                }
+                let worktree = crate::worktree::expected_path(
+                    &config.home,
+                    &current.worktree.workspace,
+                    &current.worktree.name,
+                );
+                publish_worktree(&config, &current, &worktree)
+            })
+            .await
     }
 
     pub(in crate::supervisor) async fn write_slot_binding(
@@ -365,86 +394,6 @@ impl Supervisor {
         self.mutations
             .mutation_ledger()?
             .publish_mutation(permit, move || binding.write(&config))
-            .await
-    }
-
-    async fn trash_slot_artifacts(
-        &self,
-        permit: &MutationPermit,
-        operation: &str,
-        binding: SlotBinding,
-    ) -> Fenced<()> {
-        let config = self.config.clone();
-        let operation_id = operation.to_owned();
-        let ledger = self.mutations.mutation_ledger()?;
-        let isolated = ledger
-            .publish_mutation(permit, move || {
-                let worktree = crate::worktree::expected_path(
-                    &config.home,
-                    &binding.worktree.workspace,
-                    &binding.worktree.name,
-                );
-                let home = config.agent_home(binding.slot.as_str());
-                let slot_directory = home.parent().expect("agent home has a slot directory");
-                let record =
-                    SlotBinding::read(&config, &binding.slot)?.ok_or_else(invalid_slot_record)?;
-                if record.operation != binding.operation || record.worktree != binding.worktree {
-                    return Err(invalid_slot_record());
-                }
-                let stage = binding.worktree_stage(&config.home)?;
-                let worktree =
-                    owned_if_present(&config.home, &worktree, binding.worktree_identity)?;
-                let stage = binding
-                    .worktree_identity
-                    .map(|identity| owned_if_present(&config.home, &stage, Some(identity)))
-                    .transpose()?
-                    .flatten();
-                let registration = binding
-                    .registration
-                    .as_ref()
-                    .map(|(path, identity)| owned_if_present(&config.home, path, Some(*identity)))
-                    .transpose()?
-                    .flatten();
-                if let Some(actual) = DirectoryIdentity::inspect(&home)? {
-                    if binding.home_identity != Some(actual)
-                        && binding
-                            .home_adoption
-                            .as_ref()
-                            .is_none_or(|adoption| adoption.replacement != actual)
-                    {
-                        return Err(invalid_slot_record());
-                    }
-                } else if let Some(adoption) = &binding.home_adoption {
-                    let stage = crate::agent_home::adoption_stage_path(
-                        &config,
-                        binding.slot.as_str(),
-                        &adoption.operation,
-                        adoption.stage_attempt,
-                    );
-                    owned_if_present(&config.home, &stage, Some(adoption.replacement))?;
-                }
-                let slot_directory = OwnedPath::capture(&config.home, slot_directory)?;
-                for artifact in worktree.into_iter().chain(stage).chain(registration) {
-                    workspace_trash::atomic_move_to_trash(&config.home, &artifact, &operation_id)?;
-                }
-                Ok((binding, slot_directory))
-            })
-            .await?;
-        let (binding, slot_directory) = match isolated {
-            Ok(isolated) => isolated,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
-        }
-        remove_slot_branch(&self.config, &binding).await?;
-        let config = self.config.clone();
-        let operation = operation.to_owned();
-        ledger
-            .publish_mutation(permit, move || {
-                workspace_trash::atomic_move_to_trash(&config.home, &slot_directory, &operation)?;
-                Ok(())
-            })
             .await
     }
 }

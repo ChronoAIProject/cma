@@ -31,16 +31,21 @@ pub(in crate::supervisor) struct SlotBinding {
     pub writer: Option<SlotWriter>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::supervisor) struct HomeAdoption {
     pub operation: String,
     pub replacement: DirectoryIdentity,
     pub plan_digest: String,
-    #[serde(default)]
+    // The preceding format persisted an adoption only after copying the home.
+    #[serde(default = "historical_adoption_populated")]
     pub populated: bool,
     #[serde(default)]
     pub stage_attempt: u32,
+}
+
+fn historical_adoption_populated() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,8 +105,7 @@ impl SlotBinding {
             && self.registration == previous.registration
             && self.conversation == previous.conversation
             && self.writer == previous.writer
-            && self.home_adoption.is_none()
-            && previous.home_adoption.is_none()
+            && self.home_adoption == previous.home_adoption
     }
 
     pub(in crate::supervisor) fn require_workspace(&self, workspace: &str) -> Result<()> {
@@ -240,7 +244,12 @@ impl SlotBinding {
         if &binding.slot != slot {
             return Err(invalid_slot_record());
         }
+        binding.require_resource_paths(home, parent)?;
         Ok(Some(binding))
+    }
+
+    pub(in crate::supervisor) fn remove(config: &RuntimeConfig, slot: &AgentSlot) -> Result<()> {
+        crate::fs_durability::remove_file(&slot_record(config, slot)?).map_err(slot_record_io)
     }
 
     /// The caller holds the admitted slot effect through the publication.

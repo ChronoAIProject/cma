@@ -89,6 +89,12 @@ fn session_fallback_requires_all_remaining_processes_to_be_attributed() {
     assert!(verify_fallback_absence(&live, 1, &siblings).is_err());
     live.remove(&7);
 
+    // An unconfirmed leader never supplies authority over the process now
+    // occupying its PID. Only an independently captured sibling can explain it.
+    assert!(verify_fallback_absence(&live, 1, &[]).is_err());
+    assert!(verify_fallback_absence(&live, 1, &[(5, 99)]).is_err());
+    assert!(verify_fallback_absence(&live, 1, &[(5, 100)]).is_ok());
+
     // A detached child is still live after its original session leader exits.
     live.insert(8, record(8, 1, 8, 104));
     assert!(verify_fallback_absence(&live, 1, &siblings).is_err());

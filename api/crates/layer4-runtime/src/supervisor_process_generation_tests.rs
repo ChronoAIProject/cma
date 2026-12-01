@@ -254,3 +254,230 @@ async fn v4_slot_open_reply_loss_reuses_conversation_and_pid() {
     );
     fixture.stop(2).await;
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
+    use crate::supervisor::agent::receipts::{
+        slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
+    };
+    use crate::supervisor::agent_validation::inspect_staged_worktree;
+    use layer3_adapter::wire::v4::{PreparedAgentResources, OPEN_AGENT_COMPLETE_PATH};
+
+    let fixture = Supervisor::slot_fixture().await;
+    let config = &fixture.supervisor.config;
+    let request = fixture.open(1, 'a', "1");
+    let operation = &request.request.rt_op_id;
+    let plan = &request.request.resources;
+    let stage = worktree_stage(&config.home, operation).unwrap();
+    let tree = crate::worktree::stage_resource(
+        &config.home,
+        config.allow_local_git,
+        &plan.worktree,
+        &plan.base,
+        operation,
+        stage.clone(),
+    )
+    .await
+    .unwrap();
+    inspect_staged_worktree(config, &plan.worktree, &stage, operation, &tree.base_commit)
+        .await
+        .unwrap()
+        .unwrap();
+    let registration = slot_registration(&config.home, &plan.worktree, &stage, operation)
+        .unwrap()
+        .unwrap();
+    let home = config.agent_home(plan.agent_id.as_str());
+    let published =
+        crate::worktree::expected_path(&config.home, &plan.worktree.workspace, &plan.worktree.name);
+    let branch_log = config
+        .home
+        .join(&plan.worktree.workspace)
+        .join(".git/logs/refs/heads")
+        .join(&tree.branch);
+    let prior_log = std::fs::read_to_string(&branch_log).unwrap();
+    SlotBinding {
+        slot: plan.agent_id.clone(),
+        workspace: fixture.provenance(1).workspace_id.unwrap(),
+        worktree: plan.worktree.clone(),
+        operation: operation.clone(),
+        resources: Some(PreparedAgentResources {
+            agent_id: plan.agent_id.clone(),
+            worktree_path: published.to_str().unwrap().into(),
+            branch: tree.branch,
+            base_commit: tree.base_commit,
+            home: home.to_str().unwrap().into(),
+        }),
+        home_identity: None,
+        home_plan_digest: None,
+        home_adoption: None,
+        worktree_identity: DirectoryIdentity::inspect(&stage).unwrap(),
+        worktree_stage_attempt: 0,
+        registration: Some((
+            registration.clone(),
+            DirectoryIdentity::inspect(&registration).unwrap().unwrap(),
+        )),
+        conversation: None,
+        writer: None,
+    }
+    .write(config)
+    .unwrap();
+    std::fs::write(&branch_log, prior_log.replace("CMA slot", "foreign")).unwrap();
+    let refused = fixture.post(OPEN_AGENT_COMPLETE_PATH, &request).await;
+    assert!(!refused.status().is_success());
+    assert_eq!(
+        refused.json::<serde_json::Value>().await.unwrap()["code"],
+        "agent_slot_identity_changed"
+    );
+    assert!(stage.is_dir());
+    assert!(registration.is_dir());
+    assert!(!published.exists());
+    assert!(!home.exists());
+    assert!(fixture
+        .supervisor
+        .bridge(plan.agent_id.as_str())
+        .await
+        .is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer() {
+    use crate::supervisor::agent::receipts::SlotBinding;
+    use layer3_adapter::wire::v4::{ControlRequest, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH};
+    use layer3_adapter::AgentSlot;
+
+    let fixture = Supervisor::slot_fixture().await;
+    fixture.opened().await;
+    let config = &fixture.supervisor.config;
+    let slot = AgentSlot::new("agent-1");
+    let binding = SlotBinding::read(config, &slot).unwrap().unwrap();
+    let process = fixture.supervisor.bridge(slot.as_str()).await.unwrap();
+    let mut other = fixture.open(2, 'f', "1");
+    other.request.resources.agent_id = AgentSlot::new("agent-other");
+    other.request.resources.worktree.name = "agent-other".into();
+    fixture
+        .post(OPEN_AGENT_COMPLETE_PATH, &other)
+        .await
+        .error_for_status()
+        .unwrap();
+    let sibling = fixture.supervisor.bridge("agent-other").await.unwrap();
+    let valid = binding.resources.clone().unwrap();
+    for changed in [
+        layer3_adapter::wire::v4::PreparedAgentResources {
+            agent_id: AgentSlot::new("agent-other"),
+            ..valid.clone()
+        },
+        layer3_adapter::wire::v4::PreparedAgentResources {
+            home: valid.home.to_owned() + "-foreign",
+            ..valid.clone()
+        },
+        layer3_adapter::wire::v4::PreparedAgentResources {
+            worktree_path: valid.worktree_path.to_owned() + "-foreign",
+            ..valid.clone()
+        },
+    ] {
+        let mut corrupt = binding.clone();
+        corrupt.resources = Some(changed);
+        corrupt.write(config).unwrap();
+        let stop = ControlRequest::StopAgent(fixture.request(
+            3,
+            3,
+            StopAgentPayload {
+                rt_op_id: "b".repeat(64),
+                slot: slot.clone(),
+            },
+        ));
+        let response = fixture.post("/runtime/control", &stop).await;
+        assert!(!response.status().is_success());
+        assert_eq!(
+            response.json::<serde_json::Value>().await.unwrap()["code"],
+            "agent_slot_identity_changed"
+        );
+        assert!(!process.is_ended());
+        assert!(!sibling.is_ended());
+    }
+    binding.write(config).unwrap();
+    fixture.stop(4).await;
+    let stop_sibling = ControlRequest::StopAgent(fixture.request(
+        5,
+        5,
+        StopAgentPayload {
+            rt_op_id: "c".repeat(64),
+            slot: AgentSlot::new("agent-other"),
+        },
+    ));
+    fixture
+        .post("/runtime/control", &stop_sibling)
+        .await
+        .error_for_status()
+        .unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_slot_cleanup_refuses_changed_binding_even_with_equal_operation() {
+    use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
+    use crate::supervisor::agent::receipts::{SlotBinding, SlotWriter};
+
+    let fixture = Supervisor::slot_fixture().await;
+    let opened = fixture.opened().await.receipt;
+    fixture.stop(2).await;
+    let supervisor = &fixture.supervisor;
+    let config = &supervisor.config;
+    let slot = &opened.resources.agent_id;
+    let original = SlotBinding::read(config, slot).unwrap().unwrap();
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    let operation = "d".repeat(64);
+    let permit = ledger
+        .admit_mutation(
+            3,
+            Mutation {
+                scope: MutationScope::AgentSlot {
+                    workspace: original.workspace.clone(),
+                    slot: slot.as_str().into(),
+                },
+                action: "purge_agent_slot",
+                rt_op_id: operation.clone(),
+                originating_fence: 3,
+                fingerprint: [0; 32],
+                descendants: Descendants::Preserve,
+                lifetime: MutationLifetime::Home,
+                historical_workspace: None,
+                historical_worktree: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    ledger.begin_mutation(&permit).await.unwrap().unwrap();
+    for writer in [
+        None,
+        Some(SlotWriter {
+            boot: supervisor.boot_id().into(),
+            operation: original.operation.clone(),
+        }),
+    ] {
+        let mut changed = original.clone();
+        changed.home_plan_digest = Some("a".repeat(64));
+        changed.writer = writer;
+        changed.write(config).unwrap();
+        assert_eq!(
+            supervisor
+                .trash_slot_artifacts(&permit, &operation, original.clone())
+                .await
+                .unwrap_err()
+                .code,
+            "agent_slot_identity_changed"
+        );
+        assert!(std::path::Path::new(&opened.resources.worktree_path).is_dir());
+        assert_eq!(
+            std::fs::read(config.agent_home(slot.as_str()).join("profile")).unwrap(),
+            b"retained"
+        );
+        assert!(SlotBinding::read(config, slot)
+            .unwrap()
+            .unwrap()
+            .same_writer_lineage(&changed));
+    }
+}
