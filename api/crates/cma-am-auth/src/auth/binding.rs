@@ -39,6 +39,7 @@ impl AuthState {
             return Ok(None);
         };
         Ok(Some(RequestAuth {
+            effective_config_read: None,
             credential_source: CredentialSource::Binding,
             subject: principal.owner().clone(),
             authorization: principal.caller().authorization,

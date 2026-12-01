@@ -55,9 +55,7 @@ pub(in crate::store) async fn page(
     session: &mut ClientSession,
     request: &AgentTranscriptPageRequest,
 ) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
-    if !store.bounded_transcript_reads
-        && std::env::var("CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED").as_deref() != Ok("true")
-    {
+    if !store.bounded_transcript_reads && !crate::config::effective::late::transcript_fallback() {
         return Ok(None);
     }
     request

@@ -1,4 +1,5 @@
 //! Explicit operator entry points. Never invoked by service startup or a GET.
+use crate::config::effective::operator;
 use std::time::Duration;
 
 use mongodb::{bson::doc, options::ClientOptions, Client};
@@ -28,7 +29,8 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 
 async fn execute(arguments: &[String]) -> Result<Value> {
     let operation = parse::operation(arguments)?;
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    let name =
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     validate_database(&name)?;
     let access = operation.access();
     if matches!(operation, Operation::Role(_)) {
@@ -36,10 +38,9 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     }
     // A linked writer control is not permission to invent its missing DDL.
     authority::require_inventory(access)?;
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
-    let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-        "CHRONO_MONGODB_AUTHORITY_MODE",
-    )?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
+    let mode = operator::mongo_authority()?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;

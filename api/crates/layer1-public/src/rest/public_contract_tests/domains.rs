@@ -10,7 +10,13 @@ use super::super::{
 };
 use super::Scenario;
 
+#[path = "effective_config_cases.rs"]
+mod effective_config_cases;
+
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
+    if let Some(settings) = effective_config_cases::scenario(name) {
+        return Some(settings);
+    }
     let (router, subject, capabilities) = match name {
         "diagnostic_report" => (super::super::browser_telemetry_router(|_| {}), None, vec![]),
         "discovery" => (super::super::router(), None, vec![]),

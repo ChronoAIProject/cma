@@ -1,3 +1,4 @@
+use crate::config::effective::operator;
 use mongodb::{bson::doc, options::ClientOptions, Client};
 
 use super::*;
@@ -36,7 +37,8 @@ async fn execute(arguments: &[String]) -> std::result::Result<serde_json::Value,
     {
         return Err("unsupported provenance progress command");
     }
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    let name =
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     if name.is_empty()
         || name.len() > 63
         || name
@@ -48,10 +50,9 @@ async fn execute(arguments: &[String]) -> std::result::Result<serde_json::Value,
     if argument == "--print-provenance-progress-role" {
         return serde_json::to_value(role(&name)).map_err(|_| "role encoding");
     }
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
-    let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-        "CHRONO_MONGODB_AUTHORITY_MODE",
-    )?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
+    let mode = operator::mongo_authority()?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;

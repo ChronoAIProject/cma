@@ -274,6 +274,7 @@ fn delete_authority_is_only_marked_for_verified_personal_credentials() {
         ),
     ] {
         let request = RequestAuth {
+            effective_config_read: None,
             binding: None,
             credential_source: source,
             subject: SubjectId::new("owner"),

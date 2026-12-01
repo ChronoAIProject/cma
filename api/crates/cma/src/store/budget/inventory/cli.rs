@@ -1,4 +1,5 @@
 use super::{observe, CompleteInventory, Limits, Result};
+use crate::config::effective::operator;
 use crate::store::ledger_census::files;
 use mongodb::{options::ClientOptions, Client};
 use std::{fs, io::Read, os::unix::fs::MetadataExt, path::Path, time::Duration};
@@ -24,9 +25,9 @@ fn destination(arguments: &[String]) -> Result<&Path> {
 pub(crate) async fn command(arguments: &[String]) -> Result<String> {
     let path = destination(arguments)?;
     tokio::time::timeout(Duration::from_secs(75), async {
-        let uri = std::env::var("CHRONO_MONGODB_URI")
+        let uri = operator::read(&operator::CHRONO_MONGODB_URI)
             .map_err(|_| "turn_inventory_configuration_required")?;
-        let name = std::env::var("CHRONO_MONGODB_DATABASE")
+        let name = operator::read(&operator::CHRONO_MONGODB_DATABASE)
             .map_err(|_| "turn_inventory_configuration_required")?;
         let mut options = ClientOptions::parse(uri)
             .await

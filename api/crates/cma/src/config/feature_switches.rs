@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 
+use cma_effective_config::{BundleId, Origin};
+
+use super::bundle::select;
+
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
-const PART_PREFIX: &str = "CHRONO_FEATURE_SWITCHES_";
+pub(super) const PART_PREFIX: &str = "CHRONO_FEATURE_SWITCHES_";
 const MAX_BUNDLE_BYTES: usize = 16 * 1024;
 const MAX_PART_BYTES: usize = 4 * 1024;
 const RETIRED_IMAGE_MANAGER_SWITCH: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
@@ -175,22 +179,28 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_WORK_RETRY_POLICY_ENABLED",
 ];
 
-pub(super) fn env_names() -> impl Iterator<Item = String> {
-    std::env::vars_os().filter_map(|(name, _)| name.into_string().ok())
-}
-
 /// Parse the original bundle and the numbered parts in ascending order. A
 /// standalone setting can override the original bundle. Numbered entries
 /// require one source per switch.
+#[cfg(test)]
 pub(super) fn with_bundle(
-    mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    lookup: impl FnMut(&str) -> Result<Option<String>, String>,
     names: impl IntoIterator<Item = String>,
 ) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
-    let raw = lookup(BUNDLE)?.unwrap_or_default();
-    let mut bundled: BTreeMap<_, _> = parse(BUNDLE, &raw, MAX_BUNDLE_BYTES)?
-        .into_iter()
-        .map(|(key, value)| (key, (value, BUNDLE.to_owned())))
-        .collect();
+    with_observation(lookup, names, |_, _| {})
+}
+
+pub(super) fn with_observation(
+    mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    names: impl IntoIterator<Item = String>,
+    mut observe: impl FnMut(&str, Origin),
+) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
+    let raw = lookup(BUNDLE)?;
+    let mut bundled: BTreeMap<_, _> =
+        parse(BUNDLE, raw.as_deref().unwrap_or_default(), MAX_BUNDLE_BYTES)?
+            .into_iter()
+            .map(|(key, value)| (key, (value, BUNDLE.to_owned())))
+            .collect();
 
     for source in numbered_parts(names)?.into_values() {
         let Some(raw) = lookup(&source)? else {
@@ -211,10 +221,16 @@ pub(super) fn with_bundle(
         }
     }
 
+    observe(BUNDLE, super::bundle::standalone_origin(raw.is_some()));
     // Deployed bundles can carry the old key across an upgrade.
     bundled.remove(RETIRED_IMAGE_MANAGER_SWITCH);
     Ok(move |key: &str| {
-        Ok(lookup(key)?.or_else(|| bundled.get(key).map(|(value, _)| value.clone())))
+        Ok(select(
+            lookup(key)?,
+            bundled.get(key).map(|(value, _)| value),
+            BundleId::FeatureSwitches,
+            |origin| observe(key, origin),
+        ))
     })
 }
 
@@ -287,4 +303,9 @@ fn parse_string(raw: &str) -> Option<(String, Option<&str>)> {
     } else {
         Some((value, Some(rest.strip_prefix(',')?)))
     }
+}
+
+#[cfg(test)]
+pub(super) fn children() -> impl Iterator<Item = &'static str> {
+    SUPPORTED.iter().chain(STRING_SETTINGS).copied()
 }

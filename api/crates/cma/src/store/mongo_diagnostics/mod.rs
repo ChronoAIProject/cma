@@ -79,7 +79,12 @@ pub(super) fn install(
     options: &mut mongodb::options::ClientOptions,
     pool: &'static str,
 ) -> Option<Diagnostics> {
-    let value = std::env::var(crate::config::MONGO_DIAGNOSTICS_ENABLED);
+    use crate::config::effective::late;
+    let value = late::flag(
+        &late::MONGO_DIAGNOSTICS,
+        |value| value,
+        |value| Some(value.as_deref() == Ok("true")),
+    );
     install_configured(options, pool, value.as_deref().ok())
 }
 pub(super) fn install_configured(

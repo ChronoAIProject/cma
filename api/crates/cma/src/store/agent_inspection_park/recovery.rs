@@ -1,5 +1,6 @@
 //! The database operator may requeue one observed park after a receiver repair.
 use super::*;
+use crate::config::effective::operator;
 use mongodb::{Collection, Database};
 
 const UNAVAILABLE: &str = "Agent inspection park recovery unavailable";
@@ -30,9 +31,9 @@ async fn run(agent: &str, retry: Option<&str>) -> Result<serde_json::Value, &'st
     {
         return Err("invalid Agent or inspection park identity");
     }
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| UNAVAILABLE)?;
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| UNAVAILABLE)?;
-    let mode = std::env::var("CHRONO_MONGODB_AUTHORITY_MODE").ok();
+    let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| UNAVAILABLE)?;
+    let name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| UNAVAILABLE)?;
+    let mode = operator::read(&operator::CHRONO_MONGODB_AUTHORITY_MODE).ok();
     let authority = cma_service_auth::mongodb_authority::MongoAuthorityMode::parse(mode.as_deref())
         .map_err(|_| UNAVAILABLE)?;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {

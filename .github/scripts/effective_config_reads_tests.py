@@ -47,6 +47,21 @@ class GateTests(unittest.TestCase):
         self.assertTrue(old)
         self.assertFalse(new)
 
+    def test_only_registered_adapter_can_discover_environment_keys(self):
+        adapter = b"""impl ProcessEnv {
+            fn names_with_prefix(prefix: &str) { prefixed_names(std::env::vars_os(), prefix); }
+        }"""
+        self.assertFalse(gate.read_sites(gate.ADAPTER, adapter))
+        self.assertTrue(gate.read_sites(PROBE, adapter))
+        self.assertTrue(gate.read_sites(gate.ADAPTER, adapter.replace(b"ProcessEnv", b"Other")))
+        self.assertTrue(gate.read_sites(
+            gate.ADAPTER, adapter.replace(b"names_with_prefix", b"unregistered"),
+        ))
+        self.assertTrue(gate.read_sites(gate.ADAPTER, adapter.replace(
+            b"std::env::vars_os()", b"{ let read = std::env::vars_os; read() }",
+        )))
+        self.assertTrue(gate.read_sites(gate.ADAPTER, adapter.replace(b"prefixed_names", b"collect")))
+
     def test_test_attributes_do_not_bless_neighboring_runtime_reads(self):
         cases = gate.read_sites(PROBE, b"""
         #[cfg(test)]
@@ -206,8 +221,8 @@ class GateTests(unittest.TestCase):
 
     def test_macro_read_called_by_the_production_token_provider_is_rejected(self):
         source = (SOURCE_ROOT / PROBE).read_text()
-        original = "std::env::var(&self.0)"
-        self.assertEqual(source.count(original), 1)
+        signature = "async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {"
+        self.assertEqual(source.count(signature), 1)
         macro = """
         macro_rules! probe_input {
             () => {{
@@ -219,7 +234,7 @@ class GateTests(unittest.TestCase):
         """
         start = source.index("\nuse ") + 1
         mutated = (source[:start] + macro + source[start:]).replace(
-            original, '{ let _ = probe_input!(); ' + original + ' }',
+            signature, signature + "\n        let _ = probe_input!();",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

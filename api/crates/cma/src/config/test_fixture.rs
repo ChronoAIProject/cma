@@ -67,6 +67,20 @@ fn configured_with_removed_key(
     overrides: &[(&str, &str)],
     removed_key: Option<&str>,
 ) -> Result<Config, String> {
+    let names = overrides
+        .iter()
+        .filter(|(key, _)| Some(*key) != removed_key)
+        .map(|(key, _)| (*key).to_owned());
+    with_lookup(overrides, removed_key, |lookup| {
+        execution(StartupConfig::from_lookup_with_names(lookup, names)?)
+    })
+}
+
+pub(super) fn with_lookup<T>(
+    overrides: &[(&str, &str)],
+    removed_key: Option<&str>,
+    run: impl FnOnce(&mut dyn FnMut(&str) -> Result<Option<String>, String>) -> Result<T, String>,
+) -> Result<T, String> {
     let secret = TemporaryEntry::file(format!("\n  {TEST_API_KEY}\t\n").as_bytes());
     let mut values = HashMap::from([
         ("CHRONO_AUTH_MODE".to_owned(), "trusted".to_owned()),
@@ -113,10 +127,7 @@ fn configured_with_removed_key(
     if let Some(key) = removed_key {
         values.remove(key);
     }
-    execution(StartupConfig::from_lookup_with_names(
-        |key| Ok(values.get(key).cloned()),
-        values.keys().cloned(),
-    )?)
+    run(&mut |key| Ok(values.get(key).cloned()))
 }
 
 fn execution(startup: StartupConfig) -> Result<Config, String> {

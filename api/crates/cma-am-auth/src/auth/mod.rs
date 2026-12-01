@@ -176,7 +176,10 @@ pub struct AuthState {
     registration_capacity: Option<Arc<dyn registration::RegistrationCapacity>>,
 }
 
+mod settings_read;
+
 pub struct RequestAuth {
+    pub effective_config_read: Option<layer1_public::auth::EffectiveConfigRead>,
     pub binding: Option<layer2_core::sandbox::binding::BindingPrincipal>,
     pub credential_source: layer2_core::resource_access::CredentialSource,
     pub subject: SubjectId,
@@ -376,6 +379,7 @@ impl AuthState {
         }
         match &self.mode {
             AuthMode::Trusted { subject } => Ok(Some(RequestAuth {
+                effective_config_read: None,
                 binding: None,
                 credential_source: layer2_core::resource_access::CredentialSource::Retained,
                 subject: SubjectId::new(subject),

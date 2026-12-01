@@ -23,22 +23,17 @@ impl NyxIdUsageTransport {
     pub(super) fn new(config: &UsageExportConfig) -> Result<Self, String> {
         let tokens: Arc<dyn ProducerTokenProvider> = match &config.client_credentials {
             Some((id, secret)) => {
-                let read = |key| {
-                    std::env::var(key)
-                        .ok()
-                        .filter(|v| !v.trim().is_empty())
-                        .ok_or_else(|| {
-                            "usage producer credential reference unavailable".to_string()
-                        })
-                };
-                ClientCredentialsProvider::new(
-                    &config.base_url,
-                    read(id)?,
-                    read(secret)?,
-                    ProducerScope::Usage,
-                )?
+                let (id, secret) = ProducerScope::Usage.read_client(
+                    id,
+                    secret,
+                    "usage producer credential reference unavailable",
+                )?;
+                ClientCredentialsProvider::new(&config.base_url, id, secret, ProducerScope::Usage)?
             }
-            None => Arc::new(StaticTokenProvider(config.credential_ref.clone())),
+            None => Arc::new(StaticTokenProvider::new(
+                config.credential_ref.clone(),
+                ProducerScope::Usage,
+            )),
         };
         Self::with_tokens(config.base_url.clone(), tokens)
     }

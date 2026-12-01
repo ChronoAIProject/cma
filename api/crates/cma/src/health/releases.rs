@@ -1,3 +1,4 @@
+use crate::config::effective::late;
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -34,7 +35,7 @@ pub(crate) struct Proof {
 
 impl Proof {
     pub(super) fn configured(stores: &MongoStores) -> Result<Option<Self>, String> {
-        let Ok(key) = std::env::var("CHRONO_RUNTIME_POINTER_PROOF_SIGNING_KEY") else {
+        let Ok(key) = late::protected(&late::PROOF_SIGNING_KEY) else {
             return Ok(None);
         };
         let key = URL_SAFE_NO_PAD
@@ -45,21 +46,21 @@ impl Proof {
         let key = Ed25519KeyPair::from_seed_unchecked(&key)
             .map_err(|_| "invalid runtime pointer proof key")?;
         let identity = oidc::Identity::new(
-            std::env::var("CHRONO_RUNTIME_POINTER_GITHUB_REPOSITORY_ID")
+            late::protected(&late::PROOF_REPOSITORY)
                 .map_err(|_| "runtime pointer proof requires the GitHub repository ID")?,
         )?;
-        let environment = std::env::var("CHRONO_ENVIRONMENT")
+        let environment = late::protected(&late::DEPLOYMENT_ENVIRONMENT)
             .ok()
             .filter(|value| matches!(value.as_str(), "staging" | "production"))
             .ok_or("runtime pointer proof requires the deployment environment")?;
-        let build_digest = std::env::var("CHRONO_AM_BUILD_DIGEST")
+        let build_digest = late::protected(&late::BUILD_DIGEST)
             .ok()
             .filter(|digest| crate::runtime_pointer::valid_digest(digest))
             .ok_or("runtime pointer proof requires the Agent Manager build digest")?;
         let source_sha = option_env!("CHRONO_BUILD_SHA")
             .filter(|source| lower_hex(source, 40))
             .ok_or("runtime pointer proof requires a compiled source revision")?;
-        let pod_uid = std::env::var("CHRONO_AM_POD_UID")
+        let pod_uid = late::protected(&late::POD_UID)
             .ok()
             .and_then(|uid| Uuid::parse_str(&uid).ok())
             .ok_or("runtime pointer proof requires the Agent Manager Pod UID")?;

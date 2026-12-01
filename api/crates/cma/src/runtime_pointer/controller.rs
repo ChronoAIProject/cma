@@ -1,4 +1,5 @@
 //! The resolver observes and verifies registry state. Mongo decides what can serve.
+use crate::config::effective::late;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,11 +54,11 @@ impl RuntimePointerController {
             .agent_manager_instance()
             .and_then(|id| uuid::Uuid::parse_str(id).ok())
             .ok_or("runtime pointer requires Agent Manager replica ownership")?;
-        let pod_uid = std::env::var("CHRONO_AM_POD_UID")
+        let pod_uid = late::protected(&late::POD_UID)
             .ok()
             .and_then(|id| uuid::Uuid::parse_str(&id).ok())
             .ok_or("runtime pointer requires CHRONO_AM_POD_UID")?;
-        let build_digest = std::env::var("CHRONO_AM_BUILD_DIGEST")
+        let build_digest = late::protected(&late::BUILD_DIGEST)
             .ok()
             .filter(|digest| super::registry::valid_digest(digest))
             .ok_or("runtime pointer requires a sha256 CHRONO_AM_BUILD_DIGEST")?;

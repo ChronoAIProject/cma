@@ -41,7 +41,9 @@ mod routing;
 #[cfg(test)]
 mod routing_tests;
 pub use routing::{BindingEventRouter, BindingRouteError};
+mod diagnostic_settings;
 mod read_cycle;
+pub use diagnostic_settings::diagnostic_settings;
 mod sender_context;
 mod shared_projection;
 mod stream;

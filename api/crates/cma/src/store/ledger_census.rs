@@ -1,4 +1,5 @@
 //! Explicit read-only cohort census; no service startup, writes or effect authority.
+use crate::config::effective::operator;
 pub(in crate::store) mod files;
 mod observation;
 mod report;
@@ -81,12 +82,9 @@ pub(crate) async fn command(request: &Path, output: &Path) -> Result<()> {
     request.validate()?;
     files::require_parent(output)?;
     let census = tokio::time::timeout(Duration::from_secs(60), async {
-        let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| INVALID)?;
-        let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| INVALID)?;
-        let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-            "CHRONO_MONGODB_AUTHORITY_MODE",
-        )
-        .map_err(|_| INVALID)?;
+        let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| INVALID)?;
+        let name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| INVALID)?;
+        let mode = operator::mongo_authority().map_err(|_| INVALID)?;
         let mut options = ClientOptions::parse(uri).await.map_err(|_| INVALID)?;
         super::transaction_barrier::bind(&mut options, &name);
         options.server_selection_timeout = Some(Duration::from_secs(5));

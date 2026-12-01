@@ -3,4 +3,8 @@
 disallowed-methods = [
   { path = "mongodb::ClientSession::abort_transaction", reason = "use store::transaction_terminal::GuardedTerminal::abort_guarded so cancellation cannot strand the server transaction (#3288)" },
   { path = "mongodb::ClientSession::commit_transaction", reason = "use store::transaction_terminal::GuardedTerminal::commit_guarded so cancellation cannot strand the server transaction (#3288)" },
+  { path = "std::env::var", reason = "read configuration through a registered Agent Manager setting" },
+  { path = "std::env::var_os", reason = "read configuration through a registered Agent Manager setting" },
+  { path = "std::env::vars", reason = "read configuration through a registered Agent Manager setting" },
+  { path = "std::env::vars_os", reason = "read configuration through a registered Agent Manager setting" },
 ]

@@ -62,6 +62,7 @@ pub(super) fn secure_operations(document: &mut utoipa::openapi::OpenApi) {
     for (path, item) in &mut document.paths.paths {
         for (method, operation) in [
             ("get", item.get.as_mut()),
+            ("head", item.head.as_mut()),
             ("put", item.put.as_mut()),
             ("post", item.post.as_mut()),
             ("delete", item.delete.as_mut()),

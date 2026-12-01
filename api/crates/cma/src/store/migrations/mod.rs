@@ -1,4 +1,5 @@
 //! Explicit Agent Manager migration commands; never composed into service startup.
+use crate::config::effective::operator;
 use std::time::Duration;
 
 use mongodb::{bson::doc, options::ClientOptions, Client};
@@ -141,7 +142,8 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 }
 
 fn database_name() -> Result<String> {
-    let database = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    let database =
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     if database.is_empty()
         || database.len() > 63
         || database
@@ -172,10 +174,9 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     } else {
         None
     };
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
-    let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-        "CHRONO_MONGODB_AUTHORITY_MODE",
-    )?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
+    let mode = operator::mongo_authority()?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;

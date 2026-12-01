@@ -23,8 +23,10 @@ static RECORDER: OnceLock<Option<Arc<Recorder>>> = OnceLock::new();
 
 pub(crate) fn configured() -> Option<Arc<Recorder>> {
     RECORDER.get_or_init(|| {
-        let enabled = std::env::var(crate::config::MONGO_DIAGNOSTICS_ENABLED).ok();
-        if !enabled_value(enabled.as_deref()) { return None; }
+        use crate::config::effective::late;
+        let enabled = late::flag(&late::MONGO_DIAGNOSTICS,
+            |value| enabled_value(value.as_deref().ok()), |enabled| Some(*enabled));
+        if !enabled { return None; }
         match Output::start() {
             Ok(output) => Some(Recorder::new(output)),
             Err(_) => {

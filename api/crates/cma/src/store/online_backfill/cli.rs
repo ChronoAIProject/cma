@@ -1,4 +1,5 @@
 use super::{current, sources::SOURCES, start, step, Cohort, Result, COLLECTION, IO};
+use crate::config::effective::operator;
 use mongodb::{
     bson::{doc, Document},
     options::ClientOptions,
@@ -36,7 +37,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
         return Err("supply a backfill progress action");
     };
     let database_name =
-        std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     if database_name.is_empty()
         || database_name.len() > 63
         || matches!(database_name.as_str(), "admin" | "local" | "config")
@@ -54,7 +55,8 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     let id = uuid::Uuid::parse_str(run)
         .map_err(|_| "invalid backfill run UUID")?
         .to_string();
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration unavailable")?;
@@ -90,7 +92,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
 }
 
 fn cohort(kind: &str, database_name: &str) -> Result<Cohort> {
-    let mut lookup = |name: &str| match std::env::var(name) {
+    let mut lookup = |name: &str| match operator::read_for_parser(name) {
         Ok(value) => Ok(Some(value)),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(_) => Err("invalid backfill cohort environment".into()),
@@ -99,7 +101,7 @@ fn cohort(kind: &str, database_name: &str) -> Result<Cohort> {
         "routing" => {
             let deployment = crate::config::deployment_id_from_lookup(&mut lookup)
                 .map_err(|_| "valid routing deployment identity required")?;
-            let allocate_native = match std::env::var("CHRONO_SANDBOX_PROVIDER").as_deref() {
+            let allocate_native = match operator::read(&operator::SANDBOX_PROVIDER).as_deref() {
                 Ok("agent-sandbox") => true,
                 Ok("opensandbox") | Err(std::env::VarError::NotPresent) => false,
                 _ => return Err("an active Sandbox provider is required for routing progress"),
@@ -123,7 +125,7 @@ fn cohort(kind: &str, database_name: &str) -> Result<Cohort> {
             }
             let retained = crate::config::parse_agent_access_retained_origins(&mut lookup)
                 .map_err(|_| "invalid retained Agent access origins")?;
-            let encoded_key = std::env::var("CHRONO_AUTH_ENCRYPTION_KEY")
+            let encoded_key = operator::read(&operator::CHRONO_AUTH_ENCRYPTION_KEY)
                 .map_err(|_| "Agent access signing authority is required")?;
             let key = crate::store::AuthEncryptionKey::from_base64(&encoded_key)
                 .map_err(|_| "invalid Agent access signing authority")?;

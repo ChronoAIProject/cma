@@ -190,6 +190,7 @@ impl AuthState {
         // restricted binding identity cannot retain earlier ambient authority.
         self.require_ordinary_api_credential(credential).await?;
         Ok(RequestAuth {
+            effective_config_read: None,
             binding: None,
             credential_source: CredentialSource::Independent { expires_at },
             subject: verified.subject.clone(),

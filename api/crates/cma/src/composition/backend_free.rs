@@ -14,7 +14,10 @@ use crate::{
 
 mod refusals;
 
-pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
+pub(crate) async fn serve(
+    config: BackendFreeConfig,
+    publication: &crate::startup::effective_config::Publication,
+) -> Result<(), String> {
     if std::env::args().nth(1).as_deref() == Some("--agent-manager-drain") {
         return Err("Agent Manager drain requires a Sandbox execution backend".into());
     }
@@ -22,11 +25,12 @@ pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
     let _metrics_server =
         telemetry::server::Server::start(config.server.metrics_bind, recorder, Default::default())
             .await?;
-    let (router, standing, refresh) = compose(&config).await?;
+    let (router, standing, refresh) = compose_with_snapshot(&config, publication.reader()).await?;
     let app = crate::with_request_context(crate::with_cors(router, config.server.cors_origins));
     let listener = tokio::net::TcpListener::bind(config.server.bind)
         .await
         .map_err(|error| format!("cannot bind {}: {error}", config.server.bind))?;
+    publication.publish();
     tracing::info!(bind = %config.server.bind, "CMA account control plane listening");
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
     if let Some(refresh) = refresh {
@@ -45,8 +49,27 @@ pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
     result
 }
 
+#[cfg(test)]
 pub(crate) async fn compose(
     config: &BackendFreeConfig,
+) -> Result<
+    (
+        Router,
+        tokio::task::JoinHandle<()>,
+        Option<crate::runtime_policy::Refresh>,
+    ),
+    String,
+> {
+    compose_with_snapshot(
+        config,
+        Arc::new(cma_effective_config::StartupSnapshotCell::new()),
+    )
+    .await
+}
+
+async fn compose_with_snapshot(
+    config: &BackendFreeConfig,
+    snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
 ) -> Result<
     (
         Router,
@@ -100,6 +123,9 @@ pub(crate) async fn compose(
     );
     let resources = layer1_public::rest::admin::platform_settings_router(settings)
         .merge(runtime_switch_routes)
+        .merge(layer1_public::rest::admin::effective_config::router(
+            snapshot,
+        ))
         .merge(layer1_public::rest::personal_agent_inventory_router(
             stores.clone(),
         ))

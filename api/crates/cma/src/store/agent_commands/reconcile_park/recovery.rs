@@ -1,5 +1,6 @@
 //! Database-operator inspection and exact retry after repair.
 use super::*;
+use crate::config::effective::operator;
 use crate::store::{
     agents::read_agent,
     durability::majority_collection,
@@ -41,9 +42,9 @@ pub(crate) async fn command(args: &[String]) -> Option<Result<serde_json::Value,
 }
 
 async fn connect(id: &str, retry: Option<&str>) -> Result<serde_json::Value, &'static str> {
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| UNAVAILABLE)?;
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| UNAVAILABLE)?;
-    let mode = std::env::var("CHRONO_MONGODB_AUTHORITY_MODE").ok();
+    let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| UNAVAILABLE)?;
+    let name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| UNAVAILABLE)?;
+    let mode = operator::read(&operator::CHRONO_MONGODB_AUTHORITY_MODE).ok();
     let authority = cma_service_auth::mongodb_authority::MongoAuthorityMode::parse(mode.as_deref())
         .map_err(|_| UNAVAILABLE)?;
     let client = Client::with_uri_str(uri).await.map_err(|_| UNAVAILABLE)?;

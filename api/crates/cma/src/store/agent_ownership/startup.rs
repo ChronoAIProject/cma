@@ -10,9 +10,12 @@ use crate::store::durability::majority_collection;
 
 impl MongoAgentOwnership {
     pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, OwnershipError> {
-        let receiver_diagnostics_enabled = failure::diagnostics_enabled(std::env::var(
-            "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
-        ))?;
+        use crate::config::effective::late;
+        let receiver_diagnostics_enabled = late::flag(
+            &late::OWNERSHIP_DIAGNOSTICS,
+            failure::diagnostics_enabled,
+            |parsed| parsed.as_ref().ok().copied(),
+        )?;
         let database = client.database(name);
         crate::store::schema::initialize_collections(&database, &[MEMBERS, OWNERS])
             .await

@@ -75,6 +75,12 @@ pub(crate) use features::{FeatureFlags, ManagedMachineUpdates};
 pub(crate) use gateway::GatewayConfig;
 mod bot_father;
 mod browser_session;
+mod bundle;
+mod diagnostic_settings;
+pub(crate) mod effective;
+mod input;
+mod startup_parse;
+pub(crate) use diagnostic_settings::log_filter;
 mod documents;
 pub(crate) mod report_views;
 mod sandbox_billing;
@@ -96,7 +102,6 @@ const DEFAULT_BIND: &str = "0.0.0.0:8080";
 const DEFAULT_PUBLIC_URL: &str = "http://localhost:8080";
 const DEFAULT_CORS_ORIGIN: &str = "http://localhost:5173";
 const DEFAULT_DATABASE: &str = "chrono_bot";
-pub(crate) const MONGO_DIAGNOSTICS_ENABLED: &str = "CHRONO_MONGO_DIAGNOSTICS_ENABLED";
 pub(crate) const OBSERVATION_OPEN_TRACE_ENABLED: &str = "CHRONO_OBSERVATION_OPEN_TRACE_ENABLED";
 const DEFAULT_ACTIVITY_RETENTION_DAYS: u64 = 90;
 pub(crate) const REQUIRED_BASELINE_SERVICES: &[&str] = &["chrono-llm-public", "ornn-api"];
@@ -264,8 +269,10 @@ impl Config {
     fn with_provider(
         lookup: impl FnMut(&str) -> Result<Option<String>, String>,
         provider: runtime::Provider,
+        observe: &impl Fn(&str, cma_effective_config::Origin),
+        billing_credential: Option<&mut sandbox_billing::CredentialLookup<'_>>,
     ) -> Result<Self, String> {
-        let mut lookup = repository_runtime_images::with_bundle(lookup)?;
+        let mut lookup = repository_runtime_images::with_observation(lookup, observe)?;
         let shell_settings::ServerSettings {
             bind,
             metrics_bind,
@@ -440,7 +447,10 @@ impl Config {
             usage_export: UsageExportConfig::from_lookup(&mut lookup)?,
             usage_metrics: MetricsConfig::from_lookup(&mut lookup)?,
             usage_measured: sandbox_usage_export::measured_enabled(&mut lookup)?,
-            sandbox_billing: SandboxBillingConfig::from_lookup(&mut lookup)?,
+            sandbox_billing: SandboxBillingConfig::with_credentials(
+                &mut lookup,
+                billing_credential,
+            )?,
             bot_father: BotFatherConfig::from_lookup(&mut lookup)?,
             document_storage,
         })
@@ -451,8 +461,8 @@ impl Config {
 mod validation;
 use validation::{
     parse_canonical_https_origin, parse_networks, parse_service_ids, parse_u64, parse_usize,
-    positive_u32, required, strict_env, validate_cloudflare_networks, validate_mongodb_uri,
-    validate_origin, value_or,
+    positive_u32, required, validate_cloudflare_networks, validate_mongodb_uri, validate_origin,
+    value_or,
 };
 
 #[cfg(test)]

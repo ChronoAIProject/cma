@@ -1,5 +1,6 @@
 //! Explicit private artifact query; no serving initialization or production writes.
 use super::*;
+use crate::config::effective::operator;
 use crate::store::ledger_census::files;
 use mongodb::{options::ClientOptions, Client};
 use std::path::Path;
@@ -9,11 +10,9 @@ pub(crate) async fn command(request: &Path, output: &Path) -> Result<()> {
     let selection: Selection = serde_json::from_slice(&input).map_err(|_| "invalid_selection")?;
     files::require_parent(output)?;
     let report = tokio::time::timeout(Duration::from_secs(20), async {
-        let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database")?;
-        let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database")?;
-        let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-            "CHRONO_MONGODB_AUTHORITY_MODE",
-        )?;
+        let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database")?;
+        let name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database")?;
+        let mode = operator::mongo_authority()?;
         let mut options = ClientOptions::parse(uri).await.map_err(|_| "database")?;
         options.server_selection_timeout = Some(Duration::from_secs(3));
         options.connect_timeout = Some(Duration::from_secs(3));

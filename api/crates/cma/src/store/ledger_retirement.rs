@@ -1,5 +1,6 @@
 //! Read-only service snapshot for runtime retirement preview. Never opens stores
 //! through startup initialization or writes Mongo lifecycle state.
+use crate::config::effective::operator;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path, time::Duration};
 
@@ -28,9 +29,9 @@ pub(crate) async fn command(sandbox: &str, destination: &Path) -> Result<()> {
     if !destination.is_absolute() || destination.file_name().is_none() {
         return Err(OUTPUT);
     }
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| INVALID)?;
-    let database = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| INVALID)?;
-    let mode = std::env::var("CHRONO_MONGODB_AUTHORITY_MODE").ok();
+    let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| INVALID)?;
+    let database = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| INVALID)?;
+    let mode = operator::read(&operator::CHRONO_MONGODB_AUTHORITY_MODE).ok();
     let authority = cma_service_auth::mongodb_authority::MongoAuthorityMode::parse(mode.as_deref())
         .map_err(|_| INVALID)?;
     let snapshot = tokio::time::timeout(Duration::from_secs(60), async {

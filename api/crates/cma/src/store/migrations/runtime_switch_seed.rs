@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{Result, IO};
+use crate::config::effective::operator;
 use crate::store::runtime_switches::{MongoRuntimeSwitchStore, SeedPlan};
 
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -69,7 +70,8 @@ async fn apply(
     let operation_id = parse_id(operation)?;
     let actor = parse_id(actor)?;
     let database = super::database_name()?;
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;

@@ -157,6 +157,7 @@ fn auth(store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
 
 fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
     let identity = RequestAuth {
+        effective_config_read: None,
         binding: None,
         credential_source: source,
         subject: SubjectId::new("owner"),

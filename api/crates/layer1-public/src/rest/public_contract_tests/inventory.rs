@@ -55,7 +55,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
                 .unwrap()
                 .keys()
                 .filter(|method| {
-                    ["get", "post", "put", "patch", "delete"].contains(&method.as_str())
+                    ["get", "head", "post", "put", "patch", "delete"].contains(&method.as_str())
                 })
                 .map(move |method| format!("{} {path}", method.to_ascii_uppercase()))
         })
@@ -70,7 +70,7 @@ fn every_documented_operation_and_named_problem_has_exact_contract_coverage() {
             "OpenAPI must describe shared problem {code}"
         );
     }
-    assert_eq!(inventory.openapi_operations, 352);
+    assert_eq!(inventory.openapi_operations, 354);
     assert_eq!(
         openapi.len(),
         inventory.openapi_operations,

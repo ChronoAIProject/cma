@@ -31,6 +31,7 @@ pub(crate) use activity::{
 pub(super) mod admission;
 pub(super) mod auto_pause;
 pub(super) mod ceilings;
+pub mod effective_config;
 mod pending_homes;
 pub(super) mod profiles;
 pub(super) mod runtime_migration;

@@ -283,7 +283,7 @@ impl ObservationFailures {
             "closing"
         };
         let failure = failure.into();
-        let instance = std::env::var("HOSTNAME")
+        let instance = super::diagnostic_settings::instance_name()
             .ok()
             .map(|name| format!("{:x}", Sha256::digest(name.as_bytes()))[..24].to_owned());
         let now = Instant::now();

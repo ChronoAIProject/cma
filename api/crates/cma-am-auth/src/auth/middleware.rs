@@ -25,19 +25,17 @@ pub async fn attach_subject(
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
-    let account_route = request.uri().path() == "/api/v1/account/deletion"
-        && matches!(request.method().as_str(), "GET" | "POST");
     let runtime_switch_route =
         layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path());
+    let cache_control = super::settings_read::cache_control(&request);
     let mut response = attach_subject_inner(state, request, next).await;
     if runtime_switch_route {
         layer1_public::rest::admin::runtime_switches::private_response(&mut response);
     }
-    if account_route {
-        response.headers_mut().insert(
-            axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("private, no-store"),
-        );
+    if let Some(cache_control) = cache_control {
+        response
+            .headers_mut()
+            .insert(axum::http::header::CACHE_CONTROL, cache_control);
     }
     response
 }
@@ -47,6 +45,9 @@ async fn attach_subject_inner(
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
+    if super::settings_read::unsupported_method(&request) {
+        return next.run(request).await;
+    }
     let lookup = request
         .extensions()
         .get::<axum::extract::MatchedPath>()
@@ -313,6 +314,7 @@ async fn attach_subject_inner(
         {
             request.extensions_mut().insert(proof);
         }
+        super::settings_read::attach(&mut request, resolved.effective_config_read, verified_proxy);
         request.extensions_mut().insert(resolved.authorization);
         request.extensions_mut().insert(resolved.profile);
         request

@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::effective::operator;
 use crate::store::retirement_archive::ArchiveStore;
 use layer2_core::{
     document_artifacts::DocumentBlobStore, sandbox::retirement_archive::RetirementArchiveReceipt,
@@ -84,9 +85,9 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
         .await?;
         return publish(&invocation.output_file, &result);
     }
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| REFUSED)?;
+    let name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| REFUSED)?;
     let mut options = mongodb::options::ClientOptions::parse(
-        std::env::var("CHRONO_MONGODB_URI").map_err(|_| REFUSED)?,
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| REFUSED)?,
     )
     .await
     .map_err(|_| REFUSED)?;
@@ -127,18 +128,19 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
             config.verify_token_file,
         )?)
     };
-    let blobs: Option<Arc<dyn DocumentBlobStore>> = if ["capture", "dry-run", "complete"]
-        .contains(&action)
-    {
-        crate::config::DocumentStorageConfig::from_lookup(&mut |name| Ok(std::env::var(name).ok()))
+    let blobs: Option<Arc<dyn DocumentBlobStore>> =
+        if ["capture", "dry-run", "complete"].contains(&action) {
+            crate::config::DocumentStorageConfig::from_lookup(&mut |name| {
+                Ok(operator::read_for_parser(name).ok())
+            })
             .map_err(|_| REFUSED)?
             .map(crate::document_storage::StorageDocuments::read_only)
             .transpose()
             .map_err(|_| REFUSED)?
             .map(|s| s as Arc<dyn DocumentBlobStore>)
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     match action {
         "dry-run" => {
             let manifest =

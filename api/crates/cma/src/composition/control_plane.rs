@@ -4,6 +4,7 @@ impl ControlPlaneComposition {
     pub(super) async fn assemble(
         config: &Config,
         stores: Arc<MongoStores>,
+        snapshot: Arc<dyn cma_effective_config::SnapshotReader>,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         let (runtime_switch_routes, runtime_switch_refresh) =
@@ -383,7 +384,8 @@ impl ControlPlaneComposition {
             .merge(projections.agent_events_router(config.features, sandbox_lifecycle.updates()))
             .merge(trigger_routes)
             .merge(layer1_public::rest::admin::router(admin))
-            .merge(runtime_switch_routes);
+            .merge(runtime_switch_routes)
+            .merge(rest::admin::effective_config::router(snapshot));
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;
         let resource_routes = suggestion_control::routes(

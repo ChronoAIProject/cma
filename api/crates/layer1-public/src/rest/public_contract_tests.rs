@@ -173,6 +173,7 @@ fn paths() -> Vec<PathBuf> {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|value| value == "json"))
         .collect();
+    paths.push(directory().with_file_name("effective-config-contract.json"));
     paths.sort();
     assert!(
         !paths.is_empty(),

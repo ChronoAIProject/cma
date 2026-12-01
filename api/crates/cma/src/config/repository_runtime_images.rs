@@ -1,6 +1,9 @@
 //! Optional shared environment entry for the independent repository image lists.
 
+use cma_effective_config::{BundleId, Origin};
 use serde::Deserialize;
+
+use super::bundle::select;
 
 const BUNDLE: &str = "CHRONO_REPOSITORY_RUNTIME_IMAGES";
 const PUBLIC: &str = "CHRONO_PUBLIC_REPOSITORY_VERIFIED_RUNTIME_IMAGES";
@@ -13,10 +16,12 @@ struct ImageLists {
     managed: Option<String>,
 }
 
-pub(super) fn with_bundle(
+pub(super) fn with_observation(
     mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    mut observe: impl FnMut(&str, Origin),
 ) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
-    let lists: ImageLists = match lookup(BUNDLE)? {
+    let raw = lookup(BUNDLE)?;
+    let lists: ImageLists = match raw.as_deref() {
         Some(raw) => {
             let invalid =
                 || format!("{BUNDLE} must be a JSON object with public or managed string fields");
@@ -24,16 +29,24 @@ pub(super) fn with_bundle(
             if !raw.trim_start().starts_with('{') {
                 return Err(invalid());
             }
-            serde_json::from_str(&raw).map_err(|_| invalid())?
+            serde_json::from_str(raw).map_err(|_| invalid())?
         }
         None => ImageLists::default(),
     };
+    observe(BUNDLE, super::bundle::standalone_origin(raw.is_some()));
     // Use the existing validators and keep each standalone value authoritative.
     Ok(move |key: &str| {
-        Ok(lookup(key)?.or_else(|| match key {
-            PUBLIC => lists.public.clone(),
-            MANAGED => lists.managed.clone(),
-            _ => None,
-        }))
+        let standalone = lookup(key)?;
+        let bundled = match key {
+            PUBLIC => lists.public.as_ref(),
+            MANAGED => lists.managed.as_ref(),
+            _ => return Ok(standalone),
+        };
+        Ok(select(
+            standalone,
+            bundled,
+            BundleId::RepositoryRuntimeImages,
+            |origin| observe(key, origin),
+        ))
     })
 }

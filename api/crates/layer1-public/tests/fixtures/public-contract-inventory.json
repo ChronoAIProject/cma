@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 352,
+  "openapi_operations": 354,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -372,6 +372,15 @@
         "not_authenticated",
         "operator_service_unavailable",
         "sandbox_not_found"
+      ]
+    },
+    "GET /api/v1/admin/effective-config": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/effective_config.rs# Public handler checks the subject and exact settings grant before snapshot access.",
+      "required_problems": [
+        "effective_config_unavailable",
+        "not_authenticated",
+        "settings_permission_required"
       ]
     },
     "GET /api/v1/admin/settings": {
@@ -1010,6 +1019,16 @@
       "classification": "openapi",
       "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": []
+    },
+    "HEAD /api/v1/admin/effective-config": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/effective_config.rs# Public handler checks the subject and exact settings grant before snapshot access.",
+      "required_problems": [],
+      "non_problem_statuses": {
+        "401": "api/crates/layer1-public/src/rest/admin/effective_config.rs# Public handler checks the subject and exact settings grant before snapshot access.",
+        "403": "api/crates/layer1-public/src/rest/admin/effective_config.rs# Public handler checks the subject and exact settings grant before snapshot access.",
+        "503": "api/crates/layer1-public/src/rest/admin/effective_config.rs# Public handler checks the subject and exact settings grant before snapshot access."
+      }
     },
     "PATCH /api/v1/admin/settings": {
       "classification": "openapi",

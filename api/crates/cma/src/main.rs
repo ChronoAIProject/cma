@@ -261,13 +261,11 @@ async fn run() {
         return;
     }
 
+    let (filter, filter_origin) = config::log_filter(DEFAULT_LOG_FILTER);
     tracing_subscriber::fmt()
         // Keep container text fields stable for the existing log sink's queries.
         .with_ansi(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("RUST_LOG")
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_LOG_FILTER)),
-        )
+        .with_env_filter(filter)
         .event_format(diagnostic_format::text())
         .init();
 
@@ -296,12 +294,14 @@ async fn run() {
         return;
     }
     if arguments == ["--print-runtime-role"] {
-        match std::env::var("CHRONO_MONGODB_DATABASE") {
+        use config::effective::operator as input;
+        match input::read(&input::CHRONO_MONGODB_DATABASE) {
             Ok(database) => println!(
                 "{}",
                 store::isolation::replicas::role(
                     &database,
-                    std::env::var("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED").as_deref() == Ok("true"),
+                    input::read(&input::CHRONO_AGENT_MANAGER_REPLICAS_ENABLED).as_deref()
+                        == Ok("true"),
                 )
             ),
             Err(_) => {
@@ -337,7 +337,7 @@ async fn run() {
             eprintln!("{message}");
             std::process::exit(2);
         });
-        if let Err(error) = startup::serve_qualified(options).await {
+        if let Err(error) = startup::serve_qualified(options, filter_origin).await {
             tracing::error!(error = %error, "CMA stopped");
             std::process::exit(1);
         }
@@ -347,7 +347,7 @@ async fn run() {
         eprintln!("usage: cma [--index-catalog | --index-preflight NAMES | --index-size NAMES | --index-verify NAMES | --index-build NAME CHECKSUM IMAGE [SECONDS] | --index-status NAME | --index-abort NAME CHECKSUM IMAGE FENCE | --activity-index-size | --activity-index-build CHECKSUM IMAGE [TIMEOUT_SECONDS] | --print-build-info | --print-runtime-role | --agent-manager-drain | --migration-plan | --migration-status | --migration-apply CHECKSUM IMAGE | --print-migration-role | --ledger-retirement-snapshot SANDBOX PRIVATE_NEW_FILE | --ledger-census PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-capture SANDBOX FROM TO | --measured-preview SAMPLE FROM TO | --measured-freeze PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-evidence-read PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-period-read PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-period-replay PRIVATE_REQUEST PRIVATE_NEW_FILE | --measured-index-backfill [EXPECTED_PREDECESSOR_SHA256] | --measured-index-certify | --home-backup-catalog-export PRIVATE_NEW_FILE | --task-audit PRIVATE_SELECTION PRIVATE_NEW_FILE | --verify-native-dispatch-evidence PRIVATE_INPUT | --allocator-self-test]");
         std::process::exit(2)
     }
-    if let Err(error) = serve().await {
+    if let Err(error) = serve(filter_origin).await {
         tracing::error!(error = %error, "CMA stopped");
         std::process::exit(1);
     }

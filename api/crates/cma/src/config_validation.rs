@@ -1,12 +1,5 @@
 use super::*;
 
-pub(super) fn strict_env(key: &str) -> Result<Option<String>, String> {
-    std::env::var(key).map(Some).or_else(|error| match error {
-        std::env::VarError::NotPresent => Ok(None),
-        std::env::VarError::NotUnicode(_) => Err(format!("{key} is not valid Unicode")),
-    })
-}
-
 pub(super) fn value_or(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,

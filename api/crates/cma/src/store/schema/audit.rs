@@ -1,5 +1,6 @@
 //! Explicit read-only audit for a selected collection's persisted version contract.
 
+use crate::config::effective::operator;
 use mongodb::{options::ClientOptions, Client};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -28,7 +29,8 @@ async fn audit(collections: &[String]) -> Result<Value, &'static str> {
     {
         return Err("supply one or more collection names");
     }
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    let name =
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     if name.is_empty()
         || name.len() > 63
         || name
@@ -37,7 +39,8 @@ async fn audit(collections: &[String]) -> Result<Value, &'static str> {
     {
         return Err("invalid database name");
     }
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "invalid database configuration")?;
