@@ -1,5 +1,6 @@
 //! Admission for numbered lifecycle operations on a retained Sandbox home.
 
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::{MongoSandboxStore, signed};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
@@ -14,6 +15,7 @@ use layer2_core::sandbox::lifecycle::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep};
+use layer3_adapter::RuntimeTransitionPermit;
 use mongodb::ClientSession;
 use mongodb::bson::{self, Bson, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -60,6 +62,11 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) agents: Vec<layer2_core::sandbox::Agent>,
     pub(crate) runtime: layer3_adapter::RuntimeHandle,
     pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
+}
+
+enum RetainedPermit {
+    Forward,
+    ReviveRollback,
 }
 
 impl MongoSandboxStore {
@@ -134,34 +141,62 @@ impl MongoSandboxStore {
     /// before the first runtime mutation. Only the committed version can be used.
     pub(crate) async fn retained_transition_permit(
         &self,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        ctx: &OperationContext,
         expected: &Sandbox,
-        proposed: Option<&layer3_adapter::RuntimeTransitionPermit>,
-    ) -> Result<
-        crate::sandbox::worker::fenced_timeout::Confirmed<
-            Option<layer3_adapter::RuntimeTransitionPermit>,
-        >,
-        SandboxStoreError,
-    > {
-        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.retained_permit(ctx, expected, proposed, RetainedPermit::Forward)
+            .await
+    }
+
+    pub(crate) async fn retained_revive_rollback_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.retained_permit(ctx, expected, proposed, RetainedPermit::ReviveRollback)
+            .await
+    }
+
+    async fn retained_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+        purpose: RetainedPermit,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
         use crate::store::sandboxes::sandbox_phase_filter;
         use crate::store::transaction_terminal::GuardedTerminal as _;
-        use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+        use layer3_adapter::RuntimeTransitionAction;
 
-        let (status, source, action, effect) = match ctx.lease.op_kind {
-            MajorOpKind::PauseSandbox => (
+        let (status, source, action, effect) = match (&purpose, ctx.lease.op_kind) {
+            (RetainedPermit::Forward, MajorOpKind::PauseSandbox) => (
                 SandboxStatus::Pausing,
                 expected.runtime.as_ref(),
                 RuntimeTransitionAction::Suspend,
                 "pause.suspend",
             ),
-            MajorOpKind::ReviveSandbox => (
+            (RetainedPermit::Forward, MajorOpKind::ReviveSandbox) => (
                 SandboxStatus::Reviving,
                 expected.lifecycle.suspended_runtime.as_deref(),
                 RuntimeTransitionAction::Resume,
                 "revive.resume",
             ),
+            (RetainedPermit::ReviveRollback, MajorOpKind::ReviveSandbox)
+                if ctx.lease.phase == OpExecPhase::FencingRollback
+                    && ctx.runtime_generation
+                        == expected.lifecycle.runtime_generation_high_water =>
+            {
+                (
+                    SandboxStatus::Reviving,
+                    expected.lifecycle.suspended_runtime.as_deref(),
+                    RuntimeTransitionAction::Suspend,
+                    "revive.rollback_suspend",
+                )
+            }
             _ => return Ok(Confirmed::Superseded),
         };
         if ctx.resource != OperationResource::Sandbox
@@ -170,11 +205,22 @@ impl MongoSandboxStore {
                 ctx.lease.phase,
                 OpExecPhase::Executing | OpExecPhase::FencingRollback
             )
-            || (proposed.is_some() && ctx.lease.phase != OpExecPhase::Executing)
+            || (matches!(purpose, RetainedPermit::Forward)
+                && proposed.is_some()
+                && ctx.lease.phase != OpExecPhase::Executing)
         {
             return Ok(Confirmed::Superseded);
         }
         let source = source.ok_or(SandboxStoreError::Conflict)?;
+        let (field, provider_generation) = match purpose {
+            RetainedPermit::Forward => {
+                ("op_runtime_transition_permit", source.provision_generation)
+            }
+            RetainedPermit::ReviveRollback => (
+                "op_revive_rollback_suspend_permit",
+                Some(ctx.runtime_generation),
+            ),
+        };
         let controller = expected
             .lifecycle
             .home
@@ -187,7 +233,7 @@ impl MongoSandboxStore {
             if permit.operation_id != key.as_str()
                 || permit.action != action
                 || permit.runtime.0 != source.runtime_id
-                || Some(permit.generation) != source.provision_generation
+                || Some(permit.generation) != provider_generation
                 || permit.controller_uid != controller.sandbox_uid
                 || permit.resource_version.is_empty()
             {
@@ -231,7 +277,7 @@ impl MongoSandboxStore {
             if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
                 return Ok(Confirmed::Superseded);
             }
-            if let Some(value) = row.get("op_runtime_transition_permit") {
+            if let Some(value) = row.get(field) {
                 let permit = bson::deserialize_from_bson::<RuntimeTransitionPermit>(value.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
                 validate(&permit)?;
@@ -249,7 +295,7 @@ impl MongoSandboxStore {
                 id,
                 ctx.lease.op_fence,
                 status.as_str(),
-                doc! {"$set": {"op_runtime_transition_permit": encoded}},
+                doc! {"$set": {field: encoded}},
             )
             .await
             .map_err(guarded_error)?
@@ -1471,6 +1517,7 @@ impl MongoSandboxStore {
                     "op_committed_phase": "",
                     "op_revive_dispatch": "",
                     "op_revive_receipt_sha256": "",
+                    "op_revive_rollback_suspend_permit": "",
                     "op_runtime_transition_permit": "",
                     "op_pause_receipt_sha256": "",
                 },
