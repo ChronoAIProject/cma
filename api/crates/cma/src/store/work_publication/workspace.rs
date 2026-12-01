@@ -339,6 +339,8 @@ async fn publish_effect(
     {
         return Err(domain(SandboxStoreError::Conflict));
     }
+    let target = crate::store::workspace_admission::commit::effect_runtime_target(lease, parent)
+        .map_err(domain)?;
     let mut time_guards = vec![doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.lease_until_ms"]}];
     if requires_live_execution {
         time_guards.push(doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]});
@@ -355,7 +357,7 @@ async fn publish_effect(
             "op_lease.owner_member": &lease.owner_member,
             "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
                 .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
-            "workspace_effect_target.operation": &lease.op_id,
+            "workspace_effect_target": target,
             "op_lease.deadline_at_ms": lease.deadline_at_ms,
             "channel_reuse_cleanup_execution": {"$exists": false},
             "owned_workspace_cleanup_admission_v1": {"$exists": false},

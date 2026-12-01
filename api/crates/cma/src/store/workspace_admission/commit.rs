@@ -202,6 +202,40 @@ pub(in crate::store) async fn renew_workspace_operation(
     Ok(result.matched_count == 1)
 }
 
+pub(in crate::store) fn effect_runtime_target(
+    lease: &ActiveOpLease,
+    parent: &layer2_core::sandbox::Sandbox,
+) -> Result<mongodb::bson::Document, SandboxStoreError> {
+    let runtime = parent
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let generation = runtime
+        .provision_generation
+        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let boot = runtime
+        .boot_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let retained_home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::SandboxNotReady)?
+        .identity()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(doc! {
+        "operation": &lease.op_id,
+        "runtime": &runtime.runtime_id,
+        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
+        "boot": boot,
+        "home": retained_home,
+    })
+}
+
 pub(in crate::store) async fn pin_effect_target(
     store: &MongoSandboxStore,
     claimed: &Workspace,
@@ -225,34 +259,7 @@ pub(in crate::store) async fn pin_effect_target(
         }
         _ => return Err(SandboxStoreError::Conflict),
     };
-    let runtime = parent
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = runtime
-        .provision_generation
-        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let boot = runtime
-        .boot_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let retained_home = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .ok_or(SandboxStoreError::SandboxNotReady)?
-        .identity()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let target = doc! {
-        "operation": &lease.op_id,
-        "runtime": &runtime.runtime_id,
-        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
-        "boot": boot,
-        "home": retained_home,
-    };
+    let target = effect_runtime_target(lease, parent)?;
     let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
     let phase = mongodb::bson::serialize_to_bson(&lease.phase)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
