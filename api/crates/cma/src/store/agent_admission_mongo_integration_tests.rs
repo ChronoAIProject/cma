@@ -266,7 +266,7 @@ async fn automatic_profile_admission_is_pinned_and_replayed_atomically() {
     assert!(identities.contains(&replay.creation().agent.id));
     let mut paused = reopened.get_sandbox(&parent.id).await.unwrap().unwrap();
     let revision = paused.revision;
-    paused.status = SandboxStatus::Installing;
+    paused.status = SandboxStatus::Provisioning;
     paused.revision += 1;
     reopened.save_sandbox(revision, paused).await.unwrap();
     input.creation_key.push_str("-new");
