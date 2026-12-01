@@ -324,9 +324,6 @@ fn no_agent_receipt_transaction_rechecks_complete_agent_set() {
             SandboxEventKind::RuntimeRecoveryQuiesced {
                 receipt: Box::new(receipt),
             },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
         ],
     };
     validate_lifecycle_mutation(&current, &[], &mutation).unwrap();

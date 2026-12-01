@@ -3,9 +3,7 @@
 //! retain the receipt/custody and fence the complete original hierarchy.
 use super::{BindingState, BindingWork, ProvidedCredential, ProviderBinding};
 use crate::operation_keys::DeterministicKeyTree;
-use crate::sandbox::{
-    Sandbox, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus, WorkspaceWorkStep,
-};
+use crate::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use crate::{
     profiles::content_digest, seconds_from_rfc3339, CoreError, SandboxId, SubjectId, WorkspaceId,
 };
@@ -184,8 +182,8 @@ impl ProviderBinding {
             .as_deref()
             .and_then(unix_seconds)
             .ok_or_else(conflict)?;
-        // `work.execution` retains the provisioning policy after completion;
-        // pending steps/leases and lifecycle records establish active work.
+        // The retired status establishes completion. Retained recovery
+        // records and resource debt can still prevent replacement.
         if !eligible_binding(self)
             || intent.binding_id != self.binding_id
             || intent.owner != self.owner
@@ -201,16 +199,10 @@ impl ProviderBinding {
             || sandbox.owner != self.owner
             || sandbox.status != SandboxStatus::Retired
             || sandbox.runtime.is_some()
-            || !matches!(
-                sandbox.work.step,
-                SandboxWorkStep::None | SandboxWorkStep::WaitForPurge
-            )
-            || sandbox.work.lease.is_some()
             || sandbox
                 .work
                 .execution
                 .is_some_and(|policy| policy.validate().is_err())
-            || sandbox.lifecycle.operation.is_some()
             || sandbox.lifecycle.home_recovery.is_some()
             || sandbox.lifecycle.unpublished_recovery.is_some()
             || sandbox.lifecycle.runtime_provision.is_some()
@@ -233,8 +225,6 @@ impl ProviderBinding {
                 workspace.status,
                 WorkspaceStatus::Ready | WorkspaceStatus::Removed
             )
-            || workspace.work.step != WorkspaceWorkStep::None
-            || workspace.work.lease.is_some()
             || workspace
                 .work
                 .execution
