@@ -326,14 +326,47 @@ impl AgentWorkState {
         Self::new(AgentWorkStep::None, ready_at)
     }
 
+    pub fn pending_skill(&self) -> Option<&super::AgentSkillInstallation> {
+        self.live_skills
+            .last()
+            .filter(|skill| skill.status == super::AgentSkillInstallStatus::Pending)
+    }
+
     pub fn is_settled(&self) -> bool {
         self.op_lease.is_none()
             && self.cleanup_debt.is_empty()
             && self.cleanup_not_before.is_none()
+            && self.pending_skill().is_none()
+    }
+
+    pub fn skill_is_due(&self, now: &str) -> bool {
+        self.op_lease.is_none()
+            && self.ready_at.as_str() <= now
             && self
-                .live_skills
-                .last()
-                .is_none_or(|skill| skill.status != super::AgentSkillInstallStatus::Pending)
+                .pending_skill()
+                .is_some_and(|skill| skill.origin.is_some())
+            && self
+                .lease
+                .as_ref()
+                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+    }
+
+    /// Acquire a claim for the persisted pending skill without changing its effect identity.
+    pub fn claim_skill(
+        &mut self,
+        holder: String,
+        now: &str,
+        expires_at: String,
+    ) -> Result<u64, SandboxModelError> {
+        if holder.trim().is_empty()
+            || crate::seconds_from_rfc3339(now)
+                .zip(crate::seconds_from_rfc3339(&expires_at))
+                .is_none_or(|(now, expires)| now >= expires)
+            || !self.skill_is_due(now)
+        {
+            return Err(SandboxModelError::invalid_value("agent.work.skill_lease"));
+        }
+        self.assign_lease(holder, expires_at)
     }
 
     pub fn settle(&mut self, ready_at: String) {
@@ -438,6 +471,14 @@ impl AgentWorkState {
         } else {
             expires_at
         };
+        self.assign_lease(holder, expires_at)
+    }
+
+    fn assign_lease(
+        &mut self,
+        holder: String,
+        expires_at: String,
+    ) -> Result<u64, SandboxModelError> {
         let fence = self.next_fence;
         self.next_fence = fence
             .checked_add(1)
