@@ -10,7 +10,7 @@ use crate::store::{
 };
 use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus as LifecycleSandboxStatus},
+    lifecycle::{ActiveOpLease, MajorOpKind},
     SandboxStatus,
 };
 use mongodb::{
@@ -241,7 +241,9 @@ pub(super) fn retirement_lease(row: &Document) -> Result<Option<ActiveOpLease>, 
     ]
     .iter()
     .any(|field| row.contains_key(*field));
-    if native_evidence || (lease.is_some() && row.get_str("status").ok() == Some("retired")) {
+    if native_evidence
+        || (lease.is_some() && row.get_str("status").ok() == Some(SandboxStatus::Retired.as_str()))
+    {
         return Err(Error::InvalidRecord("retirement lease"));
     }
     Ok(None)
@@ -254,7 +256,7 @@ pub(super) async fn settled_retirement(
     row: &Document,
     lease: &ActiveOpLease,
 ) -> Result<bool, Error> {
-    if row.get_str("status").ok() != Some(LifecycleSandboxStatus::Retired.as_str()) {
+    if row.get_str("status").ok() != Some(SandboxStatus::Retired.as_str()) {
         return Ok(false);
     }
     let invalid = |_| Error::InvalidRecord("retirement settlement").attribute(owner.as_str());
@@ -404,9 +406,7 @@ pub(super) fn sandbox_filter(
     {
         let sandbox = super::super::sandboxes::read_sandbox(row)
             .map_err(|_| Error::InvalidRecord("sandboxes"))?;
-        if sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
-            || !lease_expired(&sandbox, now)
-        {
+        if sandbox.status != SandboxStatus::Retired || !lease_expired(&sandbox, now) {
             continue;
         }
         let mut filter = retired_sandbox_fence(row, &sandbox)?;
@@ -446,8 +446,8 @@ pub(super) fn retired_sandbox_fence(
         "owner": sandbox.owner.as_str(),
         "revision": revision,
         "record.revision": record_revision,
-        "status": "retired",
-        "record.status": "retired",
+        "status": SandboxStatus::Retired.as_str(),
+        "record.status": SandboxStatus::Retired.as_str(),
         "record.work.lease": {"$eq": lease},
         "op_lease": {"$eq": row.get("op_lease").cloned().unwrap_or(Bson::Null)},
     }))

@@ -158,10 +158,7 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
 }
 
 pub(super) fn idle_fixture_sandbox(sandbox: &mut layer2_core::sandbox::Sandbox) {
-    sandbox.work = layer2_core::sandbox::SandboxWorkState::new(
-        layer2_core::sandbox::SandboxWorkStep::None,
-        NOW.into(),
-    );
+    sandbox.work = layer2_core::sandbox::SandboxWorkState::settled(NOW.into());
 }
 
 pub(super) fn retain_workspace_fixture_runtime(sandbox: &mut layer2_core::sandbox::Sandbox) {
