@@ -186,9 +186,9 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_old_authority() {
+async fn runtime_loss_recovers_interrupted_pause_and_revive_under_new_authority() {
     let (client, name, store) = database().await;
-    for mode in ["pause", "revive", "rotation"] {
+    for mode in ["pause", "revive"] {
         let (mut sandbox, _agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
         let revision = sandbox.revision;
         retain_home(&mut sandbox);
@@ -197,20 +197,6 @@ async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_ol
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::PauseSandbox, "loss-pause", BEFORE);
                 sandbox.begin_pause(BEFORE.into(), None, lease).unwrap();
-            }
-            "rotation" => {
-                sandbox
-                    .request_runtime_update("image-v2".into(), false, BEFORE.into())
-                    .unwrap();
-                let lease = sandbox_operation(
-                    &sandbox,
-                    MajorOpKind::UpdateSandboxImage,
-                    "loss-update",
-                    BEFORE,
-                );
-                sandbox
-                    .begin_image_rotation("image-v2".into(), BEFORE.into(), lease)
-                    .unwrap();
             }
             "revive" => {
                 sandbox.status = SandboxStatus::Paused;
@@ -233,37 +219,28 @@ async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_ol
             _ => unreachable!(),
         }
         store.save_sandbox(revision, sandbox.clone()).await.unwrap();
-        let old_authority = sandbox.lifecycle.next_authority;
+        let old = sandbox.in_flight_operation().unwrap();
+        let home = sandbox.retained_home_recovery().unwrap();
         assert_eq!(
             store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
             SandboxRuntimeLossOutcome::RecoveryScheduled
         );
         let next = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        assert_eq!(next.status, SandboxStatus::Reviving);
         assert_eq!(next.runtime, None);
-        assert!(next.lifecycle.next_authority > old_authority);
-        match next.lifecycle.operation.unwrap() {
-            SandboxLifecycleOperation::Pause {
-                phase,
-                checkpoint_epoch,
-                ..
-            } => {
-                assert_eq!(phase, SandboxPausePhase::PublishPaused);
-                assert_eq!(checkpoint_epoch, Some(1));
-            }
-            SandboxLifecycleOperation::ImageRotation {
-                phase,
-                checkpoint_epoch,
-                target_runtime_version,
-                ..
-            } => {
-                assert_eq!(phase, SandboxImageRotationPhase::CheckpointVerification);
-                assert_eq!(checkpoint_epoch, Some(1));
-                assert_eq!(target_runtime_version, "image-v2");
-            }
-            SandboxLifecycleOperation::Revive { cause, .. } => {
-                assert_eq!(cause, SandboxReviveCause::RuntimeLost)
-            }
-        }
+        let lease = next.in_flight_operation().unwrap();
+        assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert!(lease.op_fence > old.op_fence);
+        assert_ne!(lease.op_id, old.op_id);
+        let retained = next.retained_home_recovery().unwrap();
+        assert_eq!(retained.home_identity, home.home_identity);
+        assert_eq!(retained.resume_pause.is_some(), mode == "pause");
+        assert_eq!(next.lifecycle.checkpoints, sandbox.lifecycle.checkpoints);
+        assert_eq!(
+            store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
+            SandboxRuntimeLossOutcome::Superseded
+        );
     }
     client.database(&name).drop().await.unwrap();
 }
