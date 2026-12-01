@@ -56,7 +56,7 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
     assert_eq!((scheduled, replayed), (1, 15));
 
     assert_eq!(stored.revision, failed.revision + 1);
-    assert_eq!(stored.status, SandboxStatus::Installing);
+    assert_eq!(stored.status, SandboxStatus::Provisioning);
     assert_eq!(stored.failure, None);
     assert_eq!(stored.origin, failed.origin);
     assert_eq!(stored.credential, failed.credential);
@@ -69,7 +69,7 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
         events[1].kind,
         SandboxEventKind::StatusChanged {
             from: SandboxStatus::Failed,
-            to: SandboxStatus::Installing,
+            to: SandboxStatus::Provisioning,
         }
     );
     assert_eq!(
@@ -86,7 +86,9 @@ async fn repair_is_atomic_concurrent_and_visible_to_normal_work_discovery() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, SandboxWorkStep::MintInitialCredential);
+    assert_eq!(claimed.status, SandboxStatus::Provisioning);
+    assert_eq!(claimed.work.step, stored.work.step);
+    assert_eq!(claimed.credential, stored.credential);
     assert_eq!(claimed.runtime, failed.runtime);
     client.database(&name).drop().await.unwrap();
 }
