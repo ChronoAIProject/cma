@@ -212,27 +212,7 @@ async fn standalone_agent_stop_does_not_wake_an_active_parent() {
 
     let (client, name) = database("active_parent_stop").await;
     let member = "fixture-standalone-stop";
-    let store = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .enable_agent_ownership(member.into())
-        .await
-        .unwrap();
-    let coordinator = OwnershipCoordinator::register(
-        store.agent_ownership.as_ref().unwrap().clone(),
-        Member {
-            instance_id: member.into(),
-            protocol: PROTOCOL_VERSION,
-            relay_address: "http://fixture.invalid:8080".into(),
-            expires_at_ms: 0,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: 32,
-        },
-    )
-    .await
-    .unwrap();
-
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let ready = ready_conversation_fixture(&store, "active_parent_stop").await;
     let mut original = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
     let home = crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(
@@ -265,6 +245,21 @@ async fn standalone_agent_stop_does_not_wake_an_active_parent() {
     let trace = store.sandbox_events(&original.id, 0, 20).await.unwrap();
     let history = store.agent_log(&ready.id, 0, 20).await.unwrap();
 
+    let store = store.enable_agent_ownership(member.into()).await.unwrap();
+    let coordinator = OwnershipCoordinator::register(
+        store.agent_ownership.as_ref().unwrap().clone(),
+        Member {
+            instance_id: member.into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://fixture.invalid:8080".into(),
+            expires_at_ms: 0,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 32,
+        },
+    )
+    .await
+    .unwrap();
     let authority = coordinator.acquire(&ready.id).await.unwrap().unwrap();
     let now = SystemTime::now();
     let timestamp = layer2_core::rfc3339_at(now);
