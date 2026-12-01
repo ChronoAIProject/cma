@@ -1,13 +1,17 @@
 //! Recover an authenticated retained connection under the routed Agent owner.
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, ScopedCandidate, WorkScope,
 };
 use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError};
 
+use super::startup_support::AttachmentFailure;
 use super::AgentWorker;
 use crate::sandbox::live_agents::LiveAgentTarget;
+use crate::store::agent_failure_pacing::{
+    ConnectionRetryAdmission, ConnectionRetryObservation, ConnectionRetryRefusal,
+};
 use crate::store::MongoSandboxStore;
 
 /// Unknown transaction commit results do not prove that the commit aborted;
@@ -90,19 +94,68 @@ impl AgentWorker {
         };
         authority
             .run(async {
+                let attempt_started = tokio::time::Instant::now();
+                let now = SystemTime::now();
+                let ConnectionRetryAdmission::Due(retry) =
+                    store.admit_connection_retry(observed, now).await?
+                else {
+                    return Ok(false);
+                };
+                if self.config.parent_not_ready_pacing_enabled && !retry.parents_ready {
+                    if authority.is_current() {
+                        self.record_retained_refusal(
+                            store,
+                            &retry,
+                            ConnectionRetryRefusal::ParentNotReady,
+                            now + attempt_started.elapsed(),
+                        )
+                        .await?;
+                    }
+                    return Ok(false);
+                }
                 match self
                     .attach_runtime_witness(store, &authority, &target, &candidate.sandbox_id, None)
                     .await
                 {
-                    Ok(true) => {
-                        self.wake_command_scheduler(&target.agent_id);
-                        Ok(true)
+                    Ok(installed) => {
+                        if installed {
+                            self.wake_command_scheduler(&target.agent_id);
+                        }
+                        if authority.is_current() {
+                            if let Err(error) = store.clear_connection_retry(&retry).await {
+                                tracing::debug!(agent_id = %target.agent_id, %error, "Clearing retained connection retry evidence failed");
+                            }
+                        }
+                        Ok(installed)
                     }
-                    Ok(false) | Err(SandboxStoreError::Conflict) => Ok(false),
-                    Err(error) => Err(error),
+                    Err(AttachmentFailure::Store(SandboxStoreError::Conflict)) => Ok(false),
+                    Err(AttachmentFailure::InspectionUnavailable(_)) if authority.is_current() => {
+                        self.record_retained_refusal(
+                            store,
+                            &retry,
+                            ConnectionRetryRefusal::RuntimeUnavailable,
+                            now + attempt_started.elapsed(),
+                        )
+                        .await?;
+                        Ok(false)
+                    }
+                    Err(error) => Err(error.into()),
                 }
             })
             .await
             .map_err(|_| SandboxStoreError::Conflict)?
+    }
+
+    async fn record_retained_refusal(
+        &self,
+        store: &MongoSandboxStore,
+        observation: &ConnectionRetryObservation,
+        refusal: ConnectionRetryRefusal,
+        completed_at: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        store
+            .record_connection_retry(observation, refusal, completed_at, self.config.retry_delay)
+            .await
+            .map(|_| ())
     }
 }

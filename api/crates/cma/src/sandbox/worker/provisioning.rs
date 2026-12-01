@@ -1,34 +1,112 @@
-//! Historical profile Workspace fixture publication.
+//! Rollback observations for an admitted Sandbox create.
 
-#![cfg(test)]
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::SandboxStoreError;
 
-use std::time::SystemTime;
-
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{
-    lifecycle::{MajorOpKind, OpExecPhase},
-    ProvisioningExecution, RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus,
-    SandboxWorkStep,
-};
-use layer2_core::WorkspaceId;
-use layer3_adapter::wire::v4::{
-    BootstrapRuntimePayload, BootstrapRuntimeRequest, CommandPlan, MutationProvenance,
-    RuntimeIdentity, WorkspacePlan,
-};
-use layer3_adapter::{RuntimeProvisionRequest, SandboxAdapter, WorkspaceSource};
-
-use crate::sandbox::credential::CredentialMaterial;
-
-use super::support::{adapter_failure, dependency_failure, runtime};
+use super::fenced_timeout::{ExecError, OperationContext, QuiescenceProof};
+use super::native_create::CreateRollbackReceipt;
 use super::SandboxWorker;
+use crate::store::MongoSandboxStore;
 
+impl SandboxWorker {
+    /// Qualify the storage allocation after the provider has fenced compute.
+    /// A lost home-prepare reply is recoverable from the original storage scope.
+    pub(crate) async fn capture_create_rollback(
+        &self,
+        store: &MongoSandboxStore,
+        ctx: &OperationContext,
+        proof: QuiescenceProof,
+    ) -> Result<Option<(QuiescenceProof, CreateRollbackReceipt)>, ExecError> {
+        if !proof.matches(ctx) {
+            return Err(ExecError::MismatchedProof);
+        }
+        let Some((parent, home_dispatched)) = store.read_rollback_create(ctx).await? else {
+            return Ok(None);
+        };
+        let mut observed_home = None;
+        if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
+            home_dispatched
+                && !home.released
+                && home.native_pool.is_none()
+                && home.receipt.is_none()
+        }) {
+            let volume = self.dependencies.adapter.home_volumes().ok_or_else(|| {
+                SandboxStoreError::Unavailable("original home authority is unavailable".into())
+            })?;
+            if home
+                .request
+                .scope
+                .as_ref()
+                .is_none_or(|scope| !volume.accepts_scope(scope))
+            {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            let inventory = volume
+                .inventory()
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let mut matches = inventory.into_iter().filter(|attachment| {
+                attachment.request.sandbox_id == home.request.sandbox_id
+                    && attachment.request.volume_id == home.request.volume_id
+            });
+            let Some(attachment) = matches.next() else {
+                return Ok(None);
+            };
+            if attachment.request != home.request || matches.next().is_some() {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            attachment
+                .receipt
+                .validate_for(&home.request)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            observed_home = Some(attachment.receipt);
+        }
+        let startup = if ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox {
+            Some(store.read_rollback_startup(&parent).await?)
+        } else {
+            None
+        };
+        Ok(Some((
+            proof,
+            CreateRollbackReceipt {
+                parent,
+                startup,
+                observed_home,
+            },
+        )))
+    }
+}
+
+#[cfg(test)]
+use super::support::{adapter_failure, dependency_failure, runtime};
+#[cfg(test)]
+use layer2_core::{
+    rfc3339_at,
+    sandbox::{lifecycle::OpExecPhase, SandboxStatus},
+    SandboxId,
+};
+#[cfg(test)]
+use std::time::{Duration, SystemTime};
+
+#[cfg(test)]
 impl SandboxWorker {
     pub(in crate::sandbox) async fn create_fixture_profile_workspace(
         &self,
-        sandbox: Sandbox,
+        id: &SandboxId,
         index: u16,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let sandbox = self
+            .dependencies
+            .store
+            .claim_sandbox_work(
+                id,
+                &self.config.holder,
+                rfc3339_at(now),
+                rfc3339_at(now + Duration::from_secs(60)),
+            )
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
         let Some(runtime) = runtime(&sandbox) else {
             return Err(SandboxStoreError::Corrupt(
                 "incomplete profile Workspace claim".into(),
@@ -99,86 +177,6 @@ impl SandboxWorker {
                 .handle_failure(sandbox, dependency_failure(error), now)
                 .await;
         }
-        let following = usize::from(index) + 1;
-        let next = if following < sandbox.profile.content.workspace_profiles.len() {
-            SandboxWorkStep::CreateProfileWorkspace(
-                u16::try_from(following).expect("profile workspace count is bounded by 16"),
-            )
-        } else {
-            SandboxWorkStep::Activate
-        };
-        self.advance(
-            sandbox,
-            next,
-            now,
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::CreateProfileWorkspace(index),
-            },
-        )
-        .await
-    }
-
-    pub(in crate::sandbox) async fn bootstrap_fixture_runtime(
-        adapter: &dyn SandboxAdapter,
-        parent: &Sandbox,
-        material: CredentialMaterial,
-        execution: ProvisioningExecution,
-        at: String,
-    ) -> RuntimeBinding {
-        let spec = crate::sandbox::runtime_mapping::sandbox_spec(parent, "test").unwrap();
-        let runtime_version = spec.runtime_image.clone().unwrap_or_else(|| {
-            layer3_adapter::codex::CodexSandboxSpec::default()
-                .deployment
-                .image
-                .uri
-        });
-        let home_identity = spec.home_volume.as_ref().unwrap().identity().unwrap();
-        let handle = adapter
-            .provision_runtime(&RuntimeProvisionRequest::new(1, spec))
-            .await
-            .unwrap();
-        let boot_id = adapter.runtime_status(&handle).await.unwrap().boot_id;
-        let rt_op_id =
-            layer2_core::DeterministicKeyTree::new(parent.id.as_str(), "fixture-bootstrap", 1)
-                .supervisor_operation_key("bootstrap-runtime")
-                .to_string();
-        let request = BootstrapRuntimeRequest::new_v4(
-            1,
-            BootstrapRuntimePayload {
-                rt_op_id,
-                credential: material.into_runtime_plan(),
-                install: CommandPlan {
-                    commands: parent.profile.content.software_install_commands.clone(),
-                    timeout_seconds: execution.command_timeout_seconds,
-                    total_timeout_seconds: execution.total_timeout_seconds,
-                    output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-                },
-                default_workspace: WorkspacePlan {
-                    workspace_id: WorkspaceId::generate().to_string(),
-                    name: "bootstrap-seed".into(),
-                    source: WorkspaceSource::Init,
-                    clone_depth: execution.clone_depth,
-                    repository_connection_id: None,
-                },
-            },
-            MutationProvenance {
-                originating_fence: 1,
-                runtime: RuntimeIdentity {
-                    sandbox_id: parent.id.to_string(),
-                    generation: 1,
-                    home_identity,
-                    boot_id: boot_id.clone(),
-                },
-                workspace_id: None,
-            },
-        );
-        adapter.bootstrap_runtime(&handle, &request).await.unwrap();
-        RuntimeBinding {
-            boot_id: Some(boot_id),
-            runtime_id: handle.0,
-            runtime_version,
-            provision_generation: Some(1),
-            bound_at: at,
-        }
+        Ok(())
     }
 }
