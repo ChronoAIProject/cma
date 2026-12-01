@@ -139,8 +139,12 @@ mod b5_mongo_contracts {
         use crate::agent_manager::shard_router::DispatchRouting;
 
         let (database, store) = mongo().await;
-        let member = "live-policy-worker";
-        let store = Arc::new(store.enable_agent_ownership(member.into()).await.unwrap());
+        let member = "fixture-member";
+        let routing = DispatchRouting::fixture();
+        store
+            .install_sandbox_admission_routing(routing.clone())
+            .unwrap();
+        let store = Arc::new(store);
         let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
         let created = harness.create().await;
         let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
@@ -158,6 +162,7 @@ mod b5_mongo_contracts {
             sealed
         );
         assert_eq!(sealed.status, SandboxStatus::Retiring);
+        assert_eq!(sealed.in_flight_operation().unwrap().owner_member, member);
         assert!(sealed.purge_after.is_none());
 
         let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
@@ -173,13 +178,7 @@ mod b5_mongo_contracts {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retention_grace = Duration::from_secs(120);
-        assert_eq!(
-            worker
-                .run_due_in(now, &DispatchRouting::fixture())
-                .await
-                .unwrap(),
-            1
-        );
+        assert_eq!(worker.run_due_in(now, &routing).await.unwrap(), 1);
         let retired = store.get_sandbox(&created.id).await.unwrap().unwrap();
         assert_eq!(retired.status, SandboxStatus::Retired);
         assert_eq!(

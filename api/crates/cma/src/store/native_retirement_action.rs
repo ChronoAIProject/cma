@@ -452,11 +452,14 @@ impl MongoSandboxStore {
         let now_ms = mongodb::bson::DateTime::parse_rfc3339_str(requested_at)
             .map_err(|_| SandboxStoreError::InvalidTransaction("invalid retirement timestamp"))?
             .timestamp_millis();
+        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
         let member = self
-            .agent_manager_instance()
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "owner retirement has no manager identity",
-            ))?;
+            .sandbox_admission_routing()
+            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+            .and_then(|view| view.owner_of(shard).map(|owner| owner.instance_id.clone()))
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("owner retirement placement is unavailable".into())
+            })?;
         let op_id = layer2_core::DeterministicKeyTree::ingress_scope_key(
             sandbox.owner.as_str(),
             "retire_sandbox",
@@ -466,7 +469,7 @@ impl MongoSandboxStore {
             sandbox_id: &sandbox.id,
             owner: &sandbox.owner,
             op_id: &op_id,
-            member,
+            member: &member,
             now_ms,
         };
         let outcome = self.seal_retirement_with_wake(&request, wake).await?;
