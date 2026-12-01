@@ -49,9 +49,8 @@ async fn trigger_common_first_command_replays_exact_binding_and_dispatches_one_s
                 &accepted.agent.id,
                 AgentWorkAuthority::new("startup".into(), 1).unwrap()
             )
-            .await
-            .unwrap(),
-        FirstMessageDispatchOutcome::CommonCommand(_)
+            .await,
+        Err(AgentOperationError::StaleWorkAuthority)
     ));
     let claimed = accepted.claim().await;
     service.execute_trigger_claim(&claimed).await.unwrap();

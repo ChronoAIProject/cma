@@ -62,6 +62,14 @@ async fn adopt(f: &Fixture, agent: &Agent) {
 }
 
 pub(super) async fn accepted() -> Accepted {
+    accepted_with_startup(false).await
+}
+
+pub(super) async fn accepted_ready() -> Accepted {
+    accepted_with_startup(true).await
+}
+
+async fn accepted_with_startup(publish_ready: bool) -> Accepted {
     let (f, launch, request) = pending().await;
     let agent = f
         .resources
@@ -83,12 +91,7 @@ pub(super) async fn accepted() -> Accepted {
         .common_binding
         .as_ref()
         .unwrap();
-    let command = f
-        .resources
-        .get_command(&binding.receipt().envelope.command_id)
-        .await
-        .unwrap()
-        .unwrap();
+    let receipt = binding.receipt().clone();
     let launch = f
         .seed
         .store
@@ -97,7 +100,18 @@ pub(super) async fn accepted() -> Accepted {
         .unwrap()
         .unwrap();
     adopt(&f, &agent).await;
-    let agent = f.resources.get_agent(&agent.id).await.unwrap().unwrap();
+    let agent = if publish_ready {
+        f.publish_trigger_startup(&agent, "segmented-trigger-conversation", Some(&receipt))
+            .await
+    } else {
+        f.resources.get_agent(&agent.id).await.unwrap().unwrap()
+    };
+    let command = f
+        .resources
+        .get_command(&receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
     Accepted {
         f,
         launch,
@@ -111,7 +125,7 @@ pub(super) async fn accepted() -> Accepted {
 #[ignore = "requires an owned disposable Mongo replica set"]
 async fn segmented_trigger_terminal_roots_preserve_original_command_and_emit_no_input() {
     for claimed in [false, true] {
-        let a = accepted().await;
+        let a = accepted_ready().await;
         let now = a.command.queue_deadline.clone();
         if claimed {
             let at = layer2_core::seconds_from_rfc3339(&now).unwrap();

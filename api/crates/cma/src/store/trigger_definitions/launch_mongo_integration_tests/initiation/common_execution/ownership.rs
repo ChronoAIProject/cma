@@ -7,7 +7,7 @@ use layer2_core::sandbox::agent_io::{CommandFailureCode, CommandLedgerError};
 async fn trigger_terminal_projection_requires_the_current_owner_in_both_log_formats() {
     for (segmented, claimed) in [(false, false), (true, false), (false, true), (true, true)] {
         let accepted = if segmented {
-            super::segmented::accepted().await
+            super::segmented::accepted_ready().await
         } else {
             Accepted::new().await
         };

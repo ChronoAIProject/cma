@@ -64,6 +64,7 @@ async fn notifying_fixture() -> (
         lifecycle_next_authority: sandbox.lifecycle.next_authority,
     });
     record.progress.grant_generation_floor = Some(0);
+    record.progress.sandbox_operation_fence = Some(0);
     record.progress.delivered_credential = sandbox.credential.current.clone();
     record.progress.delivered_runtime = sandbox.runtime;
     store

@@ -19,8 +19,8 @@ async fn trigger_common_and_legacy_dispatch_race_invokes_one_writer_and_holds_la
     );
     common.unwrap();
     assert!(matches!(
-        legacy.unwrap(),
-        FirstMessageDispatchOutcome::CommonCommand(_)
+        legacy,
+        Err(AgentOperationError::StaleWorkAuthority)
     ));
     assert_eq!(runtime.sends.load(Ordering::SeqCst), 1);
     assert!(accepted
