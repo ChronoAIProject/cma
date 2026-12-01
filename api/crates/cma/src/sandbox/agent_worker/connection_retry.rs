@@ -63,7 +63,6 @@ impl AgentWorker {
         }
     }
 
-    #[cfg(test)]
     pub(in crate::sandbox::agent_worker) async fn finish_interaction_step_attempt(
         &self,
         claimed: &Agent,

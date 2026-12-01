@@ -1,6 +1,4 @@
 //! Only the bound-runtime read can supply evidence for this disposition.
-use std::future::Future;
-
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
 use super::support::WorkerFailure;
 use super::*;

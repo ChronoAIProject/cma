@@ -1,7 +1,4 @@
 //! Wait for real parent readiness before resolving the reserved Worktree base.
-use std::future::Future;
-use std::pin::Pin;
-
 use super::support::{
     claimed_fence, same_publication_claim, validate_lineage, PublicationParents, WorkerFailure,
 };
