@@ -44,6 +44,9 @@ impl HostedBackend for RecoveryProbe {
         handle: &RuntimeHandle,
         frame: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
+        if let RequestFrame::RecoverWorkspacePrepare(recovery) = &frame {
+            self.requests.lock().unwrap().push(recovery.request.clone());
+        }
         {
             let mut reply = self.failure_reply.lock().unwrap();
             if reply
@@ -56,7 +59,6 @@ impl HostedBackend for RecoveryProbe {
         let RequestFrame::RecoverWorkspacePrepare(frame) = frame else {
             return self.backend.exchange(handle, frame).await;
         };
-        self.requests.lock().unwrap().push(frame.request.clone());
         if let Some(error) = self.rejection.lock().unwrap().take() {
             return Err(error);
         }
@@ -353,11 +355,15 @@ async fn workspace_prepare_observations_persist_first_and_terminal_across_worker
         );
         let (observations, expected_id, expected_digest) =
             if let Some(recovery) = &stored.work.prepare_recovery {
-                let request = recovery.current_request().unwrap();
+                let requests = f.probe.requests.lock().unwrap();
+                assert_eq!(requests.len(), 2);
+                assert_eq!(requests[0], requests[1]);
+                let request = &requests[0];
+                assert_eq!(request.original, recovery.original);
                 (
                     &recovery.attempts[0].observations,
-                    request.operation_id,
-                    request.request_sha256,
+                    request.operation_id.clone(),
+                    request.request_sha256.clone(),
                 )
             } else {
                 let request = stored.original_prepare_request().unwrap();
