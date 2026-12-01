@@ -344,10 +344,8 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
 fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
     for (status, description) in [
         (SandboxStatus::Provisioning, "provisioning"),
-        (SandboxStatus::Installing, "installing software"),
         (SandboxStatus::Pausing, "pausing"),
         (SandboxStatus::Reviving, "resuming"),
-        (SandboxStatus::CredentialRotating, "credential rotation"),
         (SandboxStatus::Rotating, "runtime rotation"),
         (SandboxStatus::Failed, "Sandbox failure"),
         (SandboxStatus::Retiring, "retiring"),

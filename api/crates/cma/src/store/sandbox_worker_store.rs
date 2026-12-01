@@ -169,7 +169,8 @@ impl SandboxWorkerStore for MongoSandboxStore {
                             .lease
                             .as_ref()
                             .map(|lease| (&lease.holder, lease.fence))
-                        || stored.work.step != sandbox.work.step
+                        || stored.status != sandbox.status
+                        || stored.operation_lease() != sandbox.operation_lease()
                         || stored.owner != sandbox.owner
                     {
                         return Err(SandboxStoreError::Conflict);
