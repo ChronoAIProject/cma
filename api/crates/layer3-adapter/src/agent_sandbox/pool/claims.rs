@@ -79,6 +79,7 @@ impl AgentSandboxPools {
         let actual = match observed.map_err(api_error)? {
             Some(actual) => actual,
             None => {
+                request.pool.spec.validate()?;
                 if let Some(policy) = policy {
                     policy?;
                 } else {

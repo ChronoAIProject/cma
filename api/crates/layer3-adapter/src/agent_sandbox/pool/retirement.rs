@@ -342,7 +342,7 @@ impl AgentSandboxPools {
     ) -> Result<(Option<DynamicObject>, Option<DynamicObject>)> {
         let config = model::binding_config(&self.config, binding);
         let mut desired_template = model::template(&config, &binding.spec)?;
-        if binding.config_sha256 != model::digest(&config, &binding.spec)?
+        if binding.config_sha256 != model::recorded_digest(&config, &binding.spec)?
             || binding.template_name != desired_template.name_any()
             || binding.name != model::pool_name(&binding.config_sha256)
             || [&binding.uid, &binding.template_uid]
