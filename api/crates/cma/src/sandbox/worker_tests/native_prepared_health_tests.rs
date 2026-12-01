@@ -142,6 +142,13 @@ impl HostedBackend for CoherentBackend {
         settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
+        let running = self.backend.snapshot(handle).await.unwrap();
+        let original = running.agents.get(slot).expect("prepared Agent slot");
+        assert_eq!(original.0.as_ref(), conversation_id);
+        assert!(running
+            .worktrees
+            .values()
+            .any(|worktree| &worktree.agent_id == slot && worktree.worktree_path == cwd));
         self.probe.reconnects.fetch_add(1, Ordering::SeqCst);
         apply_fault(&self.probe.session_faults).await?;
         self.backend
