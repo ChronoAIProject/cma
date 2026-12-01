@@ -439,6 +439,7 @@ fn f25_unstarted_or_missing_fault_does_not_count() {
             Verdict::Blocked
         );
     }
+    agent_authority::report_unavailable_fault_trials();
 }
 
 pub(super) fn empty_bundle(purpose: crate::alv2::types::Purpose) -> evidence::EvidenceBundle {
