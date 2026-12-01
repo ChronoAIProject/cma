@@ -6,6 +6,7 @@ use crate::store::sandbox_events::{
 use crate::store::sandbox_mongo::{signed, unsigned};
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
+use mongodb::bson::{Bson, Document};
 
 impl MongoSandboxStore {
     pub(crate) async fn grant_live_access_request_services(
@@ -49,8 +50,7 @@ async fn apply_at(
         .session(&mut *session)
         .await?
         .ok_or(AgentAccessError::NotFound)?;
-    let current = read_sandbox(&value).map_err(|_| AgentAccessError::Unavailable)?;
-    let operation_fence = current.operation_lease().map_or(0, |lease| lease.op_fence);
+    let (current, operation_fence) = read_grant_sandbox(&value)?;
     if record.phase == AgentAccessPhase::Updating {
         validate_replay(&record, &current, operation_fence)?;
         fence(store, &snapshot, session).await?;
@@ -164,6 +164,33 @@ async fn apply_at(
     record.updated_at = at;
     replace_leased(store, lease, revision, &record, session).await?;
     Ok(record)
+}
+
+fn read_grant_sandbox(value: &Document) -> Result<(Sandbox, u64), AgentAccessError> {
+    if let Some(lease) = value
+        .get_document("op_lease")
+        .ok()
+        .filter(|lease| lease.len() == 1)
+    {
+        // A settled row can retain only the counter. Keep it as fence
+        // evidence without hydrating it as an executing lease.
+        let fence = match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) => i64::from(*fence),
+            Some(Bson::Int64(fence)) => *fence,
+            _ => return Err(AgentAccessError::Unavailable),
+        };
+        let fence = u64::try_from(fence)
+            .ok()
+            .filter(|fence| *fence > 0)
+            .ok_or(AgentAccessError::Unavailable)?;
+        let mut aggregate = value.clone();
+        aggregate.remove("op_lease");
+        let sandbox = read_sandbox(&aggregate).map_err(|_| AgentAccessError::Unavailable)?;
+        return Ok((sandbox, fence));
+    }
+    let sandbox = read_sandbox(value).map_err(|_| AgentAccessError::Unavailable)?;
+    let fence = sandbox.operation_lease().map_or(0, |lease| lease.op_fence);
+    Ok((sandbox, fence))
 }
 
 fn validate_replay(
