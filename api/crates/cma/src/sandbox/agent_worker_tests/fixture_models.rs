@@ -228,7 +228,11 @@ impl AgentSkillResolver for ScriptedSkills {
     }
 }
 
-pub(super) async fn exercise_failed_startup(lose_ack: bool) {
+pub(super) async fn exercise_failed_startup(
+    lose_ack: bool,
+    prompt: super::context_overlap_fixture::StartupPrompt,
+) {
+    use super::context_overlap_fixture::{admit_rollback_agent, StartupPrompt};
     use super::first_message_contention_tests::scoped_startup::Fixture;
     use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
     use crate::sandbox::worker::fenced_timeout::{
@@ -236,8 +240,8 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
     };
     use crate::store::agent_log_segments::startup_failure::{
         tests::{
-            assert_publication, configure_funding, refuse_mismatched_open_pins,
-            transfer_rollback_custody,
+            assert_publication, check_binding_changes, check_omitted_command, check_replay_funding,
+            configure_funding, open_pin, refuse_mismatched_open_pins, transfer_rollback_custody,
         },
         MongoAgentStartupCustody,
     };
@@ -249,10 +253,7 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
     use layer2_core::sandbox::store::SandboxStoreError;
     use mongodb::bson::{doc, Document};
 
-    use layer3_adapter::wire::v4::{
-        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, PurgeAgentSlotPayload,
-        PurgeAgentSlotRequest, WorktreeTarget,
-    };
+    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotRequest, WorktreeTarget};
 
     let uri = if lose_ack {
         std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
@@ -265,9 +266,7 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
     let fixture = Fixture::new(client.clone()).await;
     let database = fixture.database.name();
     configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
-    let agent = fixture
-        .admit("rollback-original", Some("original startup prompt"))
-        .await;
+    let agent = admit_rollback_agent(&fixture, &client, prompt).await;
     let app = format!("c3-w18-{}", uuid::Uuid::new_v4().simple());
     let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(app.clone());
@@ -314,8 +313,9 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
                 .map_err(|error| error.store_error)
                 .unwrap()
                 .unwrap();
-            assert!(claim.first_command.is_some());
-            assert!(claim.first_command_hold.is_some());
+            assert_eq!(claim.first_command.is_some(), prompt != StartupPrompt::None);
+            assert_eq!(claim.first_command_hold.is_some(), prompt != StartupPrompt::None);
+            assert_eq!(claim.agent.conversation.first_message.as_ref().and_then(|first| first.common_binding.as_ref()).is_some(), matches!(prompt, StartupPrompt::Trigger | StartupPrompt::Onboarding));
             let agents = fixture.database.collection::<Document>("agents");
             let cause = RollbackCause::EffectRefused;
             let state = fixture
@@ -328,38 +328,7 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
                 workspace: claim.workspace.name.clone(),
                 name: claim.worktree.name.clone(),
             };
-            let payload = OpenAgentCompletePayload {
-                rt_op_id: claim
-                    .lease
-                    .effect_keys(agent.id.as_str())
-                    .supervisor_operation_key("open_agent_complete")
-                    .to_string(),
-                resources: AgentResourcePlan {
-                    agent_id: AgentSlot::new(agent.id.as_str()),
-                    worktree: workspace.clone(),
-                    base: claim.workspace.resolved_commit.clone().unwrap(),
-                    files: Vec::new(),
-                    symlinks: Vec::new(),
-                    skills: Vec::new(),
-                },
-                launch: AgentProcessPlan {
-                    program: "fixture".into(),
-                    args: Vec::new(),
-                    env: BTreeMap::new(),
-                },
-            };
-            let provenance = MutationProvenance {
-                originating_fence: claim.lease.originating_fence(),
-                runtime: RuntimeIdentity {
-                    sandbox_id: state.sandbox_id,
-                    generation: state.generation,
-                    home_identity: state.home_identity,
-                    boot_id: state.boot_id.clone(),
-                },
-                workspace_id: Some(claim.workspace.id.to_string()),
-            };
-            let payload = mongodb::bson::serialize_to_document(&payload).unwrap();
-            let provenance = mongodb::bson::serialize_to_document(&provenance).unwrap();
+            let (payload, provenance) = open_pin(&claim, &state, &workspace);
             let mut fields = doc! {"op_lease.phase": "fencing_rollback",
             "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap()};
             if !lose_ack {
@@ -402,6 +371,12 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
             if !lose_ack {
                 refuse_mismatched_open_pins(&agents, &custody, &claim, &context, &payload, &provenance, &current).await;
             }
+            check_binding_changes(&fixture.database, &claim, async || {
+                assert!(custody.reserve_startup_purge(&claim, &context, &current).await.unwrap_or_else(|error| {
+                    assert!(matches!(error, SandboxStoreError::Corrupt(_)));
+                    None
+                }).is_none());
+            }).await;
             let mut reserved = custody
                 .reserve_startup_purge(&claim, &context, &current)
                 .await
@@ -466,15 +441,17 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
                 assert!(matches!(custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await, Err(SandboxStoreError::Corrupt(_))));
                 assert_publication(&client, database, &claim, false).await;
                 agents.update_one(id, doc! {"$set": {"startup_open_provenance": &provenance}}).await.unwrap();
-                let mut wrong_hold = claim.clone();
-                wrong_hold.first_command_hold = Some("different-claim".into());
-                assert_eq!(
-                    custody
-                        .publish_failed_startup(&wrong_hold, &context, &proof, cause, &current)
-                        .await,
-                    Err(SandboxStoreError::Conflict)
-                );
-                assert_publication(&client, database, &claim, false).await;
+                if prompt != StartupPrompt::None {
+                    check_omitted_command(&client, database, &claim, async |bad| {
+                        custody.publish_failed_startup(bad, &context, &proof, cause, &current).await
+                    }).await;
+                }
+                check_binding_changes(&fixture.database, &claim, async || {
+                    assert!(matches!(
+                        custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await,
+                        Ok(Confirmed::Superseded) | Err(SandboxStoreError::Corrupt(_))
+                    ));
+                }).await;
                 assert_eq!(
                     custody
                         .publish_failed_startup(&claim, &context, &proof, cause, &current)
@@ -483,6 +460,16 @@ pub(super) async fn exercise_failed_startup(lose_ack: bool) {
                     Confirmed::Applied(())
                 );
             }
+            check_replay_funding(&fixture.database, &claim, async || {
+                let outcome = custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await;
+                assert!(!matches!(outcome, Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))));
+            }).await;
+            check_binding_changes(&fixture.database, &claim, async || {
+                assert!(matches!(
+                    custody.publish_failed_startup(&claim, &context, &proof, cause, &current).await,
+                    Ok(Confirmed::Superseded) | Err(SandboxStoreError::Corrupt(_))
+                ));
+            }).await;
             assert_eq!(
                 custody
                     .publish_failed_startup(&claim, &context, &proof, cause, &current)

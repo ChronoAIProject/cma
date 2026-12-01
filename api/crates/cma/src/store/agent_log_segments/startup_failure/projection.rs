@@ -363,11 +363,13 @@ impl Failure<'_> {
         let persisted = read_agent(&row)?;
         if witness != &expected
             || row.get(SETTLED_OPERATION) != expected.get(SETTLED_OPERATION)
-            || record_bson(&persisted).map_err(invalid)?
-                != record_bson(&projection.agent).map_err(invalid)?
+            || !super::matches_agent_record(store, scope, &persisted, &projection.agent).await?
         {
             return Ok(None);
         }
+        self.rollback
+            .check_startup_command(store, scope, &row, &persisted)
+            .await?;
         // The transaction fence and witness prove custody. History readers
         // must use the decoded persisted record without the in-memory fence.
         projection.agent = persisted;
@@ -396,6 +398,26 @@ impl Failure<'_> {
             }
         }
         Ok(Some(Confirmed::Replayed(())))
+    }
+}
+
+impl super::Rollback<'_> {
+    pub(super) async fn check_startup_command(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        row: &Document,
+        agent: &Agent,
+    ) -> Result<(), ApplyError> {
+        use crate::store::agent_log_segments::admission::first_message::command_witness;
+
+        let durable = command_witness(store, row, agent, scope.session()).await?;
+        if durable.receipt != self.claim.first_command
+            || durable.hold != self.claim.first_command_hold
+        {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        Ok(())
     }
 }
 

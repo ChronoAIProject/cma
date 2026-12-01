@@ -120,13 +120,6 @@ impl Rollback<'_> {
         })
     }
 
-    fn matches_agent_record(&self, current: &Agent) -> Result<bool, ApplyError> {
-        // The claim carries hydrated custody. The row's lease is checked
-        // separately, so compare the fields that belong to the Agent record.
-        Ok(record_bson(current).map_err(invalid)?
-            == record_bson(&self.claim.agent).map_err(invalid)?)
-    }
-
     async fn pin_hierarchy(
         &self,
         store: &MongoSandboxStore,
@@ -165,6 +158,33 @@ struct Failure<'a> {
     proof: &'a QuiescenceProof,
     cause: RollbackCause,
     appended_at: String,
+}
+
+fn binding(agent: &Agent) -> Option<&layer2_core::sandbox::agent_io::TriggerFirstMessageBinding> {
+    agent
+        .conversation
+        .first_message
+        .as_ref()
+        .and_then(|first| first.common_binding.as_ref())
+}
+
+async fn matches_agent_record(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    current: &Agent,
+    expected: &Agent,
+) -> Result<bool, ApplyError> {
+    // Custody is checked under the numbered fence. The first-message binding
+    // also lives outside the serialized Agent and has its own permanent row.
+    if record_bson(current).map_err(invalid)? != record_bson(expected).map_err(invalid)?
+        || binding(current) != binding(expected)
+    {
+        return Ok(false);
+    }
+    let receipt =
+        crate::store::trigger_first_messages::require_receipt(store, current, scope.session())
+            .await?;
+    Ok(receipt.as_ref() == binding(expected))
 }
 
 impl Failure<'_> {
@@ -240,11 +260,14 @@ impl Failure<'_> {
         }
         filter.insert("startup_purge_reservation", &reservation);
         let current = read_agent(&row)?;
-        if !self.rollback.matches_agent_record(&current)?
+        if !matches_agent_record(store, scope, &current, &claim.agent).await?
             || !self.rollback.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(Confirmed::Superseded);
         }
+        self.rollback
+            .check_startup_command(store, scope, &row, &current)
+            .await?;
         let projection = FailedProjection::new(&current, &claim.worktree, self)?;
         let witness = projection.witness(self, &reservation)?;
 

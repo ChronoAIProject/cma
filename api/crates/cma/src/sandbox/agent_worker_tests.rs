@@ -71,16 +71,24 @@ mod sdk_conformance_tests;
 mod settings_replay_tests;
 
 mod lifecycle_mongo {
+    use super::context_overlap_fixture::StartupPrompt;
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c3_failed_startup_settles_exact_custody_atomically() {
-        super::fixture_models::exercise_failed_startup(false).await;
+        for prompt in [
+            StartupPrompt::Api,
+            StartupPrompt::None,
+            StartupPrompt::Trigger,
+            StartupPrompt::Onboarding,
+        ] {
+            super::fixture_models::exercise_failed_startup(false, prompt).await;
+        }
     }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
     async fn c3_failed_startup_replays_only_after_confirmed_readback() {
-        super::fixture_models::exercise_failed_startup(true).await;
+        super::fixture_models::exercise_failed_startup(true, StartupPrompt::Api).await;
     }
 
     #[tokio::test]

@@ -123,7 +123,7 @@ impl Rollback<'_> {
         };
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
-        if !self.matches_agent_record(&current)?
+        if !matches_agent_record(store, scope, &current, &self.claim.agent).await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(TransitionOutcome::Superseded);
@@ -242,7 +242,7 @@ impl Rollback<'_> {
             return Ok(Confirmed::Superseded);
         };
         let current = read_agent(&row)?;
-        if !self.matches_agent_record(&current)?
+        if !matches_agent_record(store, scope, &current, &self.claim.agent).await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(Confirmed::Superseded);

@@ -1,3 +1,5 @@
+use std::ops::AsyncFn;
+
 use mongodb::bson::{doc, serialize_to_bson, Document};
 use mongodb::{Client, Database};
 
@@ -105,38 +107,50 @@ pub(crate) async fn assert_publication(
     );
 
     let commands = db.collection::<Document>("agent_commands");
-    let command = claim
-        .first_command
-        .as_ref()
-        .expect("original funded prompt");
-    let command = commands
-        .find_one(doc! {"_id": command.envelope.command_id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        command.get_str("status").unwrap(),
-        if published {
-            "failed"
-        } else {
-            "pending_startup"
-        }
-    );
-    let holds = db.collection::<Document>("model_budget_reservations");
-    let hold = holds
-        .find_one(doc! {"_id": claim.first_command_hold.as_deref().expect("original hold")})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        hold.get_document("record")
+    if let Some(command) = &claim.first_command {
+        let command = commands
+            .find_one(doc! {"_id": command.envelope.command_id.as_str()})
+            .await
             .unwrap()
-            .get_document("reservation")
+            .unwrap();
+        assert_eq!(
+            command.get_str("status").unwrap(),
+            if published {
+                "failed"
+            } else {
+                "pending_startup"
+            }
+        );
+        let holds = db.collection::<Document>("model_budget_reservations");
+        let hold = holds
+            .find_one(doc! {"_id": claim.first_command_hold.as_deref().expect("original hold")})
+            .await
             .unwrap()
-            .get_bool("settled")
-            .unwrap(),
-        published,
-    );
+            .unwrap();
+        assert_eq!(
+            hold.get_document("record")
+                .unwrap()
+                .get_document("reservation")
+                .unwrap()
+                .get_bool("settled")
+                .unwrap(),
+            published,
+        );
+    } else {
+        assert!(claim.first_command_hold.is_none());
+        assert_eq!(row.get("startup_command"), Some(&mongodb::bson::Bson::Null));
+        assert_eq!(
+            row.get("startup_command_hold"),
+            Some(&mongodb::bson::Bson::Null)
+        );
+        assert_eq!(
+            commands
+                .count_documents(doc! {"agent_id": agent.id.as_str()})
+                .await
+                .unwrap(),
+            0
+        );
+    }
     let logs = store
         .agent_log(&agent.id, claim.agent.conversation.last_seq, 10)
         .await
@@ -293,4 +307,134 @@ pub(crate) async fn transfer_rollback_custody(
         unreachable!()
     };
     *authority_fence = context.lease.op_fence;
+}
+
+pub(crate) fn open_pin(
+    claim: &AgentStartupClaim,
+    state: &layer3_adapter::RuntimeStatus,
+    worktree: &layer3_adapter::wire::v4::WorktreeTarget,
+) -> (Document, Document) {
+    use layer3_adapter::wire::v4::{
+        AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+        RuntimeIdentity,
+    };
+    use layer3_adapter::AgentSlot;
+    let workspace = worktree;
+    let payload = OpenAgentCompletePayload {
+        rt_op_id: claim
+            .lease
+            .effect_keys(claim.agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete")
+            .to_string(),
+        resources: AgentResourcePlan {
+            agent_id: AgentSlot::new(claim.agent.id.as_str()),
+            worktree: workspace.clone(),
+            base: claim.workspace.resolved_commit.clone().unwrap(),
+            files: Vec::new(),
+            symlinks: Vec::new(),
+            skills: Vec::new(),
+        },
+        launch: AgentProcessPlan {
+            program: "fixture".into(),
+            args: Vec::new(),
+            env: Default::default(),
+        },
+    };
+    let provenance = MutationProvenance {
+        originating_fence: claim.lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: state.sandbox_id.clone(),
+            generation: state.generation,
+            home_identity: state.home_identity.clone(),
+            boot_id: state.boot_id.clone(),
+        },
+        workspace_id: Some(claim.workspace.id.to_string()),
+    };
+    let payload = mongodb::bson::serialize_to_document(&payload).unwrap();
+    let provenance = mongodb::bson::serialize_to_document(&provenance).unwrap();
+    (payload, provenance)
+}
+
+pub(crate) async fn check_binding_changes(
+    database: &Database,
+    claim: &AgentStartupClaim,
+    check: impl AsyncFn(),
+) {
+    use crate::store::trigger_first_messages::{COLLECTION, FIELD};
+    let Some(binding) = super::binding(&claim.agent) else {
+        return;
+    };
+    let agents = database.collection::<Document>("agents");
+    let filter = doc! {"_id": claim.agent.id.as_str()};
+    let valid = mongodb::bson::serialize_to_document(binding).unwrap();
+    let mut mismatched = valid.clone();
+    mismatched.insert("queue_deadline", "2099-01-01T00:00:00Z");
+    for change in [
+        doc! {"$unset": {FIELD: ""}},
+        doc! {"$set": {FIELD: mismatched}},
+    ] {
+        agents.update_one(filter.clone(), change).await.unwrap();
+        check().await;
+        agents
+            .update_one(filter.clone(), doc! {"$set": {FIELD: &valid}})
+            .await
+            .unwrap();
+    }
+    let associations = database.collection::<Document>(COLLECTION);
+    let association = associations
+        .find_one_and_delete(doc! {"_id": binding.document_key()})
+        .await
+        .unwrap()
+        .expect("permanent startup binding");
+    check().await;
+    associations.insert_one(association).await.unwrap();
+}
+
+pub(crate) async fn check_omitted_command(
+    client: &Client,
+    database: &str,
+    claim: &AgentStartupClaim,
+    publish: impl AsyncFn(
+        &AgentStartupClaim,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<()>,
+        layer2_core::sandbox::store::SandboxStoreError,
+    >,
+) {
+    use layer2_core::sandbox::store::SandboxStoreError;
+    let mut invalid = claim.clone();
+    invalid.first_command_hold = Some("different-claim".into());
+    assert_eq!(publish(&invalid).await, Err(SandboxStoreError::Conflict));
+    assert_publication(client, database, claim, false).await;
+    invalid.first_command = None;
+    invalid.first_command_hold = None;
+    assert_eq!(publish(&invalid).await, Err(SandboxStoreError::Conflict));
+    assert_publication(client, database, claim, false).await;
+}
+
+pub(crate) async fn check_replay_funding(
+    database: &Database,
+    claim: &AgentStartupClaim,
+    check: impl AsyncFn(),
+) {
+    use mongodb::bson::Bson;
+    let agents = database.collection::<Document>("agents");
+    let filter = doc! {"_id": claim.agent.id.as_str()};
+    let original = serialize_to_bson(&claim.first_command_hold).unwrap();
+    let contradictory = match original {
+        Bson::Null => Bson::String("unexpected-funding".into()),
+        _ => Bson::Null,
+    };
+    agents
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"startup_command_hold": contradictory}},
+        )
+        .await
+        .unwrap();
+    check().await;
+    agents
+        .update_one(filter, doc! {"$set": {"startup_command_hold": original}})
+        .await
+        .unwrap();
 }
