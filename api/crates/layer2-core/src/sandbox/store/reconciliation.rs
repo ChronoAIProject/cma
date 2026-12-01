@@ -160,7 +160,7 @@ pub trait SandboxReconciliationStore: SandboxStore {
 
     async fn claim_global_reconciliation(
         &self,
-        _deployment: &str,
+        _namespace: &str,
         _scope: &WorkScope<'_>,
     ) -> Result<Option<u64>, SandboxStoreError> {
         Ok(None)
@@ -168,7 +168,7 @@ pub trait SandboxReconciliationStore: SandboxStore {
 
     async fn confirm_global_reconciliation(
         &self,
-        _deployment: &str,
+        _namespace: &str,
         _scope: &WorkScope<'_>,
         _fence: u64,
     ) -> Result<bool, SandboxStoreError> {

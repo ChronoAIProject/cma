@@ -83,9 +83,13 @@ mod schedule;
 mod updates;
 
 impl Sweep {
-    fn reset_orphan_inventory(&mut self) {
+    fn reset_orphan_inventory(&mut self, authorized: bool) {
         if self.phase.is_orphan_scan() {
-            self.phase = Phase::OrphanInventory;
+            self.phase = if authorized {
+                Phase::OrphanInventory
+            } else {
+                Phase::PlatformSpend
+            };
             self.inventory.clear();
             self.runtime_index = 0;
             self.home_inventory = None;
@@ -148,55 +152,24 @@ impl Sweep {
             }
             Phase::Authority => {
                 if let Some(view) = view {
-                    let scope = view.work_scope().ok_or(SandboxStoreError::Conflict)?;
-                    let publisher = reconciler
-                        .binding_publisher
-                        .as_ref()
-                        .ok_or(SandboxStoreError::Conflict)?;
-                    let routing = reconciler
-                        .routing
-                        .as_ref()
-                        .ok_or(SandboxStoreError::Conflict)?;
                     if self.scoped_binding_cursor.is_none() {
                         // A wake only schedules B1's own lease and deadline
                         // discovery. It carries no effect or placement authority.
                         reconciler.store.wake_sandbox_executor();
                     }
-                    let started = *reconciler
-                        .startup_revision
-                        .lock()
-                        .expect("reconciliation startup revision");
-                    let checkpoint = (started != Some(scope.placement_revision))
-                        .then(|| publisher.checkpoint_members())
-                        .flatten();
-                    let page = if let Some(members) = checkpoint.as_ref() {
-                        reconciler
-                            .advance_startup_recovery(routing, publisher, members, shutdown)
-                            .await?
-                    } else {
-                        reconciler
-                            .recover_binding_page(
-                                routing,
-                                &scope,
-                                self.scoped_binding_cursor.as_ref(),
-                                publisher,
-                                shutdown,
-                            )
-                            .await?
-                    };
+                    let page = reconciler
+                        .scoped_binding_page(view, self.scoped_binding_cursor.as_ref(), shutdown)
+                        .await?;
                     match page {
                         StartupPage::Settled { next } => {
                             let complete = next.is_none();
                             self.scoped_binding_cursor = next;
                             if complete {
-                                if checkpoint.is_some() {
-                                    *reconciler
-                                        .startup_revision
-                                        .lock()
-                                        .expect("reconciliation startup revision") =
-                                        Some(scope.placement_revision);
-                                }
-                                self.phase = Phase::OrphanInventory;
+                                self.phase = if orphan_fence.is_some() {
+                                    Phase::OrphanInventory
+                                } else {
+                                    Phase::PlatformSpend
+                                };
                             }
                         }
                         StartupPage::Retry | StartupPage::AuthorityLost => {
@@ -282,6 +255,7 @@ impl Sweep {
                     .await
                     .map_err(provider_error)?;
                 self.phase = Phase::Runtimes;
+                return Ok(self.inventory.len() as u64);
             }
             Phase::Runtimes => {
                 if let Some(observed) = self.inventory.get(self.runtime_index) {

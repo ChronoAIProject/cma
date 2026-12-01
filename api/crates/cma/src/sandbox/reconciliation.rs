@@ -140,7 +140,6 @@ impl SandboxReconciler {
     ) -> Self {
         self.binding_publisher = Some(loss_observation::BindingPublisher::new(
             store,
-            routing.clone(),
             registered_membership,
         ));
         self.routing = Some(routing);

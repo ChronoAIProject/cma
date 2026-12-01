@@ -95,12 +95,14 @@ impl Sweep {
                     {
                         return Err(corrupt("maintenance candidate scan did not advance"));
                     }
+                    let visited = page.items.len() as u64;
                     self.candidates_finished = page.next.is_none();
                     self.candidate_page.cursor = page.next;
                     self.candidates = page.items.into();
                     if !self.candidates.is_empty() {
                         self.phase = Phase::Profiles;
                     }
+                    return Ok(visited);
                 }
             }
             Phase::Profiles => {

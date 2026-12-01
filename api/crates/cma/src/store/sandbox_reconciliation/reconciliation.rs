@@ -274,130 +274,18 @@ pub(super) async fn authority_page(
 }
 
 impl MongoSandboxStore {
-    pub(crate) fn reconciliation_members(&self) -> Collection<Document> {
+    pub(crate) fn reconciliation_collections(
+        &self,
+    ) -> (
+        &mongodb::Client,
+        &Collection<Document>,
+        Collection<Document>,
+    ) {
         let database = self.client.database(&self.sandboxes.namespace().db);
-        crate::store::durability::majority_collection(
+        let members = crate::store::durability::majority_collection(
             &database,
             crate::store::agent_ownership::MEMBERS,
-        )
+        );
+        (&self.client, &self.sandboxes, members)
     }
-
-    pub(crate) async fn observed_binding_lease(
-        &self,
-        scope: &WorkScope<'_>,
-        sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::lifecycle::ActiveOpLease>, SandboxStoreError> {
-        let shard = layer2_core::sandbox_shard_id(sandbox.id.as_str());
-        if scope.buckets.binary_search(&shard).is_err() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let revision =
-            signed(sandbox.revision, "Sandbox revision").map_err(SandboxStoreError::Corrupt)?;
-        let row = self
-            .sandboxes
-            .find_one(doc! {
-                "shard_id": i32::from(shard),
-                "_id": sandbox.id.as_str(),
-                "revision": revision,
-            })
-            .projection(doc! {"op_lease": 1})
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(binding_unavailable)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        match row.get("op_lease") {
-            None | Some(mongodb::bson::Bson::Null) => Ok(None),
-            Some(lease) => mongodb::bson::deserialize_from_bson(lease.clone())
-                .map(Some)
-                .map_err(|_| {
-                    SandboxStoreError::Corrupt("observed Sandbox lease is invalid".into())
-                }),
-        }
-    }
-
-    pub(crate) async fn reconciliation_binding_session(
-        &self,
-        scope: &WorkScope<'_>,
-        id: &layer2_core::SandboxId,
-        registered_membership: bool,
-    ) -> Result<(mongodb::ClientSession, &Collection<Document>), SandboxStoreError> {
-        if scope
-            .buckets
-            .binary_search(&layer2_core::sandbox_shard_id(id.as_str()))
-            .is_err()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut session = self
-            .client
-            .start_session()
-            .await
-            .map_err(binding_unavailable)?;
-        super::start_transaction(&mut session)
-            .await
-            .map_err(binding_unavailable)?;
-        if registered_membership {
-            let members = self.reconciliation_members();
-            let identity = doc! {"_id": scope.member_instance_id};
-            let result = async {
-                // A first-command read makes cancellation safe before the
-                // transaction acquires the same member write fence as drain.
-                members
-                    .find_one(identity.clone())
-                    .projection(doc! {"_id": 1})
-                    .session(&mut session)
-                    .await?;
-                let mut filter = identity;
-                filter.extend(doc! {
-                    "protocol": i64::from(scope.protocol),
-                    "draining": false,
-                    "$expr": {"$and": [
-                        {"$eq": [{"$type": "$expires_at"}, "date"]},
-                        {"$gt": ["$expires_at", "$$NOW"]},
-                    ]},
-                });
-                members
-                    .update_one(filter, doc! {"$inc": {"effect_revision": 1_i64}})
-                    .session(&mut session)
-                    .await
-            }
-            .await;
-            if !matches!(&result, Ok(result) if result.matched_count == 1) {
-                self.abort_reconciliation_binding(&mut session).await?;
-                return Err(match result {
-                    Ok(_) => SandboxStoreError::Conflict,
-                    Err(error) => binding_unavailable(error),
-                });
-            }
-        }
-        Ok((session, &self.sandboxes))
-    }
-
-    pub(crate) async fn commit_reconciliation_binding(
-        &self,
-        session: &mut mongodb::ClientSession,
-    ) -> Result<(), SandboxStoreError> {
-        use super::CommitOutcome;
-        match super::commit_transaction(session).await {
-            CommitOutcome::Committed => Ok(()),
-            CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-            // An ambiguous attempt cannot wake the worker. The next scoped
-            // read rechecks current placement and the persisted boot.
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                Err(binding_unavailable(error))
-            }
-        }
-    }
-
-    pub(crate) async fn abort_reconciliation_binding(
-        &self,
-        session: &mut mongodb::ClientSession,
-    ) -> Result<(), SandboxStoreError> {
-        use crate::store::transaction_terminal::GuardedTerminal as _;
-        session.abort_guarded().await.map_err(binding_unavailable)
-    }
-}
-
-fn binding_unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(format!("binding observation transaction: {error}"))
 }

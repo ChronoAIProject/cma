@@ -284,7 +284,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn sandbox(index: usize) -> Sandbo
                 environment_variables: vec![],
             },
         },
-        status: SandboxStatus::Installing,
+        status: SandboxStatus::Provisioning,
         failure: None,
         runtime: None,
         credential: SandboxCredentialState {
@@ -299,7 +299,7 @@ pub(in crate::sandbox::reconciliation::sweep) fn sandbox(index: usize) -> Sandbo
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, now.clone()),
+        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,

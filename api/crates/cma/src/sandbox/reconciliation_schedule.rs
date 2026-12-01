@@ -94,6 +94,9 @@ impl SandboxReconciler {
         now: SystemTime,
         shutdown: &tokio::sync::watch::Receiver<bool>,
     ) -> Result<bool, SandboxStoreError> {
+        if *shutdown.borrow() {
+            return Ok(true);
+        }
         // Reserved binding work shares the outer opportunity with the prelude.
         let reserved_deadline = self
             .runtime_loss_bounded_proof_enabled
@@ -143,11 +146,20 @@ impl SandboxReconciler {
             ..Progress::default()
         });
         let renewed = match placement.as_ref() {
-            Some(view) => self.renew_orphan_claim(view).await?,
+            Some(view) => match self.renew_orphan_claim(view).await {
+                Ok(fence) => fence,
+                Err(error) => {
+                    tracing::warn!(parent: None,
+                        placement_revision = view.placement_revision(),
+                        %error, "global reconciliation claim unavailable"
+                    );
+                    None
+                }
+            },
             None => None,
         };
         if *orphan_fence != renewed {
-            sweep.reset_orphan_inventory();
+            sweep.reset_orphan_inventory(renewed.is_some());
             *orphan_fence = renewed;
         }
         if let (Some(view), Some(fence)) = (&placement, renewed) {

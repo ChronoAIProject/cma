@@ -364,9 +364,37 @@ pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
         DispatchRouting::new(coordinator, router)
     };
     let routing = route(follower);
-    assert!(!routing.snapshot(Instant::now()).unwrap().is_rank_zero());
+    let view = routing.snapshot(Instant::now()).unwrap();
+    assert!(!view.is_rank_zero());
+    let owned = view.my_assigned_buckets();
+    let mut ids = Vec::new();
+    for index in (0..500)
+        .filter(|index| {
+            let id = sandbox(*index).id;
+            owned
+                .binary_search(&layer2_core::sandbox_shard_id(id.as_str()))
+                .is_ok()
+        })
+        .take(34)
+    {
+        ids.push(insert(&db, &store, index).await);
+    }
+    let damaged = ids.get(33).expect("fixture has a second owned page");
+    let rows = db.collection::<Document>("sandboxes");
+    let identity = doc! {"_id": damaged.as_str()};
+    rows.update_one(
+        identity.clone(),
+        doc! {"$set": {"record.id": "sbx_damaged"}},
+    )
+    .await
+    .unwrap();
     let store = Arc::new(store);
     let (candidate, orphan) = reconciler(store.clone(), routing, true).await;
+    assert!(candidate.run_due(SystemTime::now()).await.is_err());
+    assert!(contains_runtime(&candidate, &orphan).await);
+    rows.update_one(identity, doc! {"$set": {"record.id": damaged.as_str()}})
+        .await
+        .unwrap();
     finish(&candidate).await;
     assert!(contains_runtime(&candidate, &orphan).await);
     assert_eq!(

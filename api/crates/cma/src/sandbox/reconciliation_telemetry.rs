@@ -72,6 +72,9 @@ impl Default for Telemetry {
 impl Telemetry {
     pub(super) fn attempt(&mut self) -> Attempt<'_> {
         self.attempts += 1;
+        if self.attempts == 1 {
+            tracing::info!(parent: None, "sandbox maintenance sweep started");
+        }
         Attempt {
             sweep: self,
             started: Instant::now(),
@@ -118,6 +121,35 @@ impl Drop for Attempt<'_> {
         // Also observe time spent in a cancelled/failed operation, without
         // claiming its uncertain effects as processed items.
         self.record(0);
+        for (scope, phases) in [
+            ("shard", &[Phase::Authority, Phase::Candidates][..]),
+            (
+                "global",
+                &[
+                    Phase::OrphanInventory,
+                    Phase::Runtimes,
+                    Phase::HomeInventory,
+                ][..],
+            ),
+        ] {
+            let rows = phases
+                .iter()
+                .map(|phase| self.samples[*phase as usize].items)
+                .sum::<u64>();
+            let elapsed: Duration = phases
+                .iter()
+                .map(|phase| self.samples[*phase as usize].elapsed)
+                .sum();
+            if phases
+                .iter()
+                .any(|phase| self.samples[*phase as usize].operations > 0)
+            {
+                metrics::counter!("cma_reconciliation_sweeps_total", "scope" => scope, "outcome" => self.reason).increment(1);
+                metrics::counter!("cma_reconciliation_rows_total", "scope" => scope)
+                    .increment(rows);
+                metrics::histogram!("cma_reconciliation_sweep_seconds", "scope" => scope, "outcome" => self.reason).record(elapsed.as_secs_f64());
+            }
+        }
         for phase in [
             Phase::Inventory,
             Phase::Authority,

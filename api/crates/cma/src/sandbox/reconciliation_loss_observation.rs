@@ -218,97 +218,64 @@ impl SandboxReconciler {
 
 pub(super) struct BindingPublisher {
     store: Arc<crate::store::MongoSandboxStore>,
-    routing: DispatchRouting,
     registered_membership: bool,
 }
 
 impl BindingPublisher {
     pub(super) fn new(
         store: Arc<crate::store::MongoSandboxStore>,
-        routing: DispatchRouting,
         registered_membership: bool,
     ) -> Self {
         Self {
             store,
-            routing,
             registered_membership,
         }
     }
-
-    pub(super) fn checkpoint_members(
-        &self,
-    ) -> Option<mongodb::Collection<mongodb::bson::Document>> {
-        self.registered_membership
-            .then(|| self.store.reconciliation_members())
-    }
-
-    fn is_current(&self, scope: &layer2_core::agent_ownership::WorkScope<'_>) -> bool {
-        self.routing
-            .snapshot(tokio::time::Instant::now())
-            .is_some_and(|view| {
-                view.work_scope().is_some_and(|current| {
-                    current.placement_revision == scope.placement_revision
-                        && current.member_instance_id == scope.member_instance_id
-                        && current.protocol == scope.protocol
-                        && current.buckets == scope.buckets
-                })
-            })
-    }
 }
 
-#[async_trait::async_trait]
-impl super::startup::ScopedBindingStore for BindingPublisher {
-    async fn observed_lease(
+impl SandboxReconciler {
+    pub(super) async fn scoped_binding_page(
         &self,
-        scope: &layer2_core::agent_ownership::WorkScope<'_>,
-        sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::lifecycle::ActiveOpLease>, SandboxStoreError> {
-        if !self.is_current(scope) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        self.store.observed_binding_lease(scope, sandbox).await
-    }
+        view: &ShardView,
+        cursor: Option<&layer2_core::agent_ownership::ScopedCursor<String>>,
+        shutdown: &tokio::sync::watch::Receiver<bool>,
+    ) -> Result<super::startup::StartupPage, SandboxStoreError> {
+        use super::{binding_holds::observation::MongoBindingPublisher, startup::StartupPage};
 
-    async fn publish_binding(
-        &self,
-        scope: &layer2_core::agent_ownership::WorkScope<'_>,
-        observation: super::binding_holds::observation::BindingObservation<'_>,
-    ) -> Result<super::binding_holds::observation::Publication, SandboxStoreError> {
-        use super::binding_holds::observation::Publication;
-        if !self.is_current(scope) {
-            return Ok(Publication::Superseded);
-        }
-        let (mut session, sandboxes) = self
-            .store
-            .reconciliation_binding_session(
-                scope,
-                &observation.sandbox.id,
-                self.registered_membership,
-            )
-            .await?;
-        let result = if self.is_current(scope) {
-            observation.publish_in(sandboxes, &mut session).await
-        } else {
-            Ok(Publication::Superseded)
+        let scope = view.work_scope().ok_or(SandboxStoreError::Conflict)?;
+        let source = self
+            .binding_publisher
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let routing = self.routing.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let (client, sandboxes, members) = source.store.reconciliation_collections();
+        let publisher = MongoBindingPublisher {
+            client,
+            sandboxes,
+            members: source.registered_membership.then_some(&members),
+            routing,
+            shutdown,
+            sandbox_admitted: &source.store.sandbox_admitted,
         };
-        if matches!(&result, Ok(Publication::Published)) && self.is_current(scope) {
-            self.store
-                .commit_reconciliation_binding(&mut session)
+        let started = *self
+            .startup_revision
+            .lock()
+            .expect("reconciliation startup revision");
+        if source.registered_membership && started != Some(scope.placement_revision) {
+            let page = self
+                .advance_startup_recovery(routing, &publisher, &members, shutdown)
                 .await?;
-            Ok(Publication::Published)
-        } else {
-            self.store
-                .abort_reconciliation_binding(&mut session)
-                .await?;
-            match result {
-                Ok(Publication::Published) => Ok(Publication::Superseded),
-                result => result,
+            if matches!(&page, StartupPage::Settled { next: None }) {
+                *self
+                    .startup_revision
+                    .lock()
+                    .expect("reconciliation startup revision") = Some(scope.placement_revision);
             }
+            Ok(page)
+        } else {
+            self.recover_binding_page(routing, &scope, cursor, &publisher, shutdown)
+                .await
         }
-    }
-
-    fn wake_sandbox(&self, _: &SandboxId) {
-        self.store.sandbox_admitted.notify_one();
     }
 }
 
