@@ -308,7 +308,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
     use layer2_core::{Authorization, Caller, Capability};
     let original_skill = runtime_skill("7.0", 'a', "archive");
     let skills = ScriptedSkills::new([Ok(vec![]), Ok(vec![original_skill.clone()])]);
-    let harness = Harness::new(skills.clone()).await;
+    let harness = Harness::with_upgrade_support(skills.clone()).await;
     let admitted = harness.admit("live-skill", Vec::new()).await;
     let ready = harness.drive_ready(&admitted.id).await;
     let caller = Caller::new(
@@ -316,7 +316,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         Authorization::new([Capability::UseOwnSandboxes]),
     );
     let operations = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
-    operations
+    let admitted_skill = operations
         .install_skill(
             &caller,
             &ready.id,
@@ -328,9 +328,11 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         )
         .await
         .unwrap();
+    let key = install_skill_key(&admitted_skill);
+    harness.backend.record_install_skill_requests();
     harness
         .backend
-        .lose_next_response(WireOperation::InstallAgentSkill);
+        .lose_next_lifecycle_response(&harness.runtime, key.as_str());
     harness.run(&ready.id, SystemTime::now()).await;
     let pending = harness.stored(&ready.id).await;
     assert_eq!(pending.work.step, AgentWorkStep::InstallSkill);
@@ -388,6 +390,12 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         .await
         .unwrap());
     let installed = harness.stored(&ready.id).await;
+    let requests = harness.backend.install_skill_requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|(runtime, request)| {
+        runtime == &harness.runtime && request.request.rt_op_id == key.as_str()
+    }));
+    assert_eq!(requests[0].1.request.install, requests[1].1.request.install);
     assert_eq!(installed.work.step, AgentWorkStep::None);
     assert_eq!(
         installed.work.live_skills[0].status,
@@ -406,6 +414,23 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         snapshot.homes[&AgentSlot::new(ready.id.as_str())].skills,
         vec![original_skill]
     );
+}
+
+pub(super) fn install_skill_key(agent: &Agent) -> layer2_core::operation_keys::DerivedOpKey {
+    let origin = agent
+        .work
+        .live_skills
+        .last()
+        .unwrap()
+        .origin
+        .as_ref()
+        .unwrap();
+    layer2_core::operation_keys::DeterministicKeyTree::new(
+        agent.id.as_str(),
+        &origin.operation_id,
+        origin.originating_fence,
+    )
+    .supervisor_operation_key("install_skill")
 }
 
 #[tokio::test]

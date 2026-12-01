@@ -101,7 +101,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
     );
     let material = super::super::runtime_skill("7.0", 'a', "archive");
     let skills = ScriptedSkills::new([Ok(vec![]), Ok(vec![material])]);
-    let mut h = Harness::with_store(store, skills.clone(), 1).await;
+    let mut h = Harness::with_store_services_home(store, skills.clone(), 1, None, true).await;
     h.now = SystemTime::now();
     let admitted = h.admit("lv2-publication-probe", vec![]).await;
     for _ in 0..250 {
@@ -137,6 +137,7 @@ pub(super) async fn create(case: Case, segmented: bool) -> ProbeFixture {
         .await
         .unwrap();
     crate::store::skill_result_test_support::assert_format(&h.store, &ready.id, segmented).await;
+    h.backend.record_install_skill_requests();
     if matches!(case, Case::Refusal) {
         h.backend.fail_next(
             WireOperation::InstallAgentSkill,

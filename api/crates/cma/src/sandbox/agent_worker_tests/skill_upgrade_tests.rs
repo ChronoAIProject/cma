@@ -121,9 +121,10 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
                     .unwrap(),
                 pending
             );
+            let key = super::skill_material_tests::install_skill_key(&pending);
             harness
                 .backend
-                .lose_next_response(WireOperation::InstallAgentSkill);
+                .lose_next_lifecycle_response(&harness.runtime, key.as_str());
             harness.run(&ready.id, SystemTime::now()).await;
             let pinned = harness.stored(&ready.id).await;
             assert_eq!(
