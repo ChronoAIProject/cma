@@ -567,6 +567,7 @@ async fn reject_unsettled_children(
             "live_agent" => changed_agent.status = AgentStatus::Ready,
             "active_turn" => changed_agent.conversation.active_turn = Some(9),
             "stop_pending" => changed_agent.requested_stop_reason = Some(AgentStopReason::Owner),
+            "work_pending" => changed_agent.work.step = AgentWorkStep::CloseProcess,
             "workspace" => changed_agent.workspace_id = layer2_core::WorkspaceId::generate(),
             "removing_worktree" => changed_worktree.status = WorktreeStatus::Removing,
             "foreign_worktree_agent" => {
@@ -586,26 +587,22 @@ async fn reject_unsettled_children(
                 .unwrap();
         } else {
             let mut document = crate::store::agents::agent_document(&changed_agent).unwrap();
-            match change {
-                "work_pending" => {
-                    document.insert("work_pending", true);
-                }
-                "active_operation" => {
-                    let lease = ActiveOpLease::successor(
-                        None,
-                        "unsettled-stop-fixture".into(),
-                        MajorOpKind::StopAgent,
-                        "fixture-worker".into(),
-                        0,
-                    )
-                    .unwrap();
-                    document.insert(
-                        "op_lease",
-                        crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
-                    );
-                }
-                _ => {}
+            if change == "active_operation" {
+                let lease = ActiveOpLease::successor(
+                    None,
+                    "unsettled-stop-fixture".into(),
+                    MajorOpKind::StopAgent,
+                    "fixture-worker".into(),
+                    0,
+                )
+                .unwrap();
+                document.insert(
+                    "op_lease",
+                    crate::store::sandbox_mongo::record_bson(&lease).unwrap(),
+                );
             }
+            crate::store::agents::read_agent(&document)
+                .unwrap_or_else(|error| panic!("invalid Agent fixture for {change}: {error}"));
             f.store
                 .agents
                 .replace_one(doc! {"_id":agent.id.as_str()}, document)
