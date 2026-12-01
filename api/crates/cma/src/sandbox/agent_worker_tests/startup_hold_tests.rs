@@ -204,7 +204,7 @@ async fn retained_attachment_survives_startup_hold() {
     let ready = fixture.ready("retained-startup-hold").await;
     let scope = &fixture.scope;
     let harness = &scope.harness;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let owner = scope
         .coordinator
