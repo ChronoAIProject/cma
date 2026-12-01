@@ -316,6 +316,7 @@ impl Bridge {
                     "runtime Ready changed the retained output stream".into(),
                 ));
             }
+            super::super::hosted_control_transport::remember_attachment_stream(stream);
         }
         drop(ready_copy);
         if json_pools.is_some() && output_stream.is_none() {

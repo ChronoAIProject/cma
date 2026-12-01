@@ -71,6 +71,7 @@ struct TransportState {
     slot_epochs: BTreeMap<(RuntimeHandle, AgentSlot), u64>,
     bindings: BTreeMap<RuntimeHandle, BoundRuntime>,
     links: BTreeMap<(RuntimeHandle, AgentSlot), ActiveLink>,
+    attachment_receipts: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentReceipt>,
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
 }
@@ -80,6 +81,12 @@ struct BoundRuntime {
     sandbox_id: String,
     request_sha256: Option<String>,
     store: Option<Arc<dyn CheckpointArchiveStore>>,
+}
+
+struct AttachmentReceipt {
+    originating_fence: u64,
+    identity: super::HostedAttachmentIdentity,
+    stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
 }
 
 #[derive(Clone)]

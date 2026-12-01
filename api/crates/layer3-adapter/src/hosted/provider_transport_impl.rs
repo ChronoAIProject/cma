@@ -315,7 +315,37 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 "invalid retained attachment authority".into(),
             ));
         }
-        let identity = super::super::hosted_control_transport::current_attachment_identity();
+        use super::super::hosted_control_transport::{
+            current_attachment_identity, observe_attachment_stream,
+        };
+
+        let key = (handle.clone(), slot.clone());
+        let (cached_identity, pinned_stream) = self
+            .state
+            .lock()
+            .await
+            .attachment_receipts
+            .get(&key)
+            .filter(|cached| cached.identity.conversation_id.0.as_ref() == conversation_id)
+            .map(|cached| (Some(cached.identity.clone()), Some(cached.stream.clone())))
+            .unwrap_or_default();
+        let mut identity = current_attachment_identity().or(cached_identity);
+        if let Some(identity) = &mut identity {
+            if let Some(stream) = pinned_stream
+                .as_ref()
+                .and_then(|stream| stream.get().copied())
+            {
+                if identity
+                    .stream_id
+                    .is_some_and(|expected| expected != stream)
+                {
+                    return Err(AdapterError::Rejected(
+                        "attachment changed the pinned output stream".into(),
+                    ));
+                }
+                identity.stream_id = Some(stream);
+            }
+        }
         if let Some(identity) = &identity {
             if &identity.runtime != handle
                 || &identity.slot != slot
@@ -335,7 +365,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 ));
             }
         }
-        let key = (handle.clone(), slot.clone());
         let epochs = self.open_epochs(&key).await;
         let endpoint = self.endpoint(handle).await?;
         let ownership = self.receiver_lease(&endpoint).await?;
@@ -369,7 +398,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         let trace_identity = identity
             .as_ref()
             .map_or(conversation_id, |value| value.rt_op_id.as_str());
-        let opened = super::super::startup_timing::with_operation(
+        let opening = super::super::startup_timing::with_operation(
             trace_identity,
             authority_fence,
             Bridge::open_with_relay_policy(
@@ -381,8 +410,12 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 prompt,
                 updates,
             ),
-        )
-        .await?;
+        );
+        let opened = if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream) {
+            observe_attachment_stream(identity, stream, opening).await?
+        } else {
+            opening.await?
+        };
         let selected_receiver = match &ownership {
             Some(lease) => lease.check_control(self, &endpoint, Some(slot)).await,
             None => self.check_direct_mutation_receiver(&endpoint).await,
@@ -412,6 +445,9 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             let epoch = state.runtime_epochs.entry(handle.clone()).or_default();
             *epoch = epoch.wrapping_add(1);
             state.bindings.remove(handle);
+            state
+                .attachment_receipts
+                .retain(|(runtime, _), _| runtime != handle);
             state.native_http.retain(|(runtime, _), slot| {
                 if runtime == handle {
                     slot.cancel();

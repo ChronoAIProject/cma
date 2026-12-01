@@ -59,6 +59,7 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
                     "t": "ready", "wireVersion": 1,
                     "lanes": ["ctl", "conv"], "agentId": "agent-1",
                     "outputAcknowledgement": {"version":1,"streamId":uuid::Uuid::from_u128(33)},
+                    "reattachedOutput": super::super::open::fixture_ready_boundary(uuid::Uuid::from_u128(33)),
                 })
                 .to_string(),
             ))
@@ -181,7 +182,10 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
             .expect("WebSocket request record lock")
             .as_ref(),
         Some(&(
-            "/proxy/3001/runtime/agents/agent-1/conversation?outputAck=1".into(),
+            format!(
+                "/proxy/3001/runtime/agents/agent-1/conversation?{}",
+                super::super::open::fixture_attachment_query(&"a".repeat(64)),
+            ),
             Some("provider-secret".into()),
         ))
     );

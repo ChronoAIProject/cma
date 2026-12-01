@@ -17,8 +17,13 @@ pub struct HostedAttachmentIdentity {
     pub stream_id: Option<uuid::Uuid>,
 }
 
+struct AttachmentContext {
+    identity: HostedAttachmentIdentity,
+    observed_stream: Option<std::sync::Arc<std::sync::OnceLock<uuid::Uuid>>>,
+}
+
 tokio::task_local! {
-    static ATTACHMENT_IDENTITY: HostedAttachmentIdentity;
+    static ATTACHMENT_CONTEXT: AttachmentContext;
 }
 
 /// Carry accepted receipt identity through the hosted backend to the WebSocket.
@@ -26,11 +31,45 @@ pub async fn with_hosted_attachment_identity<F: std::future::Future>(
     identity: HostedAttachmentIdentity,
     attachment: F,
 ) -> F::Output {
-    ATTACHMENT_IDENTITY.scope(identity, attachment).await
+    ATTACHMENT_CONTEXT
+        .scope(
+            AttachmentContext {
+                identity,
+                observed_stream: None,
+            },
+            attachment,
+        )
+        .await
+}
+
+pub(super) async fn observe_attachment_stream<F: std::future::Future>(
+    identity: HostedAttachmentIdentity,
+    observed_stream: std::sync::Arc<std::sync::OnceLock<uuid::Uuid>>,
+    attachment: F,
+) -> F::Output {
+    ATTACHMENT_CONTEXT
+        .scope(
+            AttachmentContext {
+                identity,
+                observed_stream: Some(observed_stream),
+            },
+            attachment,
+        )
+        .await
 }
 
 pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> {
-    ATTACHMENT_IDENTITY.try_with(Clone::clone).ok()
+    ATTACHMENT_CONTEXT
+        .try_with(|context| context.identity.clone())
+        .ok()
+}
+
+pub(super) fn remember_attachment_stream(stream: uuid::Uuid) {
+    let _ = ATTACHMENT_CONTEXT.try_with(|context| {
+        if let Some(observed) = &context.observed_stream {
+            let _ = observed.set(stream);
+        }
+    });
 }
 
 /// Contract-4 operations sent to an authenticated runtime.

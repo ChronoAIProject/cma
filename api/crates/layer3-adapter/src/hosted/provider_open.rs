@@ -40,10 +40,78 @@ impl ProviderHostedControlTransport {
                 }
             }
         }
+        self.remember_attachment_receipts(handle, provenance, &receipt)
+            .await;
         if let Some((key, stamp)) = close_target {
             self.close_link_at(key, stamp).await;
         }
         Ok(receipt)
+    }
+
+    async fn remember_attachment_receipts(
+        &self,
+        handle: &RuntimeHandle,
+        provenance: &crate::wire::v4::MutationProvenance,
+        receipt: &HostedMutationReceipt,
+    ) {
+        use crate::wire::v4::AgentReopenOutcome;
+
+        let mut state = self.state.lock().await;
+        let mut record =
+            |slot: &AgentSlot, conversation: &crate::ConversationId, rt_op_id: &str, fence| {
+                let key = (handle.clone(), slot.clone());
+                let origin = provenance.originating_fence;
+                let previous = state.attachment_receipts.get(&key);
+                if previous.is_some_and(|entry| entry.originating_fence > origin) {
+                    return;
+                }
+                let stream = previous
+                    .filter(|entry| &entry.identity.conversation_id == conversation)
+                    .map_or_else(Default::default, |entry| entry.stream.clone());
+                state.attachment_receipts.insert(
+                    key,
+                    super::AttachmentReceipt {
+                        originating_fence: origin,
+                        identity: crate::hosted::HostedAttachmentIdentity {
+                            runtime: handle.clone(),
+                            slot: slot.clone(),
+                            authority_fence: fence,
+                            boot_id: provenance.runtime.boot_id.clone(),
+                            rt_op_id: rt_op_id.to_owned(),
+                            conversation_id: conversation.clone(),
+                            stream_id: None,
+                        },
+                        stream,
+                    },
+                );
+            };
+        match receipt {
+            HostedMutationReceipt::OpenComplete(reply) => record(
+                &reply.receipt.resources.agent_id,
+                &reply.receipt.conversation_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+            ),
+            HostedMutationReceipt::Restart(reply) => record(
+                &reply.receipt.reopened.agent_id,
+                &reply.receipt.reopened.conversation_id,
+                &reply.receipt.rt_op_id,
+                reply.authority_fence,
+            ),
+            HostedMutationReceipt::RestoreAndReopen(reply) => {
+                for outcome in &reply.receipt.agents {
+                    if let AgentReopenOutcome::Reopened(agent) = outcome {
+                        record(
+                            &agent.agent_id,
+                            &agent.conversation_id,
+                            &reply.receipt.rt_op_id,
+                            reply.authority_fence,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     async fn mutation_receipt(
@@ -417,6 +485,26 @@ pub(super) fn attachment_settings() -> HostedAgentOpenSettings {
 }
 
 #[cfg(test)]
+pub(super) fn fixture_ready_boundary(stream: uuid::Uuid) -> serde_json::Value {
+    serde_json::json!({
+        "boundary": {
+            "stream_id": stream,
+            "acknowledged_through": 0,
+            "first_retained": 1,
+            "observed_through": 0,
+        }
+    })
+}
+
+#[cfg(test)]
+pub(super) fn fixture_attachment_query(operation: &str) -> String {
+    format!(
+        "bootId={}&rtOpId={operation}&conversationId=conversation-1&outputAck=1",
+        "c".repeat(32)
+    )
+}
+
+#[cfg(test)]
 pub(super) async fn serve_retained_open(
     listener: &tokio::net::TcpListener,
     token: &str,
@@ -433,7 +521,10 @@ pub(super) async fn serve_retained_open(
     let mut socket =
         tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
             assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
-            assert_eq!(request.uri().query(), Some("outputAck=1"));
+            assert_eq!(
+                request.uri().query(),
+                Some(fixture_attachment_query(&receipt.rt_op_id).as_str())
+            );
             assert_eq!(request.headers()["x-cma-runtime-token"], token);
             Ok(response)
         })
@@ -445,6 +536,7 @@ pub(super) async fn serve_retained_open(
             json!({
                 "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
                 "outputAcknowledgement": { "version": 1, "streamId": stream_id },
+                "reattachedOutput": fixture_ready_boundary(stream_id),
             })
             .to_string(),
         ))

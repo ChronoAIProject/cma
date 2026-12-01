@@ -139,10 +139,15 @@ async fn measure_open(
             "t": "ready", "wireVersion": 1,
             "lanes": ["ctl", "conv"], "agentId": "agent-1",
         });
-        if retained || owned {
+        let retained_wire = retained || owned || !resume;
+        if retained_wire {
             ready["outputAcknowledgement"] = serde_json::json!({
                 "version": 1, "streamId": uuid::Uuid::from_u128(1),
             });
+        }
+        if !resume {
+            ready["reattachedOutput"] =
+                super::super::open::fixture_ready_boundary(uuid::Uuid::from_u128(1));
         }
         if owned {
             ready["managerOwnership"] = serde_json::json!({
@@ -160,7 +165,7 @@ async fn measure_open(
             &mut websocket,
             &initialize,
             serde_json::json!({}),
-            retained || owned,
+            retained_wire,
             1,
         )
         .await;
@@ -175,7 +180,7 @@ async fn measure_open(
             &mut websocket,
             &session,
             serde_json::json!({ "sessionId": "conversation-1" }),
-            retained || owned,
+            retained_wire,
             2,
         )
         .await;
@@ -316,7 +321,14 @@ async fn measure_open(
             .expect("WebSocket request record lock")
             .as_ref(),
         Some(&(
-            "/proxy/3001/runtime/agents/agent-1/conversation?outputAck=1".into(),
+            format!(
+                "/proxy/3001/runtime/agents/agent-1/conversation?{}",
+                if resume {
+                    "outputAck=1".into()
+                } else {
+                    super::super::open::fixture_attachment_query(&"a".repeat(64))
+                },
+            ),
             Some("provider-secret".into()),
         ))
     );
