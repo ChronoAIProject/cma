@@ -1,5 +1,5 @@
 import type { User } from './auth/types';
-import type { AppRoute } from './routing/routes';
+import type { AppRoute, AppRouter } from './routing/routes';
 import type { CreateAction } from './ResourceActions';
 
 export interface ConsoleProps {
@@ -11,7 +11,7 @@ export interface ConsoleProps {
   readonly onServiceNavigate?: (route: AppRoute) => void;
   readonly route: AppRoute;
   readonly onSignOut: () => void;
-  readonly onNavigate: (route: AppRoute) => void;
+  readonly onNavigate: AppRouter['navigate'];
   readonly onCreate?: (action: CreateAction) => void;
   readonly hierarchyRevision?: number;
 }

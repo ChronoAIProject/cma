@@ -3,6 +3,7 @@ import {
   ProtocolError,
   TransportError,
   agentLifecycleFailure,
+  retryAfterMilliseconds,
   repositoryAccessRefusal,
   repositoryScopeRepair,
   type AgentLifecycleFailure,
@@ -85,6 +86,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
   return {
     usageViews: createUsageClient(sdk),
     legalConsent: sdk.legalConsent,
+    accountDeletion: { status: (options) => sdk.accountDeletion.status(options) },
     deliverables: sdk.agents,
     documents: documentsClient(sdk.documents),
     browser: sdk.agentBrowser,
@@ -170,6 +172,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
             connection_target?: unknown;
             limit?: unknown;
             live?: unknown;
+            quota_usage?: unknown;
           };
           if (typeof value.detail === 'string') detail = value.detail;
           if (typeof value.code === 'string') {
@@ -193,7 +196,14 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         } catch {
           /* Keep the status-based message. */
         }
-        throw new AgentLifecycleCreateError(detail, response.status, code, connection, failure);
+        throw new AgentLifecycleCreateError(
+          detail,
+          response.status,
+          code,
+          connection,
+          failure,
+          retryAfterMilliseconds(response),
+        );
       }
       const value = (await response.json()) as { id?: unknown; status?: unknown };
       if (typeof value.id !== 'string' || value.id.length === 0)

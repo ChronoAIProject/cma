@@ -1,5 +1,5 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import { ConsentDocuments } from '../auth/ConsentDocuments';
+import { useEffect, useRef, useState } from 'react';
+import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
 import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
@@ -38,6 +38,7 @@ const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   docs: { kind: 'docs' },
   operations: { kind: 'operations' },
   usage: { kind: 'usage' },
+  'account-deletion': { kind: 'account_deletion' },
 };
 
 export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>): string {
@@ -51,8 +52,7 @@ export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>
 }
 
 export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: ProfileMenuProps) {
-  const consentDocuments = useContext(ConsentDocuments);
-  const legalTerms = consentDocuments === undefined ? user.legalTerms : consentDocuments;
+  const legalTerms = useConsentDocuments(user.legalTerms);
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();
@@ -123,6 +123,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : []),
     ...(user.privacyExport === true
       ? [{ id: 'privacy-export', icon: <IconBrowseOutline16 />, label: 'Export account data' }]
+      : []),
+    ...(!user.visitor && onNavigate
+      ? [{ id: 'account-deletion', icon: <IconBrowseOutline16 />, label: 'Account deletion' }]
       : []),
     ...(canOperate
       ? [{ id: 'operations', icon: <IconSettingsOutline16 />, label: 'Operations' }]
