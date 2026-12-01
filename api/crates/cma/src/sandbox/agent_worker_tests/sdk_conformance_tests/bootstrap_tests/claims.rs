@@ -102,14 +102,16 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
         store.get_workspace(&h.workspace.id).await.unwrap().unwrap(),
         h.workspace
     );
-    let mut installing = parent.clone();
-    installing.status = SandboxStatus::Installing;
-    installing.runtime = fixture.ready_parent.runtime.clone();
-    installing.lifecycle.runtime_generation_high_water =
+    let mut booted = parent.clone();
+    booted.runtime = fixture.ready_parent.runtime.clone();
+    booted.lifecycle.runtime_generation_high_water =
         fixture.ready_parent.lifecycle.runtime_generation_high_water;
-    installing.revision += 1;
+    assert_eq!(booted.status, SandboxStatus::Provisioning);
+    assert!(booted.runtime.is_some());
+    assert!(!booted.credential.delivered);
+    booted.revision += 1;
     store
-        .save_sandbox(parent.revision, installing.clone())
+        .save_sandbox(parent.revision, booted.clone())
         .await
         .unwrap();
     assert!(store
@@ -126,16 +128,17 @@ async fn bootstrap_mongo_workspace_claim_defers_without_mutation_until_parent_in
         store.get_workspace(&h.workspace.id).await.unwrap().unwrap(),
         h.workspace
     );
-    let revision = installing.revision;
-    installing.credential = fixture.ready_parent.credential.clone();
-    installing.revision += 1;
-    store.save_sandbox(revision, installing).await.unwrap();
+    let revision = booted.revision;
+    booted.credential = fixture.ready_parent.credential.clone();
+    assert!(booted.credential.delivered);
+    booted.revision += 1;
+    store.save_sandbox(revision, booted).await.unwrap();
     let claimed = store
         .claim_workspace_work(&h.workspace.id, "workspace-worker", now, expires)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, WorkspaceWorkStep::Prepare);
+    assert!(!claimed.work.is_settled());
     assert_eq!(claimed.work.attempts, 0);
     assert_eq!(claimed.revision, h.workspace.revision + 1);
     assert!(claimed.failed.is_none());
@@ -152,7 +155,7 @@ async fn bootstrap_profile_waits_for_same_claimed_workspace_without_duplicate_ef
         let fixture = BootstrapHarness::new().await;
         let h = &fixture.harness;
         let mut parent = fixture.ready_parent.clone();
-        parent.status = SandboxStatus::Installing;
+        parent.status = SandboxStatus::Provisioning;
         parent.revision += 1;
         h.store.save_sandbox(1, parent.clone()).await.unwrap();
         let claimed = h
@@ -219,7 +222,7 @@ async fn bootstrap_profile_observation_is_bounded_and_keeps_the_other_workers_le
     let fixture = BootstrapHarness::new().await;
     let h = &fixture.harness;
     let mut parent = fixture.ready_parent.clone();
-    parent.status = SandboxStatus::Installing;
+    parent.status = SandboxStatus::Provisioning;
     parent.revision += 1;
     h.store.save_sandbox(1, parent.clone()).await.unwrap();
     let claimed = h

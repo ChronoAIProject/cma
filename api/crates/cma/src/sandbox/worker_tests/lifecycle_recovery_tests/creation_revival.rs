@@ -20,6 +20,7 @@ async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_
 
 async fn paused_create_scenario() {
     let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -203,16 +204,9 @@ async fn paused_create_scenario() {
             .count(),
         1
     );
-    assert_eq!(
-        harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        1
-    );
+    let bootstraps = harness.backend.bootstrap_requests();
+    assert_eq!(bootstraps.len(), 1);
+    assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
 }
 
 pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
@@ -252,11 +246,19 @@ pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
 
 #[tokio::test]
 async fn paused_workspace_create_restores_before_prepare_and_setup() {
+    Box::pin(paused_workspace_create_scenario()).await;
+}
+
+async fn paused_workspace_create_scenario() {
+    use layer3_adapter::hosted::HostedMutation;
+
     use crate::sandbox::workspace_worker::{
         WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
     };
 
     let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
+    harness.backend.record_workspace_recovery_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -274,6 +276,9 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
     for _ in 0..4 {
         harness.run(&active.id, pause_at).await;
     }
+    let paused = harness.stored(&active.id).await;
+    assert_eq!(paused.status, SandboxStatus::Paused);
+    assert!(harness.backend.workspace_recovery_requests().is_empty());
     let revive_at = pause_at + Duration::from_secs(1);
     let template = lifecycle_queue_tests::ready_agent(&active, now);
     let mut workspace = workspace_for(&template, revive_at);
@@ -304,12 +309,7 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
         config,
     );
     worker.run_one(&workspace.id, revive_at).await.unwrap();
-    assert!(!harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .any(|(_, request)| matches!(request, RequestFrame::PrepareWorkspace(_))));
+    assert!(harness.backend.workspace_recovery_requests().is_empty());
     for _ in 0..8 {
         restarted_worker(&harness, revive_at)
             .await
@@ -317,10 +317,13 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
             .await
             .unwrap();
     }
-    assert_eq!(
-        harness.stored(&active.id).await.status,
-        SandboxStatus::Active
-    );
+    let revived = harness.stored(&active.id).await;
+    assert_eq!(revived.status, SandboxStatus::Active);
+    let requests = harness.backend.workspace_recovery_requests();
+    assert!(matches!(
+        requests.as_slice(),
+        [(_, HostedMutation::RestoreAndReopen(_))]
+    ));
     let prepare_at = revive_at + Duration::from_secs(2);
     for _ in 0..2 {
         worker.run_one(&workspace.id, prepare_at).await.unwrap();
@@ -335,21 +338,26 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
             .status,
         WorkspaceStatus::Ready
     );
-    let requests = harness.backend.requests().await;
-    let restore = requests
-        .iter()
-        .position(|(_, request)| matches!(request, RequestFrame::Restore(_)))
-        .unwrap();
-    let prepare = requests
-        .iter()
-        .position(|(_, request)| matches!(request, RequestFrame::PrepareWorkspace(_)))
-        .unwrap();
-    assert!(restore < prepare);
+    let requests = harness.backend.workspace_recovery_requests();
+    let [(restore_handle, HostedMutation::RestoreAndReopen(restored)), (prepare_handle, HostedMutation::InitializeWorkspace(initialized))] =
+        requests.as_slice()
+    else {
+        panic!("expected retained restore followed by one Workspace initialization");
+    };
+    let receiver = &initialized.provenance.as_ref().unwrap().runtime;
+    let runtime = revived.runtime.as_ref().unwrap();
+    assert_eq!(restore_handle, prepare_handle);
+    assert_eq!(prepare_handle.0, runtime.runtime_id);
+    assert_eq!(&restored.provenance.as_ref().unwrap().runtime, receiver);
+    assert_eq!(receiver.sandbox_id, active.id.as_str());
+    assert_eq!(Some(receiver.generation), runtime.provision_generation);
+    assert_eq!(Some(&receiver.boot_id), runtime.boot_id.as_ref());
     assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        1
+        initialized.request.workspace.workspace_id,
+        workspace.id.as_str()
     );
+    assert_eq!(initialized.request.setup.commands, ["mkdir -p local"]);
+    let bootstraps = harness.backend.bootstrap_requests();
+    assert_eq!(bootstraps.len(), 1);
+    assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
 }

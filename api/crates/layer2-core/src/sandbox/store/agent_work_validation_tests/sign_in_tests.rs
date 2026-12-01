@@ -31,8 +31,9 @@ fn startup_notice_preserves_claim_identity_and_accepts_only_bounded_sign_in_evid
             2 => wrong.agent.work.lease = None,
             3 => wrong.agent.conversation.conversation_id = Some("invented".into()),
             4 => {
-                wrong.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::OpenConversation,
+                wrong.agent_logs = vec![AgentLogKind::ConversationOpened {
+                    conversation_id: "unpublished".into(),
+                    runtime_generation: 1,
                 }]
             }
             5 => {

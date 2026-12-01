@@ -32,7 +32,7 @@ fn sandbox_snapshot() -> SandboxProfileSnapshot {
             runtime_image: None,
             cpu_millis: 1_000,
             memory_mib: 2_048,
-            nyxid_services: vec![],
+            service_scopes: vec![],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 4,
@@ -211,47 +211,31 @@ fn legacy_agent_without_grants_deserializes_fail_closed() {
 fn every_status_pair_is_governed_by_an_explicit_whitelist() {
     let sandbox_statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
         SandboxStatus::Retired,
     ];
     let expected = [
-        (SandboxStatus::Provisioning, SandboxStatus::Installing),
+        (SandboxStatus::Provisioning, SandboxStatus::Active),
         (SandboxStatus::Provisioning, SandboxStatus::Reviving),
-        (SandboxStatus::Provisioning, SandboxStatus::Retiring),
-        (SandboxStatus::Installing, SandboxStatus::Active),
-        (SandboxStatus::Installing, SandboxStatus::Reviving),
-        (SandboxStatus::Installing, SandboxStatus::Retiring),
         (SandboxStatus::Active, SandboxStatus::Pausing),
         (SandboxStatus::Active, SandboxStatus::Reviving),
-        (SandboxStatus::Active, SandboxStatus::CredentialRotating),
         (SandboxStatus::Active, SandboxStatus::Rotating),
-        (SandboxStatus::Active, SandboxStatus::Retiring),
         (SandboxStatus::Pausing, SandboxStatus::Paused),
         (SandboxStatus::Pausing, SandboxStatus::Reviving),
         (SandboxStatus::Pausing, SandboxStatus::Active),
-        (SandboxStatus::Pausing, SandboxStatus::Retiring),
         (SandboxStatus::Paused, SandboxStatus::Reviving),
-        (SandboxStatus::Paused, SandboxStatus::Rotating),
-        (SandboxStatus::Paused, SandboxStatus::Retiring),
         (SandboxStatus::Reviving, SandboxStatus::Active),
         (SandboxStatus::Reviving, SandboxStatus::Pausing),
-        (SandboxStatus::Reviving, SandboxStatus::Retiring),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Active),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Reviving),
-        (SandboxStatus::CredentialRotating, SandboxStatus::Retiring),
+        (SandboxStatus::Reviving, SandboxStatus::Paused),
         (SandboxStatus::Rotating, SandboxStatus::Active),
         (SandboxStatus::Rotating, SandboxStatus::Pausing),
         (SandboxStatus::Rotating, SandboxStatus::Paused),
-        (SandboxStatus::Rotating, SandboxStatus::Retiring),
-        (SandboxStatus::Failed, SandboxStatus::Retiring),
         (SandboxStatus::Retiring, SandboxStatus::Retired),
     ];
     for from in sandbox_statuses {
@@ -325,13 +309,17 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
         AgentStatus::Working,
         AgentStatus::WaitingApproval,
         AgentStatus::Paused,
+        AgentStatus::Stopping,
         AgentStatus::Stopped,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
         AgentStatus::Deleted,
         AgentStatus::Failed,
     ];
     let agent_expected = [
         (AgentStatus::Starting, AgentStatus::Ready),
         (AgentStatus::Starting, AgentStatus::Failed),
+        (AgentStatus::Starting, AgentStatus::Deleting),
         (AgentStatus::Ready, AgentStatus::Working),
         (AgentStatus::Ready, AgentStatus::Paused),
         (AgentStatus::Working, AgentStatus::Ready),
@@ -341,8 +329,18 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
         (AgentStatus::WaitingApproval, AgentStatus::Ready),
         (AgentStatus::WaitingApproval, AgentStatus::Paused),
         (AgentStatus::Paused, AgentStatus::Ready),
+        (AgentStatus::Paused, AgentStatus::Deleting),
+        (AgentStatus::Stopping, AgentStatus::Stopped),
+        (AgentStatus::Stopping, AgentStatus::Deleting),
+        (AgentStatus::Stopped, AgentStatus::Restarting),
+        (AgentStatus::Stopped, AgentStatus::Deleting),
         (AgentStatus::Stopped, AgentStatus::Deleted),
+        (AgentStatus::Restarting, AgentStatus::Ready),
+        (AgentStatus::Restarting, AgentStatus::Stopped),
+        (AgentStatus::Restarting, AgentStatus::Deleting),
+        (AgentStatus::Failed, AgentStatus::Deleting),
         (AgentStatus::Failed, AgentStatus::Deleted),
+        (AgentStatus::Deleting, AgentStatus::Deleted),
     ];
     for from in agent_statuses {
         for to in agent_statuses {
@@ -354,8 +352,8 @@ fn every_status_pair_is_governed_by_an_explicit_whitelist() {
                     | AgentStatus::WaitingApproval
                     | AgentStatus::Paused
             );
-            let expected_allowed =
-                agent_expected.contains(&(from, to)) || (is_live && to == AgentStatus::Stopped);
+            let expected_allowed = agent_expected.contains(&(from, to))
+                || (is_live && matches!(to, AgentStatus::Stopping | AgentStatus::Stopped));
             assert_eq!(
                 from.transition(to).is_ok(),
                 expected_allowed,
@@ -387,7 +385,7 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     sandbox.revision = u64::MAX;
     let original = sandbox.clone();
     assert!(sandbox
-        .transition(SandboxStatus::Installing, "later".into(), None)
+        .transition(SandboxStatus::Active, "later".into(), None)
         .is_err());
     assert_eq!(sandbox, original);
 

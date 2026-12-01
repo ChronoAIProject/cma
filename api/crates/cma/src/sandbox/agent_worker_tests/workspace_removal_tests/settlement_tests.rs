@@ -1,14 +1,9 @@
 use super::settlement_fixture::{OwnerStopTestStore, ProofTestBackend};
 use super::*;
-use crate::sandbox::agent_process_proof::{
-    prove_closed, CloseProofError, CloseProofPurpose, RestartObservation,
-};
+use crate::sandbox::agent_process_proof::{parents_permit_close_proof, CloseProofPurpose};
 use layer2_core::sandbox::store::AgentWorkPublication;
-use layer2_core::sandbox::{
-    AgentLogProjectionState, AgentRestartObservation as _, AgentServiceError,
-};
+use layer2_core::sandbox::AgentLogProjectionState;
 use layer2_core::{Authorization, Caller, Capability};
-use layer3_adapter::wire::WireFailure;
 
 struct SettlementFixture {
     harness: Harness,
@@ -135,122 +130,66 @@ impl SettlementFixture {
 }
 
 #[tokio::test]
-async fn close_proof_accepts_removing_for_settle_stop_and_keeps_admit_restart_ready_only() {
+async fn removing_workspace_permits_stop_settlement_and_refuses_restart_admission() {
     let fixture = SettlementFixture::working_agent().await;
-    let pending = fixture
-        .drive_to_publish_stopped_in_removing_workspace()
-        .await;
+    let agent = &fixture.agent;
     let sandbox = fixture
         .harness
         .store
-        .get_sandbox(&pending.sandbox_id)
+        .get_sandbox(&agent.sandbox_id)
         .await
         .unwrap()
         .unwrap();
-    let workspace = fixture
+    let mut workspace = fixture
         .harness
         .store
-        .get_workspace(&pending.workspace_id)
+        .begin_workspace_removal(
+            &agent.workspace_id,
+            &agent.owner,
+            rfc3339_at(fixture.harness.now),
+        )
         .await
-        .unwrap()
         .unwrap();
     let worktree = fixture
         .harness
         .store
-        .get_worktree(&pending.worktree_id)
+        .get_worktree(&agent.worktree_id)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(workspace.status, WorkspaceStatus::Removing);
 
-    fixture
-        .proof_backend
-        .restart_supported
-        .store(true, Ordering::SeqCst);
-    let settled = prove_closed(
-        fixture.harness.adapter.as_ref(),
-        &pending,
-        &sandbox,
-        &workspace,
-        &worktree,
-        &fixture.harness.runtime,
-        CloseProofPurpose::SettleStop,
-    )
-    .await;
-    assert!(settled.is_ok(), "SettleStop must accept Removing workspace");
-    let before_restart = fixture.proof_backend.close_proofs.load(Ordering::SeqCst);
-    assert_eq!(before_restart, 1);
-
-    let restart = prove_closed(
-        fixture.harness.adapter.as_ref(),
-        &pending,
-        &sandbox,
-        &workspace,
-        &worktree,
-        &fixture.harness.runtime,
-        CloseProofPurpose::AdmitRestart,
-    )
-    .await;
-    assert!(matches!(
-        restart,
-        Err(CloseProofError::Adapter(AdapterError::Rejected(_)))
-    ));
-    assert_eq!(
-        fixture.proof_backend.close_proofs.load(Ordering::SeqCst),
-        before_restart,
-        "AdmitRestart must reject Removing before invoking native close proof"
-    );
-
-    let observer = RestartObservation {
-        adapter: fixture.harness.adapter.clone(),
-        deployment_id: DEPLOYMENT_ID.into(),
-    };
-    assert_eq!(
-        observer
-            .prove_closed(&pending, &sandbox, &workspace, &worktree)
-            .await,
-        Err(AgentServiceError::ControlConflict)
-    );
-
-    for status in [
-        WorkspaceStatus::Preparing,
-        WorkspaceStatus::Failed,
-        WorkspaceStatus::Removed,
+    for (status, settle_stop, admit_restart) in [
+        (WorkspaceStatus::Removing, true, false),
+        (WorkspaceStatus::Ready, true, true),
+        (WorkspaceStatus::Preparing, false, false),
+        (WorkspaceStatus::Failed, false, false),
+        (WorkspaceStatus::Removed, false, false),
     ] {
-        let mut rejected = workspace.clone();
-        rejected.status = status;
-        let result = prove_closed(
-            fixture.harness.adapter.as_ref(),
-            &pending,
-            &sandbox,
-            &rejected,
-            &worktree,
-            &fixture.harness.runtime,
-            CloseProofPurpose::SettleStop,
-        )
-        .await;
-        assert!(
-            matches!(
-                result,
-                Err(CloseProofError::Adapter(AdapterError::Rejected(_)))
+        workspace.status = status;
+        assert_eq!(
+            parents_permit_close_proof(
+                agent,
+                &sandbox,
+                &workspace,
+                &worktree,
+                CloseProofPurpose::SettleStop,
             ),
-            "SettleStop must still reject workspace status {status:?}"
+            settle_stop,
+            "Stop settlement for {status:?} Workspace",
+        );
+        assert_eq!(
+            parents_permit_close_proof(
+                agent,
+                &sandbox,
+                &workspace,
+                &worktree,
+                CloseProofPurpose::AdmitRestart,
+            ),
+            admit_restart,
+            "Restart admission for {status:?} Workspace",
         );
     }
-
-    let mut ready = workspace;
-    ready.status = WorkspaceStatus::Ready;
-    assert!(prove_closed(
-        fixture.harness.adapter.as_ref(),
-        &pending,
-        &sandbox,
-        &ready,
-        &worktree,
-        &fixture.harness.runtime,
-        CloseProofPurpose::AdmitRestart,
-    )
-    .await
-    .is_ok());
 }
 
 #[tokio::test]
@@ -260,16 +199,10 @@ async fn publish_stopped_retries_transient_receipt_parent_and_provider_errors_be
         .drive_to_publish_stopped_in_removing_workspace()
         .await;
 
-    // 1. Transient receipt-read error retries without falling through to unsettled Stopped.
-    fixture
-        .store
-        .receipt_failures
-        .lock()
-        .unwrap()
-        .push_back(SandboxStoreError::Unavailable(
-            "receipt lookup timed out".into(),
-        ));
-    // 2. Transient parent-read error retries without falling through to unsettled Stopped.
+    fixture.store.receipt_failures.lock().unwrap().extend([
+        SandboxStoreError::Unavailable("receipt lookup timed out".into()),
+        SandboxStoreError::Conflict,
+    ]);
     fixture
         .store
         .workspace_read_failures
@@ -278,28 +211,12 @@ async fn publish_stopped_retries_transient_receipt_parent_and_provider_errors_be
         .push_back(SandboxStoreError::Unavailable(
             "workspace read timed out".into(),
         ));
-    // 3. Transient provider runtime_status error during close proof retries.
-    //    (First runtime_status is consumed by inspect_bound_runtime; fail both
-    //     inspect and prove_closed paths sequentially across attempts.)
     fixture
         .proof_backend
         .status_failures
         .lock()
         .unwrap()
         .push_back(AdapterError::Unavailable("runtime status timeout".into()));
-    // 4. Transient retryable wire failure from prove_agent_process_closed retries.
-    fixture
-        .proof_backend
-        .close_proof_failures
-        .lock()
-        .unwrap()
-        .push_back(Ok(WireFailure {
-            operation: WireOperation::ProveAgentProcessClosed,
-            code: "temporarily_unavailable".into(),
-            detail: "supervisor busy".into(),
-            retryable: true,
-        }));
-    // 5. KnownAborted publication conflicts and requeues without falling through.
     fixture
         .store
         .publish_outcomes
@@ -338,22 +255,12 @@ async fn publish_stopped_retries_transient_receipt_parent_and_provider_errors_be
 }
 
 #[tokio::test]
-async fn publish_stopped_does_not_deadlock_on_unproved_close_or_retiring_sandbox() {
+async fn publish_stopped_keeps_unsettled_turn_without_stop_receipt_or_active_parent() {
     let fixture = SettlementFixture::working_agent().await;
     fixture
         .drive_to_publish_stopped_in_removing_workspace()
         .await;
-    fixture
-        .proof_backend
-        .close_proof_failures
-        .lock()
-        .unwrap()
-        .push_back(Ok(WireFailure {
-            operation: WireOperation::ProveAgentProcessClosed,
-            code: "agent_process_close_unproved".into(),
-            detail: "no matching native close record".into(),
-            retryable: false,
-        }));
+    fixture.store.has_receipt.store(false, Ordering::SeqCst);
     assert!(fixture
         .harness
         .worker
@@ -363,6 +270,7 @@ async fn publish_stopped_does_not_deadlock_on_unproved_close_or_retiring_sandbox
     let stopped = fixture.harness.stored(&fixture.agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.conversation.active_turn, Some(fixture.turn));
+    assert_eq!(fixture.store.try_publish_calls.load(Ordering::SeqCst), 0);
 
     let retiring_fixture = SettlementFixture::working_agent().await;
     retiring_fixture
@@ -397,9 +305,13 @@ async fn publish_stopped_does_not_deadlock_on_unproved_close_or_retiring_sandbox
         .await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(
+        stopped.conversation.active_turn,
+        Some(retiring_fixture.turn)
+    );
+    assert_eq!(
         retiring_fixture
-            .proof_backend
-            .close_proofs
+            .store
+            .try_publish_calls
             .load(Ordering::SeqCst),
         0
     );

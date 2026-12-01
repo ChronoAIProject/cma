@@ -297,9 +297,7 @@ fn receipt_only_transition_requires_exact_durable_audit_event() {
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: NOW.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: Vec::new(),
     };
     assert!(validate_lifecycle_mutation(&before, &[], &mutation).is_err());
     mutation.events.insert(

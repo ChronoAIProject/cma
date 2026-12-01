@@ -3,26 +3,23 @@ use crate::warm_pools::tests::runtime_pointer::released_source::{Call, Controlle
 use layer3_adapter::ReleasedRuntime;
 
 #[tokio::test]
-async fn daily_reconciliation_keeps_the_captured_runtime() {
+async fn two_daily_boundaries_and_release_drift_never_start_update() {
     let (store, reconciler) = setup(0, Duration::ZERO).await;
     let retained = active_retained(0);
     store.create_sandbox(retained.clone()).await.unwrap();
     let source = Arc::new(ControlledSource::new(release(1, 'a')));
     source.advance_after_snapshot(release(2, 'b'));
-    let reconciler = reconciler.with_released_runtime(source.clone());
-    for (revision, digest) in [(1, 'a'), (2, 'b')] {
-        let expected = release(revision, digest);
-        reconciler
-            .reconcile_runtime_update(&retained.id, SystemTime::now(), true)
+    let first_boundary = layer2_core::seconds_from_rfc3339("2026-09-06T18:00:00Z").unwrap();
+    for boundary in [first_boundary, first_boundary + 86_400] {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(boundary);
+        assert!(!reconciler
+            .reconcile_runtime_update(&retained.id, now)
             .await
-            .unwrap();
+            .unwrap());
         let row = store.get_sandbox(&retained.id).await.unwrap().unwrap();
-        assert_eq!(
-            row.lifecycle.runtime_update.unwrap().observed_version,
-            expected.agent
-        );
-        assert_eq!(row.runtime, retained.runtime);
-        assert_eq!(source.take_calls(), [Call::Snapshot(revision)]);
+        assert_eq!(row, retained);
+        assert!(row.runtime_update_request().is_none());
+        assert!(source.take_calls().is_empty());
     }
 }
 

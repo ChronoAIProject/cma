@@ -3,10 +3,11 @@ use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 
 use layer3_adapter::{
     runtime_bootstrap::{
-        RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION,
+        validate_bootstrap_receipt_for_home, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
+        RUNTIME_BOOTSTRAP_VERSION,
     },
-    wire::{RequestFrame, ResponseFrame},
-    InstallReceipt, InstallRequest, RuntimeStatus, RuntimeStatusRequest,
+    wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
+    RuntimeStatus, RuntimeStatusRequest,
 };
 use tokio::{io::AsyncWriteExt, process::Command};
 
@@ -53,19 +54,20 @@ impl Fixture {
         let ambient = self.root.join(format!("ambient-{uid}"));
         let directory = ambient.join("cma-checkpoints/runtime-state");
         std::fs::create_dir_all(&directory).unwrap();
-        let request = InstallRequest::new("image-build-install", vec![]);
-        let receipt = InstallReceipt {
-            operation_id: request.operation_id.clone(),
-            request_sha256: request.request_sha256.clone(),
-            commands: vec![],
-        };
-        // The parent starts with another runtime's completed image-local state.
-        // Assignment must select retained transfer storage before reading it.
+        // Assignment must select retained transfer storage before reading the image-local state.
+        let operation_id = "image-build-install";
+        let request_sha256 = "8cef7316277f829b941ef8554c5f86206e9d7533515d3e7bec6e64e0c8eee9b6";
         std::fs::write(
             directory.join("install-v2.json"),
             serde_json::to_vec(&serde_json::json!({
                 "state": "completed", "version": 2, "sandbox_id": "native-tools-fixture",
-                "request": request, "receipt": receipt,
+                "request": {
+                    "operation_id": operation_id, "request_sha256": request_sha256,
+                    "commands": [], "timeout_s": 600, "total_timeout_s": 1800, "output_limit": 32768,
+                },
+                "receipt": {
+                    "operation_id": operation_id, "request_sha256": request_sha256, "commands": [],
+                },
             }))
             .unwrap(),
         )
@@ -153,13 +155,14 @@ impl Fixture {
         }
     }
 
+    async fn network_closed(&self) -> bool {
+        tokio::net::TcpStream::connect(self.address).await.is_err()
+    }
+
     async fn status(&self, request: &RuntimeBootstrapRequest) -> RuntimeStatus {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .unwrap();
+        let client = client(2);
         let root = format!("http://{}", self.address);
+        let control = format!("{root}/runtime/control");
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 if client.get(format!("{root}/livez")).send().await.is_ok() {
@@ -170,22 +173,16 @@ impl Fixture {
         })
         .await
         .unwrap();
-        let frame = RequestFrame::RuntimeStatus(RuntimeStatusRequest {
-            sandbox_id: request.environment["CHRONO_SANDBOX_ID"].clone(),
-            generation: request.environment["CHRONO_RUNTIME_GENERATION"]
-                .parse()
-                .unwrap(),
-            home_identity: request.environment["CHRONO_RUNTIME_HOME_IDENTITY"].clone(),
-        });
+        let frame = RequestFrame::RuntimeStatus(assigned_runtime(request));
         for token in [None, Some("wrong")] {
-            let mut call = client.post(format!("{root}/runtime/control")).json(&frame);
+            let mut call = client.post(&control).json(&frame);
             if let Some(token) = token {
                 call = call.header("x-cma-runtime-token", token);
             }
             assert_eq!(call.send().await.unwrap().status().as_u16(), 401);
         }
         let response = client
-            .post(format!("{root}/runtime/control"))
+            .post(&control)
             .header(
                 "x-cma-runtime-token",
                 &request.environment["CHRONO_RUNTIME_CONTROL_TOKEN"],
@@ -201,32 +198,60 @@ impl Fixture {
         status
     }
 
-    async fn install(
+    async fn bootstrap(
         &self,
         assignment: &RuntimeBootstrapRequest,
-        request: &InstallRequest,
-    ) -> InstallReceipt {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .unwrap();
+        status: &RuntimeStatus,
+        payload: &BootstrapRuntimePayload,
+        fence: u64,
+    ) -> BootstrapRuntimeResponse {
+        let client = client(10);
+        let identity = assigned_runtime(assignment);
+        let request = FencedRequest::new_v4(
+            fence,
+            payload.clone(),
+            MutationProvenance {
+                originating_fence: 1,
+                runtime: RuntimeIdentity {
+                    sandbox_id: identity.sandbox_id,
+                    generation: identity.generation,
+                    home_identity: identity.home_identity,
+                    boot_id: status.boot_id.clone(),
+                },
+                workspace_id: None,
+            },
+        );
+        let env = &assignment.environment;
         let response = client
-            .post(format!("http://{}/runtime/control", self.address))
-            .header(
-                "x-cma-runtime-token",
-                &assignment.environment["CHRONO_RUNTIME_CONTROL_TOKEN"],
-            )
-            .json(&RequestFrame::Install(request.clone()))
+            .post(format!("http://{}{BOOTSTRAP_RUNTIME_PATH}", self.address))
+            .header("x-cma-runtime-token", &env["CHRONO_RUNTIME_CONTROL_TOKEN"])
+            .json(&request)
             .send()
             .await
             .unwrap();
         assert!(response.status().is_success());
-        let ResponseFrame::Install(receipt) = response.json().await.unwrap() else {
-            panic!("expected installation receipt");
-        };
+        let receipt = response.json().await.unwrap();
+        let runtime_home = env["CHRONO_RUNTIME_HOME"].as_ref();
+        validate_bootstrap_receipt_for_home(&request, &receipt, runtime_home).unwrap();
         receipt
     }
+}
+
+fn assigned_runtime(assignment: &RuntimeBootstrapRequest) -> RuntimeStatusRequest {
+    let values = &assignment.environment;
+    RuntimeStatusRequest {
+        sandbox_id: values["CHRONO_SANDBOX_ID"].clone(),
+        generation: values["CHRONO_RUNTIME_GENERATION"].parse().unwrap(),
+        home_identity: values["CHRONO_RUNTIME_HOME_IDENTITY"].clone(),
+    }
+}
+
+fn client(timeout_seconds: u64) -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(timeout_seconds))
+        .build()
+        .unwrap()
 }
 
 impl Drop for Fixture {
@@ -247,29 +272,43 @@ fn assert_private(output: &std::process::Output, request: &RuntimeBootstrapReque
 async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_after_restart() {
     let fixture = Fixture::new();
     let mut runtime = fixture.waiting("original-pod").await;
-    assert!(tokio::net::TcpStream::connect(fixture.address)
-        .await
-        .is_err());
+    assert!(fixture.network_closed().await);
     assert!(!fixture.root.join("state").exists());
     let mut request = fixture.request();
     let mut wrong = request.clone();
     wrong.pod_uid = "replacement-pod".into();
     fixture.assign(&wrong, false).await;
-    assert!(tokio::net::TcpStream::connect(fixture.address)
-        .await
-        .is_err());
+    assert!(fixture.network_closed().await);
     fixture.assign(&request, true).await;
     let original = fixture.status(&request).await;
     assert!(!original.installation_ready);
-    let installation = InstallRequest::new(
-        "install-once",
-        vec!["printf 'installed\\n' >> installation-count".into()],
-    );
-    let installed = fixture.install(&request, &installation).await;
+    let installation = BootstrapRuntimePayload {
+        rt_op_id: "a".repeat(64),
+        credential: CredentialPlan {
+            value: layer3_adapter::RuntimeCredential::new("fixture-only"),
+            custody_generation: Some(1),
+            github_route: None,
+        },
+        install: CommandPlan {
+            commands: vec!["printf 'installed\\n' >> installation-count".into()],
+            timeout_seconds: 5,
+            total_timeout_seconds: 10,
+            output_limit_bytes: 1024,
+        },
+        default_workspace: WorkspacePlan {
+            workspace_id: "workspace-original".into(),
+            name: "project".into(),
+            source: layer3_adapter::WorkspaceSource::Init,
+            clone_depth: 1,
+            repository_connection_id: None,
+        },
+    };
+    let installed = fixture
+        .bootstrap(&request, &original, &installation, 1)
+        .await;
     assert!(fixture.status(&request).await.installation_ready);
-    let persistent_journal = fixture
-        .root
-        .join("transfer/cma-checkpoints/runtime-state/install-v2.json");
+    let runtime_state = fixture.root.join("transfer/cma-checkpoints/runtime-state");
+    let persistent_journal = runtime_state.join("install-v2.json");
     let journal_before = std::fs::read(&persistent_journal).unwrap();
     let authority: serde_json::Value = serde_json::from_slice(&journal_before).unwrap();
     assert_eq!(authority["sandbox_id"], "sbx_cli");
@@ -284,7 +323,6 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     std::fs::write(fixture.root.join("home/retained.txt"), "retained").unwrap();
     runtime.kill().await.unwrap();
     assert_private(&runtime.wait_with_output().await.unwrap(), &request);
-
     // A killed Pod leaves a stale socket. A new Pod must receive a fresh UID
     // and generation while keeping the existing home and process boot fence.
     let mut resumed = fixture.waiting("replacement-pod").await;
@@ -297,7 +335,11 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     let restored = fixture.status(&request).await;
     assert_ne!(restored.boot_id, original.boot_id);
     assert!(restored.installation_ready);
-    assert_eq!(fixture.install(&request, &installation).await, installed);
+    let replay = fixture
+        .bootstrap(&request, &restored, &installation, 2)
+        .await;
+    assert_eq!(replay.receipt, installed.receipt);
+    assert_eq!(replay.authority_fence, 2);
     assert_eq!(std::fs::read(persistent_journal).unwrap(), journal_before);
     assert_eq!(
         std::fs::read(fixture.root.join("home/installation-count")).unwrap(),
@@ -361,9 +403,7 @@ async fn staging_startup_failure_requires_exact_confirmation_and_clears_on_the_s
         .insert("CHRONO_SANDBOX_ID".into(), "sbx_untargeted".into());
     fixture.assign(&wrong, false).await;
     fixture.assign(&request, true).await;
-    assert!(tokio::net::TcpStream::connect(fixture.address)
-        .await
-        .is_err());
+    assert!(fixture.network_closed().await);
 
     let mut obsolete = faulty_request(&fixture, "obsolete-incarnation");
     obsolete.staging_startup_confirmed = true;
@@ -381,7 +421,6 @@ async fn staging_startup_failure_requires_exact_confirmation_and_clears_on_the_s
     let logs = [output.stdout, output.stderr].concat();
     assert!(String::from_utf8_lossy(&logs).contains("runtime startup interrupted after assignment"));
     assert!(!fixture.root.join("state").exists());
-
     request.staging_startup_failure = None;
     let mut recovered = fixture.waiting("original-pod").await;
     fixture.assign(&request, true).await;
@@ -418,23 +457,19 @@ async fn staging_startup_failure_without_confirmation_permits_disarmed_reassignm
     fixture.assign(&request, true).await;
     // Simulate an accepted request whose receipt or post-delivery proof the
     // manager could not use. There is no confirmation for this incarnation.
-    tokio::time::timeout(
-        NATIVE_ASSIGNMENT_DEADLINE + Duration::from_secs(20),
-        async {
-            while tokio::net::TcpStream::connect(fixture.address)
-                .await
-                .is_err()
-            {
-                assert!(
-                    runtime.try_wait().unwrap().is_none(),
-                    "unconfirmed runtime exited"
-                );
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        },
-    )
-    .await
-    .unwrap();
+    let wait_for_network = async {
+        while fixture.network_closed().await {
+            assert!(
+                runtime.try_wait().unwrap().is_none(),
+                "unconfirmed runtime exited"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let deadline = NATIVE_ASSIGNMENT_DEADLINE + Duration::from_secs(20);
+    tokio::time::timeout(deadline, wait_for_network)
+        .await
+        .unwrap();
     let mut ordinary = request.clone();
     ordinary.staging_startup_failure = None;
     let mut changed = ordinary.clone();

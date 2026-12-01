@@ -48,20 +48,31 @@ impl AgentWorker {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        // Record the completed effect, not readiness. The ordinary PublishReady
-        // step rechecks current parents/runtime before exposing this channel.
-        // Reusing it avoids another Open and releases the otherwise 18m lease.
-        self.startup_progress(
+        self.retry_startup_publication(
             current,
-            AgentWorkStep::PublishReady,
-            now + started.elapsed(),
-            RequestEvidence {
-                step: AgentWorkStep::OpenConversation,
-                operation_id: request.operation_id.clone(),
-                request_sha256: request.request_sha256.clone(),
-            },
-            Some((identity.conversation_id, identity.runtime_generation)),
             sandbox,
+            now + started.elapsed(),
+            |mut current, at| {
+                let identity = identity.clone();
+                async move {
+                    current.conversation.conversation_id = Some(identity.conversation_id);
+                    current.conversation.runtime_generation = Some(identity.runtime_generation);
+                    self.progress(
+                        current,
+                        AgentWorkStep::PublishReady,
+                        at,
+                        Some(RequestEvidence {
+                            step: AgentWorkStep::OpenConversation,
+                            operation_id: request.operation_id.clone(),
+                            request_sha256: request.request_sha256.clone(),
+                        }),
+                        Vec::new(),
+                        None,
+                        None,
+                    )
+                    .await
+                }
+            },
         )
         .await
     }

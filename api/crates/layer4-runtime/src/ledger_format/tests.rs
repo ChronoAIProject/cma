@@ -1,6 +1,6 @@
 use super::*;
-use crate::mutation_journal::Operation;
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use crate::mutation_journal::{Operation, Subject};
+use layer3_adapter::AgentSlot;
 use std::path::PathBuf;
 
 static FAIL: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
@@ -65,10 +65,9 @@ async fn close(ledger: Arc<Ledger>) {
     Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
 }
 fn operation() -> Operation {
-    Operation::close_agent(&AgentCloseRequest::new(
-        "agent:format:close:v1",
-        AgentSlot::new("format"),
-    ))
+    v1_reader::historical_agent_operation(Subject::CloseAgent {
+        agent_id: "format".into(),
+    })
 }
 
 #[tokio::test]
@@ -150,10 +149,9 @@ async fn generation_transition_preserves_persistent_tombstones_and_refuses_missi
 ) {
     let mut fixture = Fixture::new();
     let ledger = fixture.open().await.unwrap().unwrap();
-    let removal = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-        "agent:format:home:remove:v1",
-        AgentSlot::new("format"),
-    ));
+    let removal = v1_reader::historical_agent_operation(Subject::RemoveAgentHome {
+        agent_id: "format".into(),
+    });
     ledger.admit(1, vec![removal.clone()]).await.unwrap();
     let store = ledger.store_id().await.unwrap();
     close(ledger).await;
@@ -232,9 +230,7 @@ async fn frozen_v1_reader_refuses_before_installation_recovery_and_all_mutation_
     let ledger = fixture.open().await.unwrap().unwrap();
     // The exact old install scan runs before desktop/Agent launch or workspace
     // recovery. Keep a Started install untouched to prove refusal precedes it.
-    let request = layer3_adapter::InstallRequest::new("install-downgrade-test", vec![]);
-    let record = crate::install_state::InstallRecord::started(&fixture.config, &request);
-    crate::install_state::write_initial(&fixture.config, &record).unwrap();
+    v1_reader::write_started_fixture(&fixture.config, "install-downgrade-test");
     let path = fixture
         .config
         .checkpoint_root
@@ -257,7 +253,7 @@ async fn frozen_v1_reader_refuses_before_installation_recovery_and_all_mutation_
 }
 
 #[tokio::test]
-async fn actual_startup_uses_v2_and_refuses_before_desktop_or_legacy_recovery() {
+async fn actual_startup_uses_live_format_and_refuses_before_desktop_or_legacy_recovery() {
     let fixture = Fixture::new();
     let supervisor = crate::supervisor::Supervisor::start(
         fixture.config.clone(),
@@ -266,15 +262,12 @@ async fn actual_startup_uses_v2_and_refuses_before_desktop_or_legacy_recovery() 
     .await
     .unwrap();
     assert!(fixture.config.state_root.join(MANIFEST).exists());
-    let response = supervisor
-        .dispatch(layer3_adapter::wire::RequestFrame::Install(
-            layer3_adapter::InstallRequest::new("format-install", vec![]),
-        ))
-        .await;
-    assert!(
-        matches!(response, layer3_adapter::wire::ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+    let (status, body) = publication_tests::bootstrap(&fixture, &supervisor).await;
+    assert_eq!(status, 200, "{body}");
+    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+        serde_json::from_value(body).unwrap();
+    assert_eq!(reply.authority_fence, 1);
+    assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
     let descriptor = Descriptor::load(&fixture.config).unwrap();
     std::fs::write(
         fixture
@@ -284,14 +277,9 @@ async fn actual_startup_uses_v2_and_refuses_before_desktop_or_legacy_recovery() 
         b"{}",
     )
     .unwrap();
-    let response = supervisor
-        .dispatch(layer3_adapter::wire::RequestFrame::Install(
-            layer3_adapter::InstallRequest::new("format-install", vec![]),
-        ))
-        .await;
-    assert!(
-        matches!(response, layer3_adapter::wire::ResponseFrame::Failure(ref f) if f.code == "mutation_ledger_format_hold")
-    );
+    let (status, body) = publication_tests::bootstrap(&fixture, &supervisor).await;
+    assert!(!status.is_success(), "{body}");
+    assert_eq!(body["code"], "mutation_ledger_format_hold");
     drop(supervisor);
     std::fs::remove_file(descriptor.install()).unwrap();
     let mut desktop = fixture.config.clone();
@@ -360,4 +348,94 @@ mod aborted_tests;
 
 pub(super) fn replace_aborted_path(config: &RuntimeConfig) {
     aborted_tests::replace_path(config);
+}
+
+#[tokio::test]
+async fn live_receipts_reopen_with_exact_effect_keys_and_accepted_fences() {
+    use crate::mutation_ledger::{
+        Descendants, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
+    };
+    use layer3_adapter::wire::{
+        v4::{BootstrapRuntimeReceipt, PublishedWorkspace, PurgeAgentSlotReceipt},
+        FencedReceipt,
+    };
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new();
+    let mutation = |scope, action: &'static str| Mutation {
+        scope,
+        action,
+        rt_op_id: format!("{:x}", Sha256::digest(action)),
+        originating_fence: 1,
+        fingerprint: Sha256::digest(format!("synthetic request: {action}")).into(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Home,
+        historical_workspace: None,
+        historical_worktree: None,
+    };
+    let bootstrap = mutation(MutationScope::Sandbox, "bootstrap");
+    let purge = mutation(
+        MutationScope::AgentSlot {
+            workspace: "workspace".into(),
+            slot: "slot".into(),
+        },
+        "purge",
+    );
+    let bootstrap_receipt = BootstrapRuntimeReceipt {
+        rt_op_id: bootstrap.rt_op_id.clone(),
+        default_workspace: PublishedWorkspace {
+            workspace_id: "workspace".into(),
+            name: "workspace".into(),
+            path: "/synthetic/workspace".into(),
+            resolved_commit: "a".repeat(40),
+            source_commit: None,
+        },
+        install_commands: vec![],
+    };
+    let purge_receipt = PurgeAgentSlotReceipt {
+        rt_op_id: purge.rt_op_id.clone(),
+        slot: AgentSlot::new("slot"),
+    };
+    let receipts = [
+        (bootstrap, serde_json::to_value(&bootstrap_receipt).unwrap()),
+        (purge, serde_json::to_value(&purge_receipt).unwrap()),
+    ];
+    let ledger = fixture.open().await.unwrap().unwrap();
+    for (mutation, receipt) in &receipts {
+        let permit = ledger
+            .admit_mutation(1, mutation.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            ledger.begin_mutation(&permit).await.unwrap().unwrap(),
+            MutationEntry::New
+        ));
+        ledger
+            .finish_mutation(
+                &permit,
+                MutationOutcome::Completed {
+                    receipt: receipt.clone(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    close(ledger).await;
+
+    let ledger = fixture.open().await.unwrap().unwrap();
+    for (mutation, expected) in receipts {
+        let permit = ledger.admit_mutation(2, mutation).await.unwrap().unwrap();
+        let MutationEntry::Settled(MutationOutcome::Completed { receipt }) =
+            ledger.begin_mutation(&permit).await.unwrap().unwrap()
+        else {
+            panic!("completed receipt was lost during reopen");
+        };
+        assert_eq!(
+            FencedReceipt::new(permit.accepted_fence(), receipt),
+            FencedReceipt::new(2, expected)
+        );
+    }
+    close(ledger).await;
 }

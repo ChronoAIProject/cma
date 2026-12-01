@@ -148,7 +148,7 @@ async fn a_contained_receiver_stays_fenced_until_a_confirmed_retry_releases_it()
         })
         .await
         .unwrap();
-    assert_eq!(completed, vec![failing.token.agent_id.clone()]);
+    assert_eq!(completed, vec![failing.token.clone()]);
     assert_eq!(contained.pending(), 0);
     assert!(store
         .owner(&failing.token.agent_id)
@@ -238,7 +238,7 @@ async fn acknowledged_retry_respects_release_failure_policy() {
         );
         assert_eq!(
             contained.retry(&coordinator, retry).await.unwrap(),
-            vec![id.clone()]
+            vec![authority.token.clone()]
         );
         assert_eq!(contained.pending(), 0);
         assert!(store.owner(&id).await.unwrap().is_none());
@@ -295,7 +295,7 @@ async fn an_entry_the_coordinator_no_longer_owns_is_dropped_without_retry() {
         })
         .await
         .unwrap();
-    assert_eq!(completed, vec![failing.token.agent_id.clone()]);
+    assert_eq!(completed, vec![failing.token.clone()]);
     assert_eq!(contained.pending(), 0);
 }
 
@@ -373,7 +373,7 @@ async fn an_expired_contained_lease_is_forgotten_so_this_process_can_acquire_aga
         })
         .await
         .unwrap();
-    assert_eq!(completed, vec![failing.token.agent_id.clone()]);
+    assert_eq!(completed, vec![failing.token.clone()]);
     assert_eq!(contained.pending(), 0);
     let replacement = coordinator
         .acquire(&failing.token.agent_id)

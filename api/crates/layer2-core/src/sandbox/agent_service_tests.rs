@@ -87,7 +87,7 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -105,13 +105,11 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
         FirstMessageDelivery::Queued
     );
     let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert!(matches!(
-        reviving.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::AgentCreation,
-            ..
-        })
-    ));
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    assert_eq!(
+        reviving.operation_lease().map(|lease| lease.op_kind),
+        Some(crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
+    );
     assert!(!reviving.restores_agent(&agent));
 }
 
@@ -361,7 +359,7 @@ async fn create_returns_typed_readiness_and_limit_refusals() {
             AgentServiceError::WorkspaceNotReady,
         ),
         (
-            SandboxStatus::Installing,
+            SandboxStatus::Provisioning,
             WorkspaceStatus::Ready,
             AgentServiceError::SandboxNotReady,
         ),
@@ -582,7 +580,7 @@ fn service_error_codes_are_stable() {
         ),
         (
             AgentServiceError::WorkConflict {
-                step: AgentWorkStep::PublishStopped,
+                op_kind: crate::sandbox::lifecycle::MajorOpKind::StopAgent,
             },
             "agent_work_conflict",
         ),

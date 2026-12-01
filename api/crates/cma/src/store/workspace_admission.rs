@@ -1,6 +1,6 @@
 //! Transactional Mongo admission and removal for workspace aggregates.
 use crate::store::transaction_terminal::GuardedTerminal as _;
-mod commit;
+pub(super) mod commit;
 pub(super) mod retry;
 use super::sandbox_events::{append_in_transaction, reconcile_event};
 use super::sandbox_mongo::{
@@ -12,6 +12,7 @@ use super::work_lease_update::replacement;
 use super::workspace_removal::apply_removal;
 use super::workspaces::{read_workspace, workspace_document};
 use layer2_core::ids::{SubjectId, WorkspaceId};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     SandboxStoreError, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
     WorkspaceAdmissionStore,
@@ -29,7 +30,8 @@ pub(super) const TRANSACTION_ATTEMPTS: usize = 16;
 enum AdmissionReceipt {
     Created {
         workspace: Workspace,
-        event: SandboxEvent,
+        lease: ActiveOpLease,
+        event: Box<SandboxEvent>,
         revival_event: Option<Box<SandboxEvent>>,
     },
     Existing(Workspace),
@@ -65,9 +67,9 @@ impl WorkspaceAdmissionStore for MongoSandboxStore {
         id: &WorkspaceId,
         caller: &layer2_core::Caller,
         operation_id: &str,
-        now: String,
+        _now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        super::workspace_prepare_recovery::begin(self, id, caller, operation_id, now).await
+        super::workspace_prepare_recovery::replay(self, id, caller, operation_id).await
     }
 
     async fn begin_workspace_removal(
@@ -76,62 +78,7 @@ impl WorkspaceAdmissionStore for MongoSandboxStore {
         owner: &SubjectId,
         now: String,
     ) -> Result<Workspace, SandboxStoreError> {
-        let mut last_transient = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            retry_delay(attempt).await;
-            let mut session = self
-                .client
-                .start_session()
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            if let Err(error) = start_transaction(&mut session).await {
-                if is_transient(&error) {
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                return Err(SandboxStoreError::Unavailable(error.to_string()));
-            }
-            let workspace = match apply_removal(self, id, owner, &now, &mut session).await {
-                Ok(workspace) => workspace,
-                Err(ApplyError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
-                    if is_transient(&error) =>
-                {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Retry(error)) => {
-                    let _ = session.abort_guarded().await;
-                    last_transient = Some(error.to_string());
-                    continue;
-                }
-                Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(workspace),
-                CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
-                CommitOutcome::Unknown(error) => {
-                    return if reconcile_workspace(self, &workspace).await? {
-                        Ok(workspace)
-                    } else {
-                        Err(SandboxStoreError::Unavailable(format!(
-                            "workspace removal admission commit remained unknown: {error}"
-                        )))
-                    };
-                }
-                CommitOutcome::Failed(error) => {
-                    return Err(SandboxStoreError::Unavailable(error.to_string()));
-                }
-            }
-        }
-        Err(exhausted("workspace removal admission", last_transient))
+        self.commit_workspace_removal(id, owner, now, None).await
     }
 }
 
@@ -296,16 +243,8 @@ async fn apply_admission(
             WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
             _ => SandboxReviveCause::WorkspaceCreation,
         };
-        let destination = store
-            .managed_resume_destination(&sandbox, session)
-            .await
-            .map_err(ApplyError::Domain)?;
         let revival = next
-            .record_creation_admission_with_managed_runtime(
-                cause,
-                destination.as_deref(),
-                admission.event_at.clone(),
-            )
+            .record_creation_admission(cause, admission.event_at.clone())
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let updated = store
             .sandboxes
@@ -341,9 +280,15 @@ async fn apply_admission(
             None => None,
         }
     };
+    let lease = commit::initial_workspace_lease(candidate, &admission.event_at)?;
+    let mut document = workspace_document(candidate).map_err(ApplyError::Domain)?;
+    document.insert(
+        "op_lease",
+        commit::lease_bson(&lease).map_err(ApplyError::Domain)?,
+    );
     store
         .workspaces
-        .insert_one(workspace_document(candidate).map_err(ApplyError::Domain)?)
+        .insert_one(document)
         .session(&mut *session)
         .await
         .map_err(classify_insert)?;
@@ -359,7 +304,8 @@ async fn apply_admission(
     .await?;
     Ok(AdmissionReceipt::Created {
         workspace: candidate.clone(),
-        event,
+        lease,
+        event: Box::new(event),
         revival_event,
     })
 }
@@ -388,6 +334,68 @@ pub(super) async fn lock_sandbox(
     } else {
         Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady))
     }
+}
+
+pub(super) async fn lock_offline_removal_records(
+    store: &MongoSandboxStore,
+    workspace: &Workspace,
+    parent: &layer2_core::sandbox::Sandbox,
+    children: &commit::RemovalChildren,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let mut parent_filter = doc! {
+        "_id": parent.id.as_str(), "owner": parent.owner.as_str(), "status": parent.status.name(),
+        "revision": signed(parent.revision, "offline removal parent revision")
+            .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+        "ledger_maintenance": {"$exists": false},
+    };
+    if parent.status == layer2_core::sandbox::SandboxStatus::Paused {
+        parent_filter.insert("channel_reuse_cleanup_execution", doc! {"$exists": false});
+        parent_filter.insert(
+            super::native_retirement_action::FIELD,
+            doc! {"$exists": false},
+        );
+    }
+    lock_removal_record(&store.sandboxes, parent_filter, session).await?;
+    let agent_revisions = children
+        .agents
+        .iter()
+        .map(|agent| (&store.agents, agent.id.as_str(), agent.revision, "deleted"));
+    let worktree_revisions = children.worktrees.values().map(|worktree| {
+        (
+            &store.worktrees,
+            worktree.id.as_str(),
+            worktree.revision,
+            "removed",
+        )
+    });
+    for (collection, id, revision, status) in agent_revisions.chain(worktree_revisions) {
+        let filter = doc! {
+            "_id": id, "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str(),
+            "workspace_id": workspace.id.as_str(),
+            "status": status,
+            "revision": signed(revision, "offline removal child revision")
+                .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+        };
+        lock_removal_record(collection, filter, session).await?;
+    }
+    Ok(())
+}
+
+async fn lock_removal_record(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    filter: mongodb::bson::Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let locked = collection
+        .update_one(filter, doc! {"$inc": {"removal_lock_fence": 1_i64}})
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if locked.matched_count != 1 {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    Ok(())
 }
 
 fn validate_fresh(
@@ -450,6 +458,7 @@ async fn reconcile_admission(
     match receipt {
         AdmissionReceipt::Created {
             workspace,
+            lease,
             event,
             revival_event,
         } => {
@@ -457,9 +466,11 @@ async fn reconcile_admission(
                 Some(event) => reconcile_event(store, event).await?.is_some(),
                 None => true,
             };
-            Ok(reconcile_workspace(store, workspace).await?
-                && reconcile_event(store, event).await?.is_some()
-                && revival_matches)
+            Ok(
+                commit::reconcile_workspace_admission(store, workspace, lease).await?
+                    && reconcile_event(store, event).await?.is_some()
+                    && revival_matches,
+            )
         }
         AdmissionReceipt::Existing(workspace) => reconcile_workspace(store, workspace).await,
     }

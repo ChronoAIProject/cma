@@ -34,6 +34,69 @@ use crate::sandbox::credential::{
 use crate::sandbox::live_agents::LiveAgentRegistry;
 use crate::sandbox::runtime_mapping::sandbox_spec;
 
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn publish_provisioned_fixture(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        claimed: &Sandbox,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        use layer2_core::sandbox::store::{ClaimedWork, SandboxWorkerStore, WorkAuthority};
+        use layer2_core::sandbox::{RuntimeBinding, SandboxWorkStep};
+        let authority = WorkAuthority::new(
+            ClaimedWork::Sandbox(Box::new(claimed.clone())),
+            tokio::time::Instant::now(),
+        );
+        authority
+            .run(
+                async {
+                    let spec = crate::sandbox::runtime_mapping::sandbox_spec(claimed, "test")
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    let target = layer3_adapter::RuntimeProvisionRequest::new(1, spec);
+                    let adapter = &self.dependencies.adapter;
+                    let handle = adapter
+                        .provision_runtime(&target)
+                        .await
+                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                    let status = crate::sandbox::runtime_attachment::provisioned_runtime_status(
+                        adapter.as_ref(),
+                        &target.spec,
+                        &handle,
+                        target.generation,
+                    )
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                    let binding = RuntimeBinding {
+                        boot_id: status.map(|status| status.boot_id),
+                        provision_generation: Some(1),
+                        runtime_id: handle.0,
+                        runtime_version: self.config.runtime_version.clone(),
+                        bound_at: layer2_core::rfc3339_at(now),
+                    };
+                    self.publish_runtime_binding(
+                        claimed.clone(),
+                        binding,
+                        SandboxWorkStep::RunInstall,
+                        now,
+                    )
+                    .await?;
+                    Ok(true)
+                },
+                || async {
+                    let at = layer2_core::now_rfc3339();
+                    let deadline = layer2_core::rfc3339_at(
+                        SystemTime::now()
+                            + std::time::Duration::from_secs(
+                                layer2_core::sandbox::store::WORK_LEASE_SECONDS,
+                            ),
+                    );
+                    store.renew_sandbox_authority(claimed, &at, &deadline).await
+                },
+            )
+            .await
+    }
+}
+
 struct NoopCreds;
 #[async_trait::async_trait]
 impl SandboxCredentialController for NoopCreds {
@@ -332,7 +395,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
         runtime_image: image.map(str::to_owned),
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        nyxid_services: vec![],
+        service_scopes: vec![],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 4,
@@ -375,10 +438,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
             max_agents_per_workspace: 4,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::ProvisionRuntime,
-            "2026-09-05T00:00:00Z".into(),
-        ),
+        work: SandboxWorkState::settled("2026-09-05T00:00:00Z".into()),
         revision: 1,
         created_at: "2026-09-05T00:00:00Z".into(),
         updated_at: "2026-09-05T00:00:00Z".into(),

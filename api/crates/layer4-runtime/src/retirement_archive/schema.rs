@@ -6,6 +6,13 @@ use crate::failure::Result;
 
 const APPLICATION_ID: i64 = 0x434d4152;
 
+const BOUNDED_RECEIPTS: &str = "CREATE TABLE bounded_retirement_receipts (
+    operation_id TEXT PRIMARY KEY NOT NULL CHECK(length(operation_id) = 64),
+    store_id TEXT NOT NULL CHECK(length(store_id) = 36),
+    sha256 TEXT NOT NULL CHECK(length(sha256) = 64),
+    payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 4096)
+) STRICT, WITHOUT ROWID;";
+
 pub(super) fn open(
     db: &mut Connection,
     config: &RuntimeConfig,
@@ -27,6 +34,10 @@ pub(super) fn open(
         }
         if version == Version::Collection {
             tx.execute_batch(include_str!("collection.sql"))
+                .map_err(|_| storage_error())?;
+        }
+        if version == Version::Bounded {
+            tx.execute_batch(BOUNDED_RECEIPTS)
                 .map_err(|_| storage_error())?;
         }
         tx.pragma_update(None, "application_id", APPLICATION_ID)
@@ -65,13 +76,16 @@ pub(super) fn open(
             include_str!("indexed.sql"),
             "\n",
             include_str!("collection.sql")
-        ),
+        )
+        .to_owned(),
         Version::Indexed => concat!(
             include_str!("schema.sql"),
             "\n",
             include_str!("indexed.sql")
-        ),
-        Version::Legacy => include_str!("schema.sql"),
+        )
+        .to_owned(),
+        Version::Legacy => include_str!("schema.sql").to_owned(),
+        Version::Bounded => format!("{}\n{BOUNDED_RECEIPTS}", include_str!("schema.sql")),
     };
     let mut expected = sql
         .split(';')

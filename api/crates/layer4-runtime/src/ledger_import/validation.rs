@@ -1,22 +1,51 @@
 //! Validate every source record before folding, retaining only source references.
 //! The import artifact remains held even if all mutation histories are valid.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::inventory::{Inventory, Kind};
 use super::{capacity, capacity_at_least, invalid, Budget, Limits};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_authority::{self, Disposition, Record as Authority};
-use crate::mutation_journal::{Record as Journal, Status};
+use crate::mutation_journal::{Record as Journal, Status, Subject};
 
 type Key = (u64, String);
 type Survivors = [Option<usize>; 3];
+const TERMINALS_PER_TARGET: usize = 256;
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Target {
+    Worktree { workspace: String, name: String },
+    Agent(String),
+}
+
+impl Target {
+    fn eligible(subject: Subject) -> Option<Self> {
+        match subject {
+            Subject::AddWorktree {
+                workspace, name, ..
+            } => Some(Self::Worktree { workspace, name }),
+            Subject::InstallAgentSkill { request } => {
+                Some(Self::Agent(request.agent_id.as_str().into()))
+            }
+            Subject::CreateAgentHome { agent_id } => Some(Self::Agent(agent_id)),
+            // Historical removal and process outcomes are used as absence
+            // and incarnation proofs even after a terminal receipt ages out.
+            Subject::RemoveWorktree { .. }
+            | Subject::RemoveAgentHome { .. }
+            | Subject::OpenAgent { .. }
+            | Subject::CloseAgent { .. } => None,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct JournalGroup {
     pub(super) canonical: Option<usize>,
     pub(super) replacement: Option<usize>,
     pub(super) selected: Option<usize>,
+    terminal: Option<(Target, Status)>,
+    authority_witness: bool,
 }
 
 #[derive(Default)]
@@ -42,6 +71,46 @@ impl Analysis {
         summary["auxiliary_recovery"] = "unqualified".into();
         summary
     }
+
+    pub(super) fn retained_journals(&self, inventory: &Inventory) -> Result<Vec<(u64, usize)>> {
+        let mut entries = Vec::with_capacity(self.journals.len());
+        for ((scope, operation_id), group) in &self.journals {
+            let index = group.selected.ok_or_else(invalid)?;
+            let entry = inventory.entries.get(index).ok_or_else(invalid)?;
+            entries.push((
+                entry.identity.modification_time(),
+                *scope,
+                operation_id,
+                index,
+                group,
+            ));
+        }
+        // The format has no terminal sequence. The source modification time
+        // is sealed with the original inventory and survives copying. Resolve
+        // equal timestamps by stable scope and operation identity.
+        entries.sort_unstable_by_key(|&(time, scope, operation, ..)| (time, scope, operation));
+        let mut targets = BTreeMap::<_, (usize, bool)>::new();
+        let mut retained = Vec::with_capacity(entries.len());
+        for (_, scope, _, index, group) in entries.into_iter().rev() {
+            if let Some((target, status)) = &group.terminal {
+                let (count, failure_retained) = targets.entry((scope, target)).or_default();
+                // Retirement refuses the group if any historical outcome failed.
+                let failed = *status == Status::Failed;
+                if *count == TERMINALS_PER_TARGET
+                    && !group.authority_witness
+                    && (!failed || *failure_retained)
+                {
+                    continue;
+                }
+                *failure_retained |= failed;
+                *count = (*count + 1).min(TERMINALS_PER_TARGET);
+            }
+            retained.push((scope, index));
+        }
+        retained.reverse();
+        Ok(retained)
+    }
+
     fn reserve(&mut self, key: &str) -> Result<()> {
         self.metadata = self
             .metadata
@@ -161,12 +230,37 @@ pub(super) fn analyze_with_budget(
             }
         }
         group.selected = Some(selected);
+        if matches!(status, Status::Completed | Status::Failed) {
+            group.terminal =
+                Target::eligible(record.operation().subject).map(|target| (target, status));
+        }
         result.statuses[match status {
             Status::Started => 0,
             Status::Completed => 1,
             Status::Failed => 2,
             Status::Indeterminate => 3,
         }] += 1;
+    }
+    for ((scope, _), survivors) in &result.authority {
+        let mut scoped = config.clone();
+        if *scope != 0 {
+            scoped.generation = *scope;
+        }
+        // A single absent record can be both the first and latest witness.
+        for index in survivors.iter().flatten().copied().collect::<BTreeSet<_>>() {
+            let entry = &inventory.entries[index];
+            let root = &inventory.roots[entry.directory];
+            let record = Authority::decode_inventory(
+                &inventory.read(index, budget)?,
+                &scoped,
+                &root.path.join(&entry.name),
+            )
+            .map_err(|_| invalid())?;
+            let key = (*scope, record.operation().operation_id);
+            if let Some(group) = result.journals.get_mut(&key) {
+                group.authority_witness = true;
+            }
+        }
     }
     budget.check()?;
     Ok(result)

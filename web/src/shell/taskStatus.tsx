@@ -3,7 +3,7 @@ import type { ActivityStatus } from '../agent/activityStatus';
 import { sameAgent } from '../agent/status';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { toneDot } from '../ui/Badge';
-import { statusTone } from '../vocabulary/status';
+import { statusLabel, statusTone } from '../vocabulary/status';
 import { acceptanceForTurn, taskAcceptanceStatus } from '../agent/taskAcceptance';
 
 export const taskWords = {
@@ -15,6 +15,9 @@ export const taskWords = {
   working: 'Working',
   waiting_approval: 'Waiting for approval',
   starting: 'Preparing',
+  stopping: statusLabel('stopping'),
+  restarting: statusLabel('restarting'),
+  deleting: statusLabel('deleting'),
   paused: 'Paused',
   interrupted: 'Response interrupted',
   stopped: 'Stopped',
@@ -23,6 +26,12 @@ export const taskWords = {
 } as const;
 
 export type TaskStatus = keyof typeof taskWords;
+
+export function isLifecycleActionStatus(
+  status: string,
+): status is 'stopping' | 'restarting' | 'deleting' {
+  return status === 'stopping' || status === 'restarting' || status === 'deleting';
+}
 
 export interface CurrentTask {
   readonly agent: AgentDetail;
@@ -78,6 +87,7 @@ export function taskStatus(
   if (
     status === 'working' ||
     status === 'waiting_approval' ||
+    isLifecycleActionStatus(status) ||
     status === 'paused' ||
     status === 'stopped' ||
     status === 'failed'

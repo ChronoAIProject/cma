@@ -37,6 +37,7 @@ pub(crate) struct CaptureStore {
     client: Client,
     database: Database,
     config: UsageCaptureConfig,
+    measured_member: Option<String>,
 }
 
 impl CaptureStore {
@@ -55,7 +56,13 @@ impl CaptureStore {
             client: client.clone(),
             database,
             config,
+            measured_member: None,
         })
+    }
+
+    pub(crate) fn with_measured_member(mut self, member: Option<&str>) -> Self {
+        self.measured_member = member.map(str::to_owned);
+        self
     }
 
     pub(crate) fn namespace(&self) -> &str {

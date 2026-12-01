@@ -1,6 +1,6 @@
 //! Transfer only actual, durable preparation receipts after one fresh native observation.
 use super::*;
-use layer2_core::sandbox::WorkspaceOrigin;
+use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceWorkStep};
 use layer3_adapter::{AdapterError, RuntimeInspection};
 
 impl WorkspaceWorker {
@@ -40,10 +40,17 @@ impl WorkspaceWorker {
         completed: layer2_core::sandbox::store::WorkspacePreparationCompletion,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let (lease, _) = self
+            .dependencies
+            .store
+            .workspace_operation(workspace)
+            .await?;
+        super::support::workspace_effect_budget(&lease)?;
         let result = self.inspect_prepared(sandbox).await;
         if let Err(error) = result {
-            self.handle_failure(workspace.clone(), failure(error), now)
-                .await?;
+            let mut failure = failure(error);
+            failure.retryable = true;
+            self.handle_failure(workspace.clone(), failure, now).await?;
             return Ok(());
         }
         let execution = workspace.work.execution.ok_or_else(|| {
@@ -71,15 +78,28 @@ impl WorkspaceWorker {
             || !valid_prepare_receipt(&prepare, &completed.prepare, &workspace.path)
             || !valid_setup_receipt(&setup, &completed.setup)
         {
-            self.handle_failure(workspace.clone(), WorkerFailure::invalid_receipt(), now)
-                .await?;
+            let mut failure = WorkerFailure::invalid_receipt();
+            failure.retryable = true;
+            self.handle_failure(workspace.clone(), failure, now).await?;
             return Ok(());
         }
         let mut next = workspace.clone();
         next.record_resolved_commit(completed.prepare.resolved_commit)
             .map_err(|_| SandboxStoreError::Corrupt("prepared Workspace commit invalid".into()))?;
-        // The existing fenced transaction publishes WorkspaceReady and wakes blocked Agents.
-        self.mark_ready(next, now).await?;
+        self.dependencies
+            .store
+            .pin_workspace_effect_target(workspace, &lease, sandbox, &[])
+            .await?;
+        self.dependencies
+            .store
+            .publish_workspace_initialization(
+                workspace,
+                sandbox,
+                &lease,
+                next,
+                &rfc3339_at(SystemTime::now()),
+            )
+            .await?;
         Ok(())
     }
 

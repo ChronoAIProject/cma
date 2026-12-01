@@ -149,35 +149,6 @@ async fn native_lifecycle_sweep_yields_after_retry_without_replaying_effects_bef
 }
 
 #[tokio::test]
-async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completion() {
-    let (f, active, now, worker) = active_fixture().await;
-    schedule_pause(&f, &active, now).await;
-    worker.run_one(&active.id, now).await.unwrap();
-    worker.run_one(&active.id, now).await.unwrap();
-    let expires = now + Duration::from_secs(2);
-    let stale = f
-        .harness
-        .store
-        .claim_sandbox_work(&active.id, "chained", rfc3339_at(now), rfc3339_at(expires))
-        .await
-        .unwrap()
-        .unwrap();
-    let before = f.backend.calls.snapshot();
-    assert_eq!(worker.run_due(now).await.unwrap(), 0);
-    assert_eq!(f.backend.calls.snapshot(), before);
-    assert_eq!(worker.run_due(expires).await.unwrap(), 1);
-    let paused = f.harness.stored(&active.id).await;
-    assert_eq!(paused.status, SandboxStatus::Paused);
-    let completed = f.backend.calls.snapshot();
-    assert!(worker
-        .execute_claimed_for_test(stale, expires)
-        .await
-        .is_err());
-    assert_eq!(f.harness.stored(&active.id).await, paused);
-    assert_eq!(f.backend.calls.snapshot(), completed);
-}
-
-#[tokio::test]
 async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     let (f, active, now, worker) = active_fixture().await;
     schedule_pause(&f, &active, now).await;

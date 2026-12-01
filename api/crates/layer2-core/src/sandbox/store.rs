@@ -51,7 +51,7 @@ mod agent_restart;
 pub use agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
-    AgentRestartWork,
+    AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,
 };
 mod background_checkpoint;
 pub use agent_control::{
@@ -244,7 +244,7 @@ impl WorkspaceAdmissionKind {
     pub const fn allowed_status(self) -> SandboxStatus {
         match self {
             Self::Manual | Self::Trigger | Self::Lifecycle => SandboxStatus::Active,
-            Self::SandboxProfile => SandboxStatus::Installing,
+            Self::SandboxProfile => SandboxStatus::Provisioning,
         }
     }
 }
@@ -374,6 +374,31 @@ impl From<SandboxTransactionError> for SandboxStoreError {
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
 
+    /// Select the ProvisionSandbox successor under the store's current custody.
+    /// The launch repair transaction must recheck custody and the predecessor.
+    async fn launch_grant_repair_lease(
+        &self,
+        _sandbox: &Sandbox,
+        _launch_id: &str,
+        _requested_at: &str,
+    ) -> Result<super::lifecycle::ActiveOpLease, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "launch grant repair custody is unavailable".into(),
+        ))
+    }
+
+    /// Seal retirement of the authorized owner's Sandbox and return the
+    /// confirmed aggregate. Implementations compare the supplied preimage.
+    async fn retire_owned_sandbox(
+        &self,
+        _sandbox: &Sandbox,
+        _requested_at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        Err(SandboxStoreError::Unavailable(
+            "owner retirement is unavailable".into(),
+        ))
+    }
+
     async fn commit_with_outcome(
         &self,
         transaction: SandboxTransaction,
@@ -470,6 +495,8 @@ struct State {
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
+    #[allow(dead_code, reason = "used by the in-memory Agent startup worker")]
+    agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,

@@ -155,6 +155,11 @@ pub struct SandboxWorkState {
 }
 
 impl SandboxWorkState {
+    /// Initialize scheduling metadata for a record with separate operation authority.
+    pub fn settled(ready_at: String) -> Self {
+        Self::new(SandboxWorkStep::None, ready_at)
+    }
+
     pub fn new(step: SandboxWorkStep, ready_at: String) -> Self {
         Self {
             authority_protocol: None,

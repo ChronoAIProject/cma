@@ -1,14 +1,189 @@
 use super::*;
 use crate::store::sandbox_mongo::start_transaction;
+use crate::store::sandbox_usage::checkpoint::{UsageCheckpointAuthority, UsageCheckpointOutcome};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxWorkerStore;
 use layer2_core::sandbox::{SandboxHome, SandboxStatus};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_forbidden_cannot_block_the_producer_after_takeover() {
+    let fixture = Fixture::new(true).await;
+    let stream = delivery::stream(&fixture, "delivery-takeover-owner").await;
+    super::super::delivery::exercise_expired_forbidden(&fixture.capture(), &stream).await;
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn measured_claim_preserves_member_and_fences_prior_generation() {
+    let fixture = Fixture::new(true).await;
+    fixture.parent("measured-claim-owner").await;
+    let capture = fixture
+        .capture()
+        .with_measured_member(Some("$fixture-member"));
+    capture.discover_measured().await.unwrap();
+    let keys = capture.next_measured_page().await.unwrap();
+    let [key] = keys.as_slice() else {
+        panic!("expected one measured stream");
+    };
+    let first = capture.claim_measured(key).await.unwrap().unwrap();
+    let inventory = fixture.db.collection::<Document>(INVENTORY);
+    let stream = doc! {"lease_generation":{"$exists":true}};
+    let row = inventory.find_one(stream.clone()).await.unwrap().unwrap();
+    assert_eq!(row.get_str("lease_holder").unwrap(), "$fixture-member");
+    let first_generation = row.get_i64("lease_generation").unwrap();
+
+    capture.release_measured(&first).await.unwrap();
+    let second = capture.claim_measured(key).await.unwrap().unwrap();
+    let row = inventory.find_one(stream).await.unwrap().unwrap();
+    assert_eq!(row.get_str("lease_holder").unwrap(), "$fixture-member");
+    assert_eq!(
+        row.get_i64("lease_generation").unwrap(),
+        first_generation + 1
+    );
+    capture.release_measured(&first).await.unwrap();
+    assert!(capture.claim_measured(key).await.unwrap().is_none());
+    capture.release_measured(&second).await.unwrap();
+    let third = capture.claim_measured(key).await.unwrap().unwrap();
+    capture.exercise_malformed_measured_lease(key, &third).await;
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
+    let fixture = Fixture::new(true).await;
+    let parent = fixture.parent("usage-callback-owner").await;
+    let resource = doc! {"_id":parent.id.as_str()};
+    let lease = ActiveOpLease::successor(
+        None,
+        "usage-callback-operation".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let successor_lease = lease.take_over("successor-member".into(), 5_000).unwrap();
+    assert_eq!(lease.op_id, successor_lease.op_id);
+    assert!(successor_lease.op_fence > lease.op_fence);
+    let lease = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let successor_lease = mongodb::bson::serialize_to_document(&successor_lease).unwrap();
+    let sandboxes = fixture.db.collection::<Document>("sandboxes");
+    sandboxes
+        .update_one(
+            resource.clone(),
+            doc! {"$set":{"runtime_generation":1_i64,"op_lease":&lease}},
+        )
+        .await
+        .unwrap();
+    let row = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    let authority = UsageCheckpointAuthority::read(&row).unwrap();
+    let mut replacement = parent.clone();
+    replacement.revision += 1;
+    replacement.updated_at = MINUTE.into();
+    replacement.lifecycle.runtime_generation_high_water = 2;
+    let runtime = replacement.runtime.as_mut().unwrap();
+    runtime.runtime_id = "fixture-replacement-runtime".into();
+    runtime.provision_generation = Some(2);
+    fixture
+        .store
+        .save_sandbox(parent.revision, replacement)
+        .await
+        .unwrap();
+
+    // Until the canonical Mongo envelope lands, fixtures supply its query fields.
+    sandboxes
+        .update_one(
+            resource.clone(),
+            doc! {"$set":{"runtime_generation":2_i64,"op_lease":&successor_lease}},
+        )
+        .await
+        .unwrap();
+    let states = fixture
+        .db
+        .collection::<Document>(crate::store::sandbox_usage::STATES);
+    let before = states.find_one(resource.clone()).await.unwrap().unwrap();
+    let events_before = fixture.count(crate::store::sandbox_usage::EVENTS).await;
+    let captures_before = fixture.count(CAPTURES).await;
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, &authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Superseded
+    );
+    assert_eq!(
+        states.find_one(resource.clone()).await.unwrap().unwrap(),
+        before
+    );
+    assert_eq!(
+        fixture.count(crate::store::sandbox_usage::EVENTS).await,
+        events_before
+    );
+    assert_eq!(fixture.count(CAPTURES).await, captures_before);
+    assert_eq!(fixture.count(OUTBOX).await, 0);
+    let current = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    assert_eq!(current.get_document("op_lease").unwrap(), &successor_lease);
+    assert_eq!(current.get_i64("runtime_generation").unwrap(), 2);
+    assert!(!current.contains_key("runtime_usage_write_guard"));
+
+    let authority = UsageCheckpointAuthority::read(&current).unwrap();
+    let outcome = fixture
+        .store
+        .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, &authority)
+        .await
+        .unwrap();
+    let UsageCheckpointOutcome::Recorded(event) = outcome else {
+        panic!("expected committed usage event, got {outcome:?}");
+    };
+    assert_eq!(event.sandbox_id, parent.id);
+    assert_eq!(event.source_seq, 1);
+    assert_eq!(
+        event.transaction_id(),
+        source_id(&parent, events_before + 1)
+    );
+    let after = states.find_one(resource.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        after.get_i64("revision").unwrap(),
+        before.get_i64("revision").unwrap() + 1
+    );
+    assert_eq!(
+        fixture.count(crate::store::sandbox_usage::EVENTS).await,
+        events_before + 1
+    );
+    assert_eq!(fixture.count(CAPTURES).await, captures_before + 1);
+    let current = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, &authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Unchanged
+    );
+    assert_eq!(
+        sandboxes.find_one(resource).await.unwrap().unwrap(),
+        current
+    );
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn terminal_purge_retains_capture_and_late_projection_does_not_recreate_owner() {
     let fixture = Fixture::new(true).await;
     let mut parent = fixture.parent("deleted-owner").await;
+    let sandboxes = fixture.db.collection::<Document>("sandboxes");
+    let resource = doc! {"_id":parent.id.as_str()};
+    sandboxes
+        .update_one(resource.clone(), doc! {"$set":{"runtime_generation":1_i64}})
+        .await
+        .unwrap();
+    let live = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    let live_authority = UsageCheckpointAuthority::read(&live).unwrap();
     parent.revision += 1;
     parent.updated_at = MINUTE.into();
     parent.status = SandboxStatus::Retired;
@@ -22,6 +197,25 @@ async fn terminal_purge_retains_capture_and_late_projection_does_not_recreate_ow
     parent.retired_at = Some(MINUTE.into());
     parent.purge_after = Some(MINUTE.into());
     fixture.store.save_sandbox(1, parent.clone()).await.unwrap();
+    let retired = sandboxes.find_one(resource).await.unwrap().unwrap();
+    assert_eq!(retired.get_i64("runtime_generation").unwrap(), 1);
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), MINUTE, false, &live_authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Superseded
+    );
+    let retired_authority = UsageCheckpointAuthority::read(&retired).unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), MINUTE, false, &retired_authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Unchanged
+    );
     fixture
         .store
         .purge_sandbox(&parent.id, parent.revision, MINUTE)
@@ -134,6 +328,7 @@ async fn outbox_failure_rolls_back_facts_sequence_and_projection_cursor() {
         .await
         .unwrap()
         .unwrap();
+    fixture.commands.lock().unwrap().clear();
     fixture.db.run_command(doc! {"collMod":OUTBOX,"validator":{"reject_new_event":true},"validationLevel":"strict"}).await.unwrap();
     assert!(capture.project_one(&id, now()).await.is_err());
     assert_eq!(fixture.count(EVIDENCE).await, 0);
@@ -156,6 +351,21 @@ async fn outbox_failure_rolls_back_facts_sequence_and_projection_cursor() {
     assert!(capture.project_one(&id, now()).await.unwrap());
     assert_eq!(fixture.count(EVIDENCE).await, 1);
     assert_eq!(fixture.count(OUTBOX).await, 3);
+    for collection in [EVIDENCE, OUTBOX] {
+        let writes: Vec<_> = fixture
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.get_str("insert").ok() == Some(collection))
+            .map(|command| command.get_array("documents").unwrap()[0].clone())
+            .collect();
+        assert!(
+            writes.len() >= 2,
+            "expected a failed and a successful insert into {collection}"
+        );
+        assert!(writes.windows(2).all(|attempts| attempts[0] == attempts[1]));
+    }
     fixture.db.drop().await.unwrap();
 }
 

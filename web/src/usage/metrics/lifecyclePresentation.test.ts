@@ -138,15 +138,7 @@ describe('usageRowStatusPresentation', () => {
     }
   });
 
-  it.each([
-    'provisioning',
-    'installing',
-    'pausing',
-    'reviving',
-    'credential_rotating',
-    'rotating',
-    'retiring',
-  ] as const)(
+  it.each(['provisioning', 'pausing', 'reviving', 'rotating', 'retiring'] as const)(
     'returns Status unavailable when lifecycle is omitted for transitional status %s',
     (status) => {
       const presentation = usageRowStatusPresentation(rowWith(status));

@@ -1,7 +1,7 @@
 //! Read-only validation of final retirement receipts written by the retired bridge.
 use layer2_core::profiles::content_digest;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkStep};
-use mongodb::bson::Document;
+use layer2_core::sandbox::{lifecycle::SandboxStatus, Sandbox};
+use mongodb::bson::{Bson, Document};
 use serde::{Deserialize, Serialize};
 mod model;
 use model::HistorySeal;
@@ -33,20 +33,31 @@ pub(super) fn validate_document(document: &Document, sandbox: &Sandbox) -> Resul
         };
     };
     let receipt: Receipt = mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| ())?;
+    let record = document.get_document("record").map_err(|_| ())?;
+    let work = record.get_document("work").map_err(|_| ())?;
+    // The seal predates the current lifecycle model. Verify its original BSON
+    // record directly so model changes cannot alter the input to a retained seal.
+    let sealed_sandbox: serde_json::Value =
+        mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| ())?;
     if receipt.schema_version != 1
         || receipt.history.policy.allocation_id != receipt.allocation_id
         || receipt.history.sandbox_id != sandbox.id.as_str()
         || receipt.history.sandbox_created_at != sandbox.created_at
         || receipt.sandbox_sha256
-            != content_digest(&("channel-retirement-finalization-v1", sandbox)).map_err(|_| ())?
-        || sandbox.status != SandboxStatus::Retired
+            != content_digest(&("channel-retirement-finalization-v1", sealed_sandbox))
+                .map_err(|_| ())?
+        || document.get_str("status").ok() != Some(SandboxStatus::Retired.as_str())
         || sandbox.retired_at.as_ref() != Some(&receipt.retired_at)
         || receipt.history.sealed_at != receipt.retired_at
         || sandbox.purge_after.is_some()
         || sandbox.runtime.is_some()
         || sandbox.lifecycle.home.is_some()
-        || sandbox.work.step != SandboxWorkStep::None
-        || sandbox.work.lease.is_some()
+        || work
+            .get_document("step")
+            .and_then(|step| step.get_str("kind"))
+            .ok()
+            != Some("none")
+        || !matches!(work.get("lease"), None | Some(Bson::Null))
         || sandbox.credential.current.is_some()
         || sandbox.credential.pending.is_some()
         || !sandbox.credential.revoke_debt.is_empty()

@@ -5,11 +5,6 @@ mod agent_scheduler;
 mod agent_skills;
 mod agent_worker;
 mod capacity_scheduler;
-#[allow(
-    dead_code,
-    reason = "cleanup request seal awaits effect and restore integration"
-)]
-mod checkpoint_maintenance;
 mod composition;
 mod credential;
 pub(crate) mod funding;
@@ -26,8 +21,7 @@ mod policy;
 mod provenance_backfill;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
 mod model_request_budget;
-pub(crate) mod native_retirement_delivery;
-mod native_retirement_finalizer;
+pub(crate) mod native_retire;
 mod reconciliation;
 pub(crate) mod retained_recovery;
 pub(crate) mod retained_runtime_service;
@@ -108,7 +102,6 @@ pub(crate) mod binding_lifecycle_test_support {
     pub(crate) use super::agent_worker::{
         CapacityRecoveryReconnect, ReconnectAction, RecoveryReconnect,
     };
-    pub(crate) use super::live_agent_stopper::DurableLiveAgentStopper;
     pub(crate) use super::live_agents::{
         spawn_update_task, DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity,
         LiveAgentConnectionLossHandler,
@@ -118,4 +111,238 @@ pub(crate) mod binding_lifecycle_test_support {
         DurableProfileWorkspaceProvisioner, WorkspaceWorker, WorkspaceWorkerConfig,
         WorkspaceWorkerDependencies,
     };
+}
+
+mod scoped_sandbox_effects {
+    use std::{
+        sync::{Arc, Weak},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use layer2_core::{
+        agent_ownership::WorkScope,
+        sandbox::{
+            lifecycle::MajorOpKind,
+            store::{SandboxStore, SandboxStoreError},
+            Sandbox,
+        },
+    };
+
+    use super::{
+        credential::ManagedSandboxCredentials,
+        worker::{
+            credential_rotation::CredentialReceiverProof,
+            execution::{CreatePath, SandboxOperationEffects},
+            fenced_timeout::{
+                Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
+            },
+            lifecycle::native_pause_revive::{
+                RetainedPauseReceipt, RetainedReviveBatch, RetainedReviveRollback,
+            },
+            SandboxReceiverCustody, SandboxWorker,
+        },
+    };
+    use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+
+    #[derive(Clone)]
+    pub(super) struct SandboxReceiver(pub(super) Option<Arc<dyn SandboxReceiverCustody>>);
+
+    #[async_trait::async_trait]
+    impl SandboxReceiverCustody for SandboxReceiver {
+        async fn confirm_epoch(
+            &self,
+            scope: &WorkScope<'_>,
+            incumbent: &OperationContext,
+        ) -> Result<Option<u64>, SandboxStoreError> {
+            match &self.0 {
+                Some(receiver) => receiver.confirm_epoch(scope, incumbent).await,
+                None => Ok(None),
+            }
+        }
+
+        async fn confirm_active_credential_receiver(
+            &self,
+            scope: &WorkScope<'_>,
+            sandbox: &Sandbox,
+            owner_epoch: u64,
+        ) -> Result<Option<CredentialReceiverProof>, SandboxStoreError> {
+            match &self.0 {
+                Some(receiver) => {
+                    receiver
+                        .confirm_active_credential_receiver(scope, sandbox, owner_epoch)
+                        .await
+                }
+                None => Ok(None),
+            }
+        }
+    }
+
+    pub(super) struct RetainedSandboxEffects {
+        // The Sandbox worker owns this registration.
+        pub(super) worker: Weak<SandboxWorker>,
+        pub(super) store: Arc<MongoSandboxStore>,
+        pub(super) managed_credentials: Option<Arc<ManagedSandboxCredentials>>,
+        pub(super) credential_store: Arc<MongoSandboxCredentialStore>,
+        pub(super) receiver: SandboxReceiver,
+    }
+
+    impl RetainedSandboxEffects {
+        fn worker(&self) -> Result<Arc<SandboxWorker>, SandboxStoreError> {
+            self.worker
+                .upgrade()
+                .ok_or_else(|| SandboxStoreError::Unavailable("Sandbox worker has drained".into()))
+        }
+    }
+
+    pub(super) enum RetainedReceipt {
+        Pause(RetainedPauseReceipt),
+        Revive(Box<RetainedReviveBatch>),
+    }
+
+    pub(super) enum RetainedRollbackReceipt {
+        Pause,
+        Revive(Box<RetainedReviveRollback>),
+    }
+
+    #[async_trait::async_trait]
+    impl SandboxOperationEffects for RetainedSandboxEffects {
+        type Receipt = RetainedReceipt;
+        type RollbackReceipt = RetainedRollbackReceipt;
+
+        fn supports_operation(&self, kind: MajorOpKind) -> bool {
+            self.receiver.0.is_some()
+                && matches!(kind, MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox)
+        }
+
+        async fn create(
+            &self,
+            _ctx: &OperationContext,
+            _path: CreatePath,
+        ) -> Result<Self::Receipt, PhaseBError> {
+            Err(PhaseBError::CustodyLost)
+        }
+
+        async fn pause(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+            self.worker()
+                .map_err(|_| PhaseBError::CustodyLost)?
+                .execute_retained_pause(&self.store, ctx)
+                .await
+                .map(RetainedReceipt::Pause)
+        }
+
+        async fn revive(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+            self.worker()
+                .map_err(|_| PhaseBError::CustodyLost)?
+                .execute_retained_revive(
+                    &self.store,
+                    ctx,
+                    self.managed_credentials.as_deref(),
+                    &self.credential_store,
+                )
+                .await
+                .map(|receipt| RetainedReceipt::Revive(Box::new(receipt)))
+        }
+
+        async fn update_image(
+            &self,
+            _ctx: &OperationContext,
+        ) -> Result<Self::Receipt, PhaseBError> {
+            Err(PhaseBError::CustodyLost)
+        }
+
+        async fn resume_retirement(
+            &self,
+            _ctx: &OperationContext,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            Err(SandboxStoreError::InvalidTransaction(
+                "Retirement uses the sealed Sandbox sweep",
+            ))
+        }
+
+        async fn fence_and_confirm(
+            &self,
+            ctx: &OperationContext,
+        ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
+            let Some(sandbox) = self.store.get_sandbox(&ctx.sandbox_id).await? else {
+                return Ok(None);
+            };
+            let worker = self.worker()?;
+            let unavailable = |_| {
+                SandboxStoreError::Unavailable(
+                    "retained runtime rollback confirmation failed".into(),
+                )
+            };
+            Ok(match ctx.lease.op_kind {
+                MajorOpKind::PauseSandbox => worker
+                    .fence_retained_pause_for_cancellation(&self.store, ctx, &sandbox)
+                    .await
+                    .map_err(unavailable)?
+                    .map(|proof| (proof, RetainedRollbackReceipt::Pause)),
+                MajorOpKind::ReviveSandbox => worker
+                    .fence_retained_revive_for_rollback(&self.store, ctx, &sandbox)
+                    .await
+                    .map_err(unavailable)?
+                    .and_then(|receipt| {
+                        receipt.quiescence_proof(ctx).map(|proof| {
+                            (proof, RetainedRollbackReceipt::Revive(Box::new(receipt)))
+                        })
+                    }),
+                _ => None,
+            })
+        }
+
+        async fn commit_phase_c(
+            &self,
+            ctx: &OperationContext,
+            receipt: Self::Receipt,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            let now = SystemTime::now();
+            let at = layer2_core::rfc3339_at(now);
+            match (ctx.lease.op_kind, receipt) {
+                (MajorOpKind::PauseSandbox, RetainedReceipt::Pause(receipt)) => {
+                    self.worker()?
+                        .publish_admitted_pause(&self.store, ctx, receipt, &at)
+                        .await
+                }
+                (MajorOpKind::ReviveSandbox, RetainedReceipt::Revive(receipt)) => {
+                    let now_ms = now
+                        .duration_since(UNIX_EPOCH)
+                        .ok()
+                        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+                        .ok_or(SandboxStoreError::InvalidTransaction(
+                            "invalid publication time",
+                        ))?;
+                    receipt.publish(&self.store, ctx, now_ms, &at).await
+                }
+                _ => Err(SandboxStoreError::InvalidTransaction(
+                    "receipt does not match the admitted Sandbox operation",
+                )),
+            }
+        }
+
+        async fn commit_phase_r(
+            &self,
+            ctx: &OperationContext,
+            proof: QuiescenceProof,
+            receipt: Self::RollbackReceipt,
+            cause: RollbackCause,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            let at = layer2_core::now_rfc3339();
+            match (ctx.lease.op_kind, receipt) {
+                (MajorOpKind::PauseSandbox, RetainedRollbackReceipt::Pause) => {
+                    self.worker()?
+                        .publish_cancelled_retained_pause(&self.store, ctx, proof, cause, &at)
+                        .await
+                }
+                (MajorOpKind::ReviveSandbox, RetainedRollbackReceipt::Revive(receipt)) => {
+                    receipt
+                        .publish(&self.store, &self.credential_store, ctx, cause, &at)
+                        .await
+                }
+                _ => Err(SandboxStoreError::InvalidTransaction(
+                    "rollback receipt does not match the admitted Sandbox operation",
+                )),
+            }
+        }
+    }
 }

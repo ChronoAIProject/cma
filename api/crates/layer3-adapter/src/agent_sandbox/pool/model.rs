@@ -2,6 +2,7 @@ use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+pub(super) use super::home_origin::{digest, recorded_digest};
 pub(super) use super::pod_policy::policy_digest;
 pub use super::pod_policy::NativePoolPodPolicy;
 use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
@@ -22,7 +23,11 @@ pub struct NativePoolSpec {
 
 impl NativePoolSpec {
     pub fn validate(&self) -> Result<()> {
-        crate::runtime_bootstrap::admit_pool_image(&self.image)?;
+        self.validate_with(crate::runtime_bootstrap::admit_pool_image)
+    }
+
+    pub(super) fn validate_with(&self, admit_image: fn(&RuntimeImage) -> Result<()>) -> Result<()> {
+        admit_image(&self.image)?;
         self.home.validate()?;
         if self.cold_canary && !(self.home.is_native_vct() && self.home.mounts_full_home()) {
             return Err(rejected(
@@ -105,7 +110,9 @@ pub struct NativePoolClaimRequest {
 
 impl NativePoolClaimRequest {
     pub fn validate(&self) -> Result<()> {
-        self.pool.spec.validate()?;
+        self.pool
+            .spec
+            .validate_with(super::home_origin::validate_recorded_image)?;
         if let Some(policy) = &self.pool.pod_policy.template_network_policy {
             policy.validate()?;
         }
@@ -151,22 +158,11 @@ pub struct NativePoolClaim {
     pub sandbox_name: Option<String>,
 }
 
-pub(super) fn digest(config: &AgentSandboxConfig, spec: &NativePoolSpec) -> Result<String> {
-    config.validate()?;
-    spec.validate()?;
-    policy_digest(
-        &config.namespace,
-        &config.deployment,
-        &NativePoolPodPolicy::from(config),
-        spec,
-    )
-}
-
 pub(super) fn template(
     config: &AgentSandboxConfig,
     spec: &NativePoolSpec,
 ) -> Result<DynamicObject> {
-    let hash = digest(config, spec)?;
+    let hash = recorded_digest(config, spec)?;
     let name = format!("cma-template-{}", &hash[..48]);
     let labels = json!({OWNER_LABEL:config.deployment,"cma/pool-config":&hash[..52]});
     let mounts: Vec<_> = [
@@ -281,7 +277,7 @@ pub(super) fn pool(
     if replicas > 1000 {
         return Err(rejected("native warm pool target exceeds its bound"));
     }
-    let hash = digest(config, spec)?;
+    let hash = recorded_digest(config, spec)?;
     decode(json!({"apiVersion":API_VERSION,"kind":"SandboxWarmPool",
         "metadata":{"name":pool_name(&hash),"namespace":config.namespace,
             "labels":{OWNER_LABEL:config.deployment},
@@ -299,9 +295,17 @@ pub(super) fn claim(
     config: &AgentSandboxConfig,
     request: &NativePoolClaimRequest,
 ) -> Result<DynamicObject> {
+    claim_named(config, request, &request.home.sandbox_id)
+}
+
+pub(super) fn claim_named(
+    config: &AgentSandboxConfig,
+    request: &NativePoolClaimRequest,
+    sandbox_id: &str,
+) -> Result<DynamicObject> {
     request.validate()?;
     let original_config = binding_config(config, &request.pool);
-    if request.pool.config_sha256 != digest(&original_config, &request.pool.spec)?
+    if request.pool.config_sha256 != recorded_digest(&original_config, &request.pool.spec)?
         || request.pool.name != format!("cma-pool-{}", &request.pool.config_sha256[..48])
         || request.pool.template_name
             != format!("cma-template-{}", &request.pool.config_sha256[..48])
@@ -310,14 +314,8 @@ pub(super) fn claim(
             "native pool binding belongs to another configuration",
         ));
     }
-    let name = format!(
-        "cma-claim-{}",
-        &crate::provider_request_digest(&(
-            &config.deployment,
-            &request.home.sandbox_id,
-            request.runtime_generation,
-        ))?[..48]
-    );
+    let name =
+        super::home_origin::claim_name(&config.deployment, sandbox_id, request.runtime_generation)?;
     decode(json!({"apiVersion":API_VERSION,"kind":"SandboxClaim",
         "metadata":{"name":name,"namespace":config.namespace,"labels":{OWNER_LABEL:config.deployment},
             "annotations":{DIGEST_ANNOTATION:crate::provider_request_digest(request)?,

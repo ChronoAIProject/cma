@@ -4,8 +4,9 @@ use crate::profiles::ModelAccess;
 use crate::seconds_from_rfc3339;
 
 use super::{
-    Sandbox, SandboxCredentialAuthority, SandboxLifecycleState, SandboxModelError, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    Sandbox, SandboxCredentialAuthority, SandboxModelError, SandboxOrigin, SandboxSignInState,
+    SandboxStatus, SandboxWorkState,
 };
 
 const MAX_LAUNCH_ID_BYTES: usize = 128;
@@ -18,6 +19,7 @@ impl Sandbox {
         &mut self,
         launch_id: &str,
         requested_at: String,
+        lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
         if !self.has_exact_launch_origin(launch_id)
             || !self.service_grant_failure_is_repairable()
@@ -25,16 +27,19 @@ impl Sandbox {
         {
             return Err(invalid_launch_recovery());
         }
+        self.validate_operation_successor(&lease, MajorOpKind::ProvisionSandbox)?;
         let mut next = self.clone();
         next.revision = next
             .revision
             .checked_add(1)
             .ok_or_else(invalid_launch_recovery)?;
-        next.status = SandboxStatus::Installing;
+        next.status = SandboxStatus::Provisioning;
         next.failure = None;
         next.updated_at = requested_at.clone();
-        next.work
-            .schedule(SandboxWorkStep::MintInitialCredential, requested_at);
+        next.work.ready_at = requested_at;
+        next.work.attempts = 0;
+        next.work.lease = None;
+        next.hydrate_operation_lease(Some(lease));
         next.validate()?;
         *self = next;
         Ok(())
@@ -56,7 +61,7 @@ impl Sandbox {
             && self.has_unchanged_initial_lifecycle()
             && self.has_valid_retained_runtime()
             && self.has_initial_credential_state()
-            && self.work.step == SandboxWorkStep::None
+            && self.in_flight_operation().is_none()
             && self.work.lease.is_none()
             && self.work.attempts == 0
             && seconds_from_rfc3339(&self.work.ready_at).is_some()
@@ -67,20 +72,15 @@ impl Sandbox {
             && self.has_valid_retained_runtime()
             && self.has_structurally_valid_work()
             && match self.status {
-                SandboxStatus::Installing => match self.work.step {
-                    SandboxWorkStep::MintInitialCredential => self.has_initial_credential_state(),
-                    SandboxWorkStep::DeliverInitialCredential => {
-                        self.has_pending_initial_credential()
-                    }
-                    SandboxWorkStep::CreateProfileWorkspace(index) => {
-                        usize::from(index) < self.profile.content.workspace_profiles.len()
-                            && self.has_delivered_initial_credential()
-                    }
-                    SandboxWorkStep::Activate => self.has_delivered_initial_credential(),
-                    _ => false,
-                },
+                SandboxStatus::Provisioning => {
+                    self.in_flight_operation()
+                        .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
+                        && (self.has_initial_credential_state()
+                            || self.has_pending_initial_credential()
+                            || self.has_delivered_initial_credential())
+                }
                 SandboxStatus::Active => {
-                    self.work.step == SandboxWorkStep::WaitForCredentialRotation
+                    self.in_flight_operation().is_none()
                         && self.work.attempts == 0
                         && self.has_current_credential()
                 }
@@ -119,11 +119,11 @@ impl Sandbox {
             Some(1) => 1,
             Some(_) => return false,
         };
-        self.lifecycle
-            == SandboxLifecycleState {
-                runtime_generation_high_water,
-                ..SandboxLifecycleState::default()
-            }
+        let mut expected = self.clone();
+        expected.lifecycle = Default::default();
+        expected.lifecycle.runtime_generation_high_water = runtime_generation_high_water;
+        expected.hydrate_operation_lease(self.operation_lease().cloned());
+        self.lifecycle == expected.lifecycle
             && self.retired_at.is_none()
             && self.purge_after.is_none()
     }

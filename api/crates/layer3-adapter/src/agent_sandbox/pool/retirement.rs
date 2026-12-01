@@ -252,18 +252,19 @@ impl AgentSandboxPools {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("native retirement definition has no CAS identity"))?;
-        Ok(cold_mutation::send(
-            api,
-            guard,
-            binding,
-            operation,
-            &self.config.namespace,
-            &version,
+        let namespace = &self.config.namespace;
+        let Some(key) = guard
+            .admit_dispatch(binding, operation, namespace, &version)
+            .await?
+        else {
+            return Ok(false);
+        };
+        Ok(
+            cold_mutation::send(api, guard, binding, operation, namespace, &version, &key).await?
+                && get_retirement_definition(api, &original.name_any(), operation.resource())
+                    .await?
+                    .is_none(),
         )
-        .await?
-            && get_retirement_definition(api, &original.name_any(), operation.resource())
-                .await?
-                .is_none())
     }
 
     pub(super) async fn recover_retirement_binding(
@@ -341,7 +342,7 @@ impl AgentSandboxPools {
     ) -> Result<(Option<DynamicObject>, Option<DynamicObject>)> {
         let config = model::binding_config(&self.config, binding);
         let mut desired_template = model::template(&config, &binding.spec)?;
-        if binding.config_sha256 != model::digest(&config, &binding.spec)?
+        if binding.config_sha256 != model::recorded_digest(&config, &binding.spec)?
             || binding.template_name != desired_template.name_any()
             || binding.name != model::pool_name(&binding.config_sha256)
             || [&binding.uid, &binding.template_uid]

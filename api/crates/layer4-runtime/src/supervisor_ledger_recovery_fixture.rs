@@ -1,5 +1,6 @@
 use super::*;
-use layer3_adapter::{AgentSkill, AgentSkillInstallRequest, SkillArchive};
+use crate::mutation_journal::HistoricalAgentHome;
+use layer3_adapter::{AgentHomePlan, AgentSkill, AgentSkillInstallRequest, SkillArchive};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 
@@ -44,9 +45,32 @@ pub(super) async fn prepare(
             AgentSlot::new("probe"),
         )),
         Case::Remove | Case::Add | Case::AddFailed | Case::AddIndeterminate => {
-            let workspace = prepare_workspace(supervisor).await;
+            let config = &supervisor.config;
+            let workspace = crate::workspace_source::prepare(
+                &config.home,
+                config.allow_local_git,
+                &WorkspaceRequest::new(
+                    "workspace:historical:prepare:v1",
+                    "historical",
+                    "project",
+                    WorkspaceSource::Init,
+                ),
+            )
+            .await
+            .unwrap();
             if matches!(case, Case::Remove) {
-                add_worktree(supervisor, workspace.resolved_commit).await;
+                crate::worktree::add(
+                    &config.home,
+                    config.allow_local_git,
+                    &WorktreeRequest::new(
+                        "worktree:project:agent-1:add:v1",
+                        "project",
+                        "agent-1",
+                        workspace.resolved_commit,
+                    ),
+                )
+                .await
+                .unwrap();
                 return Operation::remove_worktree(&WorktreeRef::new(
                     "worktree:project:agent-1:remove:v1",
                     "project",
@@ -73,24 +97,40 @@ pub(super) async fn prepare(
             ))
         }
         Case::Skill | Case::SkillFailed => {
-            let plan = home_plan("agent-1", b"preserved home");
+            let plan = AgentHomePlan {
+                operation_id: "agent:agent-1:home:create:v1".into(),
+                request_sha256: "a".repeat(64),
+                agent_id: AgentSlot::new("agent-1"),
+                files: vec![HomeFile {
+                    path: "config.toml".into(),
+                    bytes: b"preserved home".to_vec(),
+                }],
+                symlinks: Vec::new(),
+                skills: Vec::new(),
+            };
             let home = Operation::create_agent_home(&plan);
-            ledger.admit(1, vec![home]).await.unwrap();
-            assert!(matches!(
-                supervisor.dispatch(materialize_home_request(plan)).await,
-                ResponseFrame::MaterializeAgentHome(_)
-            ));
+            ledger.admit(1, vec![home.clone()]).await.unwrap();
+            let record = ledger.begin(home).await.unwrap().record;
+            let path =
+                crate::agent_home::materialize(&supervisor.config, &reqwest::Client::new(), &plan)
+                    .await
+                    .unwrap();
+            ledger
+                .finish(
+                    record
+                        .completed(&HistoricalAgentHome {
+                            operation_id: plan.operation_id,
+                            request_sha256: plan.request_sha256,
+                            agent_id: plan.agent_id,
+                            path: path.to_string_lossy().into_owned(),
+                        })
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
             let root = supervisor.config.agent_home("agent-1").join("skills");
             std::fs::create_dir_all(&root).unwrap();
-            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-            zip.start_file("SKILL.md", zip::write::SimpleFileOptions::default())
-                .unwrap();
-            zip.write_all(b"# Recovery test skill\n").unwrap();
-            let bytes = zip.finish().unwrap().into_inner();
-            let archive = SkillArchive {
-                sha256: format!("{:x}", Sha256::digest(&bytes)),
-                bytes,
-            };
+            let archive = skill_archive(b"# Recovery test skill\n");
             crate::skills::cache_archive(&supervisor.config, &archive).unwrap();
             let request = AgentSkillInstallRequest::new(
                 AgentSlot::new("agent-1"),
@@ -133,5 +173,17 @@ pub(super) fn effect_preserved(case: Case, config: &RuntimeConfig) -> bool {
                 .as_deref()
                 == Some(b"preserve conflict")
         }
+    }
+}
+
+pub(super) fn skill_archive(contents: &[u8]) -> SkillArchive {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file("SKILL.md", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(contents).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    SkillArchive {
+        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        bytes,
     }
 }

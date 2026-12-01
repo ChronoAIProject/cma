@@ -1,17 +1,141 @@
 //! Held archival of exact indexed-store source columns. The caller must supply
 //! a complete, audited selection and authoritative eligibility under writer
 //! exclusion. This module never deactivates or restores active-store rows.
-use rusqlite::params;
+use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 
 use super::{existing, invalid, record, storage_error, Archive, GroupProof, Receipt, Version};
 use crate::failure::Result;
-use crate::mutation_ledger::retirement_inventory::{Context, SourceRow};
+use crate::mutation_ledger::retirement_inventory::{BoundedRetirementEvidence, Context, SourceRow};
+use crate::mutation_ledger::{Ledger, Mutation};
 
 #[path = "indexed_verification.rs"]
 pub(super) mod verification;
 
+/// The caller retains this digest and original operation binding independently
+/// of the archive. A receipt is evidence of a past effect, never a permit.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BoundedReceiptReference {
+    pub(crate) archive_id: String,
+    pub(crate) store_id: String,
+    pub(crate) operation_id: String,
+    pub(crate) active_revision: u64,
+    pub(crate) sha256: String,
+}
+
+/// A publication prepared from a verified live receipt. Its reference can be
+/// durably recorded by the caller before the archive transaction starts.
+pub(crate) struct PreparedBoundedReceipt {
+    reference: BoundedReceiptReference,
+    mutation: Mutation,
+    payload: Vec<u8>,
+}
+
+impl PreparedBoundedReceipt {
+    pub(crate) fn reference(&self) -> &BoundedReceiptReference {
+        &self.reference
+    }
+}
+
 impl Archive {
+    pub(crate) async fn prepare_bounded_retirement_evidence(
+        &self,
+        source: &Ledger,
+        store_id: String,
+        mutation: Mutation,
+    ) -> Result<PreparedBoundedReceipt> {
+        self.verify()?;
+        if self.version != Version::Bounded {
+            return Err(invalid());
+        }
+        let evidence = source
+            .read_bounded_retirement_evidence(store_id.clone(), mutation.clone())
+            .await?;
+        let payload = evidence.encode()?;
+        let reference = BoundedReceiptReference {
+            archive_id: self.archive_id.clone(),
+            store_id,
+            operation_id: mutation.rt_op_id.clone(),
+            active_revision: evidence.active_revision(),
+            sha256: hash(&payload),
+        };
+        Ok(PreparedBoundedReceipt {
+            reference,
+            mutation,
+            payload,
+        })
+    }
+
+    /// The caller persists the prepared reference before invoking publication.
+    /// If the reply is lost, read back using that reference even after eviction.
+    pub(crate) async fn publish_bounded_retirement_evidence(
+        &self,
+        prepared: PreparedBoundedReceipt,
+    ) -> Result<()> {
+        self.verify()?;
+        let PreparedBoundedReceipt {
+            reference: expected,
+            mutation,
+            payload,
+        } = prepared;
+        if self.version != Version::Bounded || expected.archive_id != self.archive_id {
+            return Err(invalid());
+        }
+        let directory = self.path.clone();
+        self.storage
+            .call(move |db| {
+                let tx = db.transaction().map_err(|_| storage_error())?;
+                let prior = bounded_payload(&tx, &expected.operation_id)?;
+                if let Some((store, digest, bytes)) = prior {
+                    if store != expected.store_id || digest != expected.sha256 || bytes != payload {
+                        return Err(invalid());
+                    }
+                } else {
+                    super::require_reserve(&directory, None)?;
+                    tx.execute(
+                        "INSERT INTO bounded_retirement_receipts VALUES (?,?,?,?)",
+                        params![
+                            expected.operation_id,
+                            expected.store_id,
+                            expected.sha256,
+                            payload
+                        ],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
+                read_bounded(&tx, &expected, &mutation)?;
+                tx.commit().map_err(|_| storage_error())?;
+                read_bounded(db, &expected, &mutation)?;
+                Ok(())
+            })
+            .await?;
+        self.verify()?;
+        Ok(())
+    }
+
+    pub(crate) async fn read_bounded_retirement_evidence(
+        &self,
+        reference: BoundedReceiptReference,
+        mutation: Mutation,
+    ) -> Result<BoundedRetirementEvidence> {
+        self.verify()?;
+        if self.version != Version::Bounded || reference.archive_id != self.archive_id {
+            return Err(invalid());
+        }
+        let evidence = self
+            .storage
+            .call(move |db| {
+                let tx = db.transaction().map_err(|_| invalid())?;
+                let evidence = read_bounded(&tx, &reference, &mutation)?;
+                tx.commit().map_err(|_| invalid())?;
+                Ok(evidence)
+            })
+            .await?;
+        self.verify()?;
+        Ok(evidence)
+    }
+
     pub(crate) async fn prepare_indexed(
         &self,
         proof: GroupProof,
@@ -141,6 +265,41 @@ impl Archive {
         self.verify()?;
         Ok(receipt)
     }
+}
+
+fn bounded_payload(
+    db: &Connection,
+    operation_id: &str,
+) -> Result<Option<(String, String, Vec<u8>)>> {
+    db.query_row(
+        "SELECT store_id,sha256,CASE WHEN length(payload) BETWEEN 1 AND 4096 THEN payload END
+         FROM bounded_retirement_receipts WHERE operation_id=?",
+        [operation_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )
+    .optional()
+    .map_err(|_| invalid())
+}
+
+fn read_bounded(
+    db: &Connection,
+    reference: &BoundedReceiptReference,
+    mutation: &Mutation,
+) -> Result<BoundedRetirementEvidence> {
+    if reference.operation_id != mutation.rt_op_id || !record::digest(&reference.sha256) {
+        return Err(invalid());
+    }
+    let (store, digest, payload) =
+        bounded_payload(db, &reference.operation_id)?.ok_or_else(invalid)?;
+    if store != reference.store_id || digest != reference.sha256 {
+        return Err(invalid());
+    }
+    let evidence = BoundedRetirementEvidence::decode_verified(&payload, &digest, &store, mutation)
+        .map_err(|_| invalid())?;
+    if evidence.active_revision() != reference.active_revision {
+        return Err(invalid());
+    }
+    Ok(evidence)
 }
 
 fn check(version: Version, proof: &GroupProof) -> Result<()> {

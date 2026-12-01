@@ -1,21 +1,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
-use layer3_adapter::{
-    AgentLaunch, AgentSlot, CheckpointHoldReceipt, CheckpointHoldRequest, InstallRequest,
-    RestoreBootstrapReceipt, RestoreBootstrapRequest,
+use layer3_adapter::wire::{
+    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
+    RequestFrame, ResponseFrame,
 };
+use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
-use crate::checkpoint::CheckpointStore;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::install_state::RecoveryState;
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
-use crate::writer_fence::{SupervisorBoundary, WriterFence};
+use crate::writer_fence::SupervisorBoundary;
 
 const MAX_AGENT_SLOTS: usize = 16;
 
@@ -31,22 +29,25 @@ mod agent_resources;
 mod agent_validation;
 #[path = "supervisor_attachment.rs"]
 mod attachment;
+#[path = "supervisor_batch_v4.rs"]
+mod batch_v4;
+#[path = "supervisor_bootstrap_v4.rs"]
+mod bootstrap_v4;
 #[path = "supervisor_browser.rs"]
 mod browser;
-#[path = "supervisor_checkpoint.rs"]
-mod checkpoint_lifecycle;
 #[path = "supervisor_execute.rs"]
 mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
-#[path = "supervisor_mutations.rs"]
-mod mutations;
+pub(crate) use guards::{mutation_fingerprint, MutationChecks, MutationExecutor};
 #[path = "supervisor_recovery.rs"]
 mod recovery;
 #[path = "supervisor_startup.rs"]
 mod startup;
 #[path = "supervisor_status.rs"]
 mod status;
+#[path = "supervisor_workspace_effects.rs"]
+mod workspace_effects;
 #[path = "supervisor_workspace_reconciliation.rs"]
 mod workspace_reconciliation;
 
@@ -54,20 +55,13 @@ mod workspace_reconciliation;
 pub(crate) enum Phase {
     Provisioned,
     Installed,
-    RestorePending,
-    RestoreCredentialed,
     Credentialed,
 }
 
 struct AgentProcess {
     launch: AgentLaunch,
     bridge: Arc<Bridge>,
-}
-
-pub(crate) struct HeldCheckpoint {
-    request: CheckpointHoldRequest,
-    receipt: CheckpointHoldReceipt,
-    fence: WriterFence,
+    slot: Option<Arc<agent::slot_v4::SlotProcess>>,
 }
 
 pub(crate) struct Supervisor {
@@ -80,13 +74,10 @@ pub(crate) struct Supervisor {
     // Only a fresh runtime may prepare unowned work. Recovered homes require
     // renewed owner credentials even when their installation receipt survives.
     allow_unowned_preparation: bool,
-    restore_bootstrap: RwLock<Option<RestoreBootstrapReceipt>>,
     operation_gate: Arc<Mutex<()>>,
     credential: CredentialHolder,
     agents: RwLock<BTreeMap<AgentSlot, AgentProcess>>,
     browsers: Mutex<BTreeMap<AgentSlot, crate::browser::Browser>>,
-    checkpoint: CheckpointStore,
-    held_checkpoint: Arc<Mutex<Option<HeldCheckpoint>>>,
     resources: crate::resources::Sampler,
     writer_boundary: SupervisorBoundary,
     http: reqwest::Client,
@@ -95,6 +86,99 @@ pub(crate) struct Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) async fn bootstrap_prepared_runtime_effect(
+        &self,
+        permit: &crate::mutation_ledger::MutationPermit,
+        started: bool,
+        request: BootstrapPreparedRuntimePayload,
+    ) -> crate::mutation_ledger::Fenced<BootstrapPreparedRuntimeReceipt> {
+        if !started {
+            if *self.phase.read().await == Phase::Credentialed {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_already_owned",
+                    "prepared bootstrap requires a runtime without owner credentials",
+                ));
+            }
+            if !self.allow_unowned_preparation {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_requires_fresh_runtime",
+                    "a recovered runtime requires an already admitted preparation",
+                ));
+            }
+        }
+        let ledger = self.mutations.mutation_ledger()?;
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let installed = if started {
+            // An unsettled ledger entry can outlive credential adoption and boot changes.
+            // Recover the durable result without invoking the installer.
+            let intent =
+                crate::install::InstallIntent::from_plan(request.rt_op_id, request.install);
+            self.replay_prepared_install(&intent)?
+        } else {
+            crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?
+        };
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(Ok(BootstrapPreparedRuntimeReceipt {
+            rt_op_id: installed.operation_id,
+            install_request_sha256: installed.request_sha256,
+            install_commands: installed.commands,
+        }))
+    }
+
+    fn replay_prepared_install(
+        &self,
+        intent: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        use crate::install_state::InstallRecord;
+
+        let Some(record) = crate::install_state::inspect(&self.config)? else {
+            return Err(RuntimeError::unavailable(
+                "prepared_bootstrap_proof_unavailable",
+                "the started preparation has no published installation proof",
+            ));
+        };
+        const INTENT_CONFLICT: &str =
+            "ordinary installation does not match the admitted installation mode or request";
+        if record
+            .install_request()
+            .is_some_and(|request| request != intent)
+        {
+            return Err(RuntimeError::rejected(
+                "install_replay_mismatch",
+                INTENT_CONFLICT,
+            ));
+        }
+        match record {
+            InstallRecord::Started { .. } => Err(RuntimeError::unavailable(
+                "install_in_progress",
+                "the admitted installation has not recorded an outcome yet",
+            )),
+            InstallRecord::Completed { receipt, .. } => Ok(receipt),
+            InstallRecord::Failed {
+                code,
+                detail,
+                retryable,
+                ..
+            } => Err(RuntimeError::recorded(code, detail, retryable)),
+            InstallRecord::Indeterminate { .. } => Err(RuntimeError::rejected(
+                "install_outcome_unknown",
+                "a prior installation stopped without recording its outcome",
+            )),
+            InstallRecord::Inherited { .. } => Err(RuntimeError::rejected(
+                "install_mode_conflict",
+                INTENT_CONFLICT,
+            )),
+        }
+    }
+
     pub(crate) fn stale_turn_seal_enabled(&self) -> bool {
         self.config
             .process_env
@@ -129,6 +213,10 @@ impl Supervisor {
 impl Supervisor {
     pub(crate) fn boot_id(&self) -> &str {
         &self.boot_id
+    }
+
+    pub(crate) fn has_retained_home(&self) -> bool {
+        self.config.home_identity.is_some()
     }
 
     pub(crate) fn desktop_state(&self) -> Option<crate::desktop_process::DesktopState> {
@@ -186,70 +274,6 @@ impl Supervisor {
                 Err(error) => error.response(operation),
             };
         }
-        if let RequestFrame::WorkspaceRemovalSupport(request) = request {
-            return match self.workspace_removal_support(request).await {
-                Ok(support) => ResponseFrame::WorkspaceRemovalSupport(support),
-                Err(error) => error.response(operation),
-            };
-        }
-        if let RequestFrame::ReconcileWorkspaceRemoval(request) = request {
-            return match self.reconcile_workspace_removal(request).await {
-                Ok(observation) => ResponseFrame::ReconcileWorkspaceRemoval(observation),
-                Err(error) => error.response(operation),
-            };
-        }
-        if matches!(
-            request,
-            RequestFrame::RecoverWorkspacePrepare(_)
-                | RequestFrame::PrepareWorkspace(_)
-                | RequestFrame::WorkspaceSetup(_)
-                | RequestFrame::RemoveWorkspace(_)
-        ) {
-            if self.held_checkpoint.lock().await.is_some() {
-                return writers_held_error().response(operation);
-            }
-            // Keep recovery, the idle check and the detached mutation in one
-            // critical section so an Agent cannot open between them.
-            let operation_guard = Arc::clone(&self.operation_gate).lock_owned().await;
-            if let Err(error) = self.mutations.require_serving().await {
-                return error.response(operation);
-            }
-            if self.held_checkpoint.lock().await.is_some() {
-                return writers_held_error().response(operation);
-            }
-            if let Err(error) = self.recover_journals_locked().await {
-                return error.response(operation);
-            }
-            if let Err(error) = self.authorize_preparation(&request).await {
-                return error.response(operation);
-            }
-            let removal_writer = match self.removal_writer_guard() {
-                Ok(guard) => guard,
-                Err(error) => return error.response(operation),
-            };
-            if let RequestFrame::RemoveWorkspace(reference) = &request {
-                if let Err(error) = self.ensure_workspace_idle(&reference.name).await {
-                    return error.response(operation);
-                }
-            }
-            if let RequestFrame::RecoverWorkspacePrepare(frame) = &request {
-                if let Err(error) = self.authorize_workspace_recovery(frame).await {
-                    return error.response(operation);
-                }
-            }
-            return match crate::workspace_runtime::dispatch(
-                self.config.clone(),
-                operation_guard,
-                Arc::clone(&self.held_checkpoint),
-                removal_writer,
-                request,
-            )
-            .await
-            {
-                Ok(response) => response,
-                Err(error) => error.response(operation),
-            };
-        }
         let _operation = self.operation_gate.lock().await;
         if let Err(error) = self.mutations.require_serving().await {
             return error.response(operation);
@@ -257,52 +281,8 @@ impl Supervisor {
         if let Err(error) = crate::persistent_home::verify(&self.config) {
             return error.response(operation);
         }
-        let writers_held = self.held_checkpoint.lock().await.is_some();
-        if writers_held
-            && !matches!(
-                &request,
-                RequestFrame::CheckpointForTeardown(_)
-                    | RequestFrame::ResumeCheckpointWriters(_)
-                    | RequestFrame::CaptureAgent(_)
-                    | RequestFrame::Resources
-            )
-        {
-            return writers_held_error().response(operation);
-        }
-        if let RequestFrame::ProveAgentProcessClosed(proof) = request {
-            return match self.prove_agent_process_closed(proof).await {
-                Ok(proof) => ResponseFrame::ProveAgentProcessClosed(proof),
-                Err(error) => error.response(operation),
-            };
-        }
-        if let RequestFrame::CloseConfirmedAgentOpen(request) = request {
-            return match self.close_confirmed_agent_open(request).await {
-                Ok(receipt) => receipt,
-                Err(error) => error.response(operation),
-            };
-        }
-        if let RequestFrame::FenceAgentRestart(request) = request {
-            return match self.fence_agent_restart(request).await {
-                Ok(receipt) => ResponseFrame::FenceAgentRestart(receipt),
-                Err(error) => error.response(operation),
-            };
-        }
-        let _restart_writer = match &request {
-            RequestFrame::OpenAgent(open) if open.restart_runtime.is_some() => {
-                match self.removal_writer_guard() {
-                    Ok(writer) => writer,
-                    Err(error) => return error.response(operation),
-                }
-            }
-            _ => None,
-        };
-        if let Err(error) = self.authorize_mutation(&request).await {
+        if let Err(error) = self.recover_journals_locked().await {
             return error.response(operation);
-        }
-        if !writers_held && !matches!(&request, RequestFrame::ResumeCheckpointWriters(_)) {
-            if let Err(error) = self.recover_journals_locked().await {
-                return error.response(operation);
-            }
         }
         match self.execute(request).await {
             Ok(response) => response,
@@ -310,52 +290,18 @@ impl Supervisor {
         }
     }
 
-    async fn install(&self, request: InstallRequest) -> Result<ResponseFrame> {
-        let phase = *self.phase.read().await;
-        let receipt = crate::install::run(&self.config, &request).await?;
-        if phase == Phase::Provisioned {
-            *self.phase.write().await = Phase::Installed;
-        }
-        Ok(ResponseFrame::Install(receipt))
-    }
-
-    async fn bootstrap_restore(&self, request: RestoreBootstrapRequest) -> Result<ResponseFrame> {
-        let receipt = crate::restore_bootstrap::admit(&self.config, &request)?;
-        let mut phase = self.phase.write().await;
-        let mut bootstrap = self.restore_bootstrap.write().await;
-        if bootstrap
-            .as_ref()
-            .is_some_and(|existing| existing != &receipt)
-        {
-            return Err(RuntimeError::rejected(
-                "restore_bootstrap_conflict",
-                "runtime lifecycle carries another restore bootstrap identity",
-            ));
-        }
-        match *phase {
-            Phase::Provisioned => *phase = Phase::RestorePending,
-            Phase::RestorePending | Phase::RestoreCredentialed | Phase::Credentialed => {}
-            Phase::Installed
-                if self.config.home_identity.is_some() && bootstrap.as_ref() == Some(&receipt) => {}
-            Phase::Installed => {
-                return Err(RuntimeError::rejected(
-                    "install_mode_conflict",
-                    "ordinary installation already completed for this runtime",
-                ))
-            }
-        }
-        *bootstrap = Some(receipt.clone());
-        Ok(ResponseFrame::BootstrapRestore(receipt))
-    }
-
-    async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {
-        if frame.operation_id.is_empty() || frame.operation_id.len() > 256 {
+    async fn install_credential(
+        &self,
+        operation: &str,
+        credential: &layer3_adapter::wire::v4::CredentialPlan,
+    ) -> Result<()> {
+        if operation.is_empty() || operation.len() > 256 {
             return Err(RuntimeError::rejected(
                 "credential_operation_invalid",
                 "credential operation id is empty or too large",
             ));
         }
-        if frame.github_route.is_some() && !self.supports_exact_github_credential_route() {
+        if credential.github_route.is_some() && !self.supports_exact_github_credential_route() {
             return Err(RuntimeError::rejected(
                 "credential_github_route_unavailable",
                 "runtime does not have a GitHub credential proxy",
@@ -371,24 +317,13 @@ impl Supervisor {
             }
             Phase::Installed => {
                 let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(&frame).await?;
+                self.credential.install(credential).await?;
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
-            Phase::RestorePending => {
-                let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(&frame).await?;
-                proxies.start(self.credential.clone());
-                *self.phase.write().await = Phase::RestoreCredentialed;
-            }
-            Phase::RestoreCredentialed | Phase::Credentialed => {
-                self.credential.install(&frame).await?
-            }
+            Phase::Credentialed => self.credential.install(credential).await?,
         }
-        Ok(ResponseFrame::Credential(CredentialReceipt {
-            operation_id: frame.operation_id,
-            installed: true,
-        }))
+        Ok(())
     }
 
     pub(crate) async fn bridge(&self, agent_id: &str) -> Option<Arc<Bridge>> {
@@ -396,6 +331,12 @@ impl Supervisor {
             .read()
             .await
             .get(&AgentSlot::new(agent_id))
+            .filter(|agent| {
+                agent
+                    .slot
+                    .as_ref()
+                    .is_none_or(|slot| slot.accepting_attachments())
+            })
             .map(|agent| Arc::clone(&agent.bridge))
     }
 
@@ -403,12 +344,49 @@ impl Supervisor {
         crate::history::export(&self.config, agent_id).await
     }
 
-    pub(crate) fn checkpoint_store(&self) -> &CheckpointStore {
-        &self.checkpoint
-    }
-
     pub(crate) async fn phase(&self) -> Phase {
         *self.phase.read().await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn start_bridge_for_test(
+        &self,
+        launch: AgentLaunch,
+    ) -> std::io::Result<Arc<Bridge>> {
+        let bridge = Arc::new(Bridge::start(&launch, &self.config.process_env)?);
+        self.agents.write().await.insert(
+            launch.agent_id.clone(),
+            AgentProcess {
+                launch,
+                bridge: Arc::clone(&bridge),
+                slot: None,
+            },
+        );
+        Ok(bridge)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_credential_for_test(
+        &self,
+        operation: &str,
+        credential: &layer3_adapter::wire::v4::CredentialPlan,
+    ) -> Result<()> {
+        self.install_credential(operation, credential).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn prepare_installation_for_test(
+        &self,
+        request: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        let _operation = self.operation_gate.lock().await;
+        self.recover_journals_locked().await?;
+        let completed = crate::install::run(&self.config, request).await?;
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(completed)
     }
 }
 
@@ -433,19 +411,9 @@ fn reserved(name: &str) -> bool {
     name == "HOME" || name == "PATH" || name.starts_with("CHRONO_") || name.starts_with("NYXID_")
 }
 
-fn writers_held_error() -> RuntimeError {
-    RuntimeError::rejected(
-        "checkpoint_writers_held",
-        "operation is not permitted while checkpoint writers are held",
-    )
-}
-
 #[cfg(test)]
 #[path = "supervisor_authority_tests.rs"]
 mod authority_tests;
-#[cfg(test)]
-#[path = "supervisor_checkpoint_http_tests.rs"]
-mod checkpoint_http_tests;
 #[cfg(test)]
 #[path = "supervisor_filesystem_http_tests.rs"]
 mod filesystem_http_tests;

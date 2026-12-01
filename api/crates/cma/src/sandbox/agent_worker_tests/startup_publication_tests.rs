@@ -1,12 +1,12 @@
 use super::*;
 
 use layer2_core::sandbox::store::{AgentStopRequest, SandboxStoreError};
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame,
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
-use layer3_adapter::{AgentLaunch, ConversationChannel, RuntimeObservation};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::{ConversationChannel, RuntimeObservation};
 
 mod aborted;
 
@@ -27,11 +27,19 @@ pub(super) enum Interleaving {
     Expire,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum StartupEffect {
+    RuntimeStatus,
+    OpenComplete,
+    PrepareResources,
+    Attach,
+}
+
 pub(super) struct InterleavingBackend {
     backend: InMemoryHostedBackend,
     store: Arc<InMemorySandboxStore>,
     agent: Agent,
-    operation: WireOperation,
+    operation: StartupEffect,
     now: SystemTime,
     calls: AtomicUsize,
     pub(super) adoptions: AtomicUsize,
@@ -39,7 +47,7 @@ pub(super) struct InterleavingBackend {
 }
 
 impl InterleavingBackend {
-    async fn completed(&self, operation: WireOperation) {
+    async fn completed(&self, operation: StartupEffect) {
         if operation != self.operation || self.calls.fetch_add(1, Ordering::SeqCst) != 0 {
             return;
         }
@@ -164,29 +172,45 @@ impl HostedBackend for InterleavingBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        let operation = request.operation();
+        let runtime_status = matches!(&request, RequestFrame::RuntimeStatus(_));
         let response = self.backend.exchange(handle, request).await?;
-        self.completed(operation).await;
+        if runtime_status {
+            self.completed(StartupEffect::RuntimeStatus).await;
+        }
         Ok(response)
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        let response = self.backend.exchange_mutation(handle, request).await?;
+        match request {
+            HostedMutation::OpenComplete(_) => self.completed(StartupEffect::OpenComplete).await,
+            HostedMutation::PrepareResources(_) => {
+                self.completed(StartupEffect::PrepareResources).await
+            }
+            _ => {}
+        }
+        Ok(response)
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &layer3_adapter::AgentSlot,
+        fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        let interleave = resume_conversation.is_some()
-            == matches!(self.action, Interleaving::FirstPromptOnReady);
+    ) -> layer3_adapter::Result<ConversationChannel> {
         let response = self
             .backend
-            .open_agent(handle, launch, resume_conversation, settings, updates)
+            .attach_agent(handle, slot, fence, conversation_id, cwd, settings, updates)
             .await?;
-        if interleave {
-            self.completed(WireOperation::OpenAgent).await;
-        }
+        self.completed(StartupEffect::Attach).await;
         Ok(response)
     }
 
@@ -198,7 +222,7 @@ impl HostedBackend for InterleavingBackend {
 pub(super) fn interleave(
     harness: &mut Harness,
     agent: &Agent,
-    operation: WireOperation,
+    operation: StartupEffect,
     action: Interleaving,
 ) -> Arc<InterleavingBackend> {
     let backend = Arc::new(InterleavingBackend {
@@ -235,7 +259,7 @@ pub(super) fn interleave(
 #[tokio::test(start_paused = true)]
 async fn first_prompt_attached_during_add_worktree_advances_without_replaying_effect() {
     completed_step_with_first_prompt(
-        WireOperation::AddWorktree,
+        StartupEffect::OpenComplete,
         0,
         AgentWorkStep::MaterializeHome,
     )
@@ -245,7 +269,7 @@ async fn first_prompt_attached_during_add_worktree_advances_without_replaying_ef
 #[tokio::test(start_paused = true)]
 async fn first_prompt_attached_during_materialize_home_advances_without_replaying_effect() {
     completed_step_with_first_prompt(
-        WireOperation::MaterializeAgentHome,
+        StartupEffect::OpenComplete,
         1,
         AgentWorkStep::OpenConversation,
     )
@@ -254,23 +278,19 @@ async fn first_prompt_attached_during_materialize_home_advances_without_replayin
 
 #[tokio::test(start_paused = true)]
 async fn first_prompt_attached_during_open_preserves_one_native_identity_and_prompt() {
-    completed_step_with_first_prompt(WireOperation::OpenAgent, 2, AgentWorkStep::PublishReady)
+    completed_step_with_first_prompt(StartupEffect::OpenComplete, 2, AgentWorkStep::PublishReady)
         .await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn first_prompt_attached_during_ready_reattachment_preserves_one_native_identity_and_prompt()
 {
-    completed_step_with_first_prompt(
-        WireOperation::OpenAgent,
-        3,
-        AgentWorkStep::PublishConnection,
-    )
-    .await;
+    completed_step_with_first_prompt(StartupEffect::Attach, 3, AgentWorkStep::PublishConnection)
+        .await;
 }
 
 async fn completed_step_with_first_prompt(
-    operation: WireOperation,
+    operation: StartupEffect,
     prior_steps: usize,
     next: AgentWorkStep,
 ) {
@@ -359,7 +379,7 @@ async fn completed_worktree_does_not_publish_over_changed_authority_or_parent() 
     ] {
         let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
         let agent = harness.admit("startup-authority", vec![]).await;
-        let backend = interleave(&mut harness, &agent, WireOperation::AddWorktree, action);
+        let backend = interleave(&mut harness, &agent, StartupEffect::OpenComplete, action);
         assert!(matches!(
             harness.worker.run_one(&agent.id, harness.now).await,
             Err(SandboxStoreError::Conflict)
@@ -396,12 +416,12 @@ async fn first_prompt_attached_before_sign_in_notice_preserves_both_logs() {
     let backend = interleave(
         &mut harness,
         &agent,
-        WireOperation::OpenAgent,
+        StartupEffect::OpenComplete,
         Interleaving::FirstPrompt,
     );
     let (sender, receiver) = mpsc::channel(4);
     let opening = async {
-        backend.completed(WireOperation::OpenAgent).await;
+        backend.completed(StartupEffect::OpenComplete).await;
         sender
             .send(ConversationUpdate::SignInRequired {
                 url: "https://login.example.test/device".into(),

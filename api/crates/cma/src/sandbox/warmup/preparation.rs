@@ -2,7 +2,40 @@
 use crate::sandbox::runtime_mapping::environment_spec;
 use layer2_core::now_rfc3339;
 use layer2_core::sandbox::{RuntimeBinding, WarmSandbox, WarmSandboxState};
-use layer3_adapter::{InstallRequest, RuntimeAdoptionRequest, RuntimeHandle, SandboxAdapter};
+use layer2_core::{DeterministicKeyTree, SandboxId};
+use layer3_adapter::wire::v4::{
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeRequest, CommandPlan,
+    MutationProvenance, RuntimeIdentity,
+};
+use layer3_adapter::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, SandboxAdapter};
+
+pub(super) fn effect_key(sandbox: &SandboxId, action: &str) -> String {
+    DeterministicKeyTree::new(sandbox.as_str(), "legacy-warm-fixture", 1)
+        .supervisor_operation_key(action)
+        .to_string()
+}
+
+pub(super) fn runtime_identity(record: &WarmSandbox) -> layer3_adapter::Result<RuntimeIdentity> {
+    let missing =
+        || AdapterError::Rejected("warm fixture requires a verified runtime and Home".into());
+    let runtime = record.runtime.as_ref().ok_or_else(missing)?;
+    let home = record
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or_else(missing)?;
+    let boot_id = runtime
+        .boot_id
+        .clone()
+        .filter(|_| runtime.valid_boot_id())
+        .ok_or_else(missing)?;
+    Ok(RuntimeIdentity {
+        sandbox_id: record.id.to_string(),
+        generation: runtime.provision_generation.ok_or_else(missing)?,
+        home_identity: home.identity()?,
+        boot_id,
+    })
+}
 
 pub(in crate::sandbox) async fn prepare_environment(
     adapter: &dyn SandboxAdapter,
@@ -81,37 +114,59 @@ pub(in crate::sandbox) async fn prepare_environment(
                     return Ok(next);
                 }
             }
-            let execution = record.plan.execution;
-            let request = InstallRequest::with_timeouts(
-                format!("sandbox-install-v1:{}", record.id),
-                record
-                    .plan
-                    .profile
-                    .content
-                    .software_install_commands
-                    .clone(),
-                execution.command_timeout_seconds,
-                execution.total_timeout_seconds,
-                layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-            );
-            let receipt = adapter.run_install(&handle, &request).await?;
-            if receipt.operation_id != request.operation_id
-                || receipt.request_sha256 != request.request_sha256
-                || receipt.commands.len() != request.commands.len()
-                || receipt.commands.iter().enumerate().any(|(index, command)| {
-                    command.index as usize != index || command.exit_code != 0
-                })
-            {
-                return Err(layer3_adapter::AdapterError::Rejected(
-                    "warm installation receipt does not prove completion".into(),
-                ));
+            if record.installed_request_sha256.is_none() {
+                let execution = record.plan.execution;
+                let request = BootstrapPreparedRuntimeRequest::new_v4(
+                    1,
+                    BootstrapPreparedRuntimePayload {
+                        rt_op_id: effect_key(&record.id, "bootstrap_prepared_runtime"),
+                        install: CommandPlan {
+                            commands: record
+                                .plan
+                                .profile
+                                .content
+                                .software_install_commands
+                                .clone(),
+                            timeout_seconds: execution.command_timeout_seconds,
+                            total_timeout_seconds: execution.total_timeout_seconds,
+                            output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+                        },
+                    },
+                    MutationProvenance {
+                        originating_fence: 1,
+                        runtime: runtime_identity(record)?,
+                        workspace_id: None,
+                    },
+                );
+                let response = adapter
+                    .bootstrap_prepared_runtime(&handle, &request)
+                    .await?;
+                let receipt = response.receipt;
+                if response.authority_fence != request.authority_fence
+                    || receipt.rt_op_id != request.request.rt_op_id
+                    || receipt.install_request_sha256
+                        != crate::sandbox::native_prepared::installation_digest(
+                            &request.request.install,
+                        )
+                    || receipt.install_commands.len() != request.request.install.commands.len()
+                    || receipt
+                        .install_commands
+                        .iter()
+                        .enumerate()
+                        .any(|(index, command)| {
+                            command.index as usize != index || command.exit_code != 0
+                        })
+                {
+                    return Err(AdapterError::Rejected(
+                        "warm installation receipt does not prove completion".into(),
+                    ));
+                }
+                next.installed_request_sha256 = Some(receipt.install_request_sha256);
+            } else if record.state == WarmSandboxState::Ready {
+                super::hierarchy::verify_sessions(adapter, record).await?;
             }
-            next.installed_request_sha256 = Some(receipt.request_sha256);
             if record.workspaces.is_empty() {
                 next.state = WarmSandboxState::Ready;
-            }
-            if next.state == WarmSandboxState::Ready {
-                super::hierarchy::verify_sessions(adapter, &next).await?;
             }
         }
         WarmSandboxState::Retiring => return super::retire_environment(adapter, record).await,
