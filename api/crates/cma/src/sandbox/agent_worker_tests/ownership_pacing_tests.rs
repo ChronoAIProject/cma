@@ -1,9 +1,11 @@
 use super::super::lifecycle_failure::{CauseClass, DetailCode, LifecycleAttempt, Origin, Phase};
 use super::connection_recovery_cases::settled_agent_fence;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
+use super::startup_scheduling_tests::install_memory_startup;
 use super::*;
 use layer2_core::agent_ownership::{
-    test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
+    test_support::MemoryOwnershipStore, AgentPlacementTarget, Member, OwnershipCoordinator,
+    WorkScope, PROTOCOL_VERSION,
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 
@@ -20,12 +22,17 @@ impl ReceiverRevocation for Receiver {
 
 async fn runner<S: FixtureStore>(
     h: &Harness<S>,
-    id: &AgentId,
+    agent: &Agent,
+    peers: &[&Agent],
     enabled: bool,
     cancelled: bool,
 ) -> (Arc<AgentWorker>, Arc<OwnershipCoordinator>) {
+    let ownership = Arc::new(MemoryOwnershipStore::default());
+    for target in std::iter::once(agent).chain(peers.iter().copied()) {
+        ownership.set_parent(target.id.clone(), target.sandbox_id.clone());
+    }
     let coordinator = OwnershipCoordinator::register_with_cleanup_pacing(
-        Arc::new(MemoryOwnershipStore::default()),
+        ownership,
         Member {
             instance_id: "pacing-fixture".into(),
             protocol: PROTOCOL_VERSION,
@@ -39,7 +46,14 @@ async fn runner<S: FixtureStore>(
     )
     .await
     .unwrap();
-    let authority = coordinator.acquire(id).await.unwrap().unwrap();
+    let authority = coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
     authority.register_receiver(Arc::new(Receiver)).unwrap();
     // Cancelled custody may be reacquired only at a newer epoch, independently
     // of whether background scheduling currently chooses to make the attempt.
@@ -65,20 +79,35 @@ async fn runner<S: FixtureStore>(
 #[tokio::test]
 async fn paced_discovery_and_stale_queue_preserve_unclaimed_work_and_healthy_peers() {
     for enabled in [false, true] {
-        let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+        let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+        h.now = SystemTime::now();
         let agent = h.admit("paced-agent", vec![]).await;
         let healthy = h.admit("healthy-agent", vec![]).await;
-        let (worker, coordinator) = runner(&h, &agent.id, enabled, true).await;
+        let (worker, coordinator) = runner(&h, &agent, &[&healthy], enabled, true).await;
+        h.registry.install_ownership(coordinator.clone());
+        install_memory_startup(&worker, h.store.clone());
+        let shard_id = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let scope = WorkScope {
+            member_instance_id: &coordinator.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: std::slice::from_ref(&shard_id),
+            placement_revision: 1,
+        };
         let before = h.backend.requests().await.len();
-        let due = worker.due_work(h.now, 100).await.unwrap();
-        assert_eq!(due.contains(&agent.id), !enabled);
-        assert!(due.contains(&healthy.id));
+        let due = worker.due_work_in(h.now, 100, &scope).await.unwrap();
+        assert_eq!(
+            due.iter().any(|candidate| candidate.id == agent.id),
+            !enabled
+        );
+        assert!(due.iter().any(|candidate| candidate.id == healthy.id));
         assert!(!worker.run_scheduled(&agent.id, h.now).await.unwrap());
         assert_eq!(h.stored(&agent.id).await, agent);
         assert_eq!(h.backend.requests().await.len(), before);
+        assert!(h.backend.open_agent_complete_observations().is_empty());
         assert!(coordinator.store.owner(&agent.id).await.unwrap().is_some());
         assert!(worker.run_scheduled(&healthy.id, h.now).await.unwrap());
         assert_eq!(h.stored(&healthy.id).await.status, AgentStatus::Ready);
+        assert_eq!(h.backend.open_agent_complete_observations().len(), 1);
     }
 }
 
@@ -103,7 +132,7 @@ async fn real_stop_and_delete_intents_bypass_the_background_cooldown_without_los
             ready = h.stored(&agent.id).await;
             assert_eq!(ready.status, AgentStatus::Stopped);
         }
-        let (worker, coordinator) = runner(&h, &agent.id, true, true).await;
+        let (worker, coordinator) = runner(&h, &agent, &[], true, true).await;
         if delete {
             h.store
                 .schedule_agent_delete(AgentDeleteRequest {
@@ -164,7 +193,7 @@ async fn failed_agent_handoff_records_cleanup_debt_without_replaying_terminal_wo
         assert_eq!(failed.status, AgentStatus::Failed);
         let settled_fence = settled_agent_fence(&fixture, &agent.id).await;
         assert!(settled_fence >= admitted.op_fence);
-        let (worker, coordinator) = runner(h, &agent.id, enabled, false).await;
+        let (worker, coordinator) = runner(h, &agent, &[], enabled, false).await;
         let before = h.backend.requests().await.len();
         let mutations_before = receiver.mutations().len();
         let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));

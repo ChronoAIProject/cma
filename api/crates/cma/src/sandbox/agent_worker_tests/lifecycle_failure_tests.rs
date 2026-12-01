@@ -12,6 +12,8 @@ use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 mod acquisition_backoff;
 #[path = "lifecycle_failure_store.rs"]
 pub(super) mod fixture;
+#[path = "lifecycle_failure_mongo.rs"]
+mod mongo;
 #[path = "scheduled_timing_tests.rs"]
 mod scheduled_timing_tests;
 
@@ -197,36 +199,6 @@ impl ReceiverRevocation for Receiver {
 }
 
 #[tokio::test]
-async fn handoff_failure_preserves_custody_and_registered_revocation_code() {
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let id = AgentId("absent-agent".into());
-    let store = fixture::Store::new(h.store.clone());
-    let (ownership_store, owner) = owner().await;
-    let authority = owner.acquire(&id).await.unwrap().unwrap();
-    authority.register_receiver(Arc::new(Receiver)).unwrap();
-    let worker = runner(&h, store, Some(owner));
-    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&id));
-    let failure = worker
-        .run_scheduled_observed(&id, h.now, &attempt)
-        .await
-        .unwrap_err();
-    assert_eq!(failure.observation.origin, Origin::Handoff);
-    assert_eq!(
-        failure.observation.cause_class,
-        CauseClass::OwnershipUnavailable
-    );
-    assert_eq!(
-        failure.observation.detail_code,
-        DetailCode::ReceiverRevocationUnconfirmed
-    );
-    assert_eq!(failure.into_compatibility(), SandboxStoreError::Conflict);
-    assert_eq!(
-        ownership_store.owner(&id).await.unwrap().unwrap().token,
-        authority.token
-    );
-}
-
-#[tokio::test]
 async fn claim_failure_keeps_original_error_and_has_no_effects() {
     for error in [
         SandboxStoreError::Conflict,
@@ -403,52 +375,6 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
     assert!(saved.conversation.conversation_id.is_none());
     assert_eq!(saved.work.receipts.len(), 1);
     assert!(saved.work.lease.is_none());
-}
-
-#[tokio::test]
-async fn waiting_retry_publication_and_claim_loss_remain_successful_observed_results() {
-    let skills = ScriptedSkills::new([
-        Err(AgentSkillResolutionError::Unavailable(
-            "private-transient".into(),
-        )),
-        Ok(vec![]),
-    ]);
-    let h = Harness::new(skills.clone()).await;
-    let agent = h.admit("observed-retry", vec![]).await;
-    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
-    assert!(h
-        .worker
-        .run_scheduled_observed(&agent.id, h.now, &attempt)
-        .await
-        .unwrap());
-    let pending = h.stored(&agent.id).await;
-    assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.status, AgentStatus::Starting);
-    assert!(pending.conversation.conversation_id.is_none());
-    assert_eq!(pending.work.receipts.len(), 1);
-    let lost_claim = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
-    assert!(!h
-        .worker
-        .run_scheduled_observed(&agent.id, h.now, &lost_claim)
-        .await
-        .unwrap());
-    let retry_at = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&pending.work.ready_at).unwrap());
-    let retry = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
-    assert!(h
-        .worker
-        .run_scheduled_observed(&agent.id, retry_at, &retry)
-        .await
-        .unwrap());
-    let ready = h.stored(&agent.id).await;
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.receipts[0], pending.work.receipts[0]);
-    assert_eq!(ready.work.receipts.len(), 3);
-    assert_eq!(skills.calls.load(Ordering::Relaxed), 2);
-    assert_ne!(
-        attempt.terminated(false).attempt_id,
-        retry.terminated(false).attempt_id
-    );
 }
 
 #[tokio::test(start_paused = true)]
