@@ -17,14 +17,25 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         tokio::pin!(ready_a, ready_b);
         ready_a.as_mut().enable();
         ready_b.as_mut().enable();
-        let mut parent = sandbox("sbx_parent_ready");
-        if !workspace_ready {
+        let parent = if workspace_ready {
+            let parent = sandbox("sbx_parent_ready");
+            store.create_sandbox(parent.clone()).await.unwrap();
+            parent
+        } else {
+            let mut parent = provisioning_sandbox("sbx_parent_ready");
             parent.origin = SandboxOrigin::Lifecycle {
                 operation_id: "fixture-parent-provision".into(),
             };
-            parent.status = SandboxStatus::Provisioning;
-        }
-        store.create_sandbox(parent.clone()).await.unwrap();
+            let name = SandboxAdmissionName::Exact(parent.name.clone());
+            let request = SandboxAdmission::new(parent, name, 1, NOW.into()).unwrap();
+            let SandboxAdmissionResult::Created(admitted) =
+                store.admit_sandbox(request).await.unwrap()
+            else {
+                panic!("expected a new lifecycle Sandbox");
+            };
+            assert_eq!(admitted.status, SandboxStatus::Provisioning);
+            admitted
+        };
         let child = workspace(&parent, "wks_parent_ready", "project");
         store.create_workspace(child.clone()).await.unwrap();
         let transaction = if workspace_ready {
