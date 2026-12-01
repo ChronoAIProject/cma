@@ -24,7 +24,7 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
     assert_eq!(held.sandbox.status, SandboxStatus::Failed);
     assert!(held.sandbox.lifecycle.operation.is_none());
     assert!(held.sandbox.lifecycle.runtime_provision.is_none());
-    assert_eq!(held.sandbox.work.step, SandboxWorkStep::None);
+    assert!(held.sandbox.in_flight_operation().is_none());
     let evidence = held.sandbox.lifecycle.failed_provision.as_ref().unwrap();
     assert_eq!(
         Some(&evidence.reservation),
@@ -191,7 +191,6 @@ fn generic_saves_cannot_erase_or_inject_failed_allocation_evidence() {
 #[test]
 fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending() {
     use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-    use crate::sandbox::WorkspaceWorkStep;
     use crate::sandbox::{WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState};
     let mut held = snapshot(false);
     held.agents.clear();
@@ -238,11 +237,12 @@ fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending
         .sandbox
         .require_unpublished_runtime_quiescence()
         .is_err());
-    for step in [WorkspaceWorkStep::Setup, WorkspaceWorkStep::Remove] {
-        let mut changed = held.clone();
-        changed.workspaces[0].work.step = step;
-        assert!(changed.validate().is_err());
-    }
+    let mut setup = held.clone();
+    setup.workspaces[0].resolved_commit = Some("a".repeat(40));
+    assert!(setup.validate().is_err());
+    let mut removing = held.clone();
+    removing.workspaces[0].status = WorkspaceStatus::Removing;
+    assert!(removing.validate().is_err());
     held.workspaces[0]
         .work
         .claim(HOLDER.into(), NOW, END.into())

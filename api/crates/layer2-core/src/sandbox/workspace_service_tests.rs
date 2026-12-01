@@ -291,7 +291,7 @@ fn sandbox(
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces,
             max_agents_per_workspace: 4,
@@ -435,7 +435,6 @@ async fn paused_manual_creation_checks_trust_before_durable_revival() {
     let expected_digest = digest(&profiles, &reference).await;
     let store = Arc::new(InMemorySandboxStore::default());
     let mut parent = sandbox("sbx_paused_create", SandboxStatus::Paused, Vec::new(), 4);
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     parent.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
     store.create_sandbox(parent.clone()).await.unwrap();
     let service = WorkspaceService::new(store.clone(), profiles);
@@ -1099,11 +1098,9 @@ async fn qualified_public_source_profile_is_bound_to_its_original_lifecycle() {
     }
     original.revision += 1;
     original.status = SandboxStatus::Provisioning;
-    original.work.step = SandboxWorkStep::RunInstall;
     store.save_sandbox(1, original.clone()).await.unwrap();
     other.revision += 1;
     other.status = SandboxStatus::Active;
-    other.work.step = SandboxWorkStep::None;
     store.save_sandbox(1, other.clone()).await.unwrap();
     let service = WorkspaceService::new(store.clone(), profiles);
     let accepted = service

@@ -255,21 +255,18 @@ fn ready_publication_keeps_the_original_conversation_and_startup_receipts() {
     let mut starting = agent("agt_starting", "original-conversation", 0);
     starting.status = AgentStatus::Starting;
     starting.ready_at = None;
-    starting.work.step = AgentWorkStep::PublishReady;
-    starting.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: "agent:agt_starting:open:v1".into(),
-        request_sha256: "a".repeat(64),
-        completed_at: IDLE_AT.into(),
-    });
+    starting.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        "agent:agt_starting:open:v1".into(),
+        "a".repeat(64),
+        IDLE_AT.into(),
+    ));
     starting.conversation.first_message =
         Some(FirstMessageRecord::new("launch-original", "First prompt", IDLE_AT).unwrap());
     let (next, logs) =
         crate::sandbox::runtime_recovery_agents::recover_agent(&value, &starting, NOW, false)
             .unwrap();
     assert_eq!(next.status, AgentStatus::Starting);
-    assert_eq!(next.work.step, AgentWorkStep::PublishReady);
-    assert_eq!(next.work.receipts, starting.work.receipts);
+    assert_eq!(next.work.original_open, starting.work.original_open);
     assert_eq!(
         next.conversation.conversation_id,
         starting.conversation.conversation_id
