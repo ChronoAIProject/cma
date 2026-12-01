@@ -538,14 +538,25 @@ async fn first_message_progresses_from_write_confirmation_to_completion() {
 
 #[tokio::test]
 async fn recorder_rejects_stale_generations_without_touching_live_assembly() {
-    let (store, working, recorder) = working_agent().await;
+    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
+    use crate::sandbox::store::SandboxStore;
+
+    let store = Arc::new(super::InMemorySandboxStore::default());
+    store.create_sandbox(sandbox()).await.unwrap();
+    let mut working = agent("agt_stale_recorder", "conversation-1", 1);
+    working
+        .transition(AgentStatus::Working, NOW.into(), None)
+        .unwrap();
+    working.conversation.active_turn = Some(1);
+    store.create_agent(working.clone()).await.unwrap();
+    let recorder = DurableAgentUpdateRecorder::new(store.clone());
     let mut assembly = AgentMessageAssembly::default();
 
     assert_eq!(
         recorder
             .record_update(
                 &working.id,
-                2,
+                3,
                 &mut assembly,
                 &message_chunk("reply", "ignored"),
                 NOW.into(),
