@@ -204,7 +204,8 @@ fn assess_row(
             .filter(|case| case.variant.as_str() == replay.label())
             .filter_map(|case| bundle.case_result(&case.case_id))
             .collect::<Vec<_>>();
-        let replay_checks = create::validate_creation_replays(root, &results);
+        let replay_checks =
+            create::validate_creation_replays(root, &bundle.manifest.cases, &results);
         checks.extend(
             replay_checks
                 .into_iter()
