@@ -392,28 +392,44 @@ async fn native_api_stream_scrubs_refusals_channel_errors_and_runtime_error_bodi
 
 #[tokio::test]
 async fn native_api_stream_never_retries_a_control_request_after_lost_response() {
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture as memory_fixture};
+    use crate::wire::v4::{BootstrapRuntimeRequest, BOOTSTRAP_RUNTIME_PATH};
+
+    let (_, _, _, identity) = memory_fixture().await;
+    let request = bootstrap_request(&identity, "native-bootstrap-once");
     for transport_mode in [
         NativeRuntimeTransport::KubernetesPortforward,
         NativeRuntimeTransport::KubernetesExec,
     ] {
         let fixture = Fixture::start(Mode::LostResponse, transport_mode).await;
-        let (request, _) = super::super::super::open::open_fixture();
         fixture
             .transport
-            .bind_runtime(&handle(), "logical-sandbox")
+            .bind_runtime(&handle(), &identity.sandbox_id)
             .await
             .unwrap();
-        let operation = request.request.rt_op_id.clone();
-        let mutation = HostedMutation::OpenComplete(request);
-        assert!(fixture
-            .transport
-            .exchange_mutation(&handle(), &mutation)
-            .await
-            .is_err());
+        let mutation = HostedMutation::Bootstrap(request.clone());
+        assert!(matches!(
+            fixture
+                .transport
+                .exchange_mutation(&handle(), &mutation)
+                .await,
+            Err(AdapterError::Unavailable(_))
+        ));
         fixture.drained().await;
         assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
-        assert_eq!(fixture.state.requests.lock().unwrap().len(), 1);
-        assert!(fixture.state.requests.lock().unwrap()[0].contains(&operation));
+        let requests = fixture.state.requests.lock().unwrap();
+        let [sent] = requests.as_slice() else {
+            panic!("sent {} requests after one mutation", requests.len());
+        };
+        let (headers, body) = sent.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            headers.lines().next().unwrap(),
+            format!("POST {BOOTSTRAP_RUNTIME_PATH} HTTP/1.1")
+        );
+        assert_eq!(
+            serde_json::from_str::<BootstrapRuntimeRequest>(body).unwrap(),
+            request
+        );
     }
 }
 

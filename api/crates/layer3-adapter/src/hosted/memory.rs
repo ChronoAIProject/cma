@@ -20,7 +20,7 @@ use authority::{MutationLedger, MutationScope};
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
     channel, memory_observation, refused, require_credential, CredentialRequests,
-    InstallSkillRequests, LostLifecycleResponses,
+    InstallSkillRequests, LostLifecycleResponses, OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
 mod authority;
@@ -79,6 +79,7 @@ pub struct InMemoryHostedBackend {
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
+    open_complete_reply_pauses: Arc<OnceLock<OpenCompleteReplyPauses>>,
     corrupt_install_receipt: Arc<AtomicBool>,
     corrupt_capture_digest: Arc<AtomicBool>,
     inventory_unavailable: Arc<AtomicBool>,
@@ -310,14 +311,27 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::OpenAgentCompleteRequest,
     ) -> crate::Result<lifecycle::OpenAgentCompleteResponse> {
-        self.mutate(
-            handle,
-            MutationScope::agent(request, &request.request.resources.agent_id)?,
-            "open_agent_complete",
-            request,
-            process::open,
-        )
-        .await
+        let mut pause = None;
+        let response = self
+            .mutate(
+                handle,
+                MutationScope::agent(request, &request.request.resources.agent_id)?,
+                "open_agent_complete",
+                request,
+                |runtime, request| {
+                    let receipt = process::open(runtime, request)?;
+                    pause = self
+                        .open_complete_reply_pauses
+                        .get()
+                        .and_then(|pauses| pauses.take(handle, &request.rt_op_id));
+                    Ok(receipt)
+                },
+            )
+            .await?;
+        if let Some(pause) = pause {
+            pause.wait().await;
+        }
+        Ok(response)
     }
 
     async fn purge_agent_slot(

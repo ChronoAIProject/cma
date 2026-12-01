@@ -1,6 +1,6 @@
 //! Open one attachment under its explicit transport flow-control policy.
 use super::*;
-use crate::hosted::hosted_control_transport::{check_retained_socket, validate_attachment_ready};
+use crate::hosted::hosted_control_transport::validate_attachment_ready;
 use crate::ingress_budget::diagnostic::make;
 use crate::ingress_budget::{
     sizing, AdmittedError, AllocationPlan, IngressClass, IngressWorkScope, OwnedWork, SharedOwned,
@@ -93,7 +93,7 @@ impl Bridge {
         updates_tx: mpsc::Sender<ConversationUpdate>,
     ) -> crate::Result<OpenedBridge> {
         Self::open_inner::<channel::Legacy>(
-            ingress::legacy(check_retained_socket(stream, LANE_RETAINED_OUTPUT)),
+            ingress::legacy(stream),
             expected_agent,
             cwd,
             (settings, subscription.map(Into::into), relay, None),
