@@ -57,7 +57,7 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     let expected = PreparedAgentResources {
         agent_id: AgentSlot::new("agent-fixture"),
         worktree_path: "/home/cma/workspace/.worktrees/worktree".into(),
-        branch: "cma/worktree".into(),
+        branch: format!("cma/worktree-{}", key.as_str()),
         base_commit: "a".repeat(40),
         home: "/home/cma/.cma/agents/agent-fixture/home".into(),
     };
@@ -69,7 +69,9 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
             conversation_id: ConversationId::new("conversation-fixture"),
         },
     );
-    assert!(claim.verify_open_reply(original.clone(), &expected).is_ok());
+    assert!(claim
+        .verify_open_reply(original.clone(), &expected, 1)
+        .is_ok());
     claim.context.lease = claim
         .context
         .lease
@@ -84,10 +86,12 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     };
     *authority_fence += 1;
     assert!(claim
-        .verify_open_reply(original.clone(), &expected)
+        .verify_open_reply(original.clone(), &expected, 1)
         .is_err());
     let replay = OpenAgentCompleteResponse::new(10, original.receipt);
-    let verified = claim.verify_open_reply(replay.clone(), &expected).unwrap();
+    let verified = claim
+        .verify_open_reply(replay.clone(), &expected, 1)
+        .unwrap();
     let proof = verified.proof();
     assert_eq!(
         proof.agent_id.as_str(),
@@ -95,7 +99,7 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     );
     assert_eq!(proof.effect_key, replay.receipt.rt_op_id);
     assert_eq!(proof.authority_fence, replay.authority_fence);
-    assert_eq!(proof.runtime_generation, claim.context.runtime_generation);
+    assert_eq!(proof.runtime_generation, 1);
     assert_eq!(
         proof.conversation_id.as_str(),
         replay.receipt.conversation_id.0.as_ref()
@@ -106,9 +110,17 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
         proof.worktree_base_commit,
         replay.receipt.resources.base_commit
     );
-    let mut incomplete = replay.clone();
-    incomplete.receipt.conversation_id = ConversationId::new(" ");
-    assert!(claim.verify_open_reply(incomplete, &expected).is_err());
+    for conversation_id in [
+        "",
+        " leading",
+        "trailing ",
+        "inner\tcontrol",
+        &"a".repeat(513),
+    ] {
+        let mut incomplete = replay.clone();
+        incomplete.receipt.conversation_id = ConversationId::new(conversation_id);
+        assert!(claim.verify_open_reply(incomplete, &expected, 1).is_err());
+    }
     let mutations: [fn(&mut PreparedAgentResources); 5] = [
         |resources| resources.agent_id = AgentSlot::new("another-agent"),
         |resources| resources.worktree_path = "/home/cma/other/.worktrees/worktree".into(),
@@ -119,7 +131,9 @@ fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts(
     for mutate in mutations {
         let mut foreign_reply = replay.clone();
         mutate(&mut foreign_reply.receipt.resources);
-        assert!(claim.verify_open_reply(foreign_reply, &expected).is_err());
+        assert!(claim
+            .verify_open_reply(foreign_reply, &expected, 1)
+            .is_err());
     }
 }
 

@@ -433,7 +433,13 @@ impl AgentOperationClaim {
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
-        let expected = self.expected_open_resources().ok_or(PhaseBError::Fatal)?;
+        let key = self
+            .context
+            .keys()
+            .supervisor_operation_key("open_agent_complete");
+        let expected = self
+            .expected_open_resources(key.as_str())
+            .ok_or(PhaseBError::Fatal)?;
         let provenance = MutationProvenance {
             originating_fence: material.originating_fence,
             runtime: RuntimeIdentity {
@@ -447,11 +453,14 @@ impl AgentOperationClaim {
         if !self.matches_provenance(&provenance, *authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
-        let key = self
-            .context
-            .keys()
-            .supervisor_operation_key("open_agent_complete");
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let conversation_generation = startup
+            .agent
+            .conversation
+            .runtime_generation
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(PhaseBError::Fatal)?;
         let payload = match material.payload {
             Some(payload) => payload,
             None => {
@@ -529,7 +538,8 @@ impl AgentOperationClaim {
             .adapter
             .open_agent_complete(&runtime, &request)
             .await?;
-        self.verify_open_reply(reply, &expected).map_err(Into::into)
+        self.verify_open_reply(reply, &expected, conversation_generation)
+            .map_err(Into::into)
     }
 
     pub(super) async fn inspect_claimed_runtime(
@@ -546,7 +556,7 @@ impl AgentOperationClaim {
         Ok(runtime)
     }
 
-    fn expected_open_resources(&self) -> Option<PreparedAgentResources> {
+    fn expected_open_resources(&self, effect_key: &str) -> Option<PreparedAgentResources> {
         let startup = self.startup.as_deref()?;
         let options = crate::sandbox::runtime_mapping::runtime_options(
             &startup.agent,
@@ -556,7 +566,7 @@ impl AgentOperationClaim {
         Some(PreparedAgentResources {
             agent_id: options.slot,
             worktree_path: options.working_directory,
-            branch: startup.worktree.branch.clone(),
+            branch: format!("cma/{}-{effect_key}", self.worktree.name),
             base_commit: startup.workspace.resolved_commit.clone()?,
             home: options.home_directory,
         })
@@ -566,6 +576,7 @@ impl AgentOperationClaim {
         &self,
         reply: OpenAgentCompleteResponse,
         expected: &PreparedAgentResources,
+        conversation_generation: u64,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
         let QuiescenceTarget::AgentSlot {
             slot,
@@ -580,13 +591,15 @@ impl AgentOperationClaim {
             .keys()
             .supervisor_operation_key("open_agent_complete");
         let resources = &reply.receipt.resources;
-        let conversation_id = &reply.receipt.conversation_id.0;
+        let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
         if reply.authority_fence != *authority_fence
             || reply.receipt.rt_op_id != key.as_str()
             || resources.agent_id.as_str() != slot
             || resources != expected
-            || conversation_id.trim().is_empty()
+            || conversation_id.is_empty()
             || conversation_id.len() > 512
+            || conversation_id.trim() != conversation_id
+            || conversation_id.chars().any(char::is_control)
         {
             return Err(PhaseBError::Fatal);
         }
@@ -594,7 +607,7 @@ impl AgentOperationClaim {
             agent_id: AgentId(slot.clone()),
             effect_key: reply.receipt.rt_op_id,
             authority_fence: reply.authority_fence,
-            runtime_generation: self.context.runtime_generation,
+            runtime_generation: conversation_generation,
             conversation_id: conversation_id.to_string(),
             worktree_path: reply.receipt.resources.worktree_path,
             worktree_branch: reply.receipt.resources.branch,
