@@ -11,7 +11,6 @@ use std::process::Stdio;
 
 const NAME: &str =
     "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
-
 pub(super) fn historical_sandbox(number: u32) -> Document {
     const AT: &str = "2020-01-01T00:00:00Z";
     let id = format!("sbx_fixture_{number:05}");
@@ -94,18 +93,25 @@ pub(in crate::startup::recovery) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) async fn seed_migrated_runtime_routes(&self, sandbox_count: u32) {
-        crate::store::runtime_routing::MongoRuntimeRouting::migrate_legacy_for_test(
-            &self.db, "fixture",
-        )
-        .await
-        .unwrap();
+    pub(super) async fn insert_marker(&self, schema: Bson) {
         let routes = self.db.collection::<Document>("runtime_backend_routes");
-        assert!(routes
-            .find_one(doc! {"_id": "provider-routing-initialized:fixture"})
+        let marker = doc! {
+            "_id": "provider-routing-initialized:fixture", "deployment": "fixture", "document_schema_version": schema,
+        };
+        routes
+            .insert_one(marker)
+            .write_concern(mongodb::options::WriteConcern::majority())
             .await
-            .unwrap()
-            .is_some());
+            .unwrap();
+    }
+
+    pub(super) async fn seed_migrated_runtime_routes(&self, sandbox_count: u32) {
+        crate::store::runtime_routing::MongoRuntimeRouting::open(&self.db, "fixture", false)
+            .await
+            .unwrap();
+        let routes = self.db.collection::<Document>("runtime_backend_routes");
+        let marker = doc! {"_id": "provider-routing-initialized:fixture"};
+        assert!(routes.find_one(marker).await.unwrap().is_some());
         assert_eq!(
             routes
                 .count_documents(doc! {"backend": "opensandbox"})
@@ -186,6 +192,41 @@ impl Fixture {
         dependency::verify_lifecycle_schema(&reader).await.unwrap();
     }
 
+    pub(super) async fn pause_update<F, T>(
+        &self,
+        collection: &str,
+        worker: impl FnOnce(Database) -> F,
+    ) -> tokio::task::JoinHandle<T>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let admin = self.db.client().database("admin");
+        let armed = admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": 1}, "data": {
+                    "failCommands": ["update"], "appName": profile::APP,
+                    "namespace": format!("{}.{collection}", self.db.name()),
+                    "blockConnection": true, "blockTimeMS": 2_500,
+                }
+            })
+            .await
+            .unwrap();
+        let count = armed
+            .get_i64("count")
+            .or_else(|_| armed.get_i32("count").map(i64::from))
+            .unwrap();
+        let mut options = ClientOptions::parse(&self.uri).await.unwrap();
+        crate::store::transaction_barrier::bind(&mut options, self.db.name());
+        let actor = Client::with_options(options)
+            .unwrap()
+            .database(self.db.name());
+        let operation = tokio::spawn(worker(actor));
+        admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": count + 1, "maxTimeMS": 10_000})
+            .await.unwrap();
+        operation
+    }
+
     pub(super) async fn verify_route_source_fence(&self, background: bool) {
         use crate::store::runtime_routing::MongoRuntimeRouting;
         use layer3_adapter::{hosted::RuntimeRoutingStore, provider_request_digest};
@@ -208,46 +249,26 @@ impl Fixture {
         let sandboxes = self.db.collection::<Document>("sandboxes");
         sandboxes.insert_one(source).await.unwrap();
 
-        let admin = self.db.client().database("admin");
-        let armed = admin
-            .run_command(doc! {
-                "configureFailPoint": "failCommand", "mode": {"times": 1}, "data": {
-                    "failCommands": ["update"], "appName": profile::APP,
-                    "namespace": format!("{}.sandboxes", self.db.name()),
-                    "blockConnection": true, "blockTimeMS": 2_500,
-                }
-            })
-            .await
-            .unwrap();
-        let count = armed
-            .get_i64("count")
-            .or_else(|_| armed.get_i32("count").map(i64::from))
-            .unwrap();
-        let mut options = ClientOptions::parse(&self.uri).await.unwrap();
-        crate::store::transaction_barrier::bind(&mut options, self.db.name());
-        let actor = Client::with_options(options)
-            .unwrap()
-            .database(self.db.name());
-        let operation = tokio::spawn(async move {
-            if background {
-                MongoRuntimeRouting::open(&actor, "fixture", false)
+        let operation = self
+            .pause_update("sandboxes", |actor| async move {
+                if background {
+                    MongoRuntimeRouting::open(&actor, "fixture", false)
+                        .await
+                        .unwrap();
+                } else {
+                    let routing = MongoRuntimeRouting::open_with_default_pool_holds(
+                        &actor,
+                        "fixture",
+                        false,
+                        Default::default(),
+                    )
                     .await
                     .unwrap();
-            } else {
-                let routing = MongoRuntimeRouting::open_with_default_pool_holds(
-                    &actor,
-                    "fixture",
-                    false,
-                    Default::default(),
-                )
-                .await
-                .unwrap();
-                let error = routing.select(id, 1, false).await.unwrap_err();
-                assert!(error.to_string().contains("generation has been superseded"));
-            }
-        });
-        admin.run_command(doc! {"waitForFailPoint": "failCommand", "timesEntered": count + 1, "maxTimeMS": 10_000})
-            .await.unwrap();
+                    let error = routing.select(id, 1, false).await.unwrap_err();
+                    assert!(error.to_string().contains("generation has been superseded"));
+                }
+            })
+            .await;
         assert_eq!(
             sandboxes
                 .update_one(

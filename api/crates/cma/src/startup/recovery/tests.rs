@@ -240,6 +240,26 @@ pub(super) mod mongo {
     }
 
     #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn concurrently_inserted_routing_marker_requires_exact_identity() {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        use mongodb::bson::Bson;
+        for schema in [Bson::Int32(1), Bson::Int64(1)] {
+            let fixture = Fixture::start(0, false).await;
+            let expected = matches!(schema, Bson::Int32(_))
+                .then_some("invalid provider routing migration receipt");
+            let open = fixture
+                .pause_update("runtime_backend_routes", |actor| async move {
+                    MongoRuntimeRouting::open(&actor, "fixture", true).await
+                })
+                .await;
+            fixture.insert_marker(schema).await;
+            assert_eq!(open.await.unwrap().err().as_deref(), expected);
+            fixture.cleanup().await;
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn malformed_migration_receipt_refuses_readyz() {
         let fixture = Fixture::start(0, false).await;

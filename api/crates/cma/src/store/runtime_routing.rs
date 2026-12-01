@@ -131,22 +131,27 @@ impl MongoRuntimeRouting {
             )
             .upsert(true)
             .await;
-        if let Err(error) = write {
-            let ambiguous = Dependency::observe_bounded_startup_io(&error, true);
-            if !ambiguous && !is_duplicate_key(&error) {
-                return Err("cannot record provider routing migration".into());
-            }
-            Dependency::record_startup_io(true);
-            tokio::time::timeout(Duration::from_millis(500), async {
-                while !self.initialized().await? {
-                    tokio::time::sleep(Duration::from_millis(25)).await;
+        match write {
+            Ok(result) if result.upserted_id.is_some() => return Ok(()),
+            Ok(_) => (),
+            Err(error) => {
+                if !Dependency::observe_bounded_startup_io(&error, true)
+                    && !is_duplicate_key(&error)
+                {
+                    return Err("cannot record provider routing migration".into());
                 }
-                Ok::<(), String>(())
-            })
-            .await
-            .map_err(|_| "cannot record provider routing migration")??;
-            Dependency::record_startup_io(false);
+            }
         }
+        Dependency::record_startup_io(true);
+        tokio::time::timeout(Duration::from_millis(500), async {
+            while !self.initialized().await? {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Ok::<(), String>(())
+        })
+        .await
+        .map_err(|_| "cannot record provider routing migration")??;
+        Dependency::record_startup_io(false);
         Ok(())
     }
 
@@ -188,14 +193,6 @@ impl MongoRuntimeRouting {
                 () = reconcile => (),
             }
         }));
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn migrate_legacy_for_test(
-        db: &Database,
-        deployment: &str,
-    ) -> Result<(), String> {
-        Self::open(db, deployment, false).await.map(|_| ())
     }
 
     async fn reconcile_retained(
