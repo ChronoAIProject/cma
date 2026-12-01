@@ -319,7 +319,19 @@ fn runtime_binding_does_not_reset_the_provisioning_deadline() {
     let runtime = sandbox.runtime.take().expect("fixture runtime binding");
     sandbox.created_at = lifecycle_test_support::NOW.into();
     sandbox.status = SandboxStatus::Provisioning;
+    let before_deadline = SandboxLifecycleResult::observe(&sandbox, None, at(89), true).unwrap();
+    assert_eq!(
+        before_deadline.state,
+        SandboxLifecycleResultState::InProgress
+    );
     let first = SandboxLifecycleResult::observe(&sandbox, None, at(90), true).unwrap();
+    assert_eq!(first.state, SandboxLifecycleResultState::RecoverablePending);
+    assert_eq!(first.code, Some("lifecycle_wait_exceeded"));
+    assert_eq!(
+        first.started_at.as_deref(),
+        Some(lifecycle_test_support::NOW)
+    );
+    assert_eq!(first.operation_id, before_deadline.operation_id);
     sandbox.runtime = Some(runtime);
     sandbox.updated_at = crate::rfc3339_at(at(200));
     assert_eq!(
