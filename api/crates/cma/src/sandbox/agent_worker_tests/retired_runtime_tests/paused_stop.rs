@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use sha2::{Digest, Sha256};
@@ -102,11 +103,7 @@ async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_orig
             Some(AgentStopReason::Owner)
         );
     }
-    assert!(harness.worker.run_one(&ready.id, now).await.unwrap());
-    assert_eq!(
-        harness.stored(&ready.id).await.work.step,
-        AgentWorkStep::CloseProcess
-    );
+    let original_stop = stop_lease(&pending).clone();
     let before = harness.backend.requests().await.len();
     let registry = Arc::new(LiveAgentRegistry::default());
     let worker = AgentWorker::new(
@@ -120,9 +117,7 @@ async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_orig
         },
         AgentWorkerConfig::new("replacement-worker", DEPLOYMENT_ID),
     );
-    for _ in 0..2 {
-        assert!(worker.run_one(&ready.id, now).await.unwrap());
-    }
+    assert!(worker.run_one(&ready.id, now).await.unwrap());
     let stopped = harness.stored(&ready.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
@@ -130,7 +125,9 @@ async fn owner_stop_before_retirement_survives_worker_restart_and_preserves_orig
         stopped.conversation.conversation_id,
         ready.conversation.conversation_id
     );
-    assert_eq!(stopped.work.receipts, ready.work.receipts);
+    assert!(stopped.operation_lease().is_none());
+    assert!(stopped.operation_fence() >= original_stop.op_fence);
+    assert_eq!(stopped.work.original_open, ready.work.original_open);
     assert_eq!(harness.backend.requests().await.len(), before);
     assert!(harness
         .adapter
@@ -158,7 +155,7 @@ async fn retirement_after_pause_stops_agent_without_adopting_or_recreating_runti
     let ready = harness.drive_ready(&admitted.id).await;
     retire_paused_parent(&harness, &ready, true).await;
     let paused = harness.stored(&ready.id).await;
-    let receipt_count = paused.work.receipts.len();
+    let original_open = paused.work.original_open.clone();
     let before_requests = harness.backend.requests().await.len();
     harness
         .store
@@ -169,18 +166,16 @@ async fn retirement_after_pause_stops_agent_without_adopting_or_recreating_runti
         })
         .await
         .unwrap();
-    for _ in 0..3 {
-        assert!(harness
-            .worker
-            .run_one(&ready.id, harness.now + Duration::from_secs(6))
-            .await
-            .unwrap());
-    }
+    assert!(harness
+        .worker
+        .run_one(&ready.id, harness.now + Duration::from_secs(6))
+        .await
+        .unwrap());
     let stopped = harness.stored(&ready.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::SandboxRetired));
-    assert_eq!(stopped.work.step, AgentWorkStep::None);
-    assert_eq!(stopped.work.receipts.len(), receipt_count);
+    assert!(stopped.operation_lease().is_none());
+    assert_eq!(stopped.work.original_open, original_open);
     assert_eq!(
         stopped.conversation.conversation_id,
         ready.conversation.conversation_id
@@ -229,18 +224,20 @@ async fn retiring_agent_without_checkpoint_provenance_keeps_cleanup_pending() {
         })
         .await
         .unwrap();
-    for _ in 0..2 {
-        assert!(harness
-            .worker
-            .run_one(&ready.id, harness.now + Duration::from_secs(6))
-            .await
-            .unwrap());
-    }
+    let admitted = harness.stored(&ready.id).await;
+    let original_stop = stop_lease(&admitted).clone();
+    assert!(harness
+        .worker
+        .run_one(&ready.id, harness.now + Duration::from_secs(6))
+        .await
+        .unwrap());
     let pending = harness.stored(&ready.id).await;
-    assert_eq!(pending.status, AgentStatus::Paused);
-    assert_eq!(pending.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.receipts, ready.work.receipts);
+    let retry = stop_lease(&pending);
+    assert_eq!(retry.op_id, original_stop.op_id);
+    assert_eq!(retry.originating_fence(), original_stop.originating_fence());
+    assert_eq!(pending.work.attempts, admitted.work.attempts + 1);
+    assert_eq!(pending.work.original_open, ready.work.original_open);
+    assert!(pending.stopped_at.is_none());
 }
 
 #[tokio::test]
@@ -259,17 +256,28 @@ async fn retiring_agent_does_not_treat_a_missing_binding_as_provider_runtime_abs
         })
         .await
         .unwrap();
-    for _ in 0..2 {
-        assert!(harness
-            .worker
-            .run_one(&ready.id, harness.now + Duration::from_secs(6))
-            .await
-            .unwrap());
-    }
+    let admitted = harness.stored(&ready.id).await;
+    let original_stop = stop_lease(&admitted).clone();
+    assert!(harness
+        .worker
+        .run_one(&ready.id, harness.now + Duration::from_secs(6))
+        .await
+        .unwrap());
     let pending = harness.stored(&ready.id).await;
-    assert_eq!(pending.status, AgentStatus::Paused);
-    assert_eq!(pending.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.receipts, ready.work.receipts);
+    let retry = stop_lease(&pending);
+    assert_eq!(retry.op_id, original_stop.op_id);
+    assert_eq!(retry.originating_fence(), original_stop.originating_fence());
+    assert_eq!(pending.work.attempts, admitted.work.attempts + 1);
+    assert_eq!(pending.work.original_open, ready.work.original_open);
+    assert!(pending.stopped_at.is_none());
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
+}
+
+pub(super) fn stop_lease(agent: &Agent) -> &ActiveOpLease {
+    assert_eq!(agent.status, AgentStatus::Stopping);
+    let lease = agent.operation_lease().expect("admitted Stop custody");
+    assert_eq!(lease.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert!(lease.op_fence > 0);
+    lease
 }

@@ -1,4 +1,4 @@
-use super::paused_stop::retire_paused_parent_with_pending_stop;
+use super::paused_stop::{retire_paused_parent_with_pending_stop, stop_lease};
 use super::*;
 use axum::{
     body::Body,
@@ -145,16 +145,16 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
             call(&app, &ready, Method::POST, "/stop").await,
             StatusCode::ACCEPTED
         );
+        let admitted = harness.stored(&ready.id).await;
+        let original_stop = stop_lease(&admitted).clone();
         harness
             .backend
             .set_inventory_unavailable(state == "unavailable");
-        for _ in 0..3 {
-            harness
-                .worker
-                .run_one(&ready.id, SystemTime::now())
-                .await
-                .unwrap();
-        }
+        harness
+            .worker
+            .run_one(&ready.id, SystemTime::now())
+            .await
+            .unwrap();
         let stopped = harness.stored(&ready.id).await;
         // Even the unavailable-inventory case must leave the unrelated runtime
         // intact; restore only the fixture probe to inspect the same identity.
@@ -170,8 +170,10 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
             Some(unrelated_before.clone())
         );
         if state != "absent" {
-            assert_eq!(stopped.status, AgentStatus::Paused);
-            assert_eq!(stopped.work.step, AgentWorkStep::CloseProcess);
+            let retry = stop_lease(&stopped);
+            assert_eq!(retry.op_id, original_stop.op_id);
+            assert_eq!(retry.originating_fence(), original_stop.originating_fence());
+            assert!(stopped.stopped_at.is_none());
             assert!(
                 stopped.work.attempts > 0,
                 "{state} must record the refused cleanup attempt"
@@ -188,7 +190,9 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
             stopped.conversation.conversation_id,
             ready.conversation.conversation_id
         );
-        assert_eq!(stopped.work.receipts, ready.work.receipts);
+        assert!(stopped.operation_lease().is_none());
+        assert!(stopped.operation_fence() >= original_stop.op_fence);
+        assert_eq!(stopped.work.original_open, ready.work.original_open);
         // The provider is independently absent; finish the parent fixture's
         // remaining finality steps before exercising record-only deletion.
         let mut parent = harness
@@ -204,7 +208,8 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
         parent
             .transition(SandboxStatus::Retired, at.clone(), None)
             .unwrap();
-        parent.work.schedule(SandboxWorkStep::WaitForPurge, at);
+        parent.purge_after = Some(at.clone());
+        parent.work = SandboxWorkState::settled(at);
         harness.store.save_sandbox(revision, parent).await.unwrap();
         for _ in 0..2 {
             assert_eq!(
@@ -213,14 +218,15 @@ async fn public_owner_stop_and_delete_settle_only_after_provider_absence() {
             );
         }
         let effects = harness.backend.requests().await;
-        for _ in 0..4 {
-            harness
-                .worker
-                .run_one(&ready.id, SystemTime::now())
-                .await
-                .unwrap();
-        }
-        assert_eq!(harness.stored(&ready.id).await.status, AgentStatus::Deleted);
+        harness
+            .worker
+            .run_one(&ready.id, SystemTime::now())
+            .await
+            .unwrap();
+        let deleted = harness.stored(&ready.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        assert!(deleted.operation_lease().is_none());
+        assert_eq!(deleted.work.original_open, ready.work.original_open);
         assert_eq!(
             harness.backend.requests().await,
             effects,

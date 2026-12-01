@@ -1,8 +1,11 @@
+use super::paused_stop::stop_lease;
 use super::*;
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
-use layer2_core::sandbox::store::{AgentStopRequest, AgentWorkMutation, WorkspaceWorkerStore};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::{AgentStartupClaim, AgentStopRequest, WorkspaceWorkerStore};
 use layer2_core::sandbox::AgentCleanupDebt;
 use layer3_adapter::WorktreeRequest;
 
@@ -64,11 +67,11 @@ mod mongo {
     }
 }
 
-async fn commit_worktree_intent(
+async fn retain_worktree_intent(
     harness: &Harness<impl FixtureStore>,
     starting: &Agent,
-    lease_end: SystemTime,
-) -> AgentCleanupDebt {
+    at: SystemTime,
+) -> (AgentStartupClaim, AgentCleanupDebt) {
     let worktree = harness
         .store
         .get_worktree(&starting.worktree_id)
@@ -76,19 +79,28 @@ async fn commit_worktree_intent(
         .unwrap()
         .unwrap();
     assert_eq!(worktree.status, WorktreeStatus::Creating);
-    let at = harness.now;
-    let claimed = harness
+    let shard_id = layer2_core::sandbox_shard_id(starting.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "startup-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard_id),
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: starting.id.clone(),
+        sandbox_id: starting.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
+    let claim = harness
         .store
-        .claim_agent_work(
-            &starting.id,
-            "startup-worker",
-            rfc3339_at(at),
-            rfc3339_at(lease_end),
-        )
+        .claim_in(&scope, &candidate, at, None)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(claimed.work.step, AgentWorkStep::AddWorktree);
+    assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
+    assert_eq!(claim.lease.phase, OpExecPhase::Executing);
+    assert_eq!(claim.worktree.id, worktree.id);
     let request = WorktreeRequest::new(
         format!(
             "worktree:{}:{}:add:v1",
@@ -98,29 +110,15 @@ async fn commit_worktree_intent(
         worktree.name.clone(),
         worktree.base_commit.clone(),
     );
-    let debt = AgentCleanupDebt {
-        step: AgentWorkStep::AddWorktree,
-        operation_id: request.operation_id,
-        request_sha256: request.request_sha256,
-    };
-    let mut pending = claimed.clone();
+    let debt = AgentCleanupDebt::worktree(request.operation_id, request.request_sha256);
+    // The stored debt represents an interrupted first-Worktree effect from
+    // before Open could prepare both resources atomically.
+    let mut pending = harness.stored(&starting.id).await;
+    let expected = pending.revision;
     pending.work.cleanup_debt.push(debt.clone());
     pending.revision += 1;
-    harness
-        .store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "startup-worker".into(),
-            fence: claimed.work.lease.unwrap().fence,
-            agent: pending,
-            worktree: None,
-            appended_at: rfc3339_at(at),
-            sandbox_event: None,
-            agent_logs: vec![],
-        })
-        .await
-        .unwrap();
-    debt
+    harness.store.save_agent(expected, pending).await.unwrap();
+    (claim, debt)
 }
 
 async fn stop_during_first_worktree(
@@ -130,12 +128,10 @@ async fn stop_during_first_worktree(
     let starting = harness.admit("interrupted-worktree", Vec::new()).await;
     assert_eq!(starting.status, AgentStatus::Starting);
     let at = harness.now + Duration::from_secs(5);
-    let (close_at, debt) = if record_intent {
-        let lease_end = harness.now + Duration::from_secs(8);
-        let debt = commit_worktree_intent(harness, &starting, lease_end).await;
-        (lease_end, vec![debt])
+    let retained = if record_intent {
+        Some(retain_worktree_intent(harness, &starting, harness.now).await)
     } else {
-        (at, vec![])
+        None
     };
     let mut sandbox = harness
         .store
@@ -165,24 +161,38 @@ async fn stop_during_first_worktree(
         )
         .await
         .unwrap();
-    assert!(harness.worker.run_one(&starting.id, at).await.unwrap());
-    let fenced = harness.stored(&starting.id).await;
-    assert_eq!(fenced.work.step, AgentWorkStep::CloseProcess);
-    assert_eq!(fenced.work.ready_at, rfc3339_at(close_at));
-    if record_intent {
-        assert!(!harness.worker.run_one(&starting.id, at).await.unwrap());
-    }
-    for _ in 0..2 {
+    let admitted = harness.stored(&starting.id).await;
+    let stop = stop_lease(&admitted);
+    let close_at = if let Some((claim, _)) = &retained {
+        assert!(stop.op_fence > claim.lease.op_fence);
         assert!(harness
-            .worker
-            .run_one(&starting.id, close_at)
+            .store
+            .startup_custody(claim, None)
             .await
-            .unwrap());
-    }
+            .unwrap()
+            .is_none());
+        let expires = SystemTime::UNIX_EPOCH
+            + Duration::from_millis(u64::try_from(claim.lease.lease_until_ms).unwrap());
+        if at < expires {
+            assert!(!harness.worker.run_one(&starting.id, at).await.unwrap());
+            assert_eq!(harness.stored(&starting.id).await, admitted);
+        }
+        at.max(expires)
+    } else {
+        at
+    };
+    assert!(harness
+        .worker
+        .run_one(&starting.id, close_at)
+        .await
+        .unwrap());
     let stopped = harness.stored(&starting.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::SandboxRetired));
+    let debt: Vec<_> = retained.into_iter().map(|(_, debt)| debt).collect();
     assert_eq!(stopped.work.cleanup_debt, debt);
+    assert!(stopped.operation_lease().is_none());
+    assert!(stopped.operation_fence() >= stop.op_fence);
     assert_eq!(
         harness
             .store
@@ -224,27 +234,49 @@ async fn remove_after_retirement(
     }
     assert!(worker.run_one(&harness.workspace.id, at).await.unwrap());
     let deleting = harness.stored(&stopped.id).await;
-    assert_eq!(deleting.work.step, AgentWorkStep::EnsureProcessClosed);
-    for (delay, inventory_unavailable, class) in [
-        (0, false, "retired_runtime_present"),
-        (60, true, "agent_cleanup_unavailable"),
-    ] {
+    let original_delete = delete_lease(&deleting).clone();
+    let tree = harness
+        .store
+        .get_worktree(&stopped.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let original_log = harness.store.agent_log(&stopped.id, 0, 100).await.unwrap();
+    assert_eq!(
+        deleting.conversation.last_seq,
+        stopped.conversation.last_seq
+    );
+    for (delay, inventory_unavailable) in [(0, false), (60, true)] {
         harness
             .backend
             .set_inventory_unavailable(inventory_unavailable);
+        let probe = harness.adapter.runtime_inventory().await;
+        if inventory_unavailable {
+            assert!(probe.is_err());
+        } else {
+            assert!(probe
+                .unwrap()
+                .iter()
+                .any(|runtime| runtime.sandbox_id == parent.id.as_str()));
+        }
         let now = at + Duration::from_secs(delay);
         assert!(harness.worker.run_one(&stopped.id, now).await.unwrap());
         let waiting = harness.stored(&stopped.id).await;
-        assert_eq!(waiting.status, AgentStatus::Stopped);
-        assert_eq!(waiting.work.step, AgentWorkStep::EnsureProcessClosed);
+        let retry = delete_lease(&waiting);
+        assert_eq!(retry.op_id, original_delete.op_id);
+        assert_eq!(
+            retry.originating_fence(),
+            original_delete.originating_fence()
+        );
+        assert!(waiting.work.attempts > deleting.work.attempts);
         assert_eq!(waiting.work.cleanup_debt, stopped.work.cleanup_debt);
-        let log = harness.store.agent_log(&stopped.id, 0, 100).await.unwrap();
-        assert!(
-            matches!(log.last().map(|entry| &entry.kind),
-                Some(AgentLogKind::WorkStepFailed { step: AgentWorkStep::EnsureProcessClosed, failure })
-                    if failure.class == class),
-            "expected {class}, got {:?}",
-            log.last().map(|entry| &entry.kind)
+        assert_eq!(
+            harness.store.get_worktree(&tree.id).await.unwrap(),
+            Some(tree.clone())
+        );
+        assert_eq!(
+            harness.store.agent_log(&stopped.id, 0, 100).await.unwrap(),
+            original_log
         );
         assert_eq!(harness.backend.requests().await.len(), before);
     }
@@ -252,38 +284,21 @@ async fn remove_after_retirement(
     harness.adapter.teardown(&harness.runtime).await.unwrap();
     let before = harness.backend.requests().await.len();
     let at = at + Duration::from_secs(120);
-    for next in [
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-        AgentWorkStep::PublishDeleted,
-        AgentWorkStep::None,
-    ] {
-        assert!(harness.worker.run_one(&stopped.id, at).await.unwrap());
-        let agent = harness.stored(&stopped.id).await;
-        if agent.work.step != next {
-            let log = harness.store.agent_log(&stopped.id, 0, 100).await.unwrap();
-            panic!(
-                "expected {next:?}, got {:?} with last event {:?}",
-                agent.work.step,
-                log.last().map(|entry| &entry.kind)
-            );
-        }
-        if matches!(
-            next,
-            AgentWorkStep::RemoveHome | AgentWorkStep::RemoveWorktree
-        ) {
-            assert_eq!(agent.work.cleanup_debt, stopped.work.cleanup_debt);
-        } else {
-            assert!(agent.work.cleanup_debt.is_empty());
-        }
-        assert_eq!(agent.work.receipts, stopped.work.receipts);
-        assert_eq!(agent.stop_reason, stopped.stop_reason);
-        assert_eq!(agent.stopped_at, stopped.stopped_at);
-    }
-    assert_eq!(
-        harness.stored(&stopped.id).await.status,
-        AgentStatus::Deleted
-    );
+    assert!(harness.worker.run_one(&stopped.id, at).await.unwrap());
+    let deleted = harness.stored(&stopped.id).await;
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert!(deleted.operation_lease().is_none());
+    assert!(deleted.operation_fence() >= original_delete.op_fence);
+    assert!(deleted.work.cleanup_debt.is_empty());
+    assert_eq!(deleted.work.original_open, stopped.work.original_open);
+    assert_eq!(deleted.stop_reason, stopped.stop_reason);
+    assert_eq!(deleted.stopped_at, stopped.stopped_at);
+    let log = harness.store.agent_log(&stopped.id, 0, 100).await.unwrap();
+    assert_eq!(&log[..original_log.len()], original_log.as_slice());
+    assert!(matches!(
+        log.last().map(|entry| &entry.kind),
+        Some(AgentLogKind::Deleted)
+    ));
     assert_eq!(
         harness
             .store
@@ -318,4 +333,13 @@ async fn wait_for_workspace_due(due: SystemTime) {
     if let Ok(wait) = due.duration_since(SystemTime::now()) {
         tokio::time::sleep(wait).await;
     }
+}
+
+fn delete_lease(agent: &Agent) -> &ActiveOpLease {
+    assert_eq!(agent.status, AgentStatus::Deleting);
+    let lease = agent.operation_lease().expect("admitted Delete custody");
+    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert!(lease.op_fence > 0);
+    lease
 }
