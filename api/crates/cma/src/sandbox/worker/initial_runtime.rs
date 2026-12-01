@@ -124,6 +124,14 @@ pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
 ) -> layer3_adapter::Result<CredentialPlan> {
+    bootstrap_credential_at(sandbox, material, SystemTime::now())
+}
+
+pub(super) fn bootstrap_credential_at(
+    sandbox: &Sandbox,
+    material: CredentialMaterial,
+    now: SystemTime,
+) -> layer3_adapter::Result<CredentialPlan> {
     if material.sandbox_id != sandbox.id
         || material.owner != sandbox.owner
         || material.source != sandbox.credential.source
@@ -136,7 +144,7 @@ pub(super) fn bootstrap_credential(
         ));
     }
     if material.source.is_managed() {
-        let now = SystemTime::now()
+        let now = now
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap_or_default();
         let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
@@ -231,6 +239,17 @@ impl SandboxWorker {
         material: CredentialMaterial,
     ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
         let credential = bootstrap_credential(sandbox, material)?;
+        self.dispatch_cold_bootstrap(sandbox, ctx, workspace, credential)
+            .await
+    }
+
+    pub(super) async fn dispatch_cold_bootstrap(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        workspace: WorkspacePlan,
+        credential: CredentialPlan,
+    ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)?;
         let adapter = self.dependencies.adapter.as_ref();
         let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
