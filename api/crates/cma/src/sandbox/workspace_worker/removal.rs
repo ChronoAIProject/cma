@@ -62,6 +62,8 @@ pub(super) fn validate_removal_receipt(
     request: &RemoveWorkspaceRequest,
     response: &RemoveWorkspaceResponse,
 ) -> Result<(), SandboxStoreError> {
+    // The supervisor returns this typed receipt only after it proves child
+    // process finality and isolates the exact Workspace incarnation.
     if response.authority_fence != request.authority_fence
         || response.receipt.rt_op_id != request.request.rt_op_id
         || response.receipt.workspace_id != request.request.workspace_id
@@ -69,6 +71,46 @@ pub(super) fn validate_removal_receipt(
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer3_adapter::wire::v4::RemoveWorkspaceReceipt;
+
+    #[test]
+    fn removal_receipt_must_match_the_claimed_operation_and_incarnation() {
+        let request = RemoveWorkspaceRequest::new(
+            12,
+            RemoveWorkspacePayload {
+                rt_op_id: "workspace-op".into(),
+                workspace_id: "wks_test".into(),
+                name: "project".into(),
+                agent_slots: vec![],
+            },
+        );
+        let receipt = RemoveWorkspaceResponse::new(
+            request.authority_fence,
+            RemoveWorkspaceReceipt {
+                rt_op_id: request.request.rt_op_id.clone(),
+                workspace_id: request.request.workspace_id.clone(),
+            },
+        );
+        assert_eq!(validate_removal_receipt(&request, &receipt), Ok(()));
+        let mutations: [fn(&mut RemoveWorkspaceResponse); 3] = [
+            |r| r.authority_fence -= 1,
+            |r| r.receipt.rt_op_id = "other-op".into(),
+            |r| r.receipt.workspace_id = "wks_other".into(),
+        ];
+        for mutate in mutations {
+            let mut changed = receipt.clone();
+            mutate(&mut changed);
+            assert_eq!(
+                validate_removal_receipt(&request, &changed),
+                Err(SandboxStoreError::Conflict)
+            );
+        }
+    }
 }
 
 pub(super) fn removal_parent_blocker(

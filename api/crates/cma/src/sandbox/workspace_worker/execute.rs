@@ -58,11 +58,11 @@ impl WorkspaceWorker {
         };
         if workspace.id != candidate.id.id
             || workspace.sandbox_id != candidate.sandbox_id
-            || !workspace
+            || workspace
                 .work
                 .lease
                 .as_ref()
-                .is_some_and(|lease| lease.holder == scope.member_instance_id)
+                .is_none_or(|lease| lease.holder != scope.member_instance_id)
         {
             return Err(SandboxStoreError::Corrupt(
                 "Workspace claim changed identity or holder".into(),

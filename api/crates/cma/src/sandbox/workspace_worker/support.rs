@@ -80,7 +80,7 @@ pub(super) fn workspace_mutation_provenance(
     })
 }
 
-fn valid_commit(commit: &str) -> bool {
+pub(super) fn valid_commit(commit: &str) -> bool {
     matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -121,7 +121,7 @@ pub(super) fn valid_setup_receipt(request: &WorkspaceSetupRequest, receipt: &Set
         })
 }
 
-fn valid_sha256(value: &str) -> bool {
+pub(super) fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
