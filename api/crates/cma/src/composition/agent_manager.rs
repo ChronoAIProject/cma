@@ -358,7 +358,7 @@ mod outbox_mongo_tests {
             std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
         let client = Client::with_uri_str(uri).await.unwrap();
         let db = client.database(&format!("s1_outbox_wake_{}", uuid::Uuid::new_v4().simple()));
-        let collection = cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+        let collection = cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
         db.create_collection(collection).await.unwrap();
         let rows = db.collection::<Document>(collection);
         let sandbox = SandboxId("fixture-sandbox".into());

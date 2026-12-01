@@ -35,7 +35,7 @@ fn d4_outbox_backoffs_and_caps_at_60_seconds() {
 mod mongo_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+    use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
     use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree};
     use mongodb::{
         bson::{doc, Document},
