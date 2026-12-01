@@ -1,7 +1,7 @@
-use layer2_core::sandbox::{
-    Sandbox, SandboxCheckpointCapturePhase, SandboxImageRotationPhase, SandboxLifecycleBlocker,
-    SandboxLifecycleOperation, SandboxPausePhase, SandboxRevivePhase,
-};
+use std::time::{Duration, UNIX_EPOCH};
+
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Sandbox, SandboxCheckpointCapturePhase, SandboxLifecycleBlocker};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -44,38 +44,35 @@ pub struct SandboxBackgroundSaveView {
 pub enum SandboxLifecycleOperationView {
     Pause {
         #[schema(value_type = String)]
-        phase: SandboxPausePhase,
+        phase: OpExecPhase,
         started_at: String,
     },
     Revive {
         #[schema(value_type = String)]
-        phase: SandboxRevivePhase,
+        phase: OpExecPhase,
         started_at: String,
     },
-    ImageRotation {
+    #[serde(rename = "image_rotation")]
+    UpdateImage {
         #[schema(value_type = String)]
-        phase: SandboxImageRotationPhase,
+        phase: OpExecPhase,
         started_at: String,
     },
 }
 
-impl From<&SandboxLifecycleOperation> for SandboxLifecycleOperationView {
-    fn from(value: &SandboxLifecycleOperation) -> Self {
-        let started_at = value.authority().requested_at.clone();
-        match value {
-            SandboxLifecycleOperation::Pause { phase, .. } => Self::Pause {
-                phase: *phase,
-                started_at,
-            },
-            SandboxLifecycleOperation::Revive { phase, .. } => Self::Revive {
-                phase: *phase,
-                started_at,
-            },
-            SandboxLifecycleOperation::ImageRotation { phase, .. } => Self::ImageRotation {
-                phase: *phase,
-                started_at,
-            },
-        }
+impl SandboxLifecycleOperationView {
+    fn from_lease(lease: &ActiveOpLease) -> Option<Self> {
+        let phase = lease.phase;
+        let budget_ms = i64::try_from(lease.op_kind.hard_deadline().as_millis()).ok()?;
+        let admitted_ms = u64::try_from(lease.deadline_at_ms.checked_sub(budget_ms)?).ok()?;
+        let started_at =
+            layer2_core::rfc3339_at(UNIX_EPOCH.checked_add(Duration::from_millis(admitted_ms))?);
+        Some(match lease.op_kind {
+            MajorOpKind::PauseSandbox => Self::Pause { phase, started_at },
+            MajorOpKind::ReviveSandbox => Self::Revive { phase, started_at },
+            MajorOpKind::UpdateSandboxImage => Self::UpdateImage { phase, started_at },
+            _ => return None,
+        })
     }
 }
 
@@ -145,7 +142,9 @@ impl From<&Sandbox> for SandboxLifecycleView {
                     epoch: capture.checkpoint_epoch,
                 }
             }),
-            operation: value.lifecycle.operation.as_ref().map(Into::into),
+            operation: value
+                .in_flight_operation()
+                .and_then(SandboxLifecycleOperationView::from_lease),
         }
     }
 }
