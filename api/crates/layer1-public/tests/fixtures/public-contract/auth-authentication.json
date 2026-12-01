@@ -297,6 +297,7 @@
             "launch_triggers"
           ],
           "visitor": true,
+          "model_credits_management_url": "https://identity.example.test/billing",
           "display_name": "Contract Visitor",
           "email": "visitor@example.test"
         },

@@ -19,6 +19,7 @@ type FailureCategory =
 export interface FailureMessage {
   readonly detail: string;
   readonly nextStep: string;
+  readonly url?: string;
   readonly technicalDetails?: {
     readonly category: FailureCategory;
     readonly httpStatus?: 402 | 503 | 524;
@@ -30,7 +31,10 @@ const nextStep =
 
 // Only normalized classes select copy. Upstream bodies are never presentation data,
 // even when they contain a recognizable status or appear to be plain text.
-export function failureMessage(category: unknown): FailureMessage {
+export function failureMessage(
+  category: unknown,
+  modelCreditsManagementUrl?: string,
+): FailureMessage {
   switch (category) {
     case 'agent_turn_timeout':
       return {
@@ -90,6 +94,7 @@ export function failureMessage(category: unknown): FailureMessage {
         detail:
           'The Agent turn ended because the model billing account has insufficient credits (402). Earlier work may have produced results. Review the conversation and check credits in NyxID for the account used by this Agent. Ask the Sandbox owner for help if needed. Send a new message once credits are available.',
         nextStep,
+        url: modelCreditsManagementUrl,
         technicalDetails: { category, httpStatus: 402 },
       };
     case 'permission_denied':

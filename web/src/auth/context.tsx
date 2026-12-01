@@ -477,6 +477,14 @@ export function useAuthenticatedSubject(): string | undefined {
   return value?.state.status === 'authenticated' ? value.state.user.id : undefined;
 }
 
+/** The server supplies the provider link only to a verified personal account. */
+export function useModelCreditsManagementUrl(): string | undefined {
+  const value = useContext(AuthContext);
+  return value?.state.status === 'authenticated' && value.outage === undefined
+    ? value.state.user.modelCreditsManagementUrl
+    : undefined;
+}
+
 /** Access to background reads backed by the current same-origin session. */
 export function useSessionReadSignal(): AbortSignal | undefined {
   return useContext(AuthContext)?.sessionReadSignal;
