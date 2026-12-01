@@ -2,7 +2,7 @@ use super::*;
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
-    sandbox::AgentWorkStep,
+    sandbox::AgentStatus,
 };
 
 #[cfg(test)]
@@ -114,7 +114,12 @@ impl AgentManager {
                     let eligible = match intent {
                         RetirementIntent::Inactive => {
                             let inactive = agent.is_none_or(|agent| {
-                                !agent.status.is_live() && agent.work.step == AgentWorkStep::None
+                                matches!(
+                                    agent.status,
+                                    AgentStatus::Stopped
+                                        | AgentStatus::Failed
+                                        | AgentStatus::Deleted
+                                ) && agent.operation_lease().is_none()
                             });
                             self.containment_times
                                 .lock()
@@ -124,7 +129,7 @@ impl AgentManager {
                         RetirementIntent::Cooperative => {
                             let busy = agent.is_none_or(|agent| {
                                 agent.conversation.active_turn.is_some()
-                                    || agent.work.lease.is_some()
+                                    || agent.operation_lease().is_some()
                             });
                             !busy
                                 || self
