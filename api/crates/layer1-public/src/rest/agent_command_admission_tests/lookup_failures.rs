@@ -101,23 +101,29 @@ async fn lookup_failure_preserves_recovery_of_an_ambiguous_committed_command() {
     let test = fixture().await;
     let body = Some(json!({"text":"one"}));
     test.commands.unknown.store(true, Ordering::SeqCst);
-    assert_eq!(
-        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
-            .await
-            .0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    // Keep the outer claim pending so retries still need the common ledger.
+    test.outer.fail_complete.store(true, Ordering::SeqCst);
+    let (status, problem) =
+        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
+            .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem["code"], "store_failed");
     let original = records(&test).await;
     assert_eq!(original.len(), 1);
+
+    assert_eq!(
+        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
+            .await,
+        (StatusCode::ACCEPTED, json!({"queued":true}))
+    );
     test.authority
         .custody_unavailable
         .store(true, Ordering::SeqCst);
-    assert_eq!(
-        agents_tests::response(&test.router, request("admin", "input", "one", body.clone()))
-            .await
-            .0,
-        StatusCode::SERVICE_UNAVAILABLE
-    );
+    let (status, problem) =
+        agents_tests::json_response(&test.router, request("admin", "input", "one", body.clone()))
+            .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem["code"], "instance_service_unavailable");
     test.authority
         .custody_unavailable
         .store(false, Ordering::SeqCst);
