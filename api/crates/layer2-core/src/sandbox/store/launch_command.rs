@@ -125,7 +125,12 @@ where
             if !origin_matches(&current, &command) {
                 return Ok(SandboxLaunchCommandResult::OriginMismatch);
             }
-            let application = apply_command(current, &command)?;
+            let application = match command.kind {
+                SandboxLaunchCommandKind::RepairServiceGrant => {
+                    apply_repair(self, current, &command).await?
+                }
+                SandboxLaunchCommandKind::Revive { .. } => apply_revive(current, &command)?,
+            };
             let PendingApplication::Commit {
                 expected_revision,
                 sandbox,
@@ -183,17 +188,8 @@ impl PendingApplication {
     }
 }
 
-fn apply_command(
-    current: Sandbox,
-    command: &SandboxLaunchCommand,
-) -> Result<PendingApplication, SandboxStoreError> {
-    match command.kind {
-        SandboxLaunchCommandKind::RepairServiceGrant => apply_repair(current, command),
-        SandboxLaunchCommandKind::Revive { .. } => apply_revive(current, command),
-    }
-}
-
-fn apply_repair(
+async fn apply_repair(
+    store: &impl SandboxTransactionStore,
     current: Sandbox,
     command: &SandboxLaunchCommand,
 ) -> Result<PendingApplication, SandboxStoreError> {
@@ -208,10 +204,13 @@ fn apply_repair(
     if !current.service_grant_failure_is_repairable() {
         return Ok(PendingApplication::NotEligible(current));
     }
+    let lease = store
+        .launch_grant_repair_lease(&current, &command.launch_id, &command.requested_at)
+        .await?;
     let expected_revision = current.revision;
     let mut sandbox = current.clone();
     sandbox
-        .repair_service_grant_failure(&command.launch_id, command.requested_at.clone())
+        .repair_service_grant_failure(&command.launch_id, command.requested_at.clone(), lease)
         .map_err(|error| {
             SandboxStoreError::Corrupt(format!("repaired sandbox is invalid: {error}"))
         })?;
