@@ -27,16 +27,14 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
     let conversation = opened.receipt.conversation_id.0.as_ref();
     let slot = &opened.receipt.resources.agent_id;
     let admitted = backend.mutations.lock().unwrap().len();
+    let specification = SandboxSpec {
+        sandbox_id: receiver.sandbox_id,
+        ..SandboxSpec::default()
+    };
     drop(adapter);
     for fence in 2..=4 {
         let restarted = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-        let adopted = restarted
-            .provision(&SandboxSpec {
-                sandbox_id: receiver.sandbox_id.clone(),
-                ..SandboxSpec::default()
-            })
-            .await
-            .unwrap();
+        let adopted = restarted.provision(&specification).await.unwrap();
         assert_eq!(adopted, handle);
         let (updates, _receiver) = mpsc::channel(4);
         let channel = restarted
@@ -61,6 +59,7 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
     assert!(original.has_valid_sha256());
 
     let adapter = CodexAdapter::with_backend(backend, CodexSandboxSpec::default());
+    assert_eq!(adapter.provision(&specification).await.unwrap(), handle);
     for invalid in ["", " ", "conversation\n", "other-conversation"] {
         let (updates, _receiver) = mpsc::channel(4);
         rejected(
