@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::content_digest;
 
 fn profile_bootstrap_parent(id: &str) -> Sandbox {
     let mut parent = provisioning_sandbox(id);
@@ -8,9 +9,14 @@ fn profile_bootstrap_parent(id: &str) -> Sandbox {
     parent
 }
 
-async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: Sandbox) -> Sandbox {
+fn provisioning_admission(mut row: Sandbox) -> SandboxAdmission {
+    row.profile.digest = content_digest(&row.profile.content).unwrap();
     let name = SandboxAdmissionName::Exact(row.name.clone());
-    let request = SandboxAdmission::new(row, name, 1, NOW.into()).unwrap();
+    SandboxAdmission::new(row, name, 2, NOW.into()).unwrap()
+}
+
+async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: Sandbox) -> Sandbox {
+    let request = provisioning_admission(row);
     let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
     else {
         panic!("fixture Sandbox must be newly admitted");
@@ -309,11 +315,30 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
         WorkspaceProfileId("wkp_replacement".into()),
         2,
     )];
+    let replacement = provisioning_admission(durable_parent);
+    let mut durable_parent = replacement.sandbox;
     durable_parent.revision += 1;
-    store
-        .save_sandbox(stale_parent.revision, durable_parent.clone())
+    // Simulate a recovered parent snapshot with a different admitted slot and valid metadata.
+    let replacement = crate::store::sandboxes::admitted_sandbox_document(
+        &durable_parent,
+        2,
+        &replacement.name,
+        &replacement.admission_fingerprint,
+    )
+    .unwrap();
+    let installed = store
+        .sandboxes
+        .update_one(
+            doc! { "_id": durable_parent.id.as_str(), "revision": 1_i64, "last_seq": 2_i64 },
+            doc! { "$set": {
+                "record": replacement.get_document("record").unwrap(),
+                "revision": replacement.get_i64("revision").unwrap(),
+                "admission_fingerprint": replacement.get_str("admission_fingerprint").unwrap(),
+            } },
+        )
         .await
         .unwrap();
+    assert_eq!(installed.modified_count, 1);
 
     let mut replay = first.clone();
     replay.id = WorkspaceId("wks_origin_obsolete_replay".into());

@@ -117,6 +117,8 @@ async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
     for bootstrap in [false, true] {
         let mut f = Fixture::new().await;
         if bootstrap {
+            f.parent.id = SandboxId("sbx_ready_bootstrap".into());
+            f.parent.name = "ready-bootstrap".into();
             f.parent.status = SandboxStatus::Provisioning;
             f.parent.origin = SandboxOrigin::Lifecycle {
                 operation_id: "fixture-workspace-bootstrap".into(),
@@ -125,6 +127,8 @@ async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
                 f.original.profile.id.clone(),
                 f.original.profile.revision,
             )];
+            f.parent.profile.digest =
+                layer2_core::profiles::content_digest(&f.parent.profile.content).unwrap();
             f.parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
                 runtime_id: "fixture-bootstrap-runtime".into(),
                 runtime_version: "fixture-image".into(),
@@ -138,27 +142,47 @@ async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
                     &f.parent.id,
                 ),
             ));
-            f.parent.revision += 1;
-            f.peer.save_sandbox(1, f.parent.clone()).await.unwrap();
+            let request = SandboxAdmission::new(
+                f.parent.clone(),
+                SandboxAdmissionName::Exact(f.parent.name.clone()),
+                4,
+                NOW.into(),
+            )
+            .unwrap();
+            let SandboxAdmissionResult::Created(parent) =
+                f.peer.admit_sandbox(request).await.unwrap()
+            else {
+                panic!("the bootstrap parent must be admitted once");
+            };
+            f.parent = parent;
+            f.original = workspace(&f.parent, "wks_bootstrap_manual", "bootstrap-manual");
+            // Retained manual rows cannot qualify for profile bootstrap.
+            f.peer.create_workspace(f.original.clone()).await.unwrap();
 
             let before = f.rows().await;
-            assert!(!f.original.profile_bootstrap_is_ready(&f.parent));
             assert_eq!(
                 f.peer.commit(publication(&f.original)).await,
                 Err(SandboxStoreError::Conflict)
             );
             assert_eq!(f.rows().await, before);
-            f.original.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
-            assert!(f.original.profile_bootstrap_is_ready(&f.parent));
-            f.peer
-                .workspaces
-                .replace_one(
-                    doc! { "_id": f.original.id.as_str() },
-                    crate::store::workspaces::workspace_document(&f.original).unwrap(),
-                )
+            let mut profile = workspace(&f.parent, "wks_bootstrap_profile", "bootstrap-profile");
+            profile.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+            let WorkspaceAdmissionResult::Created(admitted) = f
+                .peer
+                .admit_workspace(WorkspaceAdmission {
+                    binding: None,
+                    workspace: profile,
+                    kind: WorkspaceAdmissionKind::SandboxProfile,
+                    event_at: NOW.into(),
+                })
                 .await
-                .unwrap();
+                .unwrap()
+            else {
+                panic!("the declared profile slot must be newly admitted");
+            };
+            f.original = admitted;
         }
+        let before = f.peer.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
         let (a, b) = tokio::join!(
             f.store.commit(publication(&f.original)),
             f.peer.commit(publication(&f.original))
@@ -170,11 +194,15 @@ async fn ready_preserves_active_and_profile_bootstrap_progress_once() {
             Some(ready(&f.original))
         );
         let events = f.peer.sandbox_events(&f.parent.id, 0, 10).await.unwrap();
-        assert_eq!(events.len(), 1);
-        assert!(matches!(
-            events[0].kind,
-            SandboxEventKind::WorkspaceReady { .. }
-        ));
+        assert_eq!(events.len(), before.len() + 1);
+        assert!(events.starts_with(&before));
+        assert_eq!(
+            events.last().unwrap().kind,
+            SandboxEventKind::WorkspaceReady {
+                workspace_id: f.original.id.clone(),
+                resolved_commit: ready(&f.original).resolved_commit.unwrap(),
+            }
+        );
         f.close().await;
     }
 }
