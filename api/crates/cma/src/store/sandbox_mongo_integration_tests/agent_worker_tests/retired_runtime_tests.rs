@@ -302,9 +302,8 @@ async fn retired_runtime_close_is_parent_fenced_and_rejects_unsafe_parent_eviden
     client.database(&name).drop().await.unwrap();
 }
 
-fn retained_agent(mut agent: Agent) -> Agent {
+fn retained_agent(agent: Agent) -> Agent {
+    let mut agent = ready_publication_claim(agent, "retained-conversation");
     agent.work.settle(NOW.into());
-    agent.conversation.conversation_id = Some("retained-conversation".into());
-    agent.conversation.runtime_generation = Some(1);
     agent
 }
