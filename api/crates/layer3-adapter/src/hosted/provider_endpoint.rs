@@ -178,11 +178,13 @@ impl RuntimeEndpoint {
     pub(super) fn v4_mutation(&self, mutation: &super::HostedMutation) -> crate::Result<Url> {
         use super::HostedMutation::*;
         use crate::wire::v4::{
-            BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH,
-            PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
+            BOOTSTRAP_PREPARED_RUNTIME_PATH, BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
+            OPEN_AGENT_COMPLETE_PATH, PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH,
+            RESTORE_AND_REOPEN_BATCH_PATH,
         };
         let path = match mutation {
             Bootstrap(_) => BOOTSTRAP_RUNTIME_PATH,
+            BootstrapPrepared(_) => BOOTSTRAP_PREPARED_RUNTIME_PATH,
             InitializeWorkspace(_) => INITIALIZE_WORKSPACE_PATH,
             RemoveWorkspace(_) => REMOVE_WORKSPACE_PATH,
             OpenComplete(_) => OPEN_AGENT_COMPLETE_PATH,
