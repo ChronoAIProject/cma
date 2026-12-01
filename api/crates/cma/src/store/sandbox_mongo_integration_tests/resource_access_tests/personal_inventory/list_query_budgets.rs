@@ -37,9 +37,7 @@ async fn seed_history(fixture: &fixture::Fixture, sequences: std::ops::RangeIncl
                     agent_id: agent.id.clone(),
                     seq,
                     appended_at: NOW.into(),
-                    kind: AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::AddWorktree,
-                    },
+                    kind: AgentLogKind::AvailableCommandsSet { commands: vec![] },
                 })
                 .unwrap()
             })

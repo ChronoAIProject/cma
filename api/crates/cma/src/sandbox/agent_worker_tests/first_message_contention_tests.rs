@@ -895,7 +895,7 @@ async fn late_first_prompt_survives_held_open_and_dispatches_once_after_retry() 
     assert_eq!(prompt.slot, slot);
     assert_eq!(
         prompt.conversation_id,
-        layer3_adapter::ConversationId::new(&conversation)
+        layer3_adapter::ConversationId::new(conversation.as_str())
     );
     assert!(matches!(
         prompt.content.as_slice(),
