@@ -24,6 +24,14 @@ pub(super) mod b3_mongo_contracts {
         store: Arc<MongoSandboxStore>,
         adapter: Arc<dyn SandboxAdapter>,
     ) -> Arc<SandboxWorker> {
+        retained_worker_for(store, adapter, "fixture-member").await
+    }
+
+    async fn retained_worker_for(
+        store: Arc<MongoSandboxStore>,
+        adapter: Arc<dyn SandboxAdapter>,
+        holder: &str,
+    ) -> Arc<SandboxWorker> {
         let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
         let registry = Arc::new(LiveAgentRegistry::default());
         SandboxWorker::new(
@@ -38,7 +46,7 @@ pub(super) mod b3_mongo_contracts {
                 updates: DurableAgentUpdateRecorder::new(store.clone()),
                 operations: AgentOperationService::new(store, registry),
             },
-            SandboxWorkerConfig::new("fixture-member", "test", runtime_image(), harness.policy),
+            SandboxWorkerConfig::new(holder, "test", runtime_image(), harness.policy),
         )
     }
 
@@ -160,10 +168,120 @@ pub(super) mod b3_mongo_contracts {
             .await;
     }
 
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn native_lifecycle_sweep_respects_active_lease_and_rejects_stale_completion() {
+        use crate::sandbox::scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver};
+        use crate::sandbox::worker::fenced_timeout::Outcome;
+        use crate::sandbox::worker::SandboxReceiverCustody;
+        use mongodb::bson::{doc, Document};
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_pause_sweep_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let (active, original, _, _) = store.admit_retained_pause_fixture().await;
+        let rows = client
+            .database(&database)
+            .collection::<Document>("sandboxes");
+        let filter = doc! {"_id": active.id.as_str(), "op_lease.op_id": &original.lease.op_id};
+        let other = "fixture-previous-member";
+        assert_eq!(
+            rows.update_one(
+                filter.clone(),
+                doc! {"$set": {"op_lease.owner_member": other}}
+            )
+            .await
+            .unwrap()
+            .modified_count,
+            1
+        );
+        let stale = store
+            .read_admitted_sandbox_operation(
+                &active.id,
+                layer2_core::sandbox_shard_id(active.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stale.lease.owner_member, other);
+
+        let adapter = Arc::new(RetainedRuntimeObservation::default());
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let previous_worker = retained_worker_for(store.clone(), adapter.clone(), other).await;
+        let custody =
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await);
+        let receiver: Arc<dyn SandboxReceiverCustody> = Arc::new(PauseSuccessorReceiver);
+        let effects = |worker| RetainedSandboxEffects {
+            worker,
+            store: store.clone(),
+            managed_credentials: None,
+            credential_store: custody.clone(),
+            receiver: SandboxReceiver(Some(receiver.clone())),
+        };
+        worker
+            .install_scoped_operations(
+                store.clone(),
+                SandboxReceiver(Some(receiver.clone())),
+                effects(Arc::downgrade(&worker)),
+            )
+            .unwrap();
+        assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 0);
+        assert_eq!(adapter.suspend_calls(), 0);
+
+        let now_ms = store
+            .sandbox_phases("pausing")
+            .server_time_ms()
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.update_one(
+                filter,
+                doc! {"$set": {"op_lease.lease_until_ms": now_ms - 1}}
+            )
+            .await
+            .unwrap()
+            .modified_count,
+            1
+        );
+        adapter.confirm_compute_absence();
+        assert_eq!(worker.run_due(SystemTime::now()).await.unwrap(), 1);
+        let paused = store.get_sandbox(&active.id).await.unwrap().unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+        assert_eq!(adapter.suspend_calls(), 1);
+
+        let outcome = previous_worker
+            .execute_admitted(&store, &stale, &effects(Arc::downgrade(&previous_worker)))
+            .await
+            .unwrap();
+        assert_eq!(outcome, Outcome::StaleFence);
+        assert_eq!(store.get_sandbox(&active.id).await.unwrap(), Some(paused));
+        assert_eq!(adapter.suspend_calls(), 1);
+        client.database(&database).drop().await.unwrap();
+    }
+
+    struct PauseSuccessorReceiver;
+
+    #[async_trait::async_trait]
+    impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
+        async fn confirm_epoch(
+            &self,
+            scope: &layer2_core::agent_ownership::WorkScope<'_>,
+            incumbent: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        ) -> Result<Option<u64>, layer2_core::sandbox::SandboxStoreError> {
+            assert_eq!(scope.member_instance_id, "fixture-member");
+            assert_eq!(incumbent.lease.owner_member, "fixture-previous-member");
+            Ok(Some(incumbent.owner_epoch + 1))
+        }
+    }
+
     #[derive(Default)]
     struct RetainedRuntimeObservation {
         checking_absence: tokio::sync::Notify,
         compute_absent: tokio::sync::Notify,
+        suspend_calls: std::sync::atomic::AtomicUsize,
         cancellation_boot: std::sync::Mutex<Option<String>>,
         fenced_permit: std::sync::Mutex<Option<layer3_adapter::RuntimeTransitionPermit>>,
         absence_request: std::sync::Mutex<Option<layer3_adapter::RuntimeAdoptionRequest>>,
@@ -176,10 +294,32 @@ pub(super) mod b3_mongo_contracts {
         received_credentials: std::sync::Mutex<Vec<layer3_adapter::RuntimeCredential>>,
     }
 
+    impl RetainedRuntimeObservation {
+        fn confirm_compute_absence(&self) {
+            self.compute_absent.notify_one();
+        }
+
+        fn suspend_calls(&self) -> usize {
+            self.suspend_calls
+                .load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
     #[async_trait::async_trait]
     impl SandboxAdapter for RetainedRuntimeObservation {
         fn capabilities(&self) -> layer3_adapter::AdapterCapabilities {
             Default::default()
+        }
+
+        async fn reconnect_agent(
+            &self,
+            _: &RuntimeHandle,
+            _: u64,
+            _: &layer3_adapter::AgentOpenRequest,
+            _: &str,
+            _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+        ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+            panic!("retained lifecycle must reopen conversations through the batch adapter")
         }
 
         async fn provision(
@@ -289,6 +429,8 @@ pub(super) mod b3_mongo_contracts {
             request: &layer3_adapter::RuntimeAdoptionRequest,
             permit: &layer3_adapter::RuntimeTransitionPermit,
         ) -> layer3_adapter::Result<()> {
+            self.suspend_calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             assert_eq!(permit.runtime, request.handle);
             assert_eq!(permit.generation, request.generation);
             assert_eq!(
@@ -804,6 +946,7 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn revive_timeout_fences_before_failing_wake_command() {
+        use crate::sandbox::worker::credential_rotation::CredentialIssuanceFence;
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, RollbackCause, TimeoutPersistence,
         };
@@ -858,7 +1001,11 @@ pub(super) mod b3_mongo_contracts {
             state: IssuanceState::Unknown,
         };
         assert!(custody
-            .reserve_revive_issuance(&reviving, &operation, &mint)
+            .reserve_issued_credential(
+                &reviving,
+                CredentialIssuanceFence::Revive(&operation),
+                &mint
+            )
             .await
             .unwrap());
         let debts = client

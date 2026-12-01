@@ -1,11 +1,11 @@
 //! Commit exact owner scope and same-runtime credential renewal with its lease.
-use super::grant::sandbox_operation_fence;
+use super::grant::{read_sandbox_for_access_grant, sandbox_operation_fence};
 use super::*;
 use crate::store::sandbox_events::{
     append_in_transaction, validate_in_transaction, TransactionEventError,
 };
 use crate::store::sandbox_mongo::{signed, unsigned};
-use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
 
 impl MongoSandboxStore {
@@ -51,7 +51,8 @@ async fn apply_at(
         .await?
         .ok_or(AgentAccessError::NotFound)?;
     let operation_fence = sandbox_operation_fence(&value)?;
-    let current = read_sandbox(&value).map_err(|_| AgentAccessError::Unavailable)?;
+    let current =
+        read_sandbox_for_access_grant(&value).map_err(|_| AgentAccessError::Unavailable)?;
     if record.phase == AgentAccessPhase::Updating {
         validate_replay(&record, &current, operation_fence)?;
         fence(store, &snapshot, session).await?;
