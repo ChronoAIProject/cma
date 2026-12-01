@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AgentSlot, ResourceReading};
 
+#[path = "v4/agent_startup_access_tool.rs"]
+mod agent_startup_access_tool;
+pub use agent_startup_access_tool::AgentStartupAccessTool;
+
 /// Opt in to the additive Agent resource capability in RuntimeStatus responses.
 /// Old runtimes ignore Accept and retain their original request/response shape.
 pub const AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE: &str =
@@ -42,6 +46,9 @@ pub struct FencedRequest<T> {
     pub request: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<v4::MutationProvenance>,
+    /// Transport-only consent tool material for numbered Agent Open and Restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_access_tool: Option<AgentStartupAccessTool>,
 }
 
 impl<T> FencedRequest<T> {
@@ -50,6 +57,7 @@ impl<T> FencedRequest<T> {
             authority_fence,
             request,
             provenance: None,
+            startup_access_tool: None,
         }
     }
 
@@ -58,6 +66,7 @@ impl<T> FencedRequest<T> {
             authority_fence,
             request,
             provenance: Some(provenance),
+            startup_access_tool: None,
         }
     }
 }
