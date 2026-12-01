@@ -9,7 +9,7 @@ use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, Receiv
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{AgentPlacementTarget, Authority};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::{AgentLogStore as _, AgentStopRequest, SandboxStoreError};
+use layer2_core::sandbox::store::{AgentStopRequest, SandboxStoreError};
 use mongodb::{
     event::{cmap::CmapEvent, command::CommandEvent, EventHandler},
     options::ClientOptions,
