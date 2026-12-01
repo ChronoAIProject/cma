@@ -8,15 +8,15 @@ use layer2_core::{
         OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
     },
     sandbox::{
-        lifecycle::{MajorOpKind, OpExecPhase},
         store::{AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, WorkspaceStore},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, RetainedReopenError, RetainedReopenProof,
         RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof,
-        SandboxEventKind, SandboxReviveFailureClass, SandboxStatus,
+        SandboxEventKind, SandboxStatus,
     },
     Authorization, Caller, Capability, SubjectId,
 };
 
+use super::super::mongo_fixtures::{legacy_request, row, save_failed_revival};
 use super::*;
 use crate::store::{
     agent_log::log_document, agents::agent_document,
@@ -148,15 +148,6 @@ fn caller(owner: SubjectId) -> Caller {
     Caller::new(owner, Authorization::new([Capability::UseOwnSandboxes]))
 }
 
-async fn row(store: &MongoSandboxStore, id: &SandboxId) -> Document {
-    store
-        .sandboxes
-        .find_one(doc! {"_id":id.as_str()})
-        .await
-        .unwrap()
-        .unwrap()
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn suspended_admission_refuses_changed_membership_and_organization_ownership() {
@@ -251,6 +242,7 @@ async fn competing_consents_settle_once_and_flag_rollback_keeps_only_exact_repla
     });
     let first = Arc::new(store);
     let later = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    later.install_sandbox_admission_routing_fixture().unwrap();
     let off = RetainedReopenService::new(later.clone(), verifier.clone(), false);
     assert!(matches!(
         off.request(&owner, id, parent.revision, "first-key", true)
@@ -322,110 +314,6 @@ async fn competing_consents_settle_once_and_flag_rollback_keeps_only_exact_repla
     client.database(&name).drop().await.unwrap();
 }
 
-async fn save_failed_revival(store: &MongoSandboxStore, id: &SandboxId) {
-    let current = store.get_sandbox(id).await.unwrap().unwrap();
-    assert_eq!(current.status, SandboxStatus::Reviving);
-    let lease = current.in_flight_operation().unwrap();
-    assert_eq!(lease.op_kind, MajorOpKind::ReviveSandbox);
-    assert_eq!(lease.phase, OpExecPhase::Executing);
-    let at = current.updated_at.clone();
-    let mut failed = current.clone();
-    // The retained-reopen receipt tests start from a stored failed predecessor.
-    // Keep the synthetic replacement identity so later admission can qualify it.
-    let mut replacement = *failed.lifecycle.suspended_runtime.take().unwrap();
-    let generation = current.lifecycle.runtime_generation_high_water;
-    assert!(generation > replacement.provision_generation.unwrap());
-    replacement.provision_generation = Some(generation);
-    replacement.boot_id = Some("c".repeat(32));
-    assert_ne!(
-        replacement.boot_id,
-        current.retained_runtime_binding().unwrap().boot_id
-    );
-    replacement.bound_at = at.clone();
-    failed.runtime = Some(replacement);
-    failed.lifecycle.home_recovery = None;
-    failed.work.settle(at.clone());
-    let failure =
-        SandboxReviveFailureClass::RestoreFailed.typed_failure("synthetic failed installation");
-    failed
-        .transition(SandboxStatus::Failed, at.clone(), Some(failure.clone()))
-        .unwrap();
-    let mut terminal = lease.clone();
-    terminal.phase = OpExecPhase::FencingRollback;
-    failed.hydrate_operation_lease(Some(terminal.clone()));
-    failed.validate().unwrap();
-
-    let mut session = store.client.start_session().await.unwrap();
-    crate::store::sandbox_mongo::start_transaction(&mut session)
-        .await
-        .unwrap();
-    let mut fields = sandbox_replacement_fields(&failed).unwrap();
-    fields.insert("op_lease", record_bson(&terminal).unwrap());
-    let updated = store
-        .sandboxes
-        .update_one(
-            doc! {
-                "_id": id.as_str(), "status": "reviving",
-                "revision": signed(current.revision, "Sandbox revision").unwrap(),
-                "op_lease": record_bson(lease).unwrap(),
-            },
-            doc! { "$set": fields },
-        )
-        .session(&mut session)
-        .await
-        .unwrap();
-    assert_eq!(updated.matched_count, 1);
-    let event = crate::store::sandbox_events::append_in_transaction(
-        store,
-        &mut session,
-        id,
-        at,
-        SandboxEventKind::Failed { failure },
-    )
-    .await;
-    match event {
-        Ok(_) => session.commit_transaction().await.unwrap(),
-        Err(crate::store::sandbox_events::TransactionEventError::Domain(error)) => {
-            panic!("{error}")
-        }
-        Err(crate::store::sandbox_events::TransactionEventError::Driver(error)) => {
-            panic!("{error}")
-        }
-    }
-}
-
-fn legacy_request(snapshot: RetainedReopenSnapshot, key: String) -> RetainedReopenRequest {
-    let plan = serde_json::json!({"synthetic":"idle-reopen"});
-    let source = snapshot.retained.source().unwrap();
-    let proof = RetainedReopenProof {
-        expected_runtime: source.binding.clone(),
-        observed_boot: "d".repeat(32),
-        home_identity: source.home_identity,
-        provider_plan_sha256:
-            layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan)
-                .unwrap(),
-        provider_plan: plan,
-        histories: snapshot
-            .retained
-            .agents
-            .iter()
-            .map(|agent| layer3_adapter::RecoveryConversationHistory {
-                agent_id: agent.id.to_string(),
-                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-                history_sha256: "e".repeat(64),
-            })
-            .collect(),
-    };
-    proof.validate(&snapshot).unwrap();
-    RetainedReopenRequest {
-        repeat_authorized: false,
-        snapshot,
-        proof,
-        key_sha256: key,
-        requested_at: AT.into(),
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
@@ -440,9 +328,34 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
         key_sha256: "a".repeat(64),
         requested_at: AT.into(),
     };
+    let original_parent = row(&store, id).await;
+    let original_events = store.sandbox_events(id, 0, 10).await.unwrap();
+    let original_log = store.agent_log(&child.id, 0, 100).await.unwrap();
     let mut session = client.start_session().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
-    let Applied::Commit(receipt, event, repeat) = apply(&store, &request, scope).await.unwrap()
+    assert!(matches!(
+        apply(&store, &request, Ok(1), scope).await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
+    assert_eq!(row(&store, id).await, original_parent);
+    assert_eq!(
+        store.get_agent(&child.id).await.unwrap().as_ref(),
+        Some(&child)
+    );
+    assert_eq!(
+        store.agent_log(&child.id, 0, 100).await.unwrap(),
+        original_log
+    );
+    assert_eq!(
+        store.sandbox_events(id, 0, 10).await.unwrap(),
+        original_events
+    );
+
+    let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let Applied::Commit(receipt, event, repeat) =
+        apply(&store, &request, admitted_at, scope).await.unwrap()
     else {
         panic!("expected atomic settlement")
     };
@@ -451,6 +364,24 @@ async fn suspended_receipt_pair_survives_failed_revive_and_reconciliation() {
     assert!(!repeat);
     let committed = row(&store, id).await;
     assert_eq!(pair(&committed).unwrap().as_ref(), Some(receipt.as_ref()));
+
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let unavailable_clock = Err(SandboxStoreError::Unavailable(
+        "fixture admission clock".into(),
+    ));
+    let Applied::Replay(replayed) = apply(&store, &request, unavailable_clock, scope)
+        .await
+        .unwrap()
+    else {
+        panic!("expected the committed receipt without an admission clock")
+    };
+    session.abort_transaction().await.unwrap();
+    assert_eq!(replayed, receipt.accepted);
+    assert_eq!(row(&store, id).await, committed);
+    assert_eq!(
+        store.sandbox_events(id, 0, 10).await.unwrap().len(),
+        original_events.len() + 1
+    );
 
     for field in [FIELD, SUSPENDED_FIELD] {
         let mut half = committed.clone();
