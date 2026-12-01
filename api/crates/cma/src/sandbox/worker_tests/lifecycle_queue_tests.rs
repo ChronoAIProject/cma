@@ -84,6 +84,7 @@ pub(super) mod b3_mongo_contracts {
         failed_reopen_slot: Option<AgentId>,
         reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
         expected_resume_image: Option<String>,
+        received_credential_generation: std::sync::Mutex<Option<u64>>,
     }
 
     #[async_trait::async_trait]
@@ -121,13 +122,18 @@ pub(super) mod b3_mongo_contracts {
                 RestoreAndReopenBatchResponse,
             };
 
-            let failed_slot = self.failed_reopen_slot.as_ref().expect("fixture reopens");
+            *self.received_credential_generation.lock().unwrap() =
+                request.request.credential.custody_generation;
             let outcomes = request
                 .request
                 .agents
                 .iter()
                 .map(|slot| {
-                    if slot.agent_id.as_str() == failed_slot.as_str() {
+                    if self
+                        .failed_reopen_slot
+                        .as_ref()
+                        .is_some_and(|failed| slot.agent_id.as_str() == failed.as_str())
+                    {
                         AgentReopenOutcome::AgentFault(AgentFault {
                             agent_id: slot.agent_id.clone(),
                             code: "conversation_unavailable".into(),
@@ -294,8 +300,83 @@ pub(super) mod b3_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
+    async fn supplied_credential_revives_without_a_managed_issuer() {
         use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use layer3_adapter::RuntimeStatus;
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_provided_credential_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let custody =
+            Arc::new(MongoSandboxStore::retained_revive_fixture_custody(&client, &database).await);
+        let at = layer2_core::now_rfc3339();
+        let reviving = store
+            .admit_provided_credential_revive_fixture(&custody, &at)
+            .await;
+        let context = store
+            .read_admitted_sandbox_operation(
+                &reviving.id,
+                layer2_core::sandbox_shard_id(reviving.id.as_str()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let recorded = reviving.retained_runtime_binding().unwrap();
+        let boot_id = "b".repeat(32);
+        let runtime: RuntimeStatus = serde_json::from_value(serde_json::json!({
+            "sandbox_id": reviving.id.as_str(),
+            "generation": context.runtime_generation,
+            "home_identity": &reviving.retained_home_recovery().unwrap().home_identity,
+            "boot_id": &boot_id,
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": 0,
+        }))
+        .unwrap();
+        let adapter = Arc::new(RetainedRuntimeObservation {
+            reopen_runtime: Some(runtime),
+            expected_resume_image: Some(recorded.runtime_version.clone()),
+            ..Default::default()
+        });
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let receipt = worker
+            .execute_retained_revive(&store, &context, None, &custody)
+            .await
+            .unwrap();
+        let phases = store.sandbox_phases("reviving");
+        let now_ms = phases.server_time_ms().await.unwrap();
+        assert_eq!(
+            receipt
+                .publish(&store, &context, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        );
+        let active = store.get_sandbox(&reviving.id).await.unwrap().unwrap();
+        assert_eq!(active.status, SandboxStatus::Active);
+        assert_eq!(active.credential, reviving.credential);
+        assert_eq!(active.lifecycle.home, reviving.lifecycle.home);
+        let binding = active.runtime.as_ref().unwrap();
+        assert_eq!(binding.runtime_version, recorded.runtime_version);
+        assert_eq!(binding.boot_id.as_ref(), Some(&boot_id));
+        assert_eq!(
+            *adapter.received_credential_generation.lock().unwrap(),
+            active
+                .credential
+                .current
+                .as_ref()
+                .map(|authority| authority.generation)
+        );
+        client.database(&database).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn pause_waits_for_pod_absence_and_keeps_bound_home() {
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
 
         let uri =
             std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -345,6 +426,10 @@ pub(super) mod b3_mongo_contracts {
         assert_eq!(paused.lifecycle.home, active.lifecycle.home);
         let parked = store.get_agent(&live.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
+        assert!(matches!(
+            worker.execute_retained_pause(&store, &operation).await,
+            Err(PhaseBError::CustodyLost)
+        ));
         assert_eq!(
             parked.conversation.conversation_id,
             live.conversation.conversation_id

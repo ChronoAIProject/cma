@@ -44,6 +44,72 @@ impl MongoSandboxStore {
             .unwrap()
     }
 
+    pub(crate) async fn admit_provided_credential_revive_fixture(
+        &self,
+        custody: &crate::store::MongoSandboxCredentialStore,
+        at: &str,
+    ) -> layer2_core::sandbox::Sandbox {
+        use crate::auth::persistence::SecretValue;
+        use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+        use crate::store::sandbox_transactions::ApplyError;
+        use layer2_core::sandbox::binding::ProvidedCredential;
+        use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::{SandboxCredentialSource, SandboxReviveCause};
+
+        let mut paused = paused_retained_sandbox("sandbox-provided-retained-revive");
+        let key =
+            ProvidedCredential::new(format!("nyx_{}", uuid::Uuid::new_v4().simple())).unwrap();
+        paused.credential.source = SandboxCredentialSource::Provided {
+            key_sha256: key.sha256(),
+        };
+        let authority = paused.credential.current.as_mut().unwrap();
+        authority.provider_key_id = format!("provided-{}", key.sha256());
+        authority.provider_state_version = 1;
+        authority.expires_at.clear();
+        let material = CredentialMaterial {
+            source: paused.credential.source.clone(),
+            github_route: None,
+            sandbox_id: paused.id.clone(),
+            owner: paused.owner.clone(),
+            authority: authority.clone(),
+            value: SecretValue::new(key.expose().into()),
+        };
+        self.create_sandbox(paused.clone()).await.unwrap();
+        custody.insert(material).await.unwrap();
+        let mut session = self.client.start_session().await.unwrap();
+        start_transaction(&mut session).await.unwrap();
+        let reviving = match self
+            .admit_same_image_revive(
+                &mut session,
+                &paused,
+                SameImageRevive {
+                    operation_id: "fixture-revive-provided-credential",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at,
+                    pending_followup_update: None,
+                },
+            )
+            .await
+        {
+            Ok((sandbox, _)) => sandbox,
+            Err(ApplyError::Domain(error)) => {
+                panic!("retained provided credential admission: {error}")
+            }
+            Err(ApplyError::Driver(error)) => {
+                panic!("retained provided credential admission: {error}")
+            }
+        };
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        reviving
+    }
+
     pub(crate) async fn admit_retained_pause_fixture(
         &self,
     ) -> (
