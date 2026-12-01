@@ -27,7 +27,6 @@ pub(crate) use publication::{ImageUpdatePublication, ImageUpdateReopenChanges};
 mod recovery;
 pub(in crate::store) use recovery::recovery_quiescence_filter;
 mod terminal;
-pub(crate) use terminal::SettledImageUpdate;
 
 pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) request_id: &'a str,
