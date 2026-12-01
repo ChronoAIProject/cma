@@ -134,20 +134,21 @@ impl ActiveOpLease {
     fn advance_custody(&self, owner_member: String, now_ms: i64) -> Option<Self> {
         Some(Self {
             op_fence: next_fence(self.op_fence)?,
-            admitted_fence: Some(self.admitted_fence.unwrap_or(self.op_fence)),
+            admitted_fence: Some(self.originating_fence()),
             owner_member,
             lease_until_ms: Self::lease_expiry(now_ms)?,
             ..self.clone()
         })
     }
 
+    /// The fence recorded when the operation originally acquired custody.
+    pub fn originating_fence(&self) -> u64 {
+        self.admitted_fence.unwrap_or(self.op_fence)
+    }
+
     /// Derive the same effect identities across renewal, takeover and replay.
     pub fn effect_keys(&self, resource_id: impl Into<String>) -> DeterministicKeyTree {
-        DeterministicKeyTree::new(
-            resource_id,
-            &self.op_id,
-            self.admitted_fence.unwrap_or(self.op_fence),
-        )
+        DeterministicKeyTree::new(resource_id, &self.op_id, self.originating_fence())
     }
 
     fn lease_expiry(now_ms: i64) -> Option<i64> {
