@@ -133,15 +133,20 @@ mod b5_mongo_contracts {
             )
             .unwrap();
             let filter = doc! { "_id": parent.id.as_str() };
+            let prior_release = (status == SandboxStatus::Failed).then(|| {
+                doc! { "op_id": &predecessor.op_id, "op_fence": 1_i64 }
+            });
+            let mut seed = doc! {
+                "status": status.as_str(),
+                "record.status": status.as_str(),
+                "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap(),
+            };
+            if let Some(origin) = &prior_release {
+                seed.insert("owner_slot_released", true);
+                seed.insert("owner_slot_release_origin", origin.clone());
+            }
             parents
-                .update_one(
-                    filter.clone(),
-                    doc! { "$set": {
-                        "status": status.as_str(),
-                        "record.status": status.as_str(),
-                        "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap(),
-                    }},
-                )
+                .update_one(filter.clone(), doc! { "$set": seed })
                 .await
                 .unwrap();
             let request = RetireRequest {
@@ -159,6 +164,16 @@ mod b5_mongo_contracts {
             let sealed = parents.find_one(filter.clone()).await.unwrap().unwrap();
             assert!(sealed.get_bool("owner_slot_released").unwrap());
             assert!(!sealed.get_bool("work_pending").unwrap());
+            let expected_original_release = prior_release.unwrap_or_else(|| {
+                doc! {
+                    "op_id": &receipt.op_id,
+                    "op_fence": i64::try_from(receipt.op_fence).unwrap(),
+                }
+            });
+            assert_eq!(
+                sealed.get_document("owner_slot_release_origin").unwrap(),
+                &expected_original_release,
+            );
             let quota_after = admissions.find_one(owner.clone()).await.unwrap().unwrap();
             assert_eq!(
                 quota_after.get_i64("fence").unwrap(),
@@ -168,13 +183,19 @@ mod b5_mongo_contracts {
                 DeterministicKeyTree::new(parent.id.as_str(), request.op_id, receipt.op_fence);
             let proofs = sealed.get_array("retirement_no_effect_proofs").unwrap();
             assert_eq!(proofs.len(), 3);
-            for kind in [
-                CompensationDebtKind::CredentialRevoke,
-                CompensationDebtKind::ChannelUnbind,
-                CompensationDebtKind::HomeStorageRelease,
+            let groups = sealed
+                .get_document("retirement_expected_debt_groups")
+                .unwrap();
+            for (kind, group) in [
+                (CompensationDebtKind::CredentialRevoke, "credential"),
+                (CompensationDebtKind::ChannelUnbind, "channel"),
+                (CompensationDebtKind::HomeStorageRelease, "home"),
             ] {
                 let expected =
                     keys.compensation_effect_key(kind, "no_effect", parent.owner.as_str());
+                let saved = groups.get_document(group).unwrap();
+                assert_eq!(saved.get_str("disposition").unwrap(), "no_effect");
+                assert_eq!(saved.get_str("evidence_id").unwrap(), expected.as_str());
                 assert!(proofs.iter().any(|proof| {
                     let row = proof.as_document().unwrap();
                     row.get_str("kind").ok() == Some(kind.as_str())
@@ -237,6 +258,10 @@ mod b5_mongo_contracts {
         let parents = database.collection::<Document>("sandboxes");
         let filter = doc! { "_id": parent.id.as_str() };
         let row = parents.find_one(filter.clone()).await.unwrap().unwrap();
+        let slot_release = row
+            .get_document("owner_slot_release_origin")
+            .unwrap()
+            .clone();
         let proofs = row
             .get_array("retirement_no_effect_proofs")
             .unwrap()
@@ -335,6 +360,10 @@ mod b5_mongo_contracts {
         assert!(matches!(accepted, RetirementPublication::Retired { .. }));
         let row = parents.find_one(filter.clone()).await.unwrap().unwrap();
         assert_eq!(row.get_str("status").unwrap(), "retired");
+        assert_eq!(
+            row.get_document("owner_slot_release_origin").unwrap(),
+            &slot_release
+        );
         assert!(store.check_retirement_removal(&target, None).await.unwrap());
         assert!(!store
             .check_retirement_removal(&target, Some("1970-01-01T00:00:00Z"))

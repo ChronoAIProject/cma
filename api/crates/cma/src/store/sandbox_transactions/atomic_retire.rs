@@ -13,7 +13,7 @@ use layer2_core::sandbox::SandboxEventKind;
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::{append_in_transaction, ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
@@ -26,12 +26,12 @@ use crate::store::native_retirement_action::{
 };
 use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
 const SEAL: &str = "retirement_seal";
+const EXPECTED_DEBTS: &str = "retirement_expected_debt_groups";
+const SLOT_RELEASE_ORIGIN: &str = "owner_slot_release_origin";
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Seal {
-    pub receipt: RetirementReceipt,
-    pub debts: ExpectedDebtGroups,
+struct Seal {
+    receipt: RetirementReceipt,
+    debts: ExpectedDebtGroups,
 }
 
 struct Parent {
@@ -85,13 +85,16 @@ impl Parent {
         owner: &SubjectId,
         lease: &ActiveOpLease,
     ) -> Result<Seal, ApplyError> {
-        let seal: Seal = mongodb::bson::deserialize_from_bson(
-            self.row
-                .get(SEAL)
-                .ok_or_else(|| corrupt("retirement seal is missing"))?
-                .clone(),
-        )
-        .map_err(corrupt)?;
+        let receipt = self
+            .row
+            .get_document(SEAL)
+            .and_then(|seal| seal.get_document("receipt"))
+            .map_err(corrupt)?;
+        let debts = self.row.get_document(EXPECTED_DEBTS).map_err(corrupt)?;
+        let seal = Seal {
+            receipt: mongodb::bson::deserialize_from_document(receipt.clone()).map_err(corrupt)?,
+            debts: mongodb::bson::deserialize_from_document(debts.clone()).map_err(corrupt)?,
+        };
         if seal.receipt.sandbox_id != *sandbox_id
             || seal.receipt.owner != *owner
             || seal.receipt.op_id != lease.op_id
@@ -198,6 +201,17 @@ pub(in crate::store) async fn seal_in_transaction(
         "record.work.ready_at": &now,
         "record.work.attempts": 0,
     });
+    if parent.row.get_bool("owner_slot_released").ok() != Some(true)
+        && !parent.row.contains_key(SLOT_RELEASE_ORIGIN)
+    {
+        fields.insert(
+            SLOT_RELEASE_ORIGIN,
+            doc! {
+                "op_id": &receipt.op_id,
+                "op_fence": i64::try_from(receipt.op_fence).map_err(corrupt)?,
+            },
+        );
+    }
     let mutation = doc! {
         "$set": fields,
         "$unset": {
@@ -239,12 +253,9 @@ pub(in crate::store) async fn seal_in_transaction(
         .write_debts(store, tx, &origin, request.now_ms)
         .await?;
     validate_expected_debts(&origin, &debts)?;
-    let seal = Seal {
-        receipt: receipt.clone(),
-        debts,
-    };
     let mutation = doc! { "$set": {
-        SEAL: encode(&seal)?,
+        SEAL: { "receipt": encode(&receipt)? },
+        EXPECTED_DEBTS: encode(&debts)?,
         "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&no_effect)
             .map_err(corrupt)?,
     }};
