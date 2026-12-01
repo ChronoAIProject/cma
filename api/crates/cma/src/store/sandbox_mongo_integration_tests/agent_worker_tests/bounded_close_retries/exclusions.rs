@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
+use layer2_core::sandbox::AgentEffect;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -50,7 +51,7 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
         )
         .unwrap();
     changed.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: format!("agent:{}:close:v1", current.id),
         request_sha256: "b".repeat(64),
         completed_at: TWO_MINUTES.into(),
@@ -166,7 +167,7 @@ async fn successful_close_keeps_full_validation_and_exact_effect_receipt() {
     })
     .await;
     mutation.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: format!("agent:{}:close:v1", f.agent.id),
         request_sha256: "b".repeat(64),
         completed_at: MINUTE.into(),

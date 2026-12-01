@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentEffect;
 
 fn advance(agent: &Agent, step: AgentWorkStep) -> AgentWorkMutation {
     let mut result = retry(agent);
@@ -20,7 +21,7 @@ pub(super) async fn position(f: &mut Fixture, step: AgentWorkStep) {
     }
     let mut closed = advance(&f.agent, AgentWorkStep::PublishStopped);
     closed.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: format!("agent:{}:close:v1", f.agent.id),
         request_sha256: "b".repeat(64),
         completed_at: MINUTE.into(),
@@ -77,7 +78,7 @@ pub(super) async fn position(f: &mut Fixture, step: AgentWorkStep) {
     }
     let mut removed = advance(&f.agent, AgentWorkStep::RemoveWorktree);
     removed.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::RemoveHome,
+        effect: AgentEffect::RemoveHome,
         operation_id: format!("agent:{}:home:remove:v1", f.agent.id),
         request_sha256: "b".repeat(64),
         completed_at: MINUTE.into(),

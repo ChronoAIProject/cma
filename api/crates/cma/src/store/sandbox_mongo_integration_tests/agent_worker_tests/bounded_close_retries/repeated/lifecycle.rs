@@ -1,6 +1,7 @@
 use super::contracts::{proposal, seeded};
 use super::*;
 use layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry;
+use layer2_core::sandbox::AgentEffect;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -179,7 +180,7 @@ async fn repeated_failure_then_success_still_appends_and_checks_effect_receipt()
         Err(SandboxStoreError::Conflict)
     );
     done.agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: format!("agent:{}:close:v1", f.agent.id),
         request_sha256: "b".repeat(64),
         completed_at: done.appended_at.clone(),
