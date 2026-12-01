@@ -10,7 +10,7 @@ async fn failure_pacing_wakes_on_each_parent_change_and_resets_before_base_due()
         fail(&store, &agent.id, 0, REFUSAL).await;
         fail(&store, &agent.id, 30, REFUSAL).await;
         assert!(matches!(
-            admission(&store, &agent.id, 31).await,
+            connection_retry_admission(&store, &agent.id, 31).await,
             ConnectionRetryAdmission::Held
         ));
         let (collection, id) = match parent {
@@ -155,7 +155,7 @@ async fn failure_pacing_concurrent_agent_change_wakes_after_failure_publication(
         .unwrap();
     assert!(!record(&store, &observed, 0, REFUSAL).await);
     assert!(matches!(
-        admission(&store, &agent.id, 1).await,
+        connection_retry_admission(&store, &agent.id, 1).await,
         ConnectionRetryAdmission::Due(_)
     ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(changed));
