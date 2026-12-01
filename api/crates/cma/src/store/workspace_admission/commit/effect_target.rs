@@ -1,0 +1,162 @@
+//! Pin the runtime and removal victims for Workspace effects.
+
+use super::*;
+
+pub(in crate::store) fn effect_runtime_target(
+    lease: &ActiveOpLease,
+    parent: &layer2_core::sandbox::Sandbox,
+) -> Result<mongodb::bson::Document, SandboxStoreError> {
+    let runtime = parent
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let generation = runtime
+        .provision_generation
+        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let boot = runtime
+        .boot_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let retained_home = parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::SandboxNotReady)?
+        .identity()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    Ok(doc! {
+        "operation": &lease.op_id,
+        "runtime": &runtime.runtime_id,
+        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
+        "boot": boot,
+        "home": retained_home,
+    })
+}
+
+pub(in crate::store) async fn pin_effect_target(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+    parent: &layer2_core::sandbox::Sandbox,
+    removal_agents: &[Agent],
+) -> Result<(), SandboxStoreError> {
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::sandbox::store::WorkAuthority;
+
+    WorkAuthority::current()?;
+    if claimed.sandbox_id != parent.id || claimed.owner != parent.owner {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let (status, kind) = match (claimed.status, lease.op_kind) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
+            ("preparing", "create_workspace")
+        }
+        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
+            ("removing", "remove_workspace")
+        }
+        _ => return Err(SandboxStoreError::Conflict),
+    };
+    let target = effect_runtime_target(lease, parent)?;
+    let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
+    let phase = mongodb::bson::serialize_to_bson(&lease.phase)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let parent_status =
+        crate::store::work_publication::workspace::effect_parent_status(claimed, parent)?;
+    let parent_filter = crate::store::work_publication::parent(
+        doc! {
+            "_id": parent.id.as_str(),
+            "owner": parent.owner.as_str(),
+            "status": parent_status,
+            "revision": signed(parent.revision, "Workspace effect parent revision").map_err(SandboxStoreError::Corrupt)?,
+        },
+        parent.id.as_str(),
+    )?;
+    let target_condition = if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+    {
+        doc! {"$or": [
+            {
+                "workspace_effect_target": {"$exists": false},
+                "$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+            },
+            {"workspace_effect_target": &target},
+        ]}
+    } else {
+        doc! {"workspace_effect_target": &target}
+    };
+    let claim_filter = doc! {
+        "_id": claimed.id.as_str(),
+        "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
+        "status": status,
+        "op_lease.op_id": &lease.op_id,
+        "op_lease.op_kind": kind,
+        "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?,
+        "op_lease.phase": phase,
+        "op_lease.owner_member": &lease.owner_member,
+        "op_lease.deadline_at_ms": lease.deadline_at_ms,
+        "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+    };
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut tx = store.client.start_session().await.map_err(unavailable)?;
+    start_transaction(&mut tx).await.map_err(unavailable)?;
+    let locked = store
+        .sandboxes
+        .update_one(
+            parent_filter,
+            doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
+        )
+        .session(&mut tx)
+        .await
+        .map_err(unavailable)?;
+    if locked.matched_count != 1 {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    }
+    let mut filters = vec![custody, target_condition, claim_filter];
+    if lease.op_kind == MajorOpKind::RemoveWorkspace {
+        let children = read_removal_children(store, claimed, &mut tx)
+            .await
+            .map_err(|error| match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+            })?;
+        let mut observed: Vec<_> = removal_agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        observed.sort_unstable();
+        let mut current: Vec<_> = children
+            .agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        current.sort_unstable();
+        if observed != current {
+            let _ = tx.abort_guarded().await;
+            return Err(SandboxStoreError::Conflict);
+        }
+        filters.push(doc! {"workspace_removal_victims": children.identities()});
+    }
+    let changed = store
+        .workspaces
+        .update_one(
+            doc! {"$and": filters},
+            doc! {"$set": {"workspace_effect_target": target}},
+        )
+        .session(&mut tx)
+        .await
+        .map_err(unavailable)?;
+    if changed.matched_count != 1 {
+        let _ = tx.abort_guarded().await;
+        return Err(SandboxStoreError::Conflict);
+    }
+    match commit_transaction(&mut tx).await {
+        CommitOutcome::Committed => Ok(()),
+        CommitOutcome::Retry(error)
+        | CommitOutcome::Unknown(error)
+        | CommitOutcome::Failed(error) => Err(unavailable(error)),
+    }
+}

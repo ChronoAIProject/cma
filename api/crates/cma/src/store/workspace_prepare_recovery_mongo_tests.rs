@@ -868,11 +868,12 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{
         WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceWorkerStore,
     };
-    use mongodb::bson::{doc, Bson};
+    use mongodb::bson::{doc, Bson, DateTime, Document};
     use std::time::{Duration, SystemTime};
 
     let (client, name, store) = database("workspace_operation_renewal").await;
@@ -884,10 +885,15 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
         "fixture-image",
     );
     store.create_sandbox(parent.clone()).await.unwrap();
-    store.sandboxes.update_one(
-        doc! {"_id": parent.id.as_str()},
-        doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
-    ).await.unwrap();
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(shard)}},
+        )
+        .await
+        .unwrap();
     let mut proposed = workspace(&parent);
     proposed.status = WorkspaceStatus::Preparing;
     proposed.ready_at = None;
@@ -907,13 +913,6 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
 
     let at = |seconds| layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds));
     let id = doc! {"_id": proposed.id.as_str()};
-    let claim =
-        |holder: &'static str| store.claim_workspace_work(&proposed.id, holder, at(0), at(15));
-    let renew = async |claimed: &Workspace| {
-        store
-            .renew_workspace_authority(claimed, &at(0), &at(15))
-            .await
-    };
     let read = || async {
         store
             .workspaces
@@ -922,114 +921,237 @@ async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
             .unwrap()
             .unwrap()
     };
-    let read_lease = |document: &mongodb::bson::Document| {
+    let read_lease = |document: &Document| {
         mongodb::bson::deserialize_from_document::<ActiveOpLease>(
             document.get_document("op_lease").unwrap().clone(),
         )
         .unwrap()
     };
-    let first = claim("first").await.unwrap().unwrap();
-    let grant = renew(&first).await.unwrap().unwrap();
-    assert!(grant.valid_for <= ActiveOpLease::LEASE_DURATION);
-    let original = read().await;
-    let original_lease = read_lease(&original);
-    let expiry = mongodb::bson::DateTime::parse_rfc3339_str(&grant.expires_at)
-        .unwrap()
-        .timestamp_millis();
-    assert!(expiry <= original_lease.lease_until_ms);
-    assert_eq!(
-        original.get_str("work_lease_expires_at").unwrap(),
-        grant.expires_at
-    );
-    assert_eq!(
-        original
-            .get_document("record")
+    let claim = async |holder, workspace_id: &WorkspaceId| {
+        let scope = WorkScope {
+            member_instance_id: holder,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[shard],
+            placement_revision: 1,
+        };
+        let page = store
+            .due_workspace_work_in(&scope, &at(0), None, 10)
+            .await
+            .unwrap();
+        let candidate = page
+            .candidates
+            .iter()
+            .find(|row| &row.id.id == workspace_id)
+            .expect("Workspace should be discoverable at canonical expiry");
+        store
+            .claim_workspace_work_in(&scope, candidate, at(0), at(15))
+            .await
             .unwrap()
-            .get_document("work")
             .unwrap()
-            .get_document("lease")
+    };
+    let renew = async |claimed: &Workspace| {
+        store
+            .renew_workspace_authority(claimed, &at(0), &at(15))
+            .await
             .unwrap()
-            .get_str("expires_at")
-            .unwrap(),
-        grant.expires_at,
+    };
+    let wait_for_expiry = async |lease: &ActiveOpLease| {
+        let until = DateTime::from_millis(lease.lease_until_ms).to_system_time();
+        tokio::time::sleep(until.duration_since(SystemTime::now()).unwrap_or_default()).await;
+    };
+    let assert_expiry = |row: &Document, expires_at: &str, operation: &ActiveOpLease| {
+        let millis = DateTime::parse_rfc3339_str(expires_at)
+            .unwrap()
+            .timestamp_millis();
+        assert!(millis <= operation.lease_until_ms);
+        assert!(operation.lease_until_ms - millis < 1_000);
+        assert_eq!(row.get_str("work_lease_expires_at").unwrap(), expires_at);
+        assert_eq!(
+            row.get_document("record")
+                .unwrap()
+                .get_document("work")
+                .unwrap()
+                .get_document("lease")
+                .unwrap()
+                .get_str("expires_at")
+                .unwrap(),
+            expires_at,
+        );
+    };
+
+    let admitted = read_lease(&read().await);
+    let origin = admitted.originating_fence();
+    let first = claim("departed", &proposed.id).await;
+    let first_row = read().await;
+    let first_lease = read_lease(&first_row);
+    assert!(first_lease.op_fence > admitted.op_fence);
+    assert_eq!(first_lease.originating_fence(), origin);
+    assert_expiry(
+        &first_row,
+        &first.work.lease.as_ref().unwrap().expires_at,
+        &first_lease,
     );
 
-    for (field, invalid) in [
-        ("lease_until_ms", Bson::Int64(0)),
-        ("lease_until_ms", Bson::String("9999-01-01".into())),
+    // The first holder disappears before its first heartbeat. Discovery and
+    // takeover use the production claim writes and elapsed time alone.
+    wait_for_expiry(&first_lease).await;
+    let successor = claim("successor", &proposed.id).await;
+    let successor_row = read().await;
+    let successor_lease = read_lease(&successor_row);
+    assert!(successor_lease.op_fence > first_lease.op_fence);
+    assert_eq!(successor_lease.originating_fence(), origin);
+    assert_expiry(
+        &successor_row,
+        &successor.work.lease.as_ref().unwrap().expires_at,
+        &successor_lease,
+    );
+    assert_eq!(renew(&first).await, None);
+
+    let grant = renew(&successor).await.unwrap();
+    assert!(grant.valid_for <= ActiveOpLease::LEASE_DURATION);
+    let renewed_row = read().await;
+    let renewed_lease = read_lease(&renewed_row);
+    assert_eq!(renewed_lease.originating_fence(), origin);
+    assert_expiry(&renewed_row, &grant.expires_at, &renewed_lease);
+
+    let active = renewed_row.get_document("op_lease").unwrap().clone();
+    let binding = renewed_row
+        .get_document("workspace_operation_claim")
+        .unwrap()
+        .clone();
+    let fence = i64::try_from(renewed_lease.op_fence).unwrap();
+    for (path, invalid) in [
+        ("op_lease.lease_until_ms", Some(Bson::Int64(0))),
         (
-            "lease_until_ms",
-            Bson::DateTime(mongodb::bson::DateTime::from_millis(i64::MAX)),
+            "op_lease.lease_until_ms",
+            Some(Bson::String("9999-01-01".into())),
         ),
-        ("deadline_at_ms", Bson::String("9999-01-01".into())),
         (
-            "op_fence",
-            Bson::Int64(i64::try_from(original_lease.op_fence).unwrap() + 1),
+            "op_lease.lease_until_ms",
+            Some(Bson::DateTime(DateTime::from_millis(i64::MAX))),
         ),
-        ("op_id", Bson::String("replacement".into())),
-        ("op_kind", Bson::String("remove_workspace".into())),
-        ("phase", Bson::String("fencing_rollback".into())),
+        (
+            "op_lease.deadline_at_ms",
+            Some(Bson::String("9999-01-01".into())),
+        ),
+        ("op_lease.op_fence", Some(Bson::Int64(fence + 1))),
+        ("op_lease.op_id", Some(Bson::String("replacement".into()))),
+        (
+            "op_lease.op_kind",
+            Some(Bson::String("remove_workspace".into())),
+        ),
+        (
+            "op_lease.phase",
+            Some(Bson::String("fencing_rollback".into())),
+        ),
+        ("op_lease.admitted_fence", Some(Bson::Int64(fence))),
+        ("op_lease.admitted_fence", None),
+        ("op_lease.admitted_fence", Some(Bson::String("1".into()))),
+        (
+            "workspace_operation_claim.admitted_fence",
+            Some(Bson::Int64(fence)),
+        ),
+        ("workspace_operation_claim.admitted_fence", None),
+        ("workspace_operation_claim.admitted_fence", Some(Bson::Null)),
+        ("workspace_operation_claim.originating_fence", None),
+        (
+            "workspace_operation_claim.originating_fence",
+            Some(Bson::Double(origin as f64)),
+        ),
+        (
+            "workspace_operation_claim.op_fence",
+            Some(Bson::Double(fence as f64)),
+        ),
+        (
+            "workspace_operation_claim.deadline_at_ms",
+            Some(Bson::Double(renewed_lease.deadline_at_ms as f64)),
+        ),
+        ("workspace_operation_claim", None),
+        ("op_lease", None),
     ] {
-        let mut forged = original.get_document("op_lease").unwrap().clone();
-        forged.insert(field, invalid);
+        let mutation = match invalid {
+            Some(value) => doc! {"$set": {path: value}},
+            None => doc! {"$unset": {path: ""}},
+        };
         store
             .workspaces
-            .update_one(id.clone(), doc! {"$set": {"op_lease": forged}})
+            .update_one(id.clone(), mutation)
             .await
             .unwrap();
         let before = read().await;
-        assert_eq!(renew(&first).await.unwrap(), None, "{field}");
-        assert_eq!(read().await, before, "{field} changed an ordinary claim");
-    }
-    store
-        .workspaces
-        .update_one(id.clone(), doc! {"$unset": {"op_lease": ""}})
-        .await
-        .unwrap();
-    let before = read().await;
-    assert_eq!(renew(&first).await.unwrap(), None);
-    assert_eq!(read().await, before);
-
-    // Cross the five-second boundary using persisted expiry rather than a wall-clock sleep.
-    let expire = || async {
-        let mut lease = read().await.get_document("op_lease").unwrap().clone();
-        lease.insert("lease_until_ms", 0_i64);
+        assert_eq!(renew(&successor).await, None, "{path}");
+        assert_eq!(read().await, before, "{path} changed the work record");
         store
             .workspaces
             .update_one(
                 id.clone(),
                 doc! {"$set": {
-                    "op_lease": lease,
-                    "work_lease_expires_at": NOW,
-                    "record.work.lease.expires_at": NOW,
+                    "op_lease": &active, "workspace_operation_claim": &binding,
                 }},
             )
             .await
             .unwrap();
-    };
+    }
+
     store
         .workspaces
         .update_one(
             id.clone(),
-            doc! {"$set": {
-                "op_lease": original.get_document("op_lease").unwrap().clone(),
+            doc! {"$unset": {
+                "op_lease.admitted_fence": "",
+                "workspace_operation_claim.admitted_fence": "",
             }},
         )
         .await
         .unwrap();
-    expire().await;
-    let reacquired = claim("first").await.unwrap().unwrap();
-    let reacquired_lease = read_lease(&read().await);
-    assert!(reacquired_lease.op_fence > original_lease.op_fence);
-    assert_eq!(renew(&first).await.unwrap(), None);
-    assert!(renew(&reacquired).await.unwrap().is_some());
+    let before = read().await;
+    assert_eq!(renew(&successor).await, None);
+    assert_eq!(read().await, before);
+    store
+        .workspaces
+        .update_one(
+            id,
+            doc! {"$set": {
+                "op_lease": active, "workspace_operation_claim": binding,
+            }},
+        )
+        .await
+        .unwrap();
 
-    expire().await;
-    let successor = claim("successor").await.unwrap().unwrap();
-    let successor_lease = read_lease(&read().await);
-    assert!(successor_lease.op_fence > reacquired_lease.op_fence);
-    assert_eq!(successor_lease.originating_fence(), original_lease.op_fence);
-    assert_eq!(renew(&reacquired).await.unwrap(), None);
-    assert!(renew(&successor).await.unwrap().is_some());
+    wait_for_expiry(&renewed_lease).await;
+    let reacquired = claim("successor", &proposed.id).await;
+    let reacquired_row = read().await;
+    let reacquired_lease = read_lease(&reacquired_row);
+    assert!(reacquired_lease.op_fence > successor_lease.op_fence);
+    assert_eq!(reacquired_lease.originating_fence(), origin);
+    assert_expiry(
+        &reacquired_row,
+        &reacquired.work.lease.as_ref().unwrap().expires_at,
+        &reacquired_lease,
+    );
+    assert_eq!(renew(&successor).await, None);
+    assert!(renew(&reacquired).await.is_some());
+
+    // A historical unclaimed row mints its first operation at acquisition.
+    // A first operation has no separately stored admitted fence in either copy.
+    let mut historical = proposed;
+    historical.id = WorkspaceId("wks_historical_claim".into());
+    historical.name = "historical-claim".into();
+    historical.path = "/home/cma/historical-claim".into();
+    store.create_workspace(historical.clone()).await.unwrap();
+    let initial = claim("historical", &historical.id).await;
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": historical.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    for field in ["op_lease", "workspace_operation_claim"] {
+        assert!(!row
+            .get_document(field)
+            .unwrap()
+            .contains_key("admitted_fence"));
+    }
+    assert!(renew(&initial).await.is_some());
     client.database(&name).drop().await.unwrap();
 }
