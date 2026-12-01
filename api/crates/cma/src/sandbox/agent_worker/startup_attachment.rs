@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::AgentWorkStep;
 
 impl AgentWorker {
     pub(in super::super) async fn reattach(

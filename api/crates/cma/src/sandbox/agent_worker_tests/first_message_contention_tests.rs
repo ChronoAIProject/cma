@@ -239,6 +239,10 @@ pub(super) mod scoped_startup {
 
     impl Fixture {
         pub async fn new(client: Client) -> Self {
+            Self::with_segment_adoption(client, false).await
+        }
+
+        pub async fn with_segment_adoption(client: Client, enabled: bool) -> Self {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
@@ -262,7 +266,8 @@ pub(super) mod scoped_startup {
                     .unwrap()
                     .enable_agent_ownership(MEMBER.into())
                     .await
-                    .unwrap(),
+                    .unwrap()
+                    .with_segment_adoption_enabled(enabled),
             );
             let skills: Arc<dyn AgentSkillResolver> = Arc::new(EmptyAgentSkillResolver);
             let mut harness =
@@ -491,4 +496,213 @@ async fn c3f_ready_commit_loss_does_not_resend_first_command() {
     super::startup_publication_tests::aborted::unconfirmed_ready_stays_in_recovery().await;
     super::first_message_publication_tests::preempt_ready_replay().await;
     super::first_message_cases::crash_before_first_prompt_write_keeps_the_original_binding().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn selected_full_legacy_history_publishes_the_confirmed_open() {
+    use futures_util::TryStreamExt;
+    use mongodb::bson::{doc, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let fixture = scoped_startup::Fixture::with_segment_adoption(client.clone(), true).await;
+    let agent = fixture
+        .harness
+        .admit_with_first_message("full-ready-history", Vec::new(), Some("Original prompt"))
+        .await;
+    let lease = fixture.admitted_lease(&agent.id).await;
+    let original = fixture.command(&agent).await.unwrap();
+    let full = crate::store::fill_agent_capacity_to_fixture(
+        &fixture.harness.store,
+        agent,
+        Some(10_000),
+        None,
+    )
+    .await;
+    crate::store::native_prepared::tests::open_ready_fixture::adoption_policy(
+        &client,
+        fixture.database.name(),
+        full.id.as_str(),
+        0,
+        true,
+    )
+    .await;
+    let logs = fixture.database.collection::<Document>("agent_log");
+    let filter = doc! {"agent_id": full.id.as_str(), "seq": {"$lte": 10_000_i64}};
+    let prefix: Vec<_> = logs
+        .find(filter.clone())
+        .sort(doc! {"seq": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        fixture.run_startup(&full.id).await,
+        super::super::agent_worker::ScheduleOutcome::Completed
+    ));
+    let ready = fixture.harness.stored(&full.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(ready.conversation.last_seq, full.conversation.last_seq + 2);
+    assert_eq!(
+        ready.conversation.first_message,
+        full.conversation.first_message
+    );
+    let snapshot = fixture
+        .harness
+        .backend
+        .snapshot(&fixture.harness.runtime)
+        .await
+        .unwrap();
+    assert_eq!(snapshot.agents.len(), 1);
+    let slot = layer3_adapter::AgentSlot::new(full.id.as_str());
+    let conversation = snapshot.agents[&slot].to_string();
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        Some(conversation.as_str())
+    );
+    let command = fixture.command(&ready).await.unwrap();
+    assert_eq!(command.get("_id"), original.get("_id"));
+    assert_eq!(command.get_str("status").unwrap(), "queued");
+    assert_eq!(
+        command.get_i64("startup_release_fence").unwrap(),
+        lease.op_fence as i64
+    );
+    let retained: Vec<Document> = logs
+        .find(filter)
+        .sort(doc! {"seq": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(retained, prefix);
+    let head = fixture
+        .database
+        .collection::<Document>("agent_log_heads")
+        .find_one(doc! {"agent_id": full.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(head.get_i64("active_start_seq").unwrap(), 10_001);
+    assert_eq!(head.get_i64("active_count").unwrap(), 2);
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn completed_open_cannot_publish_after_parent_or_lease_custody_changes() {
+    use mongodb::bson::{doc, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    for change in [
+        "parent-retire",
+        "parent-pause",
+        "runtime",
+        "holder",
+        "fence",
+        "expiry",
+    ] {
+        let fixture = scoped_startup::Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
+        let agent = fixture
+            .harness
+            .admit_with_first_message(
+                "stale-open-witness",
+                Vec::new(),
+                Some("Retain original input"),
+            )
+            .await;
+        let command = fixture.command(&agent).await.unwrap();
+        let lease = fixture.admitted_lease(&agent.id).await;
+        let key = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let (settled, release) = fixture
+            .harness
+            .backend
+            .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let startup = fixture.try_run_startup_if_due(&agent.id);
+            tokio::pin!(startup);
+            tokio::select! {
+                settled = settled => settled.expect("native Open must complete"),
+                finished = &mut startup => panic!("startup returned before Open reply: {finished:?}"),
+            }
+            // Simulate a competing write at the persistence boundary while the
+            // exact Open receipt is held off the wire.
+            let (collection, filter, changes) = match change {
+                "parent-retire" => (
+                    "sandboxes",
+                    doc! {"_id": agent.sandbox_id.as_str()},
+                    doc! {"status": "retiring", "record.status": "retiring"},
+                ),
+                "parent-pause" => (
+                    "sandboxes",
+                    doc! {"_id": agent.sandbox_id.as_str()},
+                    doc! {"status": "pausing", "record.status": "pausing"},
+                ),
+                "runtime" => (
+                    "sandboxes",
+                    doc! {"_id": agent.sandbox_id.as_str()},
+                    doc! {"record.runtime.runtime_id": "replacement-runtime"},
+                ),
+                "holder" => (
+                    "agents",
+                    doc! {"_id": agent.id.as_str(), "op_lease.op_id": &lease.op_id},
+                    doc! {"op_lease.owner_member": "successor-manager"},
+                ),
+                "fence" => (
+                    "agents",
+                    doc! {"_id": agent.id.as_str(), "op_lease.op_id": &lease.op_id},
+                    doc! {"op_lease.op_fence": i64::try_from(lease.op_fence + 1).unwrap()},
+                ),
+                "expiry" => (
+                    "agents",
+                    doc! {"_id": agent.id.as_str(), "op_lease.op_id": &lease.op_id},
+                    doc! {"op_lease.lease_until_ms": 0_i64},
+                ),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                fixture
+                    .database
+                    .collection::<Document>(collection)
+                    .update_one(filter, doc! {"$set": changes})
+                    .await
+                    .unwrap()
+                    .matched_count,
+                1
+            );
+            release.send(()).unwrap();
+            let result = startup.await;
+            assert!(
+                !matches!(result, Ok(Some(super::super::agent_worker::ScheduleOutcome::Completed))),
+                "{change}: stale Open published Ready"
+            );
+        }).await.expect("bounded startup guard");
+        let stored = fixture.harness.stored(&agent.id).await;
+        assert_eq!(stored.status, AgentStatus::Starting, "{change}");
+        assert!(stored.conversation.conversation_id.is_none(), "{change}");
+        assert_eq!(fixture.command(&agent).await.unwrap(), command, "{change}");
+        assert!(fixture.wake.is_empty(), "{change}");
+        assert!(
+            fixture.harness.backend.prompt_acceptances().is_empty(),
+            "{change}"
+        );
+        assert_eq!(
+            fixture
+                .harness
+                .backend
+                .snapshot(&fixture.harness.runtime)
+                .await
+                .unwrap()
+                .agents
+                .len(),
+            1,
+            "{change}"
+        );
+        fixture.database.drop().await.unwrap();
+    }
 }

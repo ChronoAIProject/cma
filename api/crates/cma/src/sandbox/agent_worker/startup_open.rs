@@ -7,14 +7,12 @@ use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{execution_authority, WorkScope};
 #[cfg(test)]
-use layer2_core::profiles::ModelAccess;
-#[cfg(test)]
 use layer2_core::sandbox::store::AgentWorkMutation;
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 #[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogKind, Sandbox};
 #[cfg(test)]
-use layer3_adapter::{AgentOpenRequest, ConversationChannel, ConversationUpdate};
+use layer3_adapter::{ConversationChannel, ConversationUpdate};
 #[cfg(test)]
 use tokio::sync::mpsc;
 
@@ -22,9 +20,7 @@ use tokio::sync::mpsc;
 use super::startup_support::UPDATE_BUFFER;
 use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
 #[cfg(test)]
-use super::support::{
-    adapter_failure, bump_log_sequence, claimed_fence, AgentContext, WorkerFailure,
-};
+use super::support::{adapter_failure, bump_log_sequence, claimed_fence, WorkerFailure};
 use super::{AgentWorker, ConnectionSweep};
 use crate::sandbox::live_agents::LiveAgentTarget;
 use crate::store::MongoSandboxStore;
@@ -111,54 +107,6 @@ impl ScopedAgentConnections for ScopedConnections {
 
 #[cfg(test)]
 impl AgentWorker {
-    pub(super) async fn open_starting(
-        &self,
-        agent: &mut Agent,
-        context: &AgentContext,
-        authority_fence: u64,
-        request: &AgentOpenRequest,
-        now: SystemTime,
-    ) -> Result<(ConversationChannel, mpsc::Receiver<ConversationUpdate>), WorkerFailure> {
-        let (updates, receiver) = mpsc::channel(UPDATE_BUFFER);
-        let budget = if context.sandbox.profile.content.model_access == ModelAccess::OwnCredentials
-        {
-            self.config.sign_in_timeout
-        } else {
-            self.config.open_timeout
-        };
-        let warm_conversation = agent.work.warm_conversation_id.clone();
-        let opening = async {
-            if let Some(conversation_id) = warm_conversation.as_deref() {
-                self.dependencies
-                    .adapter
-                    .reconnect_agent(
-                        &context.runtime,
-                        authority_fence,
-                        request,
-                        conversation_id,
-                        updates,
-                    )
-                    .await
-            } else {
-                self.dependencies
-                    .adapter
-                    .open_agent(&context.runtime, authority_fence, request, updates)
-                    .await
-            }
-        };
-        let class = if agent.conversation.active_turn.is_some()
-            || agent.conversation.conversation_id.is_some()
-            || warm_conversation.is_some()
-        {
-            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Continuity
-        } else {
-            layer3_adapter::agent_sandbox::RuntimeWorkloadClass::Ordinary
-        };
-        let opening = class.scope(opening);
-        self.await_startup_open(agent, &context.sandbox, receiver, opening, budget, now)
-            .await
-    }
-
     pub(in crate::sandbox) async fn await_startup_open<F>(
         &self,
         agent: &mut Agent,
