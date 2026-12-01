@@ -76,11 +76,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                 _ => SandboxReviveCause::WorkspaceCreation,
             };
             let event = next_sandbox
-                .record_creation_admission_with_managed_runtime(
-                    cause,
-                    self.managed_runtime_version().as_deref(),
-                    admission.event_at.clone(),
-                )
+                .record_creation_admission(cause, admission.event_at.clone())
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             candidate
                 .sandboxes
@@ -178,6 +174,9 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if state.agents.values().any(|agent| {
             agent.workspace_id == current.id
                 && (agent.owner != current.owner || agent.sandbox_id != current.sandbox_id)
+        }) || state.worktrees.values().any(|worktree| {
+            worktree.workspace_id == current.id
+                && (worktree.owner != current.owner || worktree.sandbox_id != current.sandbox_id)
         }) {
             return Err(SandboxStoreError::Corrupt(
                 "workspace child lineage is inconsistent".into(),
@@ -321,7 +320,8 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             || parent.retirement_archive_pending()
             || parent.lifecycle.checkpoint_capture.is_some()
             || parent.status == SandboxStatus::Rotating
-            || parent.defers_lifecycle_workspace(current)
+            || (parent.defers_lifecycle_workspace(current)
+                && !current.profile_bootstrap_is_ready(parent))
         {
             return Ok(None);
         }
@@ -378,7 +378,8 @@ impl InMemorySandboxStore {
             || parent.retirement_archive_pending()
             || !current.work.is_due(now)
             || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.defers_lifecycle_workspace(current)
+            || (parent.defers_lifecycle_workspace(current)
+                && !current.profile_bootstrap_is_ready(parent))
             || parent.status == SandboxStatus::Rotating
         {
             return Ok(None);

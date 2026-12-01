@@ -1,6 +1,7 @@
 //! Publish failed Workspace preparation under the original work fence.
 use super::*;
-use layer2_core::sandbox::store::RepositoryPreparationRuntime;
+use layer2_core::sandbox::store::{RepositoryPreparationRuntime, SandboxTransaction};
+use layer2_core::sandbox::WorkspaceWorkStep;
 
 impl WorkspaceWorker {
     pub(super) async fn handle_failure(
