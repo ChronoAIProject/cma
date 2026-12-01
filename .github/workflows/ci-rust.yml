@@ -120,28 +120,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard:
-          - 1
-          - 2
-          - 3
+        shard: [1, 2, 3]
     env:
       BASH_ENV: "${{ github.workspace }}/.github/scripts/backend-resource-env.sh"
       RUST_MIN_STACK: 33554432
       CMA_NEXTEST_REUSE: "1"
       TRACK_PACKAGES: "${{ inputs.packages }}"
+      TRACK: "${{ inputs.track }}"
     defaults:
       run:
         working-directory: "api"
     steps:
-      -
-        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
-      -
-        uses: "./.github/actions/rust-archive"
-      -
-        name: "Tests"
+      - uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      - uses: "./.github/actions/rust-archive"
+      - name: "Record compiled known-failure inventory"
+        if: "matrix.shard == 1 && (inputs.track == 'am' || contains(fromJSON(inputs.packages), 'cma') || contains(fromJSON(inputs.packages), '*'))"
+        shell: "bash"
+        run: |
+          bash ../.github/scripts/backend-nextest.sh list --message-format json --run-ignored all --ignore-default-filter -E 'package(=cma)' |
+            python3 -B ../.github/scripts/ci_tracks/known_failure_coverage.py inventory "$RUNNER_TEMP/known-failure-evidence/inventory.json"
+      - name: "Tests"
         env:
           SHARD: "${{ matrix.shard }}"
+          CMA_NEXTEST_KNOWN_FAILURE_EVIDENCE: "${{ runner.temp }}/known-failure-evidence/unit.json"
         run: "python3 ../.github/scripts/ci_tracks/rust.py tests --shard \"$SHARD\""
+      - name: "Retain unit known-failure evidence"
+        if: "(matrix.shard == 1 && inputs.track == 'am') || contains(fromJSON(inputs.packages), 'cma') || contains(fromJSON(inputs.packages), '*')"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: "known-failures-${{ github.sha }}-${{ inputs.track }}-unit-${{ matrix.shard }}"
+          path: "${{ runner.temp }}/known-failure-evidence/"
+          overwrite: true
+          retention-days: 3
+          if-no-files-found: "error"
   timing:
     name: "Timing budgets"
     runs-on: "ubuntu-latest"
@@ -301,7 +312,9 @@ jobs:
           MONGO_SHARD: "${{ matrix.shard }}"
           CMA_MONGO_FLAKY_RETRIES: "${{ steps.flaky-retry.outputs.retries }}"
           CMA_MONGO_FLAKY_REPORT_DIR: "${{ steps.flaky-retry.outputs.report-dir }}"
+          CMA_MONGO_KNOWN_FAILURE_EVIDENCE_DIR: "${{ runner.temp }}/known-failure-evidence"
           CMA_NEXTEST_KNOWN_FAILURE_PROFILE: "mongo-ordinary"
+          TRACK: "${{ inputs.track }}"
         run: 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'
       - name: "Flag tests that passed only on their retry"
         id: "flaky-report"
@@ -322,6 +335,21 @@ jobs:
         with:
           name: "${{ steps.flaky-retry.outputs.artifact }}"
           path: "${{ steps.flaky-retry.outputs.report-dir }}/flaky-tests.json"
+          retention-days: 3
+          if-no-files-found: "error"
+      - name: "Seal completed Mongo shard evidence"
+        if: "matrix.shard != 'isolated'"
+        env:
+          MONGO_SHARD: "${{ matrix.shard }}"
+          TRACK: "${{ inputs.track }}"
+        run: 'python3 -B ../.github/scripts/ci_tracks/known_failure_coverage.py mongo-shard "$RUNNER_TEMP/known-failure-evidence/shard.json"'
+      - name: "Retain Mongo known-failure evidence"
+        if: "matrix.shard != 'isolated'"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: "known-failures-${{ github.sha }}-${{ inputs.track }}-mongo-${{ strategy.job-index }}"
+          path: "${{ runner.temp }}/known-failure-evidence/"
+          overwrite: true
           retention-days: 3
           if-no-files-found: "error"
   mongo-eg:
@@ -450,11 +478,22 @@ jobs:
       - "mongo"
       - "isolation"
     runs-on: "ubuntu-latest"
+    permissions:
+      contents: "read"
+      actions: "read"
     steps:
-      -
-        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
-      -
-        env:
+      - uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+      - env:
           NEEDS: "${{ toJSON(needs) }}"
           TRACK: "${{ inputs.track }}"
         run: "python3 .github/scripts/ci_tracks/children.py rust"
+      - name: "Verify all registered failures ran"
+        if: "inputs.track == 'am' || contains(fromJSON(inputs.packages), 'cma') || contains(fromJSON(inputs.packages), '*')"
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          TRACK: "${{ inputs.track }}"
+          TRACK_PACKAGES: "${{ inputs.packages }}"
+        run: |
+          gh run download "$GITHUB_RUN_ID" --pattern "known-failures-$GITHUB_SHA-$TRACK-*" --dir "$RUNNER_TEMP/known-failure-coverage"
+          python3 -B .github/scripts/ci_tracks/known_failure_coverage.py verify "$RUNNER_TEMP/known-failure-coverage"

@@ -2,7 +2,9 @@
 
 import argparse
 from collections import Counter
+from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -12,6 +14,7 @@ import xml.etree.ElementTree as ET
 
 
 REGISTRY = Path(__file__).with_name("known-failures.json")
+ROOT = Path(__file__).resolve().parents[3]
 TEST_ID = re.compile(r"[a-zA-Z0-9_.:/-]+ [a-zA-Z0-9_]+(?:::[a-zA-Z0-9_]+)*")
 FIELDS = {"test_id", "owner", "reason", "since_commit", "tracking_issue"}
 COUNTS = ("tests", "failures", "errors", "skipped")
@@ -94,7 +97,7 @@ def outcomes(report):
     return results, totals["failures"] + totals["errors"]
 
 
-def evaluate(status, report, entries):
+def evaluate(status, report, entries, record=None):
     if status not in {0, NEXTEST_FAILURE}:
         return status
     results, failures = outcomes(report)
@@ -120,10 +123,35 @@ def evaluate(status, report, entries):
             unexpected = True
     if unexpected or failures != accepted:
         return NEXTEST_FAILURE
+    if record is not None:
+        record(sorted(entries.keys() & results.keys()))
     return 0
 
 
-def run(profile, existing_report, command):
+def evidence_identity():
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    track = os.environ["TRACK"]
+    if revision != os.environ["GITHUB_SHA"] or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("known-failure evidence checkout revision mismatch")
+    if track not in {"am", "eg"}:
+        raise ValueError("invalid known-failure evidence track")
+    return {
+        "revision": revision,
+        "track": track,
+        "registry": sha256(REGISTRY.read_bytes()).hexdigest(),
+    }
+
+
+def write_evidence(path, **payload):
+    metadata = ROOT / "api/target/nextest/binaries-metadata.json"
+    identity = evidence_identity()
+    identity["archive"] = sha256(metadata.read_bytes()).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as output:
+        json.dump({**identity, **payload}, output, sort_keys=True)
+
+
+def run(profile, existing_report, command, evidence=None):
     entries = load_registry(REGISTRY)
     with tempfile.TemporaryDirectory(prefix="nextest-known-failures-") as directory:
         if existing_report is None:
@@ -142,20 +170,26 @@ def run(profile, existing_report, command):
         status = subprocess.run(command, check=False).returncode
         if status < 0:
             return 128 - status
-        return evaluate(status, report, entries)
+
+        def record(observed):
+            shard_var = "SHARD" if profile == "default" else "CMA_MONGO_COORDINATOR_SHARD"
+            write_evidence(evidence, profile=profile, shard=os.environ[shard_var], observed=observed)
+
+        return evaluate(status, report, entries, record if evidence is not None else None)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=("default", "mongo-ordinary"), required=True)
     parser.add_argument("--report", type=Path, help="reuse the Mongo retry report")
+    parser.add_argument("--evidence", type=Path, help="record registered test IDs from a successful shard")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.command[:1] != ["--"] or len(args.command) < 2:
         parser.error("expected -- followed by the nextest command")
     try:
-        return run(args.profile, args.report, args.command[1:])
-    except (OSError, ValueError, ET.ParseError) as error:
+        return run(args.profile, args.report, args.command[1:], args.evidence)
+    except (OSError, KeyError, ValueError, ET.ParseError, subprocess.CalledProcessError) as error:
         print(f"Known-failures gate failed: {error}", file=sys.stderr)
         return 1
 

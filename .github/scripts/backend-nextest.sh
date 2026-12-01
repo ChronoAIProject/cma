@@ -52,6 +52,9 @@ nextest_build() (
     if [[ -n "${CMA_NEXTEST_KNOWN_FAILURE_REPORT:-}" ]]; then
       policy_args+=(--report "$CMA_NEXTEST_KNOWN_FAILURE_REPORT")
     fi
+    if [[ -n "${CMA_NEXTEST_KNOWN_FAILURE_EVIDENCE:-}" ]]; then
+      policy_args+=(--evidence "$CMA_NEXTEST_KNOWN_FAILURE_EVIDENCE")
+    fi
     exec python3 -B "$nextest_repo_root/.github/scripts/ci_tracks/known_failures.py" \
       "${policy_args[@]}" -- \
       cargo nextest "$action" "${build_args[@]}" "$@"

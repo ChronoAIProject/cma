@@ -8,6 +8,7 @@ require_relative 'ci-track-build-validation'
 require_relative 'ci-track-mongo-harness'
 require_relative 'ci-track-pr-validation'
 require_relative 'ci-track-pr-image-validation'
+require_relative 'known-failure-ci-contract'
 
 def require_check(value, message)
   raise message unless value
@@ -147,7 +148,7 @@ FLAKY_STEPS = [
   {'name' => 'Disposable real Mongo persistence contracts', 'id' => 'contracts', 'timeout-minutes' => 75,
    'env' => {'MONGO_SHARD' => '${{ matrix.shard }}', 'CMA_MONGO_FLAKY_RETRIES' => '${{ steps.flaky-retry.outputs.retries }}',
              'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}',
-             'CMA_NEXTEST_KNOWN_FAILURE_PROFILE' => 'mongo-ordinary'},
+             'CMA_NEXTEST_KNOWN_FAILURE_PROFILE' => 'mongo-ordinary'}.merge(KnownFailureCIContract::MONGO_ENV),
    'run' => 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'},
   {'name' => 'Flag tests that passed only on their retry', 'id' => 'flaky-report',
    'if' => "always() && steps.flaky-retry.outputs.retries == '1'", 'timeout-minutes' => 5, 'working-directory' => '.',
@@ -167,7 +168,8 @@ def check_mongo_flaky_retry(documents, shards)
   require_check(shards['permissions'] == {'contents' => 'read', 'actions' => 'read'}, 'Mongo shards must stay read-only')
   steps = shards.fetch('steps')
   archive = steps.index { |s| s['uses'] == './.github/actions/rust-archive' }
-  require_check(archive && steps.drop(archive + 1) == FLAKY_STEPS, 'Mongo shard execution or its merge-queue flaky retry changed')
+  require_check(archive && steps.drop(archive + 1) == FLAKY_STEPS + KnownFailureCIContract::MONGO_STEPS,
+    'Mongo shard execution, merge-queue retry, or known-failure evidence changed')
   # The count and expiry belong to this job alone: no other job, nextest
   # environment or command line may retry a test.
   serialized = JSON.generate(documents)
@@ -344,6 +346,7 @@ def validate(documents, actions)
   require_check(rust.fetch('tests').fetch('strategy') == {'fail-fast' => false, 'matrix' => {'shard' => [1, 2, 3]}}, 'three test shards required')
   require_check(rust.fetch('result').fetch('if') == 'always()', 'reusable failure propagation missing')
   require_check(rust.fetch('result').fetch('needs').sort == %w[lint tests timing mongo isolation].sort, 'Rust child omitted')
+  KnownFailureCIContract.check(rust)
   mongo = rust.fetch('mongo')
   require_check(mongo.fetch('name') == 'Mongo contracts' && mongo.fetch('if') == 'always()', 'stable Mongo gate missing')
   require_check(mongo.fetch('needs').sort == %w[mongo-harness mongo-shards mongo-eg].sort, 'Mongo prerequisite omitted')
