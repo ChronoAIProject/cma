@@ -1,137 +1,10 @@
 use super::*;
-use layer3_adapter::hosted::{
-    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
-};
-use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-use layer3_adapter::{
-    AgentSlot, ConversationChannel, ConversationInput, PromptIdentity, RuntimeObservation,
-};
-use std::sync::atomic::AtomicBool;
-
-#[derive(Clone, Debug)]
-pub(super) struct ReceivedPrompt {
-    pub(super) slot: AgentSlot,
-    pub(super) conversation_id: String,
-    pub(super) identity: PromptIdentity,
-    pub(super) content: Vec<layer3_adapter::ContentBlock>,
-}
-
-#[derive(Clone)]
-pub(super) struct StartupPromptReceiver {
-    memory: InMemoryHostedBackend,
-    prompts: Arc<Mutex<Vec<ReceivedPrompt>>>,
-    lose_prompt_reply: Arc<AtomicBool>,
-}
-
-impl StartupPromptReceiver {
-    pub(super) fn new(memory: InMemoryHostedBackend) -> Self {
-        Self {
-            memory,
-            prompts: Arc::new(Mutex::new(Vec::new())),
-            lose_prompt_reply: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub(super) fn prompts(&self) -> Vec<ReceivedPrompt> {
-        self.prompts.lock().unwrap().clone()
-    }
-
-    pub(super) fn lose_next_prompt_reply(&self) {
-        self.lose_prompt_reply.store(true, Ordering::SeqCst);
-    }
-}
-
-#[async_trait::async_trait]
-impl HostedBackend for StartupPromptReceiver {
-    async fn provision(
-        &self,
-        request: ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        self.memory.provision(request).await
-    }
-
-    async fn adopt(
-        &self,
-        runtime: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
-        self.memory.adopt(runtime, request).await
-    }
-
-    async fn exchange(
-        &self,
-        runtime: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> layer3_adapter::Result<ResponseFrame> {
-        self.memory.exchange(runtime, request).await
-    }
-
-    async fn exchange_mutation(
-        &self,
-        runtime: &RuntimeHandle,
-        request: &HostedMutation,
-    ) -> layer3_adapter::Result<HostedMutationReceipt> {
-        self.memory.exchange_mutation(runtime, request).await
-    }
-
-    async fn attach_agent(
-        &self,
-        runtime: &RuntimeHandle,
-        slot: &AgentSlot,
-        fence: u64,
-        conversation: &str,
-        cwd: &str,
-        settings: HostedAgentOpenSettings,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<ConversationChannel> {
-        let mut channel = self
-            .memory
-            .attach_agent(runtime, slot, fence, conversation, cwd, settings, updates)
-            .await?;
-        let input = channel.input;
-        let prompts = self.prompts.clone();
-        let lose_prompt_reply = self.lose_prompt_reply.clone();
-        let slot = slot.clone();
-        let conversation = conversation.to_owned();
-        channel.input = ConversationInputSender::spawn(1, move |message| {
-            let input = input.clone();
-            let prompts = prompts.clone();
-            let lose_prompt_reply = lose_prompt_reply.clone();
-            let slot = slot.clone();
-            let conversation_id = conversation.clone();
-            async move {
-                if let ConversationInput::RecoverablePrompt { prompt_id, content } = &message {
-                    input.send(message.clone()).await?;
-                    prompts.lock().unwrap().push(ReceivedPrompt {
-                        slot,
-                        conversation_id,
-                        identity: prompt_id.clone(),
-                        content: content.clone(),
-                    });
-                    if lose_prompt_reply.swap(false, Ordering::SeqCst) {
-                        return Err(AdapterError::Unavailable(
-                            "fixture lost the native prompt acknowledgement".into(),
-                        ));
-                    }
-                    return Ok(());
-                }
-                input.send(message).await
-            }
-        });
-        Ok(channel)
-    }
-
-    async fn teardown(&self, runtime: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.memory.teardown(runtime).await
-    }
-}
 
 pub(super) async fn recover_startup_attachment(
     fixture: &mut super::first_message_contention_tests::scoped_startup::Fixture,
     ready: &Agent,
     authority: &layer2_core::agent_ownership::Authority,
-    command_id: &layer2_core::AgentCommandId,
+    command_id: &layer2_core::ids::AgentCommandId,
 ) {
     fixture.harness.registry.detach_owner(&authority.token);
     let original_command = fixture.command(ready).await.unwrap();
@@ -146,7 +19,7 @@ pub(super) async fn recover_startup_attachment(
         .await
         .unwrap()
         .unwrap();
-    assert!(fixture.receiver.prompts().is_empty());
+    assert!(fixture.harness.backend.prompt_acceptances().is_empty());
     assert!(fixture.wake.is_empty());
     let awaiting_attachment = fixture.command(ready).await.unwrap();
     assert_eq!(awaiting_attachment.get("_id"), original_command.get("_id"));
@@ -163,7 +36,17 @@ pub(super) async fn recover_startup_attachment(
     assert_eq!(fixture.reconcile_connections().await, 0);
     assert!(fixture.wake.is_empty());
     assert_eq!(fixture.command(ready).await.unwrap(), awaiting_attachment);
-    fixture.receiver.lose_next_prompt_reply();
+    let slot = layer3_adapter::AgentSlot::new(ready.id.as_str());
+    let prompt = layer3_adapter::PromptIdentity::new(
+        ready.conversation.conversation_id.as_deref().unwrap(),
+        ready.conversation.runtime_generation.unwrap(),
+        ready.conversation.last_seq.checked_add(2).unwrap(),
+    );
+    fixture.harness.backend.lose_next_prompt_acknowledgement(
+        &fixture.harness.runtime,
+        &slot,
+        &prompt,
+    );
 }
 
 #[tokio::test(start_paused = true)]

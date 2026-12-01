@@ -310,7 +310,7 @@ async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
 
 pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     use super::first_message_contention_tests::scoped_startup::Fixture;
-    use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
     use mongodb::bson::{doc, Document};
     use mongodb::{
         event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client,
@@ -361,7 +361,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         );
         assert_eq!(fixture.command(&agent).await.as_ref(), Some(&original));
         assert!(fixture.wake.is_empty());
-        assert!(fixture.receiver.prompts().is_empty());
+        assert!(fixture.harness.backend.prompt_acceptances().is_empty());
         commits.lock().unwrap().clear();
         let armed = admin
             .run_command(doc! {
@@ -401,9 +401,10 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     let ready = fixture.harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     let retained = fixture.command(&agent).await.unwrap();
+    assert_eq!(retained.get("_id"), original.get("_id"));
     assert_eq!(
-        origin_and_release(&retained),
-        (original.get("_id").unwrap(), lease.op_fence as i64)
+        retained.get_i64("startup_release_fence").unwrap(),
+        lease.op_fence as i64
     );
     assert_eq!(retained.get_str("status").unwrap(), "queued");
     assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
@@ -426,7 +427,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
             .unwrap(),
         1
     );
-    let command_id = layer2_core::AgentCommandId(retained.get_str("_id").unwrap().to_owned());
+    let command_id = layer2_core::ids::AgentCommandId(retained.get_str("_id").unwrap().to_owned());
     let authority = fixture
         .coordinator
         .acquire(&agent.id)
@@ -455,9 +456,12 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
             .unwrap()
             .unwrap();
     }
-    let prompts = fixture.receiver.prompts();
+    let prompts = fixture.harness.backend.prompt_acceptances();
     let [prompt] = prompts.as_slice() else {
-        panic!("expected exactly one native prompt, received {prompts:?}");
+        panic!(
+            "expected exactly one native prompt, received {}",
+            prompts.len()
+        );
     };
     let current = fixture.harness.stored(&agent.id).await;
     let turn = current.conversation.active_turn.unwrap();
@@ -476,9 +480,11 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
     let conversation = snapshot.agents[&slot].to_string();
     assert_eq!(prompt.slot, slot);
-    assert_eq!(prompt.conversation_id, conversation);
+    assert_eq!(prompt.conversation_id.as_str(), conversation);
+    assert_eq!(prompt.handle, fixture.harness.runtime);
+    assert_eq!(prompt.authority_fence, lease.op_fence);
     assert_eq!(
-        prompt.identity,
+        prompt.prompt_id,
         layer3_adapter::PromptIdentity::new(&conversation, generation, turn)
     );
     assert!(matches!(
@@ -486,11 +492,4 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         [layer3_adapter::ContentBlock::Text(text)] if text.text == "Run once"
     ));
     fixture.database.drop().await.unwrap();
-}
-
-fn origin_and_release(row: &mongodb::bson::Document) -> (&mongodb::bson::Bson, i64) {
-    (
-        row.get("_id").unwrap(),
-        row.get_i64("startup_release_fence").unwrap(),
-    )
 }
