@@ -153,6 +153,15 @@ pub trait AgentWorkerStore: Send + Sync {
     ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
         Err(SandboxStoreError::InvalidTransaction("startup custody"))
     }
+    /// Confirm a live StartAgent lease for timeout routing or rollback.
+    async fn startup_recovery_custody(
+        &self,
+        _claim: &AgentStartupClaim,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "startup recovery custody",
+        ))
+    }
     /// Publish a verified startup and release its original command atomically.
     async fn publish_startup_ready(
         &self,

@@ -2,6 +2,14 @@ use super::*;
 
 #[async_trait::async_trait]
 impl super::super::HostedControlTransport for super::ProviderHostedControlTransport {
+    async fn read_open_agent_notice(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::wire::v4::ReadOpenAgentNoticeRequest,
+    ) -> crate::Result<crate::wire::v4::ReadOpenAgentNoticeResponse> {
+        self.read_pending_open_notice(handle, request).await
+    }
+
     async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,

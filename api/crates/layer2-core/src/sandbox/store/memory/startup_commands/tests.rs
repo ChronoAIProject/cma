@@ -226,9 +226,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     use crate::sandbox::agent_io::{
         AgentCommandStore, AgentCommandWorkerStore, AgentResponseStatus, CommandClaimRequest,
     };
-    use crate::sandbox::store::{
-        AgentControlStore, AgentStartupPublication, AgentStopRequest, AgentWorkerStore,
-    };
+    use crate::sandbox::store::{AgentStartupPublication, AgentStopRequest, AgentWorkerStore};
     use crate::sandbox::{AgentStopReason, FirstMessageRecord};
     let store = super::super::agent_admission_tests::ready_store(2).await;
     let mut admission = super::super::agent_admission_tests::admission("stop-before-ready");
@@ -272,14 +270,15 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     };
     assert!(store.claim_next_command(expire).await.unwrap().is_none());
     let (claim, proof) = claim_for_ready(&store, agent).await;
-    store
-        .schedule_agent_stop(AgentStopRequest {
+    super::interruption_tests::assert_stop_retry(
+        &store,
+        AgentStopRequest {
             target: agent.into(),
             reason: AgentStopReason::Owner,
             requested_at: at.clone(),
-        })
-        .await
-        .unwrap();
+        },
+    )
+    .await;
     let cancelled = store.get_command(id).await.unwrap().unwrap();
     assert!(store.lock().agents[&agent.id]
         .conversation
@@ -342,7 +341,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     );
 }
 
-async fn claim_for_ready(
+pub(super) async fn claim_for_ready(
     store: &InMemorySandboxStore,
     agent: &Agent,
 ) -> (
