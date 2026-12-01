@@ -257,6 +257,63 @@ pub(in crate::store) async fn bind_domain(
     Ok(command_dispatch)
 }
 
+pub(in crate::store) fn require_checkpoint_replay(
+    expected: &Agent,
+    actual: &Agent,
+    row: &mongodb::bson::Document,
+    saved: &AgentMessageCheckpoint,
+    request: &AgentMessageCheckpoint,
+) -> Result<(), SandboxStoreError> {
+    use mongodb::bson::Bson;
+
+    let current_lease = row.get("op_lease").unwrap_or(&Bson::Null);
+    let same_lease = match row.get(checkpoint::LEASE_FIELD) {
+        Some(saved_lease) => saved_lease == current_lease,
+        // Older checkpoints have no saved lease. Historical rows have no
+        // operation document. A settled operation must still match the
+        // originating Agent's durable fence.
+        None => match current_lease {
+            Bson::Null => expected.operation_lease().is_none(),
+            Bson::Document(settled) if settled.len() == 1 => {
+                let captured = expected
+                    .operation_fence()
+                    .max(expected.work.next_fence.saturating_sub(1));
+                match settled.get("op_fence") {
+                    Some(Bson::Int64(fence)) => u64::try_from(*fence) == Ok(captured),
+                    Some(Bson::Int32(fence)) => u64::try_from(*fence) == Ok(captured),
+                    _ => false,
+                }
+            }
+            _ => false,
+        },
+    };
+    if !same_lease
+        || expected.id != actual.id
+        || expected.created_at != actual.created_at
+        || expected.creation_key != actual.creation_key
+        || expected.creation_fingerprint != actual.creation_fingerprint
+        || expected.work.next_fence != actual.work.next_fence
+        || expected.status != actual.status
+        || !actual.status.is_live()
+        || expected.requested_stop_reason != actual.requested_stop_reason
+        || expected.conversation.conversation_id != actual.conversation.conversation_id
+        || expected.conversation.runtime_generation != actual.conversation.runtime_generation
+        || expected.conversation.turn_timeout != actual.conversation.turn_timeout
+        || expected.conversation.active_turn != actual.conversation.active_turn
+        || !saved.matches(actual)
+        || (!request.outcome.turn_closed
+            && actual
+                .conversation
+                .turn_timeout
+                .as_ref()
+                .is_some_and(|timeout| timeout.blocks_dispatch()))
+        || (request.outcome.turn_closed && request.after_seq != actual.conversation.last_seq)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
 pub(super) async fn require_current_replay(
     store: &MongoSandboxStore,
     expected: &Agent,
@@ -273,7 +330,7 @@ pub(super) async fn require_current_replay(
         .ok_or(SandboxStoreError::NotFound)?;
     let actual = read_agent(&row)?;
     let saved = checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
-    scoped::require_checkpoint_replay_agent(expected, &actual, &saved, next)?;
+    require_checkpoint_replay(expected, &actual, &row, &saved, next)?;
     replay(Some(&saved), next)?.ok_or(SandboxStoreError::Conflict)?;
     Ok(())
 }

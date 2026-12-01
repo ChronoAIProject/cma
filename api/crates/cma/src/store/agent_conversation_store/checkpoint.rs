@@ -17,6 +17,7 @@ use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
 pub(in crate::store) const FIELD: &str = "agent_message_checkpoint";
+pub(super) const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
 
 pub(in crate::store) fn set_field(
     fields: &mut Document,
@@ -371,9 +372,10 @@ pub(in crate::store) async fn write_from_row(
             let value: Bson = record_bson(checkpoint)
                 .map_err(SandboxStoreError::Corrupt)
                 .map_err(ApplyError::Domain)?;
-            doc! { "$set": { FIELD: value } }
+            let lease = row.get("op_lease").unwrap_or(&Bson::Null);
+            doc! { "$set": { FIELD: value, LEASE_FIELD: lease } }
         }
-        None => doc! { "$unset": { FIELD: "" } },
+        None => doc! { "$unset": { FIELD: "", LEASE_FIELD: "" } },
     };
     write_metadata(store, current, row, update, session).await
 }
@@ -461,7 +463,7 @@ async fn reconcile(
             .as_ref()
             .filter(|saved| saved.update_id == next.update_id),
     ) {
-        scoped::require_checkpoint_replay_agent(expected, &agent, saved, next)?;
+        publication::require_checkpoint_replay(expected, &agent, &row, saved, next)?;
     }
     if super::super::agent_log_segments::read_format(&row)?.is_some()
         && actual.as_ref() != Some(next)

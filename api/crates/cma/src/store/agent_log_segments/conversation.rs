@@ -43,39 +43,6 @@ pub(in crate::store) async fn fence_checkpoint_writer(
         .await
 }
 
-pub(in crate::store) fn require_checkpoint_replay_agent(
-    expected: &Agent,
-    actual: &Agent,
-    saved: &AgentMessageCheckpoint,
-    request: &AgentMessageCheckpoint,
-) -> Result<(), SandboxStoreError> {
-    if expected.id != actual.id
-        || expected.created_at != actual.created_at
-        || expected.creation_key != actual.creation_key
-        || expected.creation_fingerprint != actual.creation_fingerprint
-        || expected.operation_fence() != actual.operation_fence()
-        || expected.operation_lease() != actual.operation_lease()
-        || expected.status != actual.status
-        || !actual.status.is_live()
-        || expected.requested_stop_reason != actual.requested_stop_reason
-        || expected.conversation.conversation_id != actual.conversation.conversation_id
-        || expected.conversation.runtime_generation != actual.conversation.runtime_generation
-        || expected.conversation.turn_timeout != actual.conversation.turn_timeout
-        || expected.conversation.active_turn != actual.conversation.active_turn
-        || !saved.matches(actual)
-        || (!request.outcome.turn_closed
-            && actual
-                .conversation
-                .turn_timeout
-                .as_ref()
-                .is_some_and(|timeout| timeout.blocks_dispatch()))
-        || (request.outcome.turn_closed && request.after_seq != actual.conversation.last_seq)
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
-}
-
 pub(in crate::store) async fn fence_checkpoint_replay(
     store: &MongoSandboxStore,
     expected: &Agent,
@@ -95,7 +62,8 @@ pub(in crate::store) async fn fence_checkpoint_replay(
         return Ok(());
     };
     let actual = read_agent(&row).map_err(ApplyError::Domain)?;
-    require_checkpoint_replay_agent(expected, &actual, &saved, next).map_err(ApplyError::Domain)?;
+    domain::publication::require_checkpoint_replay(expected, &actual, &row, &saved, next)
+        .map_err(ApplyError::Domain)?;
     // Write the observed Agent row so preemption and replay cannot both win.
     domain::checkpoint::write_metadata(
         store,

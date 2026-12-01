@@ -339,12 +339,32 @@ pub(super) mod mongo_cases {
                 only.outcome
             );
         }
-        let mut preempted = running.clone();
-        preempted.hydrate_operation_fence(running.operation_fence() + 1);
+        let filter = doc! {"_id":running.id.as_str()};
+        let advanced = replica
+            .agents
+            .update_one(
+                filter.clone(),
+                doc! {"$set":{"op_lease":{"op_fence":7_i64}}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(advanced.modified_count, 1);
         assert_eq!(
-            scoped::require_checkpoint_replay_agent(&running, &preempted, &only, &only),
+            replica
+                .commit_agent_message_update(
+                    running.clone(),
+                    Some(next.clone()),
+                    only.clone(),
+                    None
+                )
+                .await,
             Err(SandboxStoreError::Conflict),
         );
+        replica
+            .agents
+            .update_one(filter, doc! {"$unset":{"op_lease":""}})
+            .await
+            .unwrap();
         let at = layer2_core::now_rfc3339();
         let mut ready = running.clone();
         ready
