@@ -69,6 +69,27 @@ mod retired_runtime_tests;
 mod runtime_attachment_tests;
 mod sdk_conformance_tests;
 mod settings_replay_tests;
+
+mod lifecycle_mongo {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn settings_survive_reattachment_with_original_profile_and_open_receipt() {
+        super::settings_replay_tests::exercise_settings_replay().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_open_complete_lost_reply_one_session() {
+        super::settings_replay_tests::exercise_lost_open_reply().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_delete_during_open_never_resurrects() {
+        super::settings_replay_tests::exercise_delete_during_open().await;
+    }
+}
+
 mod sign_in_tests;
 mod skill_home;
 mod skill_material_tests;

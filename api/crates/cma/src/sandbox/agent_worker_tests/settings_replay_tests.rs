@@ -6,11 +6,8 @@ use layer2_core::{Authorization, Caller, Capability};
 use mongodb::bson::{doc, Document};
 use mongodb::Client;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
-async fn settings_survive_reattachment_with_original_profile_and_open_receipt() {
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
-    let fixture = Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
+pub(super) async fn exercise_settings_replay() {
+    let fixture = Fixture::new(test_client().await).await;
     let harness = &fixture.harness;
     let admitted = harness.admit("settings-replay", Vec::new()).await;
     assert_eq!(
@@ -67,5 +64,257 @@ async fn settings_survive_reattachment_with_original_profile_and_open_receipt() 
         attachment
     );
     assert!(harness.registry.resolve(&target).is_some());
+    fixture.database.drop().await.unwrap();
+}
+
+async fn test_client() -> Client {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("C3 requires a disposable MongoDB replica set");
+    Client::with_uri_str(&uri).await.unwrap()
+}
+
+pub(super) async fn exercise_lost_open_reply() {
+    use layer2_core::sandbox::SandboxEventKind;
+    use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
+
+    let fixture = Fixture::new(test_client().await).await;
+    let harness = &fixture.harness;
+    let agent = harness.admit("open-reply-loss", Vec::new()).await;
+    let lease = fixture.admitted_lease(&agent.id).await;
+    let key = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    harness
+        .backend
+        .lose_next_lifecycle_response(&harness.runtime, key.as_str());
+    assert_eq!(
+        fixture.run_startup(&agent.id).await,
+        ScheduleOutcome::Completed
+    );
+    assert_eq!(
+        harness.stored(&agent.id).await.status,
+        AgentStatus::Starting
+    );
+    let retry = fixture.admitted_lease(&agent.id).await;
+    assert_eq!(retry.deadline_at_ms, lease.deadline_at_ms);
+    assert_eq!(
+        retry.effect_keys(agent.id.as_str()),
+        lease.effect_keys(agent.id.as_str())
+    );
+
+    let agents = fixture.database.collection::<Document>("agents");
+    let filter = doc! {"_id": agent.id.as_str()};
+    let pending = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let pinned: OpenAgentCompletePayload = mongodb::bson::deserialize_from_document(
+        pending
+            .get_document("startup_open_payload")
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    assert_eq!(pinned.rt_op_id, key.as_str());
+    let digest = layer2_core::profiles::content_digest(&pinned).unwrap();
+    assert_eq!(
+        pending.get_str("startup_open_payload_sha256").unwrap(),
+        digest
+    );
+    let pinned_provenance = pending.get_document("startup_open_provenance").unwrap();
+    let provenance: MutationProvenance =
+        mongodb::bson::deserialize_from_document(pinned_provenance.clone()).unwrap();
+    assert_eq!(provenance.originating_fence, lease.originating_fence());
+    assert_eq!(
+        provenance.workspace_id.as_deref(),
+        Some(agent.workspace_id.as_str())
+    );
+    let ready_at =
+        mongodb::bson::DateTime::parse_rfc3339_str(pending.get_str("work_ready_at").unwrap())
+            .unwrap()
+            .timestamp_millis();
+    assert!(retry.lease_until_ms <= ready_at && ready_at <= lease.deadline_at_ms);
+
+    let first = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert_eq!(first.agents.len(), 1);
+    assert_eq!(first.worktrees.len(), 1);
+    // The receiver only drops this reply on a physical execution. Replaying
+    // the effect must still publish from its original retained receipt.
+    harness
+        .backend
+        .lose_next_lifecycle_response(&harness.runtime, key.as_str());
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            fixture.coordinator.maintain().await.unwrap();
+            if fixture.run_startup_if_due(&agent.id).await == Some(ScheduleOutcome::Completed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the original Open must reach its admitted retry");
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert_eq!(ready.conversation.runtime_generation, Some(1));
+    let persisted = agents.find_one(filter).await.unwrap().unwrap();
+    let receipt = persisted.get_document("startup_ready_receipt").unwrap();
+    assert_eq!(receipt.get_str("open_request_sha256").unwrap(), digest);
+    assert_eq!(
+        receipt.get_document("open_provenance").unwrap(),
+        pinned_provenance
+    );
+    assert!(!persisted.contains_key("startup_open_payload"));
+    assert!(!persisted.contains_key("startup_open_provenance"));
+
+    let native = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert_eq!(native.agents, first.agents);
+    assert_eq!(native.worktrees, first.worktrees);
+    let tree = harness
+        .store
+        .get_worktree(&ready.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tree.status, WorktreeStatus::Ready);
+    assert_eq!(tree.branch, first.worktrees.values().next().unwrap().branch);
+    assert_eq!(
+        ready.conversation.conversation_id.as_deref(),
+        first.agents.values().next().map(|id| id.0.as_ref())
+    );
+    let logs = harness.store.agent_log(&ready.id, 0, 32).await.unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    to: AgentStatus::Ready,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+    let events = harness
+        .store
+        .sandbox_events(&ready.sandbox_id, 0, 32)
+        .await
+        .unwrap();
+    let expected = SandboxEventKind::AgentStatusChanged {
+        agent_id: ready.id.clone(),
+        from: AgentStatus::Starting,
+        to: AgentStatus::Ready,
+    };
+    assert_eq!(
+        events.iter().filter(|event| event.kind == expected).count(),
+        1
+    );
+    assert!(harness.registry.resolve(&Harness::target(&ready)).is_some());
+    fixture.database.drop().await.unwrap();
+}
+
+pub(super) async fn exercise_delete_during_open() {
+    use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+    use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
+    use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::AgentControlResult;
+
+    let client = test_client().await;
+    let mut fixture = Fixture::new(client.clone()).await;
+    let store = fixture.harness.store.clone();
+    let ownership = Arc::new(
+        MongoAgentOwnership::open(&client, fixture.database.name())
+            .await
+            .unwrap(),
+    );
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: fixture.harness.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: fixture.harness.registry.clone(),
+            updates: fixture.harness.updates.clone(),
+            operations: AgentOperationService::new(store.clone(), fixture.harness.registry.clone()),
+        },
+        AgentWorkerConfig::new(fixture.coordinator.instance_id.clone(), DEPLOYMENT_ID)
+            .with_ownership(Some(fixture.coordinator.clone())),
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: worker.scoped_connections(store.clone()),
+            },
+            AgentStartupWrites::new(
+                client,
+                fixture.database.collection("agents"),
+                Arc::new(MongoAgentStartupCustody::new(store)),
+                ownership,
+            ),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+    fixture.harness.worker = worker;
+    let harness = &fixture.harness;
+    let agent = harness.admit("delete-during-open", Vec::new()).await;
+    let startup = fixture.admitted_lease(&agent.id).await;
+    let key = startup
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = harness
+        .backend
+        .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let opening = fixture.run_startup(&agent.id);
+        tokio::pin!(opening);
+        tokio::select! {
+            result = &mut opening => panic!("startup completed before its reply was released: {result:?}"),
+            settled = settled => settled.expect("the receiver must commit Open"),
+        }
+        let opened = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        assert_eq!(opened.agents.len(), 1);
+        assert_eq!(opened.worktrees.len(), 1);
+        let current = harness.stored(&agent.id).await;
+        assert_eq!(current.status, AgentStatus::Starting);
+        assert!(matches!(
+            harness.store.schedule_agent_delete(AgentDeleteRequest {
+                target: AgentControlTarget::from(&current),
+                requested_at: rfc3339_at(SystemTime::now()),
+            }).await.unwrap(),
+            AgentControlResult::Scheduled(agent) if agent.status == AgentStatus::Deleting
+        ));
+        let delete = fixture.admitted_lease(&agent.id).await;
+        assert_eq!(delete.op_kind, MajorOpKind::DeleteAgent);
+        assert!(delete.op_fence > startup.op_fence);
+        assert_eq!(fixture.run_startup(&agent.id).await, ScheduleOutcome::Completed);
+        let deleted = harness.stored(&agent.id).await;
+        assert_eq!(deleted.status, AgentStatus::Deleted);
+        release.send(()).expect("the Open reply must remain held");
+        assert_eq!(opening.await, ScheduleOutcome::Idle);
+        assert_eq!(harness.stored(&agent.id).await, deleted);
+    })
+    .await
+    .expect("Delete must settle before the delayed Open reply is received");
+
+    let deleted = harness.stored(&agent.id).await;
+    assert!(deleted.conversation.conversation_id.is_none());
+    let row = fixture
+        .database
+        .collection::<Document>("agents")
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(row.contains_key("agent_delete_finality"));
+    assert!(!row.contains_key("startup_ready_receipt"));
+    let tree = harness
+        .store
+        .get_worktree(&agent.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tree.status, WorktreeStatus::Removed);
+    let native = harness.backend.snapshot(&harness.runtime).await.unwrap();
+    assert!(native.agents.is_empty());
+    assert!(native.worktrees.is_empty());
     fixture.database.drop().await.unwrap();
 }
