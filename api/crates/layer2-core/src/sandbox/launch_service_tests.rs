@@ -3,7 +3,8 @@ use std::sync::Arc;
 use crate::profiles::store::InMemoryProfileStore;
 use crate::{Authorization, Caller, Capability, SandboxId, ServiceId, SubjectId};
 
-use super::lifecycle_test_support::{checkpoint, sandbox};
+use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
 use super::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxStore};
 use super::*;
 
@@ -20,16 +21,6 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
         ("create", Capability::CreateSandbox),
     ] {
         let failed = admit_failed(&store, suffix, &format!("launch-{suffix}"), |_| {}).await;
-        let runtime = failed.runtime.clone();
-        let identity = (
-            failed.id.clone(),
-            failed.owner.clone(),
-            failed.name.clone(),
-            failed.origin.clone(),
-            failed.profile.clone(),
-            failed.credential.clone(),
-            failed.lifecycle.clone(),
-        );
         let outcome = service
             .repair_service_grant_for_launch(
                 &caller("owner", [capability]),
@@ -43,53 +34,41 @@ async fn launch_authorities_repair_only_the_exact_post_install_failure() {
             outcome.disposition,
             SandboxLaunchCommandDisposition::Scheduled
         );
-        assert_eq!(outcome.sandbox.status, SandboxStatus::Provisioning);
-        assert_eq!(outcome.sandbox.failure, None);
-        assert_eq!(outcome.sandbox.runtime, runtime);
-        assert_eq!(
-            outcome.sandbox.work.step,
-            SandboxWorkStep::MintInitialCredential
-        );
-        assert_eq!(outcome.sandbox.work.attempts, 0);
-        assert_eq!(outcome.sandbox.work.lease, None);
-        assert_eq!(outcome.sandbox.revision, failed.revision + 1);
-        assert_eq!(
-            (
-                outcome.sandbox.id.clone(),
-                outcome.sandbox.owner.clone(),
-                outcome.sandbox.name.clone(),
-                outcome.sandbox.origin.clone(),
-                outcome.sandbox.profile.clone(),
-                outcome.sandbox.credential.clone(),
-                outcome.sandbox.lifecycle.clone(),
-            ),
-            identity
-        );
+        let lease = outcome.sandbox.operation_lease().unwrap();
+        failed
+            .validate_operation_successor(lease, MajorOpKind::ProvisionSandbox)
+            .unwrap();
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        let mut expected = failed;
+        expected.status = SandboxStatus::Provisioning;
+        expected.failure = None;
+        expected.revision += 1;
+        expected.updated_at.clone_from(&outcome.sandbox.updated_at);
+        expected.work.ready_at.clone_from(&expected.updated_at);
+        expected.hydrate_operation_lease(Some(lease.clone()));
+        assert_eq!(outcome.sandbox, expected);
     }
 }
 
 #[tokio::test]
-async fn launch_repair_preserves_legacy_unknown_runtime_generation() {
+async fn launch_repair_refuses_legacy_unknown_runtime_generation() {
     let (service, store) = fixture();
     let failed = admit_failed(&store, "legacy", "launch-legacy", |value| {
         value.runtime.as_mut().unwrap().provision_generation = None;
         value.lifecycle.runtime_generation_high_water = 0;
     })
     .await;
-    let repaired = service
-        .repair_service_grant_for_launch(
-            &caller("owner", [Capability::LaunchTriggers]),
-            &failed.id,
-            "launch-legacy",
-        )
-        .await
-        .unwrap();
     assert_eq!(
-        repaired.disposition,
-        SandboxLaunchCommandDisposition::Scheduled
+        service
+            .repair_service_grant_for_launch(
+                &caller("owner", [Capability::LaunchTriggers]),
+                &failed.id,
+                "launch-legacy",
+            )
+            .await,
+        Err(SandboxServiceError::InvalidState)
     );
-    assert_eq!(repaired.sandbox.runtime, failed.runtime);
-    assert_eq!(repaired.sandbox.lifecycle.runtime_generation_high_water, 0);
+    assert_eq!(store.get_sandbox(&failed.id).await.unwrap(), Some(failed));
 }
 
 #[tokio::test]
@@ -144,7 +123,7 @@ async fn launch_repair_authorizes_first_and_hides_foreign_sandboxes() {
 #[tokio::test]
 async fn launch_repair_rejects_every_non_worker_failure_shape() {
     let (service, store) = fixture();
-    let corruptions: [(&str, SandboxCorruption); 8] = [
+    let corruptions: [(&str, SandboxCorruption); 9] = [
         ("class", |value| {
             value.failure.as_mut().unwrap().class = "terminal_security".into();
         }),
@@ -156,11 +135,14 @@ async fn launch_repair_rejects_every_non_worker_failure_shape() {
             value.credential.sign_in = SandboxSignInState::Complete;
         }),
         ("work", |value| {
-            value.work.step = SandboxWorkStep::RunInstall;
+            value.work.attempts = 1;
         }),
+        ("execution", |value| value.work.execution = None),
         ("lifecycle", |value| value.lifecycle.next_authority = 2),
         ("replacement", |value| {
-            value.runtime.as_mut().unwrap().provision_generation = Some(2);
+            let runtime = value.runtime.as_mut().unwrap();
+            runtime.provision_generation = Some(2);
+            runtime.boot_id = None;
             value.lifecycle.runtime_generation_high_water = 2;
         }),
         ("highwater", |value| {
@@ -194,6 +176,10 @@ async fn launch_repair_replays_only_post_install_progress_and_active_completion(
         .repair_service_grant_for_launch(&owner, &failed.id, "launch-replay")
         .await
         .unwrap();
+    assert_eq!(
+        scheduled.disposition,
+        SandboxLaunchCommandDisposition::Scheduled
+    );
     let replay = service
         .repair_service_grant_for_launch(&owner, &failed.id, "launch-replay")
         .await
@@ -209,10 +195,6 @@ async fn launch_repair_replays_only_post_install_progress_and_active_completion(
     active.status = SandboxStatus::Active;
     active.credential = ready.credential;
     active.credential.reaches = vec![ServiceId::new("github")];
-    active
-        .work
-        .schedule(SandboxWorkStep::WaitForCredentialRotation, FAILED_AT.into());
-    active.updated_at = FAILED_AT.into();
     active.revision += 1;
     store
         .save_sandbox(active.revision - 1, active.clone())
@@ -335,8 +317,7 @@ async fn launch_revive_treats_an_active_owned_sandbox_as_satisfied() {
     active.id = SandboxId("sbx_launch_active_reuse".into());
     active.name = "launch-active-reuse".into();
     active.credential.reaches = vec![ServiceId::new("github")];
-    active.work =
-        SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, FAILED_AT.into());
+    active.work = SandboxWorkState::settled(FAILED_AT.into());
     active.revision = 1;
     store.create_sandbox(active.clone()).await.unwrap();
 
@@ -388,14 +369,27 @@ async fn admit_failed(
         detail: "github".into(),
     });
     failed.runtime = Some(RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("b".repeat(32)),
         runtime_id: format!("runtime-{suffix}"),
         runtime_version: "image-v1".into(),
         provision_generation: Some(1),
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
-    failed.work = SandboxWorkState::new(SandboxWorkStep::None, FAILED_AT.into());
+    failed.lifecycle.home = Some(Box::new(retained_launch_home(&failed.id)));
+    failed.work = SandboxWorkState::settled(FAILED_AT.into());
+    failed.work.execution = Some(ProvisioningExecution::default());
+    let admitted_at_ms =
+        i64::try_from(crate::seconds_from_rfc3339(CREATED_AT).unwrap()).unwrap() * 1000;
+    let lease = ActiveOpLease::successor(
+        failed.operation_lease(),
+        format!("fixture-provision-{suffix}"),
+        MajorOpKind::ProvisionSandbox,
+        "fixture-member".into(),
+        admitted_at_ms,
+    )
+    .unwrap();
+    failed.hydrate_operation_lease(Some(lease));
     failed.updated_at = FAILED_AT.into();
     failed.revision = 2;
     mutate(&mut failed);
@@ -412,7 +406,7 @@ async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
     let reaches = paused.credential.reaches.clone();
     paused.credential = sandbox().credential;
     paused.credential.reaches = reaches;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, FAILED_AT.into());
+    paused.work = SandboxWorkState::settled(FAILED_AT.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1, BOUND_AT));
     paused.updated_at = FAILED_AT.into();
     paused.revision = 2;
@@ -454,7 +448,7 @@ fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     value.credential.current = None;
     value.credential.pending = None;
     value.credential.revoke_debt.clear();
-    value.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, CREATED_AT.into());
+    value.work = SandboxWorkState::settled(CREATED_AT.into());
     value.lifecycle = Default::default();
     value.last_activity_at = CREATED_AT.into();
     value.created_at = CREATED_AT.into();
@@ -469,7 +463,7 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.name = format!("launch-{suffix}");
     value.status = SandboxStatus::Paused;
     value.runtime = None;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, FAILED_AT.into());
+    value.work = SandboxWorkState::settled(FAILED_AT.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2, BOUND_AT));
     value.revision = 1;
     value
