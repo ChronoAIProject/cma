@@ -68,9 +68,9 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         layer2_core::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| CommandLedgerError::Invalid)?;
         let mut filter = doc! {
-            "status": { "$in": ["queued", "in_progress", "waiting_action"] },
+            "status": super::records::work_scan_status_filter(),
             "_id": { "$type": "string" },
-            "$expr": { "$not": [super::reconcile_park::active()] },
+            "$expr": { "$not": [super::reconcile_park::blocks_discovery()] },
         };
         if self
             .empty_discovery
@@ -119,8 +119,16 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
                 .map_err(|_| CommandLedgerError::Corrupt)?;
             last = Some(id.to_owned());
             match super::records::read(&document) {
-                Ok(command) => items.push(command),
-                Err(CommandLedgerError::Corrupt) => {
+                Ok(command)
+                    if super::reconcile_park::stop_response_recheck(&document).is_none()
+                        || super::targeted_control::validate_retained_cancel(
+                            &document, &command,
+                        )
+                        .is_ok() =>
+                {
+                    items.push(command)
+                }
+                Ok(_) | Err(CommandLedgerError::Corrupt) => {
                     super::reconcile_park::malformed(self, &document).await?
                 }
                 Err(error) => return Err(error),

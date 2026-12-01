@@ -150,16 +150,14 @@ pub(super) fn validate_failure(
             .live_skills
             .last()
             .is_some_and(|skill| skill.status == AgentSkillInstallStatus::Pending)
-        {
-            if worktree.status != WorktreeStatus::Ready
+            && (worktree.status != WorktreeStatus::Ready
                 || current
                     .ready_at
                     .as_deref()
                     .and_then(seconds_from_rfc3339)
-                    .is_none()
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
+                    .is_none())
+        {
+            return Err(SandboxStoreError::Conflict);
         }
         let stage = match mutation.agent_logs.as_slice() {
             [AgentLogKind::InitialPreparationFailed { stage, .. }] => Some(*stage),

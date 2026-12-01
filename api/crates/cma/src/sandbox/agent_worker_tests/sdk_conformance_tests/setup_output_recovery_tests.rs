@@ -113,7 +113,7 @@ async fn exercise_setup_output_conflict() {
     send.send(event).await.unwrap();
     stale_recording.entered.notified().await;
 
-    let first_worker = command_worker_for_startup(&h, "setup-command").await;
+    let first_worker = command_worker_for_startup(h, "setup-command").await;
     let dispatch = tokio::spawn({
         let setup_id = setup_id.clone();
         let owner = owner.clone();
@@ -136,8 +136,8 @@ async fn exercise_setup_output_conflict() {
         )),
         authority,
     );
-    let (_, context) = projection_components(&h, None).await;
-    let command_worker = v2_tests::command_worker_for_live_registry(&h, context, "queued-append");
+    let (_, context) = projection_components(h, None).await;
+    let command_worker = v2_tests::command_worker_for_live_registry(h, context, "queued-append");
     let admitted = commands
         .admit(
             &v2_tests::context(&agent.owner),
