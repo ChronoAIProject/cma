@@ -117,6 +117,49 @@ fn require_cold_bootstrap_receipt(
     Ok(())
 }
 
+pub(super) fn bootstrap_credential(
+    sandbox: &Sandbox,
+    material: CredentialMaterial,
+) -> layer3_adapter::Result<CredentialPlan> {
+    if material.sandbox_id != sandbox.id
+        || material.owner != sandbox.owner
+        || material.source != sandbox.credential.source
+        || material.authority.generation != 1
+        || !material.matches_source()
+        || !material.matches_connection(sandbox)
+    {
+        return Err(AdapterError::Rejected(
+            "bootstrap credential custody does not match the admitted Sandbox".into(),
+        ));
+    }
+    if material.source.is_managed() {
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
+        let expected =
+            layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
+                .map_err(|_| AdapterError::Rejected("invalid admitted credential scope".into()))?;
+        if material.authority.grant_fingerprint != expected
+            || expiry.is_none_or(|expiry| {
+                expiry
+                    <= now
+                        .as_secs()
+                        .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
+            })
+        {
+            return Err(AdapterError::Rejected(
+                "bootstrap requires a current credential for the admitted scope".into(),
+            ));
+        }
+    }
+    Ok(CredentialPlan {
+        value: RuntimeCredential::new(material.value.expose()),
+        custody_generation: Some(material.authority.generation),
+        github_route: material.github_route,
+    })
+}
+
 /// The immutable profile keeps the qualified image selected by this creation
 /// operation even after the released runtime advances.
 pub(super) fn managed_desktop_creation_release(
@@ -194,44 +237,7 @@ impl SandboxWorker {
         workspace: WorkspacePlan,
         material: CredentialMaterial,
     ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
-        if material.sandbox_id != sandbox.id
-            || material.owner != sandbox.owner
-            || material.source != sandbox.credential.source
-            || !material.matches_source()
-            || !material.matches_connection(sandbox)
-        {
-            return Err(AdapterError::Rejected(
-                "bootstrap credential custody does not match the admitted Sandbox".into(),
-            ));
-        }
-        if material.source.is_managed() {
-            let now = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap_or_default();
-            let expiry = layer2_core::seconds_from_rfc3339(&material.authority.expires_at);
-            let expected =
-                layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
-                    .map_err(|_| {
-                        AdapterError::Rejected("invalid admitted credential scope".into())
-                    })?;
-            if material.authority.grant_fingerprint != expected
-                || expiry.is_none_or(|expiry| {
-                    expiry
-                        <= now
-                            .as_secs()
-                            .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
-                })
-            {
-                return Err(AdapterError::Rejected(
-                    "bootstrap requires a current credential for the admitted scope".into(),
-                ));
-            }
-        }
-        let credential = CredentialPlan {
-            value: RuntimeCredential::new(material.value.expose()),
-            custody_generation: Some(material.authority.generation),
-            github_route: material.github_route,
-        };
+        let credential = bootstrap_credential(sandbox, material)?;
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)?;
         let binding = sandbox
             .runtime

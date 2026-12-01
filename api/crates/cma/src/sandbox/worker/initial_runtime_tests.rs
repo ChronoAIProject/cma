@@ -27,7 +27,7 @@ use super::super::{
     SandboxWorkerDependencies,
 };
 use crate::sandbox::credential::{
-    CredentialError, CredentialMaterial, SandboxCredentialController,
+    CredentialError, CredentialMaterial, ManagedSandboxCredentials, SandboxCredentialController,
 };
 use crate::sandbox::live_agents::LiveAgentRegistry;
 
@@ -58,6 +58,36 @@ impl SandboxCredentialController for NoopCreds {
     async fn revoke(&self, _: &Sandbox, _: &str) -> Result<(), CredentialError> {
         unreachable!()
     }
+}
+
+#[test]
+fn cold_bootstrap_passes_only_the_original_supplied_key() {
+    use layer2_core::sandbox::{binding::ProvidedCredential, SandboxCredentialSource};
+
+    let mut sandbox = lifecycle_sandbox(None, None);
+    let original = ProvidedCredential::new("nyx_fixture_supplied_0000000000000001".into()).unwrap();
+    let same_scope_key =
+        ProvidedCredential::new("nyx_fixture_supplied_0000000000000002".into()).unwrap();
+    sandbox.credential.source = SandboxCredentialSource::Provided {
+        key_sha256: original.sha256(),
+    };
+    let material_for = |key| {
+        ManagedSandboxCredentials::provided_material(&sandbox.id, &sandbox.owner, &[], key).unwrap()
+    };
+    let material = material_for(&original);
+    let authority = material.authority.clone();
+    let plan = bootstrap_credential(&sandbox, material.clone()).unwrap();
+    assert_eq!(plan.value.expose(), original.expose());
+    assert_eq!(plan.custody_generation, Some(1));
+    assert_eq!(
+        authority.provider_key_id,
+        format!("provided-{}", original.sha256())
+    );
+
+    let mut mismatched = material;
+    mismatched.value = material_for(&same_scope_key).value;
+    assert!(bootstrap_credential(&sandbox, mismatched).is_err());
+    assert!(bootstrap_credential(&sandbox, material_for(&same_scope_key)).is_err());
 }
 
 #[test]
