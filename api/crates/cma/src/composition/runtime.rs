@@ -185,8 +185,6 @@ pub(super) fn lifecycle_config(
         workspace_prepare_observations: config.features.workspace_prepare_observations,
         ownership,
         runtime_loss_bounded_proof_enabled: config.features.runtime_loss_bounded_proof_enabled,
-        native_retirement_finality_enabled: config.features.native_retirement_finality_enabled,
-        native_retirement_capture_enabled: config.features.native_retirement_capture_enabled,
         parent_not_ready_pacing_enabled: config.features.parent_not_ready_pacing_enabled,
         inspection_refusal: config.runtime.inspection_refusal.clone(),
         startup_sibling_hold_enabled: config.features.startup_sibling_hold_enabled,

@@ -53,8 +53,6 @@ pub(crate) struct SandboxLifecycleConfig {
     pub workspace_prepare_observations: bool,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     pub runtime_loss_bounded_proof_enabled: bool,
-    pub native_retirement_finality_enabled: bool,
-    pub native_retirement_capture_enabled: bool,
     pub parent_not_ready_pacing_enabled: bool,
     pub inspection_refusal: Option<crate::config::InspectionRefusalControl>,
     pub startup_sibling_hold_enabled: bool,
@@ -96,7 +94,6 @@ pub(crate) struct SandboxLifecycleConfig {
 
 pub(crate) struct SandboxLifecycleComposition {
     inline_lifecycle: Option<crate::agent_lifecycle::LifecycleDrain>,
-    pub(crate) capture_drain: Option<crate::agent_lifecycle::LifecycleDrain>,
     pub(crate) reopen_worker: Arc<SandboxWorker>,
     warmup: super::warmup::LegacyWarmSandboxCleanup,
     reconciliation: SandboxReconciler,
@@ -128,10 +125,6 @@ impl SandboxLifecycleComposition {
             "lifecycle drain registered once"
         );
         self.inline_lifecycle = Some(drain);
-    }
-
-    pub(crate) fn enable_retirement_wakes(&mut self, store: Arc<MongoSandboxStore>) {
-        self.retirement_wakes = Some(SandboxScheduler::for_retirement_wakes(store));
     }
 
     pub(crate) fn new(
@@ -252,18 +245,6 @@ impl SandboxLifecycleComposition {
                 .with_replicas(config.renewable_work)
                 .with_prepare_observations(config.workspace_prepare_observations),
         );
-        let capture_delivery = (config.native_retirement_finality_enabled
-            && config.native_retirement_capture_enabled
-            && config.ownership.is_some())
-        .then(|| {
-            super::native_retirement_delivery::CaptureDelivery::new(
-                dependencies.store.clone(),
-                crate::store::DISCOVERY_BATCH,
-            )
-        });
-        let capture_drain = capture_delivery
-            .as_ref()
-            .map(|delivery| delivery.tasks.clone());
         let ownership_acquired = Arc::new(tokio::sync::Notify::new());
         if let Some(ownership) = &config.ownership {
             let registry_for_wake = Arc::clone(&dependencies.registry);
@@ -294,11 +275,6 @@ impl SandboxLifecycleComposition {
         agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
         agent_config.confirmed_open_close_enabled = config.confirmed_open_close_enabled;
         agent_config.inspection_refusal = config.inspection_refusal;
-        if config.native_retirement_finality_enabled {
-            agent_config.retirement_reporter = Some(dependencies.store.clone());
-        }
-        agent_config.capture_delivery = capture_delivery;
-        agent_config.native_retirement_finality_enabled = config.native_retirement_finality_enabled;
         let agent_worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: dependencies.store.clone(),
@@ -311,23 +287,6 @@ impl SandboxLifecycleComposition {
             agent_config,
         );
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
-        let mut retirement_finalizer =
-            super::native_retirement_finalizer::NativeRetirementFinalizer::new(
-                dependencies.store.clone(),
-                dependencies.adapter.clone(),
-                config.deployment_id.clone(),
-                dependencies.store.clone(),
-                config.native_retirement_finality_enabled,
-            )
-            .with_unreachable_probe(
-                config.native_retirement_finality_enabled
-                    && config.native_retirement_capture_enabled,
-            );
-        if config.native_retirement_finality_enabled {
-            retirement_finalizer = retirement_finalizer
-                .with_capture(dependencies.store.clone(), capture_drain.clone());
-        }
-        let retirement_finalizer = Arc::new(retirement_finalizer);
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
             config.deployment_id,
@@ -340,7 +299,6 @@ impl SandboxLifecycleComposition {
         .with_work_retry_policy(config.work_retry_policy_enabled)
         .with_native_create_retry(config.native_create_retry_enabled)
         .with_home_policy(config.home_policy);
-        sandbox_config.retirement_finalizer = Some(retirement_finalizer);
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
         sandbox_config.native_install_fallback_enabled = config.native_install_fallback_enabled;
@@ -371,7 +329,6 @@ impl SandboxLifecycleComposition {
 
         Ok(Self {
             inline_lifecycle: None,
-            capture_drain,
             reopen_worker: sandbox_worker.clone(),
             warmup,
             updates,
