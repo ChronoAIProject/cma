@@ -1521,6 +1521,12 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn recovery_receipt_refuses_stale_fence_and_superseded_phase() {
+        super::super::lifecycle_failure_clock_tests::assert_recovery_receipt_refuses_stale_fence_and_superseded_phase().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn terminal_write_rechecks_server_time_after_transaction_reads() {
         for (rollback, expire_lease) in [(false, false), (false, true), (true, true)] {
             let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;

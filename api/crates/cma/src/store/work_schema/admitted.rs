@@ -420,3 +420,49 @@ fn credential_delivery_due() -> Result<Document, SandboxStoreError> {
 fn discovery_unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
+
+pub(in crate::store) async fn check_recovery_fence(
+    store: &MongoSandboxStore,
+    scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+    ctx: &OperationContext,
+    guard: &layer2_core::sandbox::store::SandboxMutationGuard,
+) -> Result<(), crate::store::lifecycle_transaction::ApplyError> {
+    use crate::store::lifecycle_transaction::{guarded_error, ApplyError};
+    use cma_am_mongo_primitives::guarded::{FenceCheck, TransitionOutcome};
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    let refusal = || ApplyError::RecoveryRefused(TransitionOutcome::Superseded);
+    if ctx.sandbox_id != guard.sandbox_id
+        || ctx.resource != OperationResource::Sandbox
+        || ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
+        || ctx.lease.phase != OpExecPhase::Executing
+    {
+        return Err(refusal());
+    }
+    match scope
+        .check_lifecycle_fence(&store.sandboxes, ctx.resource_id(), ctx.lease.op_fence)
+        .await
+        .map_err(guarded_error)?
+    {
+        FenceCheck::Current => {}
+        FenceCheck::StaleFence => {
+            return Err(ApplyError::RecoveryRefused(TransitionOutcome::StaleFence));
+        }
+        FenceCheck::Superseded => return Err(refusal()),
+    }
+    let phase = sandbox_phase_filter("rotating", ctx, OpExecPhase::Executing, true)
+        .map_err(ApplyError::Domain)?;
+    let revision =
+        signed(guard.expected_revision, "Sandbox lifecycle revision").map_err(|_| refusal())?;
+    let exact = scope
+        .find_one(
+            &store.sandboxes,
+            doc! { "$and": [phase, doc! {
+                "revision": revision,
+                "owner": guard.owner.as_str(),
+                "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+            }] },
+        )
+        .await
+        .map_err(ApplyError::Driver)?;
+    exact.map(|_| ()).ok_or_else(refusal)
+}
