@@ -1,0 +1,273 @@
+//! Sandbox qualification catalog and predicates over scoped, independently sourced observations.
+
+mod catalog;
+mod retirement;
+mod transitions;
+
+pub use catalog::{cases, definitions, Case, Metric, Operation};
+pub use retirement::*;
+pub use transitions::*;
+
+use super::types::CaseClass;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Finding {
+    Failed(&'static str),
+    Blocked(&'static str),
+}
+
+type Evaluation = Result<(), Finding>;
+
+pub enum Observation<'a> {
+    Pause(&'a Pause<'a>),
+    Revive {
+        transition: &'a Revive<'a>,
+        invalid_child: Option<&'a str>,
+    },
+    ReviveTimeout(&'a ReviveTimeout<'a>),
+    Update(&'a Update<'a>),
+    PausedUpdateFirstTimeout {
+        revive: &'a ReviveTimeout<'a>,
+        followup_intent_cleared: bool,
+        target_attempts: u64,
+    },
+    Retire {
+        retirement: &'a Retirement<'a>,
+        unavailable_runtime: bool,
+        recreation: Option<&'a Recreation<'a>>,
+        signed_ingress: Option<&'a SignedIngress<'a>>,
+    },
+    Erase(&'a Erasure<'a>),
+    Outbox(&'a OutboxAlert<'a>),
+}
+
+/// Evaluate observations after the common evidence reader verifies scope and provenance.
+pub fn validate(
+    case: &Case,
+    observation: Observation<'_>,
+    compound_cap_resolved: bool,
+) -> Evaluation {
+    use Operation::*;
+
+    if case.class == CaseClass::Conformance {
+        return Err(Finding::Blocked("operation_replay_witness"));
+    }
+    let fault = case.class == CaseClass::Fault;
+    match (case.operation, case.variant, observation) {
+        (ManualPause | IdlePause, _, Observation::Pause(pause)) => {
+            check_pause(pause, case.operation == IdlePause, fault)
+        }
+        (ManualRevive, "revive_pending_timeout", Observation::ReviveTimeout(revive)) => {
+            check_revive_timeout(revive, false)
+        }
+        (MessageRevive, "revive_message_timeout", Observation::ReviveTimeout(revive)) => {
+            check_revive_timeout(revive, true)
+        }
+        (
+            ManualRevive | MessageRevive,
+            "revive_manual"
+            | "revive_message"
+            | "revive_original_after_release"
+            | "revive_one_session_invalid",
+            Observation::Revive {
+                transition,
+                invalid_child,
+            },
+        ) => {
+            let invalid_child = if case.variant == "revive_one_session_invalid" {
+                Some(invalid_child.ok_or(Finding::Blocked("revive_invalid_child_identity"))?)
+            } else {
+                None
+            };
+            check_revive(
+                transition,
+                case.variant == "revive_original_after_release",
+                invalid_child,
+            )
+        }
+        (
+            PausedUpdate,
+            "update_paused_first_timeout",
+            Observation::PausedUpdateFirstTimeout {
+                revive,
+                followup_intent_cleared,
+                target_attempts,
+            },
+        ) => check_paused_update_first_timeout(revive, followup_intent_cleared, target_attempts),
+        (ActiveUpdate | PausedUpdate, variant, Observation::Update(update)) => {
+            let expected = match variant {
+                "update_active" | "update_paused" => UpdateOutcome::TargetActive,
+                "update_bad_start" | "update_bad_handshake" | "update_paused_bad_target" => {
+                    UpdateOutcome::OriginalActive
+                }
+                "update_old_image_timeout" => UpdateOutcome::FallbackPaused,
+                _ => return Err(Finding::Blocked("sandbox_case_observation")),
+            };
+            check_update(
+                update,
+                case.operation == PausedUpdate,
+                expected,
+                compound_cap_resolved,
+            )
+        }
+        (
+            Retire,
+            variant,
+            Observation::Retire {
+                retirement,
+                unavailable_runtime,
+                recreation,
+                signed_ingress,
+            },
+        ) => {
+            let predecessor = match variant {
+                "retire_provisioning" => "provisioning",
+                "retire_paused" => "paused",
+                "retire_rotating" => "rotating",
+                "retire_reviving" => "reviving",
+                "retire_failed" => "failed",
+                _ => "active",
+            };
+            check_retirement(retirement, predecessor, fault)?;
+            match variant {
+                "retire_unavailable" => {
+                    require(unavailable_runtime, "retirement_runtime_unavailable")
+                }
+                "retire_immediate_recreate" => check_recreation(
+                    retirement,
+                    recreation.ok_or(Finding::Blocked("retirement_replacement_witness"))?,
+                ),
+                "retire_bound_sandbox" => check_signed_ingress(
+                    retirement,
+                    signed_ingress.ok_or(Finding::Blocked("retirement_signed_ingress_witness"))?,
+                ),
+                _ => Ok(()),
+            }
+        }
+        (EraseAccount, _, Observation::Erase(erasure)) => check_erasure(erasure),
+        (ObserveOutbox, _, Observation::Outbox(alert)) => check_outbox_alert(alert),
+        _ => Err(Finding::Blocked("sandbox_case_observation")),
+    }
+}
+
+fn require(condition: bool, rule: &'static str) -> Evaluation {
+    if condition {
+        Ok(())
+    } else {
+        Err(Finding::Failed(rule))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TimeWindow {
+    earliest_ns: i128,
+    latest_ns: i128,
+}
+
+impl TimeWindow {
+    /// Supply the conservative bounds from one common clock or an aligned pair.
+    pub fn new(earliest_ns: i128, latest_ns: i128) -> Option<Self> {
+        (earliest_ns <= latest_ns).then_some(Self {
+            earliest_ns,
+            latest_ns,
+        })
+    }
+
+    fn before(self, next: Self, linked: bool, rule: &'static str) -> Evaluation {
+        if next.latest_ns <= self.earliest_ns {
+            return Err(Finding::Failed(rule));
+        }
+        if self.latest_ns < next.earliest_ns || linked {
+            Ok(())
+        } else {
+            Err(Finding::Blocked(rule))
+        }
+    }
+
+    fn elapsed_upper(self, end: Self, rule: &'static str) -> Result<Duration, Finding> {
+        self.before(end, false, rule)?;
+        let nanos = end
+            .latest_ns
+            .checked_sub(self.earliest_ns)
+            .and_then(|nanos| u64::try_from(nanos).ok())
+            .ok_or(Finding::Blocked(rule))?;
+        Ok(Duration::from_nanos(nanos))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Elapsed {
+    pub lower: Duration,
+    pub upper: Duration,
+}
+
+impl Elapsed {
+    fn within(self, lower: Duration, upper: Duration, rule: &'static str) -> Evaluation {
+        require(
+            self.lower <= self.upper && self.lower >= lower && self.upper <= upper,
+            rule,
+        )
+    }
+}
+
+/// An operation, fence and affected runtime generation obtained from the witness.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Authority<'a> {
+    pub operation: &'a str,
+    pub fence: u64,
+    pub generation: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AuthorityEvent<'a> {
+    pub authority: Authority<'a>,
+    pub time: TimeWindow,
+    pub observation: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ConsumedPhysicalProof<'a> {
+    pub authority: Authority<'a>,
+    pub physical_observation: &'a str,
+    pub terminal_observation: &'a str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rollback<'a> {
+    pub entered: AuthorityEvent<'a>,
+    pub physical_quiescence: AuthorityEvent<'a>,
+    pub committed: AuthorityEvent<'a>,
+    /// An authoritative commit record that identifies the consumed physical proof.
+    pub consumed_proof: Option<ConsumedPhysicalProof<'a>>,
+}
+
+pub fn check_rollback(rollback: &Rollback<'_>) -> Evaluation {
+    let Rollback {
+        entered,
+        physical_quiescence,
+        committed,
+        consumed_proof,
+    } = *rollback;
+    require(
+        entered.authority == physical_quiescence.authority
+            && entered.authority == committed.authority,
+        "rollback_authority",
+    )?;
+    entered.time.before(
+        physical_quiescence.time,
+        false,
+        "fencing_before_physical_proof",
+    )?;
+    let linked = consumed_proof.is_some_and(|proof| {
+        proof.authority == committed.authority
+            && proof.physical_observation == physical_quiescence.observation
+            && proof.terminal_observation == committed.observation
+    });
+    physical_quiescence
+        .time
+        .before(committed.time, linked, "physical_before_rollback_commit")
+}
+
+#[cfg(test)]
+mod tests;
