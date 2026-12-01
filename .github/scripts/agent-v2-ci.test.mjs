@@ -17,6 +17,10 @@ const config = readFileSync(
   new URL("../../web/e2e/agent-v2.config.ts", import.meta.url),
   "utf8",
 );
+const usageConfig = readFileSync(
+  new URL("../../web/e2e/usage.config.ts", import.meta.url),
+  "utf8",
+);
 const agentInvocation =
   "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts";
 const usageInvocation = "npx playwright test --config e2e/usage.config.ts";
@@ -25,7 +29,7 @@ const measuredUsage =
 const afterSetup = "!cancelled() && steps.browser_install.outcome == 'success'";
 const agentEvidence = "${{ runner.temp }}/cma-agent-v2";
 
-function verify(workflow, suite) {
+function verify(workflow, suite, usageSuite = usageConfig) {
   const job = jobWith(
     workflow,
     (step) => step.id === "agent_v2",
@@ -97,11 +101,17 @@ function verify(workflow, suite) {
     "agent-v2-queued-edit.check.ts",
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
+    "agent-concrete-models.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
       "LOCAL selection must retain " + file,
     );
+  const usageMatches = usageSuite.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
+  assert.ok(
+    usageMatches?.includes("'operations-activity-recorded-time.check.ts'"),
+    "LOCAL selection must retain the Activity recorded-time suite",
+  );
   for (const contract of [
     /workers: 1/,
     /retries: 0/,
@@ -157,4 +167,17 @@ test("omitting a test family, retrying or reusing another preview fails the cont
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])
     assert.throws(() => verify(workflow, config.replace(from, to)));
+});
+
+test("dropping either Activity or concrete-model coverage fails the contract", () => {
+  assert.throws(() =>
+    verify(workflow, config.replace("'agent-concrete-models.check.ts'", "")),
+  );
+  assert.throws(() =>
+    verify(
+      workflow,
+      config,
+      usageConfig.replace("'operations-activity-recorded-time.check.ts'", ""),
+    ),
+  );
 });

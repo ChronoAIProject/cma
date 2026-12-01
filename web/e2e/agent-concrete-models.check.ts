@@ -85,7 +85,8 @@ for (const theme of ['light', 'dark']) {
 
           await menu.getByRole('menuitemradio', { name: selected.label }).click();
           await expect(chip).toHaveText(`${selected.label} High`);
-          await apply.click();
+          await expect(model).toBeFocused();
+          await apply.press('Enter');
           await expect(summary).toHaveText(`${selected.label} · High`);
           expect(updates).toEqual([{ ...originalSettings, model: selected.id }]);
           expect(fixture.writes).toEqual([]);
@@ -122,6 +123,16 @@ for (const theme of ['light', 'dark']) {
             selected.label,
           );
           expect(updates).toHaveLength(1);
+          await menu
+            .getByRole('menuitemradio', { name: defaultModel.label, exact: true })
+            .press('Enter');
+          await expect(model).toBeFocused();
+          await apply.press('Enter');
+          await expect(summary).toHaveText(`${defaultModel.label} · High`);
+          expect(updates).toEqual([
+            { ...originalSettings, model: selected.id },
+            { ...originalSettings, model: defaultModel.id },
+          ]);
           expect(fixture.writes).toHaveLength(1);
           expect(fixture.boundary.unexpected).toEqual([]);
           expect(fixture.boundary.errors).toEqual([]);
