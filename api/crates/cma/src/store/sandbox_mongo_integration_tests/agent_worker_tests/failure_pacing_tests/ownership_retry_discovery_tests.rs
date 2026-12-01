@@ -324,16 +324,29 @@ async fn ownership_retry_hint_final_claim_rechecks_committed_hint_after_stale_pr
     for hint_first in [true, false] {
         let (client, name, store, agent, authority, observed) = fixture("retry_claim").await;
         assert_eq!(store.preflight(&agent.id).await, AdvisoryDecision::Proceed);
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
         let mut next = agent.clone();
         next.work.lease = None;
-        let now = layer2_core::rfc3339_at(SystemTime::now());
-        next.work
-            .claim(
-                "next".into(),
-                &now,
-                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
-            )
-            .unwrap();
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let lease = match agent.operation_lease() {
+            Some(current) => current
+                .take_over("next".into(), now_ms.max(current.lease_until_ms))
+                .unwrap(),
+            None => {
+                let mut lease = ActiveOpLease::successor(
+                    None,
+                    format!("retry-claim:{}", agent.id),
+                    MajorOpKind::StartAgent,
+                    "next".into(),
+                    now_ms,
+                )
+                .unwrap();
+                lease.op_fence = agent.operation_fence().checked_add(1).unwrap();
+                lease
+            }
+        };
+        next.hydrate_operation_lease(Some(lease));
         next.revision += 1;
         if hint_first {
             assert_eq!(observed.write().await, HintWriteResult::Recorded);

@@ -133,10 +133,9 @@ impl RetainedRuntimeService {
             target_config_digest: release.config_digest.clone(),
             journal_recovery: proposal.journal_recovery,
         };
-        let mut planned = sandbox;
         // The actual admission rereads and write-fences the complete Agent and Workspace sets.
-        planned
-            .begin_retained_runtime_transition(request.clone(), &[], layer2_core::now_rfc3339())
+        sandbox
+            .validate_retained_runtime_transition(&request, &[])
             .map_err(|_| CanaryRefusal::Conflict)?;
         Ok(request)
     }
