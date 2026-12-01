@@ -1,11 +1,16 @@
 //! Synthetic provider API and receiving-runtime bytes; production ownership transport is unchanged.
 use futures_util::{SinkExt, StreamExt};
 use l3::hosted::{
-    HostedBackend, HostedControlTransport, InMemoryHostedBackend, LegacyReceiverImage,
-    NativeRuntimeTransport, ProviderHostedControlTransport,
+    HostedBackend, HostedControlTransport, HostedMutation, HostedMutationReceipt,
+    InMemoryHostedBackend, NativeRuntimeTransport, ProviderHostedControlTransport,
 };
+use l3::owner_protocol::{
+    OwnerConfirmation, TransportOwner, OWNER_HEADER, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
+};
+use l3::wire::v4::{ControlRequest, ControlResponse, StopAgentReceipt};
 use layer3_adapter as l3;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -25,6 +30,14 @@ pub(super) struct Backend(
 
 #[async_trait::async_trait]
 impl HostedBackend for Backend {
+    async fn exchange_mutation(
+        &self,
+        handle: &l3::RuntimeHandle,
+        request: &HostedMutation,
+    ) -> l3::Result<HostedMutationReceipt> {
+        self.0.exchange_mutation(handle, request).await
+    }
+
     async fn adopt(
         &self,
         handle: &l3::RuntimeHandle,
@@ -34,6 +47,7 @@ impl HostedBackend for Backend {
             .exchange(handle, l3::wire::RequestFrame::Resources)
             .await?;
         let meta = &request.metadata;
+        self.0.bind_runtime(handle, &meta["cma/sandbox"]).await?;
         Ok(Some(l3::RuntimeObservation {
             handle: handle.clone(),
             sandbox_id: meta["cma/sandbox"].clone(),
@@ -60,43 +74,22 @@ impl HostedBackend for Backend {
     ) -> l3::Result<l3::wire::ResponseFrame> {
         self.0.exchange(handle, request).await
     }
-    async fn open_agent(
+    async fn attach_agent(
         &self,
-        handle: &l3::RuntimeHandle,
-        launch: l3::wire::FencedRequest<l3::AgentLaunch>,
-        resume: Option<String>,
-        settings: l3::hosted::HostedAgentOpenSettings,
+        _handle: &l3::RuntimeHandle,
+        _slot: &l3::AgentSlot,
+        _authority_fence: u64,
+        conversation: &str,
+        _cwd: &str,
+        _settings: l3::hosted::HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<l3::ConversationUpdate>,
-    ) -> l3::Result<(
-        l3::ConversationChannel,
-        l3::wire::FencedReceipt<l3::wire::AgentOpenReceipt>,
-    )> {
-        let Some(conversation) = resume else {
-            return self
-                .1
-                .open_agent(handle, launch, None, settings, updates)
-                .await;
-        };
-        let request = launch.request;
+    ) -> l3::Result<l3::ConversationChannel> {
         // Keep the retained output stream alive until the worker detaches.
         tokio::spawn(async move { updates.closed().await });
-        Ok((
-            l3::ConversationChannel {
-                input: l3::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
-                conversation_id: Some(conversation.clone()),
-            },
-            l3::wire::FencedReceipt::new(
-                launch.authority_fence,
-                l3::wire::AgentOpenReceipt {
-                    operation_id: request.operation_id,
-                    request_sha256: request.request_sha256,
-                    agent_id: request.agent_id,
-                    cwd: request.cwd,
-                    home: request.home,
-                    conversation_id: Some(conversation),
-                },
-            ),
-        ))
+        Ok(l3::ConversationChannel {
+            input: l3::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+            conversation_id: Some(conversation.to_owned()),
+        })
     }
     async fn teardown(&self, handle: &l3::RuntimeHandle) -> l3::Result<()> {
         self.1.teardown(handle).await
@@ -111,14 +104,28 @@ pub(super) struct Counts {
     acp: AtomicUsize,
     revoke: AtomicUsize,
     pub(super) cleanup: AtomicBool,
-    restarted: AtomicBool,
     repaired: AtomicBool,
     hold_first_close: AtomicBool,
     close_received: tokio::sync::Notify,
     close_reply: tokio::sync::Notify,
-    close_receipt: std::sync::Mutex<Option<l3::wire::AgentCloseReceipt>>,
+    close_receipt: std::sync::Mutex<Option<StopAgentReceipt>>,
     closes: AtomicUsize,
-    pub(super) replace_after_revocation: AtomicBool,
+    owners: std::sync::Mutex<BTreeMap<String, ReceiverOwner>>,
+}
+
+#[derive(Default)]
+struct ReceiverOwner {
+    challenges: BTreeMap<String, TransportOwner>,
+    high_water: Option<TransportOwner>,
+    revoked: bool,
+}
+
+impl ReceiverOwner {
+    fn admits(&self, owner: &TransportOwner) -> bool {
+        self.high_water.as_ref().is_none_or(|current| {
+            current.epoch < owner.epoch || (current == owner && !self.revoked)
+        })
+    }
 }
 
 pub(super) struct Runtime {
@@ -134,13 +141,6 @@ impl Drop for Runtime {
 
 impl Runtime {
     pub(super) async fn start(failure: &'static str) -> Self {
-        Self::start_with_legacy_compatibility(failure, false).await
-    }
-
-    pub(super) async fn start_with_legacy_compatibility(
-        failure: &'static str,
-        enabled: bool,
-    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let mut config = kube::Config::new(format!("http://{address}").parse().unwrap());
@@ -163,21 +163,12 @@ impl Runtime {
             "fixture",
         )
         .unwrap();
-        let legacy_image = enabled.then(|| {
-            LegacyReceiverImage::from_reviewed_mapping(
-                format!("ghcr.io/fixture/runtime@sha256:{}", "1".repeat(64)),
-                legacy_config_digest(),
-                "bc8cd8bf0f585446a37d3bd50a8e3df2d6d06e6e",
-            )
-            .unwrap()
-        });
         let transport = Arc::new(
             ProviderHostedControlTransport::for_agent_sandbox_with_transport(
                 client,
                 NativeRuntimeTransport::KubernetesExec,
             )
-            .unwrap()
-            .with_legacy_receiver_image(legacy_image),
+            .unwrap(),
         );
         let counts = Arc::new(Counts::default());
         let observed = counts.clone();
@@ -243,10 +234,6 @@ impl Runtime {
     }
 }
 
-fn legacy_config_digest() -> String {
-    format!("sha256:{}", "2".repeat(64))
-}
-
 async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: &str) {
     let mut peek = vec![0; 64 * 1024];
     let header = loop {
@@ -268,11 +255,6 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
         } else {
             assert!(header.lines().next().unwrap().contains("/pods?"));
             let hash = "claimed".bytes().fold(2_166_136_261u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619));
-            let restarted = counts.restarted.load(Ordering::SeqCst);
-            let image = match failure {
-                "receiverless" | "receiverless_confirm_ambiguous" => legacy_config_digest(),
-                _ => "sha256:runtime".into(),
-            };
             json!({"apiVersion":"v1", "kind":"PodList", "metadata":{"resourceVersion":"8"}, "items":[{
                 "metadata":{"name":"claimed-pod", "namespace":"fixture", "uid":"original-pod",
                     "labels":{"cma/control-plane":"fixture", "agents.x-k8s.io/sandbox-name-hash":format!("{hash:08x}")},
@@ -280,9 +262,9 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
                         "name":"claimed", "uid":"sandbox-uid", "controller":true}]},
                 "spec":{"containers":[{"name":"runtime"}]},
                 "status":{"phase":"Running", "podIP":"10.0.0.1", "conditions":[{"type":"Ready", "status":"True"}],
-                    "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":image,
-                        "ready":true, "restartCount":usize::from(restarted),
-                        "containerID":if restarted {"containerd://replacement"} else {"containerd://original"},
+                    "containerStatuses":[{"name":"runtime", "image":"runtime", "imageID":"sha256:runtime",
+                        "ready":true, "restartCount":0,
+                        "containerID":"containerd://original",
                         "state":{"running":{"startedAt":"2000-01-01T00:00:00Z"}}}]}}]})
         }.to_string();
         socket
@@ -336,9 +318,7 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
     let (code, reply) = if path.contains("/challenge ") {
         counts.challenge.fetch_add(1, Ordering::SeqCst);
         match failure {
-            "capability_missing" | "receiverless" | "receiverless_unknown_image" => {
-                (404, json!({}))
-            }
+            "capability_missing" => (404, json!({})),
             "challenge_protocol_mismatch" => (
                 200,
                 json!({"protocol":2, "nonce":uuid::Uuid::new_v4(), "valid_for_ms":10000}),
@@ -351,15 +331,9 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
                 200,
                 json!({"protocol":2, "nonce":"malformed", "valid_for_ms":10000}),
             ),
-            "auth" if counts.repaired.load(Ordering::SeqCst) => (
-                200,
-                json!({"protocol":1, "nonce":uuid::Uuid::new_v4(), "valid_for_ms":10000}),
-            ),
+            "auth" if counts.repaired.load(Ordering::SeqCst) => challenge(&body, &counts),
             "auth" => (403, json!({})),
-            "confirm_ambiguous" | "receiverless_confirm_ambiguous" => (
-                200,
-                json!({"protocol":1, "nonce":uuid::Uuid::new_v4(), "valid_for_ms":10000}),
-            ),
+            "confirm_ambiguous" => challenge(&body, &counts),
             "timeout" => {
                 std::future::pending::<()>().await;
                 unreachable!()
@@ -368,32 +342,39 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
         }
     } else if path.contains("/revoke ") {
         counts.revoke.fetch_add(1, Ordering::SeqCst);
-        if counts.replace_after_revocation.load(Ordering::SeqCst) {
-            counts.restarted.store(true, Ordering::SeqCst);
-        }
-        (
-            if failure.starts_with("receiverless") {
-                404
-            } else if counts.cleanup.load(Ordering::SeqCst) {
-                200
-            } else {
-                403
-            },
-            json!({"protocol":1, "owner":serde_json::from_slice::<Value>(&body).unwrap()}),
-        )
+        revoke(&body, &counts)
     } else {
         let repaired = counts.repaired.load(Ordering::SeqCst);
         if path.contains("/confirm ") {
             counts.confirm.fetch_add(1, Ordering::SeqCst);
-            if !repaired {
-                return;
+            let request: OwnerConfirmation = serde_json::from_slice(&body).unwrap();
+            let installed = {
+                let mut owners = counts.owners.lock().unwrap();
+                let state = owners.entry(request.owner.agent_id.clone()).or_default();
+                let challenged = state.challenges.remove(&request.nonce);
+                if challenged.as_ref() == Some(&request.owner) && state.admits(&request.owner) {
+                    state.high_water = Some(request.owner.clone());
+                    state.revoked = false;
+                    true
+                } else {
+                    false
+                }
+            };
+            if !installed {
+                (409, json!({}))
+            } else {
+                if !repaired {
+                    return;
+                }
+                (
+                    200,
+                    json!({"protocol": OWNER_PROTOCOL_VERSION, "owner": request.owner}),
+                )
             }
-            let request = serde_json::from_slice::<Value>(&body).unwrap();
-            (200, json!({"protocol": 1, "owner": request["owner"]}))
         } else if path.contains("/runtime/control ") {
             counts.control.fetch_add(1, Ordering::SeqCst);
             if repaired {
-                (200, json!(repair_response(&body, &counts).await))
+                repair_response(&head, &body, &counts).await
             } else {
                 (500, json!({}))
             }
@@ -410,6 +391,49 @@ async fn serve(mut socket: tokio::net::TcpStream, counts: Arc<Counts>, failure: 
             .send(Message::Binary(b"\x03{\"status\":\"Success\"}".to_vec()))
             .await;
     }
+}
+
+fn challenge(bytes: &[u8], counts: &Counts) -> (u16, Value) {
+    let owner: TransportOwner = serde_json::from_slice(bytes).unwrap();
+    let mut owners = counts.owners.lock().unwrap();
+    let state = owners.entry(owner.agent_id.clone()).or_default();
+    if !state.admits(&owner) {
+        return (409, json!({}));
+    }
+    let nonce = uuid::Uuid::new_v4().to_string();
+    state.challenges.insert(nonce.clone(), owner);
+    (
+        200,
+        json!({
+            "protocol": OWNER_PROTOCOL_VERSION,
+            "nonce": nonce,
+            "valid_for_ms": RECEIVER_LEASE_MS,
+        }),
+    )
+}
+
+fn revoke(bytes: &[u8], counts: &Counts) -> (u16, Value) {
+    if !counts.cleanup.load(Ordering::SeqCst) {
+        return (403, json!({}));
+    }
+    let owner: TransportOwner = serde_json::from_slice(bytes).unwrap();
+    let mut owners = counts.owners.lock().unwrap();
+    let state = owners.entry(owner.agent_id.clone()).or_default();
+    match state.high_water.as_ref() {
+        Some(current) if owner.epoch < current.epoch => {}
+        Some(current) if owner.epoch == current.epoch && &owner != current => {
+            return (409, json!({}));
+        }
+        _ => {
+            state.high_water = Some(owner.clone());
+            state.revoked = true;
+            state.challenges.clear();
+        }
+    }
+    (
+        200,
+        json!({"protocol": OWNER_PROTOCOL_VERSION, "owner": owner}),
+    )
 }
 
 fn response(status: u16, body: &str) -> String {
@@ -438,9 +462,53 @@ impl l3::HomeVolumeStore for Home {
     }
 }
 
-async fn repair_response(bytes: &[u8], counts: &Counts) -> l3::wire::ResponseFrame {
-    use l3::wire::{AgentCloseReceipt, FencedReceipt, RequestFrame, ResponseFrame};
-    match serde_json::from_slice::<RequestFrame>(bytes).unwrap() {
+async fn repair_response(head: &str, bytes: &[u8], counts: &Counts) -> (u16, Value) {
+    use l3::wire::{FencedReceipt, RequestFrame, ResponseFrame};
+    if let Ok(ControlRequest::StopAgent(stop)) = serde_json::from_slice(bytes) {
+        let owner = head.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(OWNER_HEADER)
+                .then(|| TransportOwner::from_header(value.trim()).unwrap())
+        });
+        let current = counts
+            .owners
+            .lock()
+            .unwrap()
+            .get(stop.request.slot.as_str())
+            .is_some_and(|state| {
+                !state.revoked && state.high_water.is_some() && state.high_water == owner
+            });
+        if !current {
+            return (409, json!({}));
+        }
+        let receipt = StopAgentReceipt {
+            rt_op_id: stop.request.rt_op_id,
+            slot: stop.request.slot,
+            live_processes: 0,
+        };
+        {
+            let mut durable = counts.close_receipt.lock().unwrap();
+            if let Some(previous) = &*durable {
+                assert_eq!(previous, &receipt);
+            } else {
+                *durable = Some(receipt.clone());
+            }
+        }
+        if counts.closes.fetch_add(1, Ordering::SeqCst) == 0
+            && counts.hold_first_close.load(Ordering::SeqCst)
+        {
+            counts.close_received.notify_one();
+            counts.close_reply.notified().await;
+        }
+        return (
+            200,
+            json!(ControlResponse::StopAgent(FencedReceipt::new(
+                stop.authority_fence,
+                receipt
+            ))),
+        );
+    }
+    let response = match serde_json::from_slice::<RequestFrame>(bytes).unwrap() {
         RequestFrame::Resources => ResponseFrame::Resources(Default::default()),
         RequestFrame::RuntimeStatus(request) => ResponseFrame::RuntimeStatus(l3::RuntimeStatus {
             agent_browser: false,
@@ -462,31 +530,10 @@ async fn repair_response(bytes: &[u8], counts: &Counts) -> l3::wire::ResponseFra
             restore_pending: false,
             agent_processes: 1,
         }),
-        RequestFrame::CloseAgent(close) => {
-            let receipt = AgentCloseReceipt {
-                operation_id: close.request.operation_id,
-                request_sha256: close.request.request_sha256,
-                agent_id: close.request.agent_id,
-            };
-            {
-                let mut durable = counts.close_receipt.lock().unwrap();
-                if let Some(previous) = &*durable {
-                    assert_eq!(previous, &receipt);
-                } else {
-                    *durable = Some(receipt.clone());
-                }
-            }
-            if counts.closes.fetch_add(1, Ordering::SeqCst) == 0
-                && counts.hold_first_close.load(Ordering::SeqCst)
-            {
-                counts.close_received.notify_one();
-                counts.close_reply.notified().await;
-            }
-            ResponseFrame::CloseAgent(FencedReceipt::new(close.authority_fence, receipt))
-        }
         other => panic!(
             "unexpected repaired runtime request: {:?}",
             other.operation()
         ),
-    }
+    };
+    (200, json!(response))
 }
