@@ -89,8 +89,10 @@ async function fixture(family = "cma_access") {
     headers: family === "cmaeg" ? [] : [{ name: "Authorization", value: "Bearer original-open-fixture" }] }] };
   const bridges = [];
   async function connect(nativePath = binary) {
+    const receiver = "11111111-1111-4111-8111-" + String(bridges.length + 1).padStart(12, "0");
     const bridge = processRpc(process.execPath, [program], {
-      cwd: directory, env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: nativePath },
+      cwd: directory, env: { PATH: process.env.PATH, CODEX_HOME: home, CODEX_PATH: nativePath,
+        CMA_BRIDGE_STREAM_ID: receiver, CMA_SLOT_OPERATION: "1".padStart(64, "0") },
     });
     bridges.push(bridge);
     await bridge.call("initialize", { protocolVersion: 1, clientCapabilities: {} });

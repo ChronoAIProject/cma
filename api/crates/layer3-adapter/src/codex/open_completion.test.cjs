@@ -14,8 +14,10 @@ const digest = params => "v1:" + createHash("sha256").update(canonical({
 const request = () => ({ cwd: "/fixture", mcpServers: [{ name: "cma_access", type: "http",
   url: "http://127.0.0.1:3210/mcp", headers: [{ name: "Authorization", value: "Bearer open-fixture" }] }] });
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+const fixtureReceiver = "11111111-1111-4111-8111-111111111111";
+const fixtureOperation = "1".padStart(64, "0");
 
-function fixture() {
+function fixture(receiver = fixtureReceiver, operation = fixtureOperation) {
   const native = new Map(), generations = new Map(), closing = new Set();
   let serial = 0;
   const state = { alive: true, configNames: new Set(), inventory: null, nativeCalls: 0, reads: 0 };
@@ -31,7 +33,21 @@ function fixture() {
         return state.inventory ?? { data: [...native.keys()], nextCursor: null };
       } },
     } };
-  const proof = createOpenCompletionRuntime(require, agent, () => state.alive);
+  const previousReceiver = process.env.CMA_BRIDGE_STREAM_ID;
+  const previousOperation = process.env.CMA_SLOT_OPERATION;
+  let proof;
+  try {
+    if (receiver === null) delete process.env.CMA_BRIDGE_STREAM_ID;
+    else process.env.CMA_BRIDGE_STREAM_ID = receiver;
+    if (operation === null) delete process.env.CMA_SLOT_OPERATION;
+    else process.env.CMA_SLOT_OPERATION = operation;
+    proof = createOpenCompletionRuntime(require, agent, () => state.alive);
+  } finally {
+    if (previousReceiver === undefined) delete process.env.CMA_BRIDGE_STREAM_ID;
+    else process.env.CMA_BRIDGE_STREAM_ID = previousReceiver;
+    if (previousOperation === undefined) delete process.env.CMA_SLOT_OPERATION;
+    else process.env.CMA_SLOT_OPERATION = previousOperation;
+  }
   const read = (id, params, challenge = "fixture_challenge_1234") => proof.read({
     sessionId: id, bindingDigest: digest(params), challenge,
   });
@@ -61,6 +77,22 @@ function fixture() {
   }
   return { state, agent, proof, read, open, native, generations, closing };
 }
+
+test("Open completion is bound to the admitted operation and receiver", async () => {
+  const f = fixture(), params = request();
+  const { sessionId } = await f.open("new", params);
+  const receipt = f.read(sessionId, params);
+  assert.equal(receipt.processNonce, fixtureReceiver);
+  assert.match(receipt.openGeneration, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  for (const [receiver, operation] of [[null, fixtureOperation], [fixtureReceiver, null],
+    ["invalid-receiver", fixtureOperation], [fixtureReceiver, "unadmitted"]]) {
+    const unbound = fixture(receiver, operation);
+    const { sessionId } = await unbound.open("new", params);
+    assert.equal(unbound.read(sessionId, params).complete, false);
+    assert.throws(() => unbound.proof.current({ challenge: "fixture_challenge_1234" }),
+      /Authenticated Bridge incarnation is unavailable/);
+  }
+});
 
 test("open completion patch is pinned, reversible, and wired after full outer setup", () => {
   const installed = require("./deferred_session_metadata.cjs").withoutDeferredSessionMetadata(

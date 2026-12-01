@@ -1,11 +1,13 @@
 //! Add one skill without rewriting the home or replacing any existing entry.
 use crate::{
+    agent_skill_upgrade::tree,
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
     paths::{path_is_directory, safe_component},
 };
 use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use std::{
+    fs::File,
     io::Write as _,
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
@@ -102,31 +104,63 @@ fn preflight(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Resu
     }
 }
 
-pub(crate) fn recover(
+#[cfg(test)]
+fn recover(
     config: &RuntimeConfig,
     request: &AgentSkillInstallRequest,
 ) -> Result<Option<AgentSkillInstallReceipt>> {
     validate(request)?;
-    let path = root(config, request)?.join(&request.skill.id);
-    match std::fs::symlink_metadata(&path) {
+    let path = root(config, request)?;
+    let parent = tree::directory(&path)?;
+    let Some((receipt, target)) = recover_open(&parent, request)? else {
+        return Ok(None);
+    };
+    verify_replay(&Stage::evidence(config, request), &parent, &target)?;
+    require_live_target(&path, &parent, &request.skill.id, &target)?;
+    Ok(Some(receipt))
+}
+
+fn verify_replay(evidence: &Path, parent: &File, target: &File) -> Result<()> {
+    let (published, _) = Stage::verify_publication(evidence, parent, target)?;
+    if !published && Stage::has_preparation(evidence)? {
+        return Err(rejected(
+            "prepared skill lacks verified publication evidence",
+        ));
+    }
+    Ok(())
+}
+
+fn recover_open(
+    parent: &File,
+    request: &AgentSkillInstallRequest,
+) -> Result<Option<(AgentSkillInstallReceipt, File)>> {
+    let target = match crate::agent_attachment::open_at(
+        parent,
+        &request.skill.id,
+        libc::O_RDONLY | libc::O_DIRECTORY,
+        0,
+    ) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_error(error)),
-        Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {}
-        Ok(_) => return Err(rejected("skill destination is not a real directory")),
-    }
-    let marker = path.join(MARKER);
-    let metadata = std::fs::symlink_metadata(&marker)
-        .map_err(|_| rejected("existing skill has no matching install receipt"))?;
-    if !metadata.is_file() || metadata.is_symlink() || metadata.len() > 4096 {
-        return Err(rejected("invalid skill install receipt"));
-    }
-    let receipt: AgentSkillInstallReceipt =
-        serde_json::from_slice(&std::fs::read(marker).map_err(io_error)?)
-            .map_err(|_| rejected("invalid skill install receipt"))?;
+        Err(_) => return Err(rejected("skill destination is not a real directory")),
+        Ok(directory) => directory,
+    };
+    let receipt = tree::read_receipt(&target)
+        .map_err(|_| rejected("invalid skill install receipt"))?
+        .ok_or_else(|| rejected("existing skill has no matching install receipt"))?;
     if !receipt.matches(request) {
         return Err(rejected("existing skill belongs to another installation"));
     }
-    Ok(Some(receipt))
+    Ok(Some((receipt, target)))
+}
+
+pub(super) fn require_live_target(
+    path: &Path,
+    parent: &File,
+    name: &str,
+    target: &File,
+) -> Result<()> {
+    tree::require_directory(&tree::directory(path)?, parent)?;
+    tree::require_child(parent, name, target)
 }
 
 #[cfg(test)]
@@ -150,12 +184,17 @@ pub(crate) async fn install_guarded(
         return crate::agent_skill_upgrade::install_guarded(config, client, request, check).await;
     }
     let parent = root(config, request)?;
+    let installed = tree::directory(&parent)?;
     let prefix = format!(".cma-skill-{}", request.request_sha256);
     let evidence = Stage::evidence(config, request);
-    if let Some(receipt) = recover(config, request)? {
+    if let Some((receipt, target)) = recover_open(&installed, request)? {
+        verify_replay(&evidence, &installed, &target)?;
         if let Ok(Some(stage)) = Stage::read(config, &evidence, &parent, &prefix) {
             let _ = stage.clean(&evidence);
         }
+        check()?;
+        require_live_target(&parent, &installed, &request.skill.id, &target)?;
+        Stage::finish_search(&evidence)?;
         return Ok(receipt);
     }
     if let Some(stage) = Stage::read(config, &evidence, &parent, &prefix)? {
@@ -163,11 +202,18 @@ pub(crate) async fn install_guarded(
     }
     let target = parent.join(&request.skill.id);
     let reservation = Stage::reserve(config, &evidence, &parent, &prefix)?;
+    reservation.require_parent(&installed)?;
     let result = prepare_and_publish(config, client, request, check, &reservation, &target).await;
     if let Err(error) = reservation.clean(&evidence) {
         tracing::warn!(code = %error.code, "skill stage cleanup refused");
     }
-    result
+    let (receipt, candidate) = result?;
+    Stage::finish_search(&evidence)?;
+    if tree::read_receipt(&candidate)?.as_ref() != Some(&receipt) {
+        return Err(rejected("skill publication receipt changed"));
+    }
+    require_live_target(&parent, &installed, &request.skill.id, &candidate)?;
+    Ok(receipt)
 }
 
 async fn prepare_and_publish(
@@ -177,7 +223,7 @@ async fn prepare_and_publish(
     check: &(impl Fn() -> Result<()> + Sync),
     reservation: &Stage,
     target: &Path,
-) -> Result<AgentSkillInstallReceipt> {
+) -> Result<(AgentSkillInstallReceipt, File)> {
     let candidate = crate::agent_skill_upgrade::install_staged_archive(
         config,
         client,
@@ -194,7 +240,7 @@ async fn prepare_and_publish(
     check()?;
     reservation.require_current()?;
     reservation.publish("candidate", &candidate, target)?;
-    Ok(receipt)
+    Ok((receipt, candidate))
 }
 
 pub(crate) fn write_receipt(
@@ -274,6 +320,18 @@ pub(super) fn rejected(detail: &str) -> RuntimeError {
 /// Publish a complete record in the private runtime state directory. A crash
 /// can leave a pending file, which the same operation rewrites on retry.
 pub(crate) fn publish_record(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_record(path, bytes, rename_new)
+}
+
+pub(super) fn replace_record(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_record(path, bytes, |pending, path| std::fs::rename(pending, path))
+}
+
+fn write_record(
+    path: &Path,
+    bytes: &[u8],
+    commit: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -296,7 +354,7 @@ pub(crate) fn publish_record(path: &Path, bytes: &[u8]) -> Result<()> {
     file.set_len(0).map_err(io_error)?;
     file.write_all(bytes).map_err(io_error)?;
     file.sync_all().map_err(io_error)?;
-    rename_new(&pending, path).map_err(io_error)?;
+    commit(&pending, path).map_err(io_error)?;
     crate::fs_durability::sync_parent(path).map_err(io_error)
 }
 

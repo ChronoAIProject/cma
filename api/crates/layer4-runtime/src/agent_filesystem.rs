@@ -259,7 +259,7 @@ fn write_with_mode_change(
                 Err(error) => Some(Err(io_error(error))),
             }
         })
-        .ok_or_else(conflict)??;
+        .ok_or_else(crate::agent_attachment::staging_exhausted)??;
     let result = (|| {
         stage.write_all(&bytes).map_err(io_error)?;
         if let Some(original) = &verified {

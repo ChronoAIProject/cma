@@ -5,7 +5,7 @@ const { withoutNativeBoundDispatch } = require("./native_bound_dispatch.cjs");
 const { bridgePath } = require("./persist_conversations.cjs");
 const { createPromptOutputBuffer } = require("./prompt_output_buffer.cjs");
 
-const sourceSha256 = "e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484";
+const sourceSha256 = "70b84a7486f4edf7524d9f7423caaea736fb9402677d6e330e42223449e560b8";
 
 const state = `    const activePrompt = this.trackActivePrompt(params.sessionId);`;
 const guardedState = state + `

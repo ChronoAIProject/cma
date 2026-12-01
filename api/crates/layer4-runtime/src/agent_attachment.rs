@@ -5,6 +5,7 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
@@ -241,7 +242,7 @@ impl Stage {
                 Err(error) => return Err(io_error(error)),
             }
         }
-        Err(conflict())
+        Err(staging_exhausted())
     }
 
     #[cfg(test)]
@@ -267,10 +268,28 @@ impl Stage {
 }
 
 pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
-    (0..=u64::MAX).map(move |attempt| match attempt {
-        0 => prefix.clone(),
-        _ => format!("{prefix}-{attempt}"),
-    })
+    static NEXT_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
+    let start = NEXT_RANGE.fetch_add(STAGING_PROBES, Ordering::Relaxed);
+    (0..STAGING_PROBES)
+        .chain((start..=usize::MAX).take(STAGING_PROBES))
+        .map(move |attempt| staging_name(&prefix, attempt))
+}
+
+pub(crate) fn staging_exhausted() -> RuntimeError {
+    RuntimeError::unavailable(
+        "staging_names_occupied",
+        "the current staging name search range is occupied; retry the operation",
+    )
+}
+
+pub(crate) const STAGING_PROBES: usize = 64;
+
+pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
+    if attempt == 0 {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}-{attempt}")
+    }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -358,6 +377,12 @@ fn equal_upload_skips_live_and_abandoned_stages_then_replays_the_published_recei
     std::fs::create_dir(&abandoned).unwrap();
     std::fs::write(abandoned.join(&request.name), b"unknown partial").unwrap();
 
+    for attempt in 2..2 * STAGING_PROBES {
+        std::fs::create_dir(directory_path.join(staging_name(&prefix, attempt))).unwrap();
+    }
+    let error = publish(&root, &request, bytes).unwrap_err();
+    assert!(error.retryable);
+    assert!(!directory_path.join(&request.attachment_id).exists());
     let receipt = publish(&root, &request, bytes).unwrap();
     assert_eq!(publish(&root, &request, bytes).unwrap(), receipt);
     assert_eq!(
