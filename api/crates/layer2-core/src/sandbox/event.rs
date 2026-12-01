@@ -382,6 +382,9 @@ pub enum SandboxEventKind {
     Failed {
         failure: TypedFailure,
     },
+    /// Retained wire evidence validated by the persistence reader.
+    #[serde(untagged, skip_deserializing)]
+    Historical(serde_json::Value),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
