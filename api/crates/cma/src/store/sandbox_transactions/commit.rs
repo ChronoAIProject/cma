@@ -7,12 +7,12 @@ mod operation_claims {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
     use crate::store::transaction_terminal::GuardedTerminal;
     use cma_am_mongo_primitives::guarded::{
-        FenceCheck, PreemptionOutcome, check_fence, preempt_with_fence,
+        check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome,
     };
     use mongodb::bson;
 
     use super::super::sandbox_save::operation_phase::{
-        MongoSandboxPhases, guarded_error, unavailable,
+        guarded_error, unavailable, MongoSandboxPhases,
     };
 
     impl MongoSandboxPhases<'_> {

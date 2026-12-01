@@ -8,8 +8,8 @@ pub(in crate::store) mod operation_phase {
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
     };
-    use crate::store::work_schema::sandbox_phase_filter;
     use crate::store::transaction_terminal::GuardedTerminal;
+    use crate::store::work_schema::sandbox_phase_filter;
     use cma_am_mongo_primitives::guarded::{
         check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
     };
@@ -272,23 +272,24 @@ pub(in crate::store) mod operation_phase {
                 FenceCheck::Superseded => Confirmed::Superseded,
                 FenceCheck::Current => Confirmed::Applied(()),
             };
-            let result = if matches!(check, Confirmed::Applied(())) {
-                let mut predicate = self.filters(ctx, OpExecPhase::Executing, true)?;
-                predicate.insert("$and", [doc! {
+            let result =
+                if matches!(check, Confirmed::Applied(())) {
+                    let mut predicate = self.filters(ctx, OpExecPhase::Executing, true)?;
+                    predicate.insert("$and", [doc! {
                     "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
                 }]);
-                self.write_phase_where(
-                    ctx,
-                    &mut session,
-                    predicate,
-                    doc! { "$set": {
-                        RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
-                    } },
-                )
-                .await?
-            } else {
-                check
-            };
+                    self.write_phase_where(
+                        ctx,
+                        &mut session,
+                        predicate,
+                        doc! { "$set": {
+                            RETRY_AT: ready_at_ms, "op_attempt": i64::from(next.attempt),
+                        } },
+                    )
+                    .await?
+                } else {
+                    check
+                };
             if !matches!(result, Confirmed::Applied(())) {
                 session.abort_guarded().await.map_err(unavailable)?;
                 return Ok(result);
