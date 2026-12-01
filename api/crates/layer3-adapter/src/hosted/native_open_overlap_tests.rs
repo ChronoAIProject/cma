@@ -202,3 +202,144 @@ async fn native_open_wrong_success_fence_refuses_before_websocket() {
     fixture.transport.retire(&handle()).await.unwrap();
     fixture.drained().await;
 }
+
+#[tokio::test]
+async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
+    use super::super::super::open::{attachment_settings, open_fixture, serve_retained_open};
+    for mode in [
+        NativeRuntimeTransport::KubernetesPortforward,
+        NativeRuntimeTransport::KubernetesExec,
+    ] {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let fixture = Fixture::start(Mode::Forward(listener.local_addr().unwrap()), mode).await;
+            let token = fixture.endpoint().await.control_token().unwrap().to_owned();
+            let (request, receipt) = open_fixture();
+            let expected = request.clone();
+            let retained = receipt.receipt.clone();
+            let server = tokio::spawn(async move {
+                let retained = serve_open_replay(&listener, &token, expected, retained).await;
+                serve_retained_open(&listener, &token, &retained).await;
+            });
+            let handle = handle();
+            let transport = fixture.transport.as_ref();
+            transport
+                .bind_runtime(&handle, "logical-sandbox")
+                .await
+                .unwrap();
+            let original = HostedMutation::OpenComplete(request.clone());
+            let replay = HostedMutation::OpenComplete(FencedRequest {
+                authority_fence: 8,
+                ..request
+            });
+            assert!(matches!(
+                transport.exchange_mutation(&handle, &original).await,
+                Err(AdapterError::Unavailable(_))
+            ));
+            assert_eq!(
+                transport.exchange_mutation(&handle, &original).await,
+                Err(AdapterError::StaleFence { current_fence: 8 })
+            );
+            for _ in 0..2 {
+                assert!(matches!(
+                    transport.exchange_mutation(&handle, &replay).await,
+                    Err(AdapterError::Rejected(_))
+                ));
+            }
+            assert_eq!(
+                transport.exchange_mutation(&handle, &replay).await.unwrap(),
+                HostedMutationReceipt::OpenComplete(FencedReceipt::new(8, receipt.receipt.clone()))
+            );
+            let (updates, mut received) = tokio::sync::mpsc::channel(8);
+            let attached = transport
+                .attach_agent(
+                    &handle,
+                    &receipt.receipt.resources.agent_id,
+                    8,
+                    receipt.receipt.conversation_id.0.as_ref(),
+                    &receipt.receipt.resources.worktree_path,
+                    attachment_settings(),
+                    updates,
+                )
+                .await
+                .unwrap();
+            assert_eq!(attached.conversation_id.as_deref(), Some("conversation-1"));
+            for cursor in 1..=3 {
+                let crate::ConversationUpdate::RuntimeOutput { receipt, update } =
+                    received.recv().await.unwrap()
+                else {
+                    panic!("expected retained output");
+                };
+                assert_eq!(receipt.source.cursor, cursor);
+                assert_eq!(update.is_some(), cursor == 3);
+                receipt.acknowledge().await.unwrap();
+            }
+            server.await.unwrap();
+            transport.retire(&handle).await.unwrap();
+            fixture.drained().await;
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{mode:?} open replay timed out"));
+    }
+}
+
+async fn serve_open_replay(
+    listener: &tokio::net::TcpListener,
+    token: &str,
+    mut expected: crate::wire::v4::OpenAgentCompleteRequest,
+    receipt: crate::wire::v4::OpenAgentCompleteReceipt,
+) -> crate::wire::v4::OpenAgentCompleteReceipt {
+    use crate::wire::v4::{MutationRefusal, OPEN_AGENT_COMPLETE_PATH};
+    let mut recorded = BTreeMap::new();
+    for (attempt, fence) in [7, 7, 8, 8, 8].into_iter().enumerate() {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let request = runtime_fixture::read_request(&mut stream).await.unwrap();
+        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            headers.lines().next().unwrap(),
+            format!("POST {OPEN_AGENT_COMPLETE_PATH} HTTP/1.1")
+        );
+        assert!(headers
+            .lines()
+            .any(|line| line.split_once(": ").is_some_and(|(key, value)| {
+                key.eq_ignore_ascii_case("x-cma-runtime-token") && value == token
+            })));
+        let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
+        expected.authority_fence = fence;
+        assert_eq!(request, expected);
+        let key = request.request.rt_op_id;
+        if attempt == 0 {
+            assert!(recorded.insert(key, receipt.clone()).is_none());
+            stream.shutdown().await.unwrap();
+            continue;
+        }
+        let mut replay = recorded.get(&key).unwrap().clone();
+        let (status, body) = match attempt {
+            1 => (
+                "409 Conflict",
+                serde_json::to_vec(&MutationRefusal::StaleFence { current_fence: 8 }).unwrap(),
+            ),
+            2 => ("200 OK", b"malformed".to_vec()),
+            3 => {
+                replay.resources.agent_id = AgentSlot::new("different-agent");
+                (
+                    "200 OK",
+                    serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
+                )
+            }
+            _ => (
+                "200 OK",
+                serde_json::to_vec(&FencedReceipt::new(fence, replay)).unwrap(),
+            ),
+        };
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(headers.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        stream.shutdown().await.unwrap();
+    }
+    assert_eq!(recorded.len(), 1);
+    recorded.into_values().next().unwrap()
+}
