@@ -16,6 +16,7 @@ export default defineConfig({
     'documents-markdown-round-trip.check.ts',
     'documents-outline.check.ts',
     'documents-quota.check.ts',
+    'documents-paste.check.ts',
     'documents-saved-export.check.ts',
     'documents-read-failure.check.ts',
     'documents-editor-validation.check.ts',
