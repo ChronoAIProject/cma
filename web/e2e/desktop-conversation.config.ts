@@ -18,6 +18,7 @@ export default defineConfig({
     'agent-setup-exit.check.ts',
     'computer-guidance.check.ts',
     'task-help.check.ts',
+    'command-search-selection.check.ts',
   ],
   workers: 1,
   retries: 0,
