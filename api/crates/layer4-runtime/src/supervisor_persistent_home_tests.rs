@@ -8,8 +8,8 @@ use layer3_adapter::runtime_bootstrap::{
 use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeResponse, ControlRequest, ControlResponse,
     InitializeWorkspacePayload, InitializeWorkspaceResponse, RestoreAndReopenBatchPayload,
-    RestoreAndReopenBatchResponse, RotateCredentialPayload, BOOTSTRAP_RUNTIME_PATH,
-    INITIALIZE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
+    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, RotateCredentialPayload,
+    BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
@@ -64,6 +64,14 @@ impl Fixture {
         Supervisor::start(self.config.clone(), SupervisorBoundary::default())
             .await
             .unwrap()
+    }
+
+    fn tombstone(&self, path: PathBuf, incarnation_id: &str) -> RetainedDirectoryTombstone {
+        RetainedDirectoryTombstone {
+            home_identity: self.config.home_identity.clone().unwrap(),
+            incarnation_id: incarnation_id.into(),
+            path: path.to_str().unwrap().into(),
+        }
     }
 }
 
@@ -168,7 +176,10 @@ async fn initialize(
     submit(supervisor, INITIALIZE_WORKSPACE_PATH, &request).await
 }
 
-fn reopen_payload(sequence: u64, tombstones: Vec<String>) -> RestoreAndReopenBatchPayload {
+fn reopen_payload(
+    sequence: u64,
+    tombstones: Vec<RetainedDirectoryTombstone>,
+) -> RestoreAndReopenBatchPayload {
     RestoreAndReopenBatchPayload {
         rt_op_id: effect_id(sequence),
         credential: test_credential(),
@@ -265,14 +276,10 @@ async fn retained_home_reopen_replays_without_replacing_subsequent_edits() {
     );
     let _: InitializeWorkspaceResponse = receipt(initialize(&restarted, 1).await);
     let mut changed = payload;
-    changed.pending_dir_tombstones.push(
-        fixture
-            .config
-            .home
-            .join("new-workspace")
-            .to_string_lossy()
-            .into_owned(),
-    );
+    changed.pending_dir_tombstones.push(fixture.tombstone(
+        fixture.config.home.join("new-workspace"),
+        "retired-workspace",
+    ));
     let request = fenced_v4(&restarted, 2, 2, None, changed);
     let rejected = submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
     assert_eq!(rejected.1["code"], "runtime_mutation_replay_mismatch");
@@ -293,7 +300,10 @@ async fn invalid_reopen_request_cannot_publish_credential_or_touch_foreign_files
     let before = status(restarted.dispatch(fixture.status()).await);
     assert!(before.installation_ready);
     assert!(!before.credential_ready);
-    let invalid = reopen_payload(2, vec![outside.to_string_lossy().into_owned()]);
+    let invalid = reopen_payload(
+        2,
+        vec![fixture.tombstone(outside.clone(), "foreign-workspace")],
+    );
     let refused = submit(
         &restarted,
         RESTORE_AND_REOPEN_BATCH_PATH,
