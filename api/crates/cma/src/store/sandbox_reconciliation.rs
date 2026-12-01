@@ -1,7 +1,9 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+#[cfg(test)]
 use futures_util::TryStreamExt;
+use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{
     validate_sandbox_runtime_loss_request, Page, PageRequest, ReconciliationHomeReservation,
     ReconciliationSandbox, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
@@ -12,6 +14,7 @@ use mongodb::bson::doc;
 use mongodb::error::{ErrorKind, WriteFailure};
 use sha2::{Digest, Sha256};
 
+use self::reconciliation::{authority_page, shard_filter};
 use super::native_retirement_action::RetirementAction;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, wait_for_reconciliation, CommitOutcome,
@@ -146,7 +149,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
             Ok(Some(reservation)) => reservation,
             Ok(None) => return Ok(false),
             Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, &id, &error) => {
-                return Ok(true)
+                return Ok(true);
             }
             Err(error) => return Err(error),
         };
@@ -187,7 +190,7 @@ impl SandboxReconciliationStore for MongoSandboxStore {
             Ok(Some(reservation)) => reservation,
             Ok(None) => return Ok(false),
             Err(error) if self.hold_corrupt_reservation(&self.warm_sandboxes, id, &error) => {
-                return Ok(true)
+                return Ok(true);
             }
             Err(error) => return Err(error),
         };
@@ -203,59 +206,90 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         &self,
         page: &PageRequest,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        authority_page(self, doc! {}, page, false).await
+    }
+
+    async fn sandbox_runtime_authority_in(
+        &self,
+        scope: &WorkScope<'_>,
+        page: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        if !scope.accepts_cursor(page) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let page = &page.after;
         if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
-        let mut filter = doc! {};
-        if let Some(cursor) = &page.cursor {
-            filter.insert("_id", doc! { "$gt": cursor });
+        if scope.buckets.is_empty() {
+            return Ok(Page {
+                items: Vec::new(),
+                next: None,
+            });
         }
-        let mut cursor = self
-            .sandboxes
-            .find(super::sandbox_quarantine::exclude(
-                crate::store::work_schema::query(filter),
-            ))
-            .sort(doc! { "_id": 1 })
-            .limit(if self.startup_document_containment {
-                0
-            } else {
-                i64::from(page.limit) + 1
-            })
+        authority_page(self, shard_filter(scope), page, true).await
+    }
+
+    async fn sandbox_maintenance_candidates_in(
+        &self,
+        scope: &WorkScope<'_>,
+        page: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<layer2_core::SandboxId>, SandboxStoreError> {
+        if !scope.accepts_cursor(page) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let page = &page.after;
+        if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        if scope.buckets.is_empty() {
+            return Ok(Page {
+                items: Vec::new(),
+                next: None,
+            });
+        }
+        let mut filter = shard_filter(scope);
+        filter.insert("status", doc! { "$in": ["active", "paused"] });
+        let page = authority_page(self, filter, page, true).await?;
+        Ok(Page {
+            items: page.items.into_iter().map(|sandbox| sandbox.id).collect(),
+            next: page.next,
+        })
+    }
+
+    async fn claim_global_reconciliation(
+        &self,
+        deployment: &str,
+        scope: &WorkScope<'_>,
+    ) -> Result<Option<u64>, SandboxStoreError> {
+        reconciliation::claim_global(self, deployment, scope).await
+    }
+
+    async fn has_due_sandbox_operation(
+        &self,
+        scope: &WorkScope<'_>,
+        id: &layer2_core::SandboxId,
+    ) -> Result<bool, SandboxStoreError> {
+        let shard = layer2_core::sandbox_shard_id(id.as_str());
+        if scope.buckets.binary_search(&shard).is_err() {
+            return Ok(false);
+        }
+        self.read_admitted_sandbox_operation(id, shard)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let mut items = Vec::new();
-        while let Some(document) = cursor
-            .try_next()
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        {
-            if self.startup_document_containment {
-                if let Some(sandbox) =
-                    super::sandbox_quarantine::retained(&self.sandboxes, document)
-                        .await
-                        .map_err(SandboxStoreError::Unavailable)?
-                {
-                    items.push(sandbox);
-                    if items.len() > usize::from(page.limit) {
-                        break;
-                    }
-                }
-            } else {
-                items.push(read_sandbox(&document)?);
-            }
-        }
-        let has_more = items.len() > usize::from(page.limit);
-        if has_more {
-            items.pop();
-        }
-        let next = has_more.then(|| {
-            items
-                .last()
-                .expect("bounded runtime authority page has a last item")
-                .id
-                .to_string()
-        });
-        Ok(Page { items, next })
+            .map(|context| context.is_some())
+    }
+
+    fn wake_sandbox_executor(&self) {
+        self.sandbox_admitted.notify_one();
+    }
+
+    async fn confirm_global_reconciliation(
+        &self,
+        deployment: &str,
+        scope: &WorkScope<'_>,
+        fence: u64,
+    ) -> Result<bool, SandboxStoreError> {
+        reconciliation::confirm_global(self, deployment, scope, fence).await
     }
 
     async fn recover_runtime_loss(
