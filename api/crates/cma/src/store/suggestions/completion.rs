@@ -2,6 +2,9 @@
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
+};
 use context::ContextError;
 
 pub(super) async fn publish(
@@ -79,26 +82,44 @@ async fn apply(
     if work.status != SuggestionStatus::Running || work != *claim {
         return Ok(false);
     }
-    let parent = context::current_parent(store, &work, session, false).await?;
-    if let Some(parent) = &parent {
+    let lineage = context::current_lineage(store, &work, session, false).await?;
+    if let Some((agent, parent)) = &lineage {
         if let Some(control) = &store.suggestion_control {
             control
                 .hold_before_parent_fence(claim, completion, parent)
                 .await;
         }
-        parent::fence(store, &work, parent, &mut *session).await?;
-    }
-    store
-        .agents
-        .update_one(
-            doc! {"_id":work.agent_id.as_str()},
-            doc! {"$inc":{"suggestion_completion_fence":1_i64}},
+        if !parent::fence(store, &work, parent, &mut *session).await? {
+            return Ok(false);
+        }
+        let revision = i64::try_from(agent.revision)
+            .map_err(|error| ContextError::Domain(unavailable(error)))?;
+        let generation = agent.conversation.runtime_generation.ok_or_else(|| {
+            ContextError::Domain(unavailable("suggestion has no Agent generation"))
+        })?;
+        let guarded = side_write_with_generation_where(
+            &store.agents,
+            session,
+            agent.id.as_str(),
+            RuntimeGenerationField::AgentConversation,
+            generation,
+            doc! {
+                "record.id": agent.id.as_str(),
+                "owner": work.owner.as_str(), "record.owner": work.owner.as_str(),
+                "sandbox_id": parent.id.as_str(), "record.sandbox_id": parent.id.as_str(),
+                "status": "ready", "record.status": "ready",
+                "revision": revision, "record.revision": revision,
+            },
+            doc! {"$inc": {"suggestion_completion_fence": 1_i64}},
         )
-        .session(&mut *session)
         .await
-        .map_err(ContextError::Driver)?;
+        .map_err(context::guard_error)?;
+        if guarded != TransitionOutcome::Applied {
+            return Ok(false);
+        }
+    }
     work.complete(
-        parent.is_some(),
+        lineage.is_some(),
         SuggestionCompletion {
             status: completion.status,
             set: completion.set.clone(),
