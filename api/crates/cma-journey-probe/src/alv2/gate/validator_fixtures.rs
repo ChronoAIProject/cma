@@ -1,5 +1,6 @@
 mod agent_authority;
 mod clocks;
+mod credential_retirement;
 mod distributed;
 mod inputs;
 mod matrix;

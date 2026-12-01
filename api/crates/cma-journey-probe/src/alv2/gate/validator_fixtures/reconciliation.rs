@@ -89,7 +89,7 @@ fn f33_missing_authority_and_missing_cleanup_remain_explicit() {
     assert_eq!(cleanup.verdict, Verdict::Blocked);
 }
 
-fn record(sample: &Sample, authority: Domain, stage: Stage) -> Reconcile {
+pub(super) fn record(sample: &Sample, authority: Domain, stage: Stage) -> Reconcile {
     let source = match authority {
         Domain::M => Source::MongoMajority,
         Domain::R => Source::Runtime,
