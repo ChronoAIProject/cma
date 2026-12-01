@@ -353,7 +353,7 @@ impl AgentOperationRecord {
         self.validate()
     }
 
-    /// Explicit recovery for the legacy ACP retired-link classification bug.
+    /// Explicit recovery for the legacy retired-link classification bug.
     /// Both emitters of this exact SendMessage error returned before writing
     /// the prompt frame. Never infer non-delivery from silence or other errors.
     /// The operator must still fence the original Agent/turn and preserve its
