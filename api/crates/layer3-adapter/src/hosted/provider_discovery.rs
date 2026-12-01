@@ -74,6 +74,10 @@ impl ProviderHostedControlTransport {
                 .collect(),
             _ => Vec::new(),
         };
+        let invalidation = matches!(
+            mutation,
+            HostedMutation::PurgeSlot(_) | HostedMutation::RestoreAndReopen(_)
+        );
         let mut state = self.state.lock().await;
         let epoch = state.runtime_epochs.get(handle).copied();
         let mut issued = BTreeMap::new();
@@ -101,7 +105,7 @@ impl ProviderHostedControlTransport {
                 .attachment_order
                 .entry((handle.clone(), slot.clone()))
                 .or_default();
-            if let Some(sequence) = order.issue(operation_key.clone(), next) {
+            if let Some(sequence) = order.issue(operation_key.clone(), next, invalidation) {
                 issued.insert(slot.clone(), (origin, sequence));
             }
         }
@@ -173,6 +177,11 @@ impl ProviderHostedControlTransport {
                 .attachment_order
                 .get(&key)
                 .and_then(|entry| entry.accepted);
+            let operation_key = (
+                provenance.originating_fence,
+                provenance.runtime.boot_id.clone(),
+                operation.to_owned(),
+            );
             let Some((conversation, confirmed_stream)) = attachment else {
                 if order.is_some()
                     && current == order
@@ -183,16 +192,24 @@ impl ProviderHostedControlTransport {
                     ));
                 }
                 if apply {
-                    let operation = (
-                        provenance.originating_fence,
-                        provenance.runtime.boot_id.clone(),
-                        operation.to_owned(),
-                    );
-                    closed_links
-                        .extend(state.invalidate_attachment(&key, order, &operation, fence));
+                    closed_links.extend(state.invalidate_attachment(
+                        &key,
+                        order,
+                        &operation_key,
+                        fence,
+                    ));
                 }
                 return Ok(());
             };
+            if apply {
+                if let Some(issued) = state
+                    .attachment_order
+                    .get_mut(&key)
+                    .and_then(|entry| entry.issued.get_mut(&operation_key))
+                {
+                    issued.pending_invalidation = false;
+                }
+            }
             let Some(order) = order else {
                 return Ok(());
             };
@@ -432,16 +449,19 @@ mod tests {
             )
         };
         order.accepted = Some((7, 1));
-        assert_eq!(order.issue(key(7, 1), 1), Some(1));
+        assert_eq!(order.issue(key(7, 1), 1, false), Some(1));
         for sequence in 2..=ATTACHMENT_OPERATION_HISTORY as u64 {
             assert!(order.can_issue(&key(7, sequence)));
-            assert_eq!(order.issue(key(7, sequence), sequence), Some(sequence));
+            assert_eq!(
+                order.issue(key(7, sequence), sequence, false),
+                Some(sequence)
+            );
         }
         assert!(!order.can_issue(&key(7, 300)));
         assert!(order.can_issue(&key(7, 1)));
-        assert_eq!(order.issue(key(7, 1), 301), Some(1));
+        assert_eq!(order.issue(key(7, 1), 301, false), Some(1));
         assert!(order.can_issue(&key(8, 302)));
-        assert_eq!(order.issue(key(8, 302), 302), Some(302));
+        assert_eq!(order.issue(key(8, 302), 302, false), Some(302));
         assert_eq!(order.forgotten_through, Some(7));
         assert!(!order.can_issue(&key(7, 2)));
         assert_eq!(order.issued.len(), ATTACHMENT_OPERATION_HISTORY);

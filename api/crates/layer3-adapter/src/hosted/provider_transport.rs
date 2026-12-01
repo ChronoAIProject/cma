@@ -98,19 +98,16 @@ struct AttachmentOrder {
     // Retained through Purge so a delayed reply cannot republish that slot.
     accepted: Option<(u64, u64)>,
     accepted_fence: u64,
-    invalidated_link: Option<InvalidatedLink>,
+    invalidated_link: Option<u64>,
     issued: BTreeMap<(u64, String, String), IssuedAttachmentOrder>,
     forgotten_through: Option<u64>,
-}
-
-struct InvalidatedLink {
-    id: u64,
-    operation: (u64, String, String),
 }
 
 struct IssuedAttachmentOrder {
     sequence: u64,
     retried: bool,
+    pending_invalidation: bool,
+    invalidates_link: bool,
 }
 
 #[derive(Clone)]
@@ -154,6 +151,9 @@ impl TransportState {
             return None;
         }
         self.advance_slot_epoch(key);
+        if let Some(order) = self.attachment_order.get_mut(key) {
+            order.clear_invalidated_link();
+        }
         self.links.remove(key)
     }
 
@@ -282,6 +282,9 @@ impl ProviderHostedControlTransport {
             }
             state.next_link_id = state.next_link_id.wrapping_add(1).max(1);
             let id = state.next_link_id;
+            if let Some(order) = state.attachment_order.get_mut(&key) {
+                order.clear_invalidated_link();
+            }
             let replaced = state.links.insert(
                 key.clone(),
                 ActiveLink {
@@ -307,6 +310,9 @@ impl ProviderHostedControlTransport {
             bridge.retire().await;
             let mut state = state.lock().await;
             if state.links.get(&key).is_some_and(|active| active.id == id) {
+                if let Some(order) = state.attachment_order.get_mut(&key) {
+                    order.clear_invalidated_link();
+                }
                 state.links.remove(&key);
             }
         });

@@ -327,20 +327,27 @@ async fn invalidation_replays_retire_the_covered_bridge_and_preserve_a_successor
     for batch_fault in [false, true] {
         for covering_fence in [10, 11] {
             for successor_first in [false, true] {
-                tokio::time::timeout(
-                    Duration::from_secs(15),
-                    live_invalidation_replay(batch_fault, covering_fence, successor_first),
-                )
-                .await
-                .unwrap_or_else(|_| {
-                    panic!("batch fault {batch_fault}, fence {covering_fence}, successor receipt first {successor_first} timed out")
-                });
+                for replay_second in [false, true] {
+                    tokio::time::timeout(
+                        Duration::from_secs(15),
+                        live_invalidation_replay(batch_fault, covering_fence, successor_first, replay_second),
+                    )
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!("batch fault {batch_fault}, fence {covering_fence}, successor receipt first {successor_first}, second invalidation replay {replay_second} timed out")
+                    });
+                }
             }
         }
     }
 }
 
-async fn live_invalidation_replay(batch_fault: bool, covering_fence: u64, successor_first: bool) {
+async fn live_invalidation_replay(
+    batch_fault: bool,
+    covering_fence: u64,
+    successor_first: bool,
+    replay_second: bool,
+) {
     use super::super::super::open::{attachment_settings, open_fixture, serve_retained_open};
     use crate::wire::v4::{
         AgentFault, AgentReopenOutcome, CredentialPlan, PurgeAgentSlotPayload,
@@ -360,8 +367,14 @@ async fn live_invalidation_replay(batch_fault: bool, covering_fence: u64, succes
     let mut invalidation = open.provenance.clone().unwrap();
     invalidation.originating_fence = 8;
     invalidation.workspace_id = None;
-    let operation = "d".repeat(64);
-    let cases = [8, 9, covering_fence, 13].map(|fence| {
+    let cases = std::array::from_fn::<_, 4, _>(|index| {
+        let fence = [8, 9, covering_fence, 13][index];
+        let second = index == 1 || (index >= 2 && replay_second);
+        let operation = if second { "b" } else { "d" }.repeat(64);
+        let mut invalidation = invalidation.clone();
+        if second {
+            invalidation.originating_fence = 9;
+        }
         if batch_fault {
             let request = FencedRequest::new_v4(
                 fence,

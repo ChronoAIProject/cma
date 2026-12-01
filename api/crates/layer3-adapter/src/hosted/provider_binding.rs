@@ -234,13 +234,21 @@ impl AttachmentOrder {
         self.issued
             .iter()
             .filter(|(key, issued)| {
-                key.0 < origin && self.accepted != Some((key.0, issued.sequence))
+                key.0 < origin
+                    && self.accepted != Some((key.0, issued.sequence))
+                    && !issued.pending_invalidation
+                    && !issued.invalidates_link
             })
             .min_by_key(|(key, issued)| (key.0, issued.sequence))
             .map(|(key, _)| key)
     }
 
-    pub(super) fn issue(&mut self, key: (u64, String, String), sequence: u64) -> Option<u64> {
+    pub(super) fn issue(
+        &mut self,
+        key: (u64, String, String),
+        sequence: u64,
+        invalidation: bool,
+    ) -> Option<u64> {
         let origin = key.0;
         if self.accepted.is_some_and(|accepted| origin < accepted.0) {
             // The accepted origin already orders this historical operation.
@@ -248,6 +256,7 @@ impl AttachmentOrder {
         }
         if let Some(issued) = self.issued.get_mut(&key) {
             issued.retried = true;
+            issued.pending_invalidation |= invalidation;
             return Some(issued.sequence);
         }
         if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
@@ -266,9 +275,20 @@ impl AttachmentOrder {
             IssuedAttachmentOrder {
                 sequence,
                 retried: false,
+                pending_invalidation: invalidation,
+                invalidates_link: false,
             },
         );
         Some(sequence)
+    }
+
+    pub(super) fn clear_invalidated_link(&mut self) {
+        if self.invalidated_link.take().is_some() {
+            self.issued.retain(|(origin, _, _), issued| {
+                issued.invalidates_link = false;
+                self.accepted.is_none_or(|accepted| *origin >= accepted.0)
+            });
+        }
     }
 }
 
@@ -286,7 +306,9 @@ impl TransportState {
         }
         entry.accepted = Some(order);
         entry.accepted_fence = fence;
-        entry.issued.retain(|(origin, _, _), _| *origin >= order.0);
+        entry
+            .issued
+            .retain(|(origin, _, _), issued| *origin >= order.0 || issued.invalidates_link);
         true
     }
 
@@ -308,19 +330,6 @@ impl TransportState {
             } else if self.accept_attachment_order(key, order, fence) {
                 self.attachment_receipts.remove(key);
                 self.advance_slot_epoch(key);
-                if let Some(link) = self.links.get(key) {
-                    let entry = self.attachment_order.get_mut(key).expect("accepted order");
-                    if entry
-                        .invalidated_link
-                        .as_ref()
-                        .is_none_or(|target| target.id != link.id)
-                    {
-                        entry.invalidated_link = Some(InvalidatedLink {
-                            id: link.id,
-                            operation: operation.clone(),
-                        });
-                    }
-                }
                 true
             } else {
                 false
@@ -328,6 +337,24 @@ impl TransportState {
         } else {
             false
         };
+        if let Some(entry) = self.attachment_order.get_mut(key) {
+            if current {
+                if let Some(link) = self.links.get(key) {
+                    if entry.invalidated_link != Some(link.id) {
+                        entry.clear_invalidated_link();
+                        entry.invalidated_link = Some(link.id);
+                    }
+                    entry
+                        .issued
+                        .get_mut(operation)
+                        .expect("reserved invalidation order")
+                        .invalidates_link = true;
+                }
+            }
+            if let Some(issued) = entry.issued.get_mut(operation) {
+                issued.pending_invalidation = false;
+            }
+        }
         self.take_covered_invalidated_link(key, fence, (!current).then_some(operation))
     }
 
@@ -338,18 +365,23 @@ impl TransportState {
         operation: Option<&(u64, String, String)>,
     ) -> Option<ActiveLink> {
         let entry = self.attachment_order.get_mut(key)?;
-        let target = entry.invalidated_link.as_ref()?;
-        if operation.is_some_and(|operation| *operation != target.operation) {
+        let target = entry.invalidated_link?;
+        if operation.is_some_and(|operation| {
+            !entry
+                .issued
+                .get(operation)
+                .is_some_and(|issued| issued.invalidates_link)
+        }) {
             return None;
         }
-        let link = self.links.get(key).filter(|link| link.id == target.id);
+        let link = self.links.get(key).filter(|link| link.id == target);
         if link.is_some_and(|link| {
             link.authority_fence
                 .is_some_and(|authority| authority > fence)
         }) {
             return None;
         }
-        entry.invalidated_link = None;
+        entry.clear_invalidated_link();
         link?;
         self.links.remove(key)
     }
