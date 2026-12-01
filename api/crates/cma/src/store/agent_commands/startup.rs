@@ -1,13 +1,14 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use layer2_core::budget::TurnReservation;
 use layer2_core::ids::{AgentCommandId, AgentId};
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentResponseStatus, CommandFailure, CommandLedgerError,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
-use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
+use super::super::sandbox_mongo::{record_bson, require_version, signed, MongoSandboxStore};
 use super::{records, ApplyError};
 
 pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
@@ -85,6 +86,12 @@ impl MongoSandboxStore {
         else {
             return Ok(false);
         };
+        if row.get_document("startup_operation").ok() != Some(startup)
+            || row.get_str("status").ok() != Some("failed")
+            || !startup_failure_fence_matches(&row, fence)
+        {
+            return Ok(false);
+        }
         let command = records::read(&row)?;
         if &command.receipt != receipt || command.work.failure.as_ref() != Some(failure) {
             return Ok(false);
@@ -123,16 +130,19 @@ impl MongoSandboxStore {
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
         let mut command = records::read(&row)?;
-        if &command.receipt != receipt {
+        if row.get_document("startup_operation").ok() != Some(&startup)
+            || &command.receipt != receipt
+        {
             return Err(CommandLedgerError::StaleClaim.into());
         }
         let fence = signed(agent_fence, "startup failure fence")
             .map_err(|_| CommandLedgerError::Invalid)?;
         let replay = command.status == AgentResponseStatus::Failed
-            && row.get_i64("startup_failure_fence").ok() == Some(fence)
+            && startup_failure_fence_matches(&row, fence)
             && command.work.failure.as_ref() == Some(failure);
         if !replay
             && (row.get_str("status").ok() != Some(records::PENDING_STARTUP)
+                || row.contains_key("startup_failure_fence")
                 || command.status != AgentResponseStatus::Queued
                 || command.work != Default::default())
         {
@@ -270,9 +280,18 @@ async fn failed_startup_agent(
         .session(tx)
         .await?;
     Ok(agent.filter(|row| {
-        row.get("startup_command") == Some(&expected_receipt)
+        row.get_str("status").ok() == Some(AgentStatus::Failed.as_str())
+            && row.get("startup_command") == Some(&expected_receipt)
             && row.get("startup_command_hold") == Some(&expected_hold)
     }))
+}
+
+fn startup_failure_fence_matches(row: &Document, fence: i64) -> bool {
+    match row.get("startup_failure_fence") {
+        Some(Bson::Int32(stored)) => i64::from(*stored) == fence,
+        Some(Bson::Int64(stored)) => *stored == fence,
+        _ => false,
+    }
 }
 
 async fn require_startup_hold(
@@ -292,12 +311,18 @@ async fn require_startup_hold(
     match (hold, row) {
         (None, None) => Ok(()),
         (Some(expected), Some(row)) if expected == key => {
+            require_version(&row).map_err(|_| CommandLedgerError::Corrupt)?;
             let record = row
                 .get_document("record")
                 .map_err(|_| CommandLedgerError::Corrupt)?;
-            let reservation = record
-                .get_document("reservation")
-                .map_err(|_| CommandLedgerError::Corrupt)?;
+            let reservation: TurnReservation = record
+                .get("reservation")
+                .cloned()
+                .and_then(|value| mongodb::bson::deserialize_from_bson(value).ok())
+                .ok_or(CommandLedgerError::StaleClaim)?;
+            let mut unexecuted =
+                TurnReservation::new(reservation.policy.clone(), reservation.last_usage_at);
+            unexecuted.settled = settled;
             if record.get_str("agent_id").ok()
                 != Some(
                     agent
@@ -310,7 +335,11 @@ async fn require_startup_hold(
                             .get_str("owner")
                             .map_err(|_| CommandLedgerError::Corrupt)?,
                     )
-                || reservation.get_bool("settled").ok() != Some(settled)
+                || ["turn_sequence", "runtime_generation", "certification"]
+                    .into_iter()
+                    .any(|field| record.get(field).is_some_and(|value| value != &Bson::Null))
+                || reservation.policy.validate().is_err()
+                || reservation != unexecuted
             {
                 return Err(CommandLedgerError::StaleClaim.into());
             }

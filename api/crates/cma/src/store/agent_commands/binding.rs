@@ -1,8 +1,8 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
-    bind_command_dispatch, AdmittedAgentCommand, AgentResponseStatus, CommandDispatch,
-    CommandFailure, CommandLedgerError,
+    bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
+    CommandDispatch, CommandFailure, CommandLedgerError,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
@@ -22,7 +22,6 @@ pub(super) async fn admission_document(
     pending_startup: bool,
     tx: &mut ClientSession,
 ) -> Result<Document, ApplyError> {
-    use layer2_core::sandbox::agent_io::AgentCommand;
     let mut document = records::document(record)?;
     document.insert(
         "admitted_at_ms",
@@ -142,7 +141,7 @@ impl CommandReviveOperation<'_> {
                 "op_lease.op_id": self.op_id, "op_lease.op_kind": op_kind,
                 "op_lease.op_fence": op_fence,
             })
-            .projection(doc! {"op_lease.admitted_fence": 1})
+            .projection(doc! {"op_lease.admitted_fence": 1, "status": 1})
             .session(tx)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
@@ -155,7 +154,9 @@ impl CommandReviveOperation<'_> {
             .map(|value| value.as_i64().ok_or(CommandLedgerError::Corrupt))
             .transpose()?
             .unwrap_or(op_fence);
-        if !(1..=op_fence).contains(&admitted_fence) {
+        if operation.get_str("status").ok() != Some(status.as_str())
+            || !(1..=op_fence).contains(&admitted_fence)
+        {
             return Err(CommandLedgerError::Corrupt.into());
         }
         Ok(doc! {
@@ -190,7 +191,7 @@ impl MongoSandboxStore {
                 "op_lease.op_id": &pause.lease.op_id, "op_lease.op_fence": fence,
                 "op_lease.phase": rollback,
             })
-            .projection(doc! {"op_lease": 1})
+            .projection(doc! {"op_lease": 1, "status": 1})
             .session(&mut *tx)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
@@ -205,7 +206,10 @@ impl MongoSandboxStore {
             sandbox_id: pause.sandbox_id,
             lease: &retained,
         };
-        if retained.owner_member != pause.lease.owner_member || current.evidence()? != evidence {
+        if parent.get_str("status").ok() != Some(SandboxStatus::Active.as_str())
+            || retained.owner_member != pause.lease.owner_member
+            || current.evidence()? != evidence
+        {
             return Err(CommandLedgerError::StaleClaim.into());
         }
 
@@ -220,11 +224,13 @@ impl MongoSandboxStore {
             .await?;
         let mut released = 0;
         while let Some(row) = rows.next(&mut *tx).await {
-            let command = records::read(&row?)?;
-            if command.work != Default::default()
+            let row = row?;
+            let command = records::read(&row)?;
+            if row.get("wake_after_pause") != filter.get("wake_after_pause")
+                || command.work != Default::default()
                 || !matches!(
                     command.receipt.envelope.command,
-                    layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+                    AgentCommand::Message { .. }
                 )
             {
                 return Err(CommandLedgerError::Corrupt.into());
@@ -295,10 +301,11 @@ impl MongoSandboxStore {
             .await?
             .ok_or(CommandLedgerError::Conflict)?;
         let mut elected = records::read(&row)?;
-        if elected != command
+        if row.get("wake_after_pause") != prior.get("wake_after_pause")
+            || elected != command
             || !matches!(
                 elected.receipt.envelope.command,
-                layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+                AgentCommand::Message { .. }
             )
         {
             return Err(CommandLedgerError::Conflict.into());
@@ -365,8 +372,11 @@ impl MongoSandboxStore {
             .await?;
         let mut settled = 0;
         while let Some(row) = rows.next(&mut *tx).await {
-            let mut command = records::read(&row?)?;
-            if command.work != Default::default() {
+            let row = row?;
+            let mut command = records::read(&row)?;
+            if row.get("revive_operation") != filter.get("revive_operation")
+                || command.work != Default::default()
+            {
                 return Err(CommandLedgerError::Corrupt.into());
             }
             let revision = command.revision;

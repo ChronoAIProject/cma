@@ -370,15 +370,40 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
             .await
             .unwrap();
     }
+    let wake_id = wake_command.receipt.envelope.command_id.as_str();
+    let after_pause = || {
+        Some(PauseAdmission {
+            sandbox_id: &parent.id,
+            lease: &pause_successor,
+        })
+    };
+    let (wake_row, malformed_wake) =
+        array_marker(&store, &mut tx, wake_id, "wake_after_pause").await;
+    assert!(matches!(
+        store
+            .park_for_revive(
+                &mut tx,
+                operation(&lease.op_id, lease.op_fence),
+                wake_command.clone(),
+                after_pause()
+            )
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::Conflict)),
+    ));
+    restore_fixture_row(
+        &store.agent_commands,
+        &mut tx,
+        wake_id,
+        wake_row,
+        malformed_wake,
+    )
+    .await;
     store
         .park_for_revive(
             &mut tx,
             operation(&lease.op_id, lease.op_fence),
             wake_command.clone(),
-            Some(PauseAdmission {
-                sandbox_id: &parent.id,
-                lease: &pause_successor,
-            }),
+            after_pause(),
         )
         .await
         .unwrap();
@@ -456,6 +481,37 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
             Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
         ));
     }
+    let (revive_row, malformed_revive) =
+        array_marker(&store, &mut tx, id, "revive_operation").await;
+    assert!(matches!(
+        store
+            .settle_revive(
+                &mut tx,
+                operation(&lease.op_id, successor.op_fence),
+                &agent.id,
+                final_status,
+                outcome(),
+            )
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::Corrupt)),
+    ));
+    assert_eq!(
+        store
+            .model_budget
+            .find_one(doc! {"_id": &hold_key})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        original_hold,
+    );
+    restore_fixture_row(
+        &store.agent_commands,
+        &mut tx,
+        id,
+        revive_row,
+        malformed_revive,
+    )
+    .await;
     for expected in [4, 0] {
         assert_eq!(
             store
@@ -522,6 +578,51 @@ fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> mongodb::b
     let mut fields = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
     fields.remove("_id");
     fields
+}
+
+async fn array_marker(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    id: &str,
+    field: &str,
+) -> (mongodb::bson::Document, mongodb::bson::Document) {
+    use mongodb::bson::doc;
+    let target = doc! {"_id": id};
+    let original = store
+        .agent_commands
+        .find_one(target.clone())
+        .session(&mut *tx)
+        .await
+        .unwrap()
+        .unwrap();
+    let marker = original.get_document(field).unwrap().clone();
+    let mut malformed = original.clone();
+    malformed.insert(field, vec![marker, doc! {"unrelated": true}]);
+    store
+        .agent_commands
+        .replace_one(target, malformed.clone())
+        .session(tx)
+        .await
+        .unwrap();
+    (original, malformed)
+}
+
+async fn restore_fixture_row(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    tx: &mut mongodb::ClientSession,
+    id: &str,
+    restored: mongodb::bson::Document,
+    expected_before: mongodb::bson::Document,
+) {
+    use mongodb::bson::doc;
+    assert_eq!(
+        collection
+            .find_one_and_replace(doc! {"_id": id}, restored)
+            .session(tx)
+            .await
+            .unwrap(),
+        Some(expected_before),
+    );
 }
 
 pub(super) async fn exercise_cancelled_pause_release() {
@@ -633,6 +734,63 @@ pub(super) async fn exercise_cancelled_pause_release() {
             .await,
         Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
     ));
+    let waking_id = waking.receipt.envelope.command_id.as_str();
+    let (waking_row, malformed_waking) =
+        array_marker(&store, &mut tx, waking_id, "wake_after_pause").await;
+    assert!(matches!(
+        store
+            .release_cancelled_pause(&mut tx, admission(&successor))
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::Corrupt)),
+    ));
+    restore_fixture_row(
+        &store.agent_commands,
+        &mut tx,
+        waking_id,
+        waking_row.clone(),
+        malformed_waking,
+    )
+    .await;
+    let parent_query = doc! {"_id": parent.id.as_str()};
+    store
+        .sandboxes
+        .update_one(
+            parent_query.clone(),
+            doc! {"$set": {"status": ["active", "pausing"]}},
+        )
+        .session(&mut tx)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .release_cancelled_pause(&mut tx, admission(&successor))
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+    ));
+    assert_eq!(
+        store
+            .agent_commands
+            .find_one(doc! {"_id": waking_id})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        Some(waking_row),
+    );
+    assert_eq!(
+        store
+            .model_budget
+            .find_one(doc! {"_id": &key})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        Some(hold.clone()),
+    );
+    store
+        .sandboxes
+        .update_one(parent_query, doc! {"$set": {"status": "active"}})
+        .session(&mut tx)
+        .await
+        .unwrap();
     assert_eq!(
         store
             .release_cancelled_pause(&mut tx, admission(&successor))

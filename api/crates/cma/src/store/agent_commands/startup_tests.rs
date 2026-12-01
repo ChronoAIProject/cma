@@ -1,5 +1,5 @@
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Bson};
 
 pub(super) async fn exercise_startup_release() {
     use super::{lane_records::configure_test_budget, records, ApplyError};
@@ -162,6 +162,107 @@ pub(super) async fn exercise_startup_release() {
         .unwrap()
         .get_bool("settled")
         .unwrap());
+    let command_key = command_id.as_str();
+    let fence = i64::try_from(first.op_fence).unwrap();
+    let expected_reservation = settled_hold.get_document("record").unwrap()["reservation"].clone();
+    for (collection, key, field, changed, original) in [
+        (
+            &store.agents,
+            agent.id.as_str(),
+            "status",
+            Bson::from(vec!["failed", "ready"]),
+            Bson::from("failed"),
+        ),
+        (
+            &store.agent_commands,
+            command_key,
+            "startup_operation",
+            Bson::from(vec![identity.clone(), doc! {"op_id": "other-startup"}]),
+            Bson::from(identity.clone()),
+        ),
+        (
+            &store.agent_commands,
+            command_key,
+            "startup_failure_fence",
+            Bson::from(vec![fence, fence + 1]),
+            Bson::from(fence),
+        ),
+        (
+            &store.agent_commands,
+            command_key,
+            "startup_failure_fence",
+            Bson::Double(fence as f64),
+            Bson::from(fence),
+        ),
+        (
+            &store.model_budget,
+            hold.as_str(),
+            "record.reservation",
+            Bson::from(doc! {"settled": true}),
+            expected_reservation,
+        ),
+        (
+            &store.model_budget,
+            hold.as_str(),
+            "record.turn_sequence",
+            Bson::from(1_i64),
+            Bson::Null,
+        ),
+        (
+            &store.model_budget,
+            hold.as_str(),
+            "record.runtime_generation",
+            Bson::from(1_i64),
+            Bson::Null,
+        ),
+    ] {
+        let target = doc! {"_id": key};
+        let before = collection
+            .find_one_and_update(target.clone(), doc! {"$set": {field: changed}})
+            .return_document(mongodb::options::ReturnDocument::After)
+            .session(&mut tx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !store
+                .startup_failure_matches(
+                    &mut tx,
+                    &identity,
+                    first.op_fence,
+                    &command.receipt,
+                    Some(&hold),
+                    &failure
+                )
+                .await
+                .unwrap(),
+            "{field}"
+        );
+        assert!(
+            matches!(
+                store
+                    .settle_startup_failure(
+                        &mut tx,
+                        first.op_fence,
+                        &command.receipt,
+                        Some(&hold),
+                        &failure
+                    )
+                    .await,
+                Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+            ),
+            "{field}"
+        );
+        assert_eq!(
+            collection
+                .find_one_and_update(target, doc! {"$set": {field: original}})
+                .session(&mut tx)
+                .await
+                .unwrap(),
+            Some(before),
+            "{field}",
+        );
+    }
     assert_eq!(
         transition_with_fence(
             &store.agents,
