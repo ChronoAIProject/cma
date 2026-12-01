@@ -779,6 +779,7 @@ mod b5_mongo_contracts {
                 .update_one(filter, doc! { "$set": seed })
                 .await
                 .unwrap();
+            parent.hydrate_operation_lease(predecessor.clone());
             assert_eq!(
                 store.get_sandbox(&parent.id).await.unwrap(),
                 Some(parent.clone())
