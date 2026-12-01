@@ -74,6 +74,7 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
     for (status, retained, agent_id, retained_agent_id) in unsettled {
         let mut command = doc! {
             "_id": "retained-command", "agent_id": &agent_id,
+            "scope": "retained-scope", "key_sha256": "a".repeat(64),
             "record": {"receipt": {"envelope": {"agent_id": &retained_agent_id}}, "status": &retained}
         };
         if let Some(status) = &status {
@@ -117,6 +118,7 @@ async fn mongo_reprovision_requires_settlement_of_retained_child_commands() {
         .agent_commands
         .insert_one(doc! {
             "_id": "foreign-command", "agent_id": "agt_foreign", "status": "running",
+            "scope": "foreign-scope", "key_sha256": "b".repeat(64),
             "record": {"receipt": {"envelope": {"agent_id": "agt_foreign"}}, "status": "running"}
         })
         .await
