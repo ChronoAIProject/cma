@@ -1,7 +1,10 @@
 use crate::telemetry::command_reconcile::Outcome;
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandEvidence, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentResponseStatus, CommandEvidence, CommandLedgerError,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::AgentOperationDelivery;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
@@ -113,9 +116,11 @@ pub(super) async fn apply_observed(
     let mut command = records::read(&document)?;
     let cancel =
         targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
+    let recheck_target_loss =
+        cancel.is_some() && reconcile_park::stop_response_needs_failure_check(&document);
     if command.work.dispatch.is_none()
         || command.status.is_terminal()
-        || reconcile_park::blocked(&document)
+        || (reconcile_park::blocked(&document) && !recheck_target_loss)
     {
         return Ok((command, Outcome::Unchanged));
     }
@@ -211,6 +216,11 @@ pub(super) async fn apply_observed(
     let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
+        Err(EvidenceError::Block(_) | EvidenceError::LegacyContradiction(_))
+            if recheck_target_loss =>
+        {
+            return Ok((command, Outcome::Unchanged));
+        }
         Err(EvidenceError::LegacyContradiction(sequence)) => {
             reconcile_park::fence_legacy_evidence(store, &agent.id, sequence, session).await?;
             let block = reconcile_park::block(
@@ -293,7 +303,26 @@ pub(super) async fn apply_observed(
         }
         result => result?,
     };
-    if command.status != layer2_core::sandbox::agent_io::AgentResponseStatus::Failed {
+    if recheck_target_loss {
+        let definitive_failure = command.status == AgentResponseStatus::Failed
+            && command
+                .work
+                .observation
+                .as_ref()
+                .is_some_and(|observation| {
+                    matches!(
+                        observation.delivery,
+                        AgentOperationDelivery::PreWriteFailed
+                            | AgentOperationDelivery::RuntimeLost
+                    )
+                });
+        if !definitive_failure {
+            reconcile_park::confirm_stop_response_failure_checked(store, &document, session)
+                .await?;
+            return Ok((records::read(&document)?, Outcome::Unchanged));
+        }
+    }
+    if command.status != AgentResponseStatus::Failed {
         let parked = targeted_control::park_lost_cancel(
             store,
             &document,
@@ -308,9 +337,7 @@ pub(super) async fn apply_observed(
         }
     }
     // A fenced Stop Response completes when its cutoff is published atomically.
-    if cancel.is_some()
-        && command.status == layer2_core::sandbox::agent_io::AgentResponseStatus::Completed
-    {
+    if cancel.is_some() && command.status == AgentResponseStatus::Completed {
         return Ok((records::read(&document)?, Outcome::Unchanged));
     }
     if source_deferred {

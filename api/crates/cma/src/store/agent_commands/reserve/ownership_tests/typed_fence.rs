@@ -257,128 +257,6 @@ async fn targeted_interrupt_retains_delivery_failure_after_turn_ends() {
     }
 }
 
-async fn assert_completed_cutoff_reads(store: &MongoSandboxStore, control: &AdmittedAgentCommand) {
-    let id = &control.receipt.envelope.command_id;
-    let scope = control.scope();
-    let filter = doc! {"_id": id.as_str()};
-    let original = store
-        .agent_commands
-        .find_one(filter.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    let saved = original.get_document("turn_cancel_outcome").unwrap();
-    let binding = store
-        .read_control_receipt(&scope, &control.key_sha256)
-        .await
-        .unwrap()
-        .unwrap()
-        .binding;
-    let source_filter = doc! {"_id": binding.response_command_id.as_str()};
-    let dispatch = control.work.dispatch.as_ref().unwrap();
-    let assert_corrupt = async || {
-        assert_eq!(
-            store.get_command(id).await,
-            Err(CommandLedgerError::Corrupt)
-        );
-        assert_eq!(
-            store.get_command_for_read(id).await,
-            Err(CommandLedgerError::Corrupt)
-        );
-        assert_eq!(
-            store
-                .read_control_receipt(&scope, &control.key_sha256)
-                .await,
-            Err(CommandLedgerError::Corrupt)
-        );
-        assert_eq!(
-            store.reconcile_command(id).await,
-            Err(CommandLedgerError::Corrupt)
-        );
-    };
-    store
-        .agent_commands
-        .update_one(filter.clone(), doc! {"$unset": {"turn_cancel": ""}})
-        .await
-        .unwrap();
-    assert_corrupt().await;
-    store
-        .agent_commands
-        .replace_one(filter.clone(), original.clone())
-        .await
-        .unwrap();
-
-    use mongodb::bson::Bson;
-    for (field, wrong) in [
-        (
-            "event_cursor",
-            Bson::Int64(i64::try_from(dispatch.operation_sequence).unwrap()),
-        ),
-        ("op_id", "wrong-operation".into()),
-        (
-            "turn_sequence",
-            (saved.get_i64("turn_sequence").unwrap() + 1).into(),
-        ),
-        (
-            "runtime_generation",
-            (saved.get_i64("runtime_generation").unwrap() + 1).into(),
-        ),
-        ("op_fence", (saved.get_i64("op_fence").unwrap() + 1).into()),
-        ("at", "2021-01-01T00:00:00Z".into()),
-    ] {
-        let mut contradictory = saved.clone();
-        contradictory.insert(field, wrong);
-        store
-            .agent_commands
-            .update_one(
-                filter.clone(),
-                doc! {"$set": {"turn_cancel_outcome": &contradictory}},
-            )
-            .await
-            .unwrap();
-        if field == "at" {
-            store
-                .agent_commands
-                .update_one(
-                    source_filter.clone(),
-                    doc! {"$set": {"interruption": &contradictory}},
-                )
-                .await
-                .unwrap();
-        }
-        assert_corrupt().await;
-        if field == "at" {
-            store
-                .agent_commands
-                .update_one(
-                    source_filter.clone(),
-                    doc! {"$set": {"interruption": saved}},
-                )
-                .await
-                .unwrap();
-        }
-    }
-    store
-        .agent_commands
-        .replace_one(filter, original)
-        .await
-        .unwrap();
-    assert_eq!(store.get_command(id).await.unwrap().as_ref(), Some(control));
-    assert_eq!(
-        store.get_command_for_read(id).await.unwrap(),
-        Some((control.clone(), false))
-    );
-    assert_eq!(
-        store
-            .read_control_receipt(&scope, &control.key_sha256)
-            .await
-            .unwrap()
-            .unwrap()
-            .record,
-        *control
-    );
-    assert_eq!(store.reconcile_command(id).await.unwrap(), *control);
-}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn pause_turn_settlement_preserves_the_other_command() {
@@ -486,4 +364,87 @@ async fn persist_predecessor_success(
         .unwrap()
         .unwrap()
         .contains_key("turn_cancel_outcome"));
+}
+
+async fn assert_settlement_replay_requires_interrupted_source<'a>(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    publication: impl Fn()
+        -> crate::store::agent_commands::targeted_control::TurnInterruptPublication<'a>,
+    source_filter: Document,
+) {
+    use crate::store::agent_commands::ApplyError;
+
+    let source = store
+        .agent_commands
+        .find_one(source_filter.clone())
+        .session(&mut *tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.get_str("status").unwrap(), "interrupted");
+    store
+        .agent_commands
+        .update_one(
+            source_filter.clone(),
+            doc! {"$set": {"status": "cancelled", "record.status": "cancelled"}},
+        )
+        .session(&mut *tx)
+        .await
+        .unwrap();
+    let result = store.settle_targeted_interrupt(tx, publication()).await;
+    assert!(
+        matches!(result, Err(ApplyError::Domain(CommandLedgerError::Corrupt))),
+        "{result:?}"
+    );
+    store
+        .agent_commands
+        .replace_one(source_filter, source)
+        .session(&mut *tx)
+        .await
+        .unwrap();
+    store
+        .settle_targeted_interrupt(tx, publication())
+        .await
+        .unwrap();
+}
+
+async fn seed_predecessor_park(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    reason: &str,
+) -> Document {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    let marker = doc! {
+        "version": 1_i32,
+        "id": "10000000-0000-4000-8000-000000000000",
+        "parked": true,
+        "reason": reason,
+        "retry_after": mongodb::bson::Bson::Null,
+        "command_revision": i64::try_from(command.revision).unwrap(),
+        "operation_sequence": i64::try_from(command.work.dispatch.as_ref().unwrap().operation_sequence).unwrap(),
+    };
+    let updated = store
+        .agent_commands
+        .update_one(
+            doc! {"_id": command.receipt.envelope.command_id.as_str()},
+            doc! {"$set": {FIELD: &marker}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.matched_count, 1);
+    marker
+}
+
+async fn discovered(store: &MongoSandboxStore, command: &AdmittedAgentCommand) -> bool {
+    store
+        .command_work_page(&PageRequest::new(20, None).unwrap())
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .any(|candidate| {
+            candidate.receipt.envelope.command_id == command.receipt.envelope.command_id
+        })
 }

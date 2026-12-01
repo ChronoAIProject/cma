@@ -70,7 +70,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         let mut filter = doc! {
             "status": { "$in": ["queued", "in_progress", "waiting_action"] },
             "_id": { "$type": "string" },
-            "$expr": { "$not": [super::reconcile_park::active()] },
+            "$expr": { "$not": [super::reconcile_park::blocks_discovery()] },
         };
         if self
             .empty_discovery

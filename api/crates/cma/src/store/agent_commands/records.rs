@@ -13,7 +13,7 @@ use super::{lane_records, ApplyError};
 
 pub(super) const ADMITTED: &str = "admitted";
 pub(super) const PENDING_STARTUP: &str = "pending_startup";
-const INTERRUPTED: &str = "interrupted";
+pub(super) const INTERRUPTED: &str = "interrupted";
 const RUNNING: &str = "running";
 const LEGACY_RUNNING: &str = "in_progress";
 const WAITING_ACTION: &str = "waiting_action";

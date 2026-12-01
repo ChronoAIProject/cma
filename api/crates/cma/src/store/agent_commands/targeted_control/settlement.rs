@@ -359,7 +359,7 @@ pub(super) async fn verify_retained_cutoff(
         .ok_or(CommandLedgerError::Corrupt)?;
     let source = records::read(&source_row)?;
     binding.validate_response(control, &source)?;
-    if source.status != AgentResponseStatus::Cancelled
+    if source_row.get_str("status").ok() != Some(records::INTERRUPTED)
         || source_row.get_document("interruption").ok() != Some(outcome)
         || source.work.dispatch.as_ref().is_none_or(|dispatch| {
             i64::try_from(dispatch.runtime_generation).ok()

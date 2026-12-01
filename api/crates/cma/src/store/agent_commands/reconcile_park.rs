@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::{ApplyError, MongoSandboxStore};
 
 pub(in crate::store) const FIELD: &str = "command_reconciliation_block_v1";
+const STOP_RESPONSE_FAILURE_CHECKED: &str = "stop_response_failure_checked";
 const RETRY_MINUTES: i32 = 1;
 
 #[derive(Clone, Copy, Debug)]
@@ -65,15 +66,25 @@ impl Reason {
     pub(crate) const fn parked(self) -> bool {
         matches!(
             self,
-            Self::InvalidLane
-                | Self::InvalidFold
-                | Self::InvalidEvidence
-                | Self::StopResponseRuntimeReplaced
+            Self::InvalidLane | Self::InvalidFold | Self::InvalidEvidence
+        ) || self.stop_response_target_loss()
+    }
+
+    const fn stop_response_target_loss(self) -> bool {
+        matches!(
+            self,
+            Self::StopResponseRuntimeReplaced
                 | Self::StopResponseTurnChanged
                 | Self::StopResponseSourceSettled
         )
     }
 }
+
+const STOP_RESPONSE_TARGET_LOSS: [&str; 3] = [
+    Reason::StopResponseRuntimeReplaced.code(),
+    Reason::StopResponseTurnChanged.code(),
+    Reason::StopResponseSourceSettled.code(),
+];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -143,6 +154,45 @@ pub(super) fn blocked(row: &Document) -> bool {
     })
 }
 
+pub(super) fn stop_response_needs_failure_check(row: &Document) -> bool {
+    blocked(row)
+        && row.get_document(FIELD).is_ok_and(|marker| {
+            marker.get_bool("parked").ok() == Some(true)
+                && marker
+                    .get_str("reason")
+                    .is_ok_and(|reason| STOP_RESPONSE_TARGET_LOSS.contains(&reason))
+                && marker.get_bool(STOP_RESPONSE_FAILURE_CHECKED).ok() != Some(true)
+        })
+}
+
+pub(super) fn blocks_discovery() -> Document {
+    doc! {"$and": [active(), {"$not": [{"$and": [
+        {"$eq": [{"$type": "$turn_cancel"}, "object"]},
+        {"$eq": [format!("${FIELD}.parked"), true]},
+        {"$in": [format!("${FIELD}.reason"), STOP_RESPONSE_TARGET_LOSS]},
+        {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"), false]}, true]},
+    ]}]}]}
+}
+
+pub(super) async fn confirm_stop_response_failure_checked(
+    store: &MongoSandboxStore,
+    row: &Document,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let updated = store
+        .agent_commands
+        .update_one(
+            exact(row)?,
+            doc! {"$set": {format!("{FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"): true}},
+        )
+        .session(session)
+        .await?;
+    if updated.modified_count != 1 {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    Ok(())
+}
+
 pub(super) fn requires_review(row: &Document) -> bool {
     row.get_document(FIELD).is_ok_and(|marker| {
         marker.get_bool("parked").ok() == Some(true)
@@ -170,6 +220,9 @@ fn marker(
     };
     if let Some(sequence) = operation_sequence {
         marker.insert("operation_sequence", sequence.clone());
+    }
+    if block.reason.stop_response_target_loss() {
+        marker.insert(STOP_RESPONSE_FAILURE_CHECKED, true);
     }
     marker
 }

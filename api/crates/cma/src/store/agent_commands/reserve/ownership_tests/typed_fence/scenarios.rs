@@ -293,12 +293,17 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         .session(&mut tx)
         .await
         .unwrap();
-    for _ in 0..2 {
-        f.store
-            .settle_targeted_interrupt(&mut tx, publication())
-            .await
-            .unwrap();
-    }
+    f.store
+        .settle_targeted_interrupt(&mut tx, publication())
+        .await
+        .unwrap();
+    super::assert_settlement_replay_requires_interrupted_source(
+        &f.store,
+        &mut tx,
+        publication,
+        source_filter,
+    )
+    .await;
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -327,7 +332,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         prior.conversation.conversation_id
     );
     assert!(ready.conversation.active_turn.is_none());
-    super::assert_completed_cutoff_reads(&f.store, &control).await;
+    super::cases::assert_completed_cutoff_reads(&f.store, &control).await;
     f.cleanup().await;
 }
 
