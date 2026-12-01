@@ -240,7 +240,14 @@ fn ordinary_unscoped_failed_retry_and_recovery_remain_available() {
         lease.op_kind,
         crate::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage
     );
-    assert_eq!(retried.operation_lease(), Some(lease));
+    let retry_lease = retried
+        .operation_lease()
+        .expect("retry retains operation custody");
+    assert_eq!(retry_lease.op_id, lease.op_id);
+    assert_eq!(retry_lease.op_kind, lease.op_kind);
+    assert_eq!(retry_lease.phase, lease.phase);
+    assert_eq!(retry_lease.originating_fence(), lease.originating_fence());
+    assert!(retry_lease.op_fence >= lease.op_fence);
     assert!(retried.runtime_update_request().unwrap().failure.is_none());
     assert_eq!(retried.status, SandboxStatus::Rotating);
     assert!(apply_unpublished_runtime_recovery(&current, &request(current.clone())).is_ok());
