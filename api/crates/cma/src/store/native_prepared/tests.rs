@@ -96,7 +96,7 @@ fn ready(mut record: Record) -> Record {
                 image: RuntimeImage {
                     uri: record.plan.warm.runtime_version.clone(),
                     labels: std::collections::BTreeMap::from([
-                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (layer3_adapter::RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
