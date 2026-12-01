@@ -289,18 +289,6 @@ impl From<&str> for RuntimeCredential {
     }
 }
 
-/// One correlated sandbox credential installation.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CredentialFrame {
-    pub operation_id: String,
-    pub value: RuntimeCredential,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custody_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github_route: Option<GithubCredentialRoute>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GithubCredentialRoute {
@@ -349,17 +337,6 @@ fn valid_proxy_selector(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-impl std::fmt::Debug for CredentialFrame {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CredentialFrame")
-            .field("operation_id", &self.operation_id)
-            .field("value", &self.value)
-            .field("custody_generation", &self.custody_generation)
-            .finish()
-    }
 }
 
 /// Exact provider evidence from a terminated runtime incarnation, when available.

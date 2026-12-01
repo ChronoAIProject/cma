@@ -245,6 +245,7 @@ pub(super) async fn admit_delete(fixture: &ScopedDeleteFixture, key: &str) -> Ag
     assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
     assert_eq!(lease.phase, OpExecPhase::Executing);
     assert!(lease.op_fence > stop.op_fence);
+    assert_eq!(result.status, AgentStatus::Deleting);
     result
 }
 
@@ -455,6 +456,48 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
         .restart(&caller, &ready.id, "restart-first-prompt")
         .await
         .unwrap();
+    let row = fixture.row(&ready.id).await;
+    let predecessor = row.get_document("control_restart_predecessor_v1").unwrap();
+    let stop_evidence = predecessor.get_document("stop_evidence").unwrap();
+    let stored_stop = mongodb::bson::deserialize_from_document::<
+        layer2_core::sandbox::store::AgentStopReceipt,
+    >(stop_evidence.clone())
+    .unwrap();
+    assert_eq!(stored_stop, ack.stop);
+    assert_eq!(predecessor.get_str("conversation_id").unwrap(), native_id);
+    let restarting = harness.stored(&ready.id).await;
+    let lease = fixture.lease(&ready.id).await;
+    let agents = fixture.database.collection::<Document>("agents");
+    let filter = doc! {"_id": ready.id.as_str(), "op_lease.op_id": &lease.op_id};
+    assert_eq!(
+        agents
+            .update_one(
+                filter.clone(),
+                doc! {"$unset": {"control_restart_predecessor_v1": ""}},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
+    assert!(matches!(
+        harness
+            .store
+            .scoped_restart_source(&restarting, &lease)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        agents
+            .update_one(
+                filter,
+                doc! {"$set": {"control_restart_predecessor_v1": predecessor}},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let restarted = harness.stored(&ready.id).await;
     assert_eq!(restarted.status, AgentStatus::Ready);
