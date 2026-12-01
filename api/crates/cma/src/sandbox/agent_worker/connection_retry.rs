@@ -1,7 +1,7 @@
 //! Do not strand a newly claimed connection lease after known-aborted publication.
 use std::time::{Duration, SystemTime};
 
-use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkPublicationParents, SandboxStoreError,
 };
@@ -57,13 +57,26 @@ impl AgentWorker {
             .ownership
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
+        let placement = AgentPlacementTarget {
+            agent_id: observed.agent_id.clone(),
+            sandbox_id: candidate.sandbox_id.clone(),
+        };
         let Some(authority) = coordinator
-            .acquire(&observed.agent_id)
+            .acquire_target(&placement)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
         else {
             return Ok(false);
         };
+        if authority.placement_target() != Some(&placement)
+            || authority.token.agent_id != observed.agent_id
+            || authority.token.instance_id != scope.member_instance_id
+            || authority.token.protocol != scope.protocol
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent recovery receiver has different placement",
+            ));
+        }
         let target = LiveAgentTarget {
             agent_id: observed.agent_id.clone(),
             conversation_id: observed.conversation_id.clone(),
