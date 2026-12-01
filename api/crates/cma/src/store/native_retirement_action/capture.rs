@@ -169,7 +169,11 @@ pub(super) async fn retirement_inventory(
     use crate::store::outbox_debts::DebtResource;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
-    let sandbox: Sandbox = decode(parent, "record")?;
+    let mut sandbox: Sandbox = decode(parent, "record")?;
+    if sandbox.lifecycle.runtime_provision.is_some() {
+        crate::store::work_schema::hydrate_sandbox_operation(&mut sandbox, parent)
+            .map_err(invalid)?;
+    }
     let database = store.client.database(&store.sandboxes.namespace().db);
     let mut inventory = RetirementInventory::default();
     let mut historical = super::transaction::HistoricalObligations::default();
