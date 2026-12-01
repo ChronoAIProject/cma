@@ -114,10 +114,6 @@ pub(super) async fn exercise_lost_open_reply() {
     .unwrap();
     assert_eq!(pinned.rt_op_id, key.as_str());
     let digest = layer2_core::profiles::content_digest(&pinned).unwrap();
-    assert_eq!(
-        pending.get_str("startup_open_payload_sha256").unwrap(),
-        digest
-    );
     let pinned_provenance = pending.get_document("startup_open_provenance").unwrap();
     let provenance: MutationProvenance =
         mongodb::bson::deserialize_from_document(pinned_provenance.clone()).unwrap();
@@ -163,6 +159,13 @@ pub(super) async fn exercise_lost_open_reply() {
     );
     assert!(!persisted.contains_key("startup_open_payload"));
     assert!(!persisted.contains_key("startup_open_provenance"));
+
+    let calls = harness.backend.open_agent_complete_observations();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].request.request, pinned);
+    assert_eq!(calls[1].request.request, pinned);
+    assert!(calls[0].response.as_ref().unwrap().is_err());
+    assert!(calls[1].response.as_ref().unwrap().is_ok());
 
     let native = harness.backend.snapshot(&harness.runtime).await.unwrap();
     assert_eq!(native.agents, first.agents);
