@@ -6,6 +6,7 @@ require_relative 'key-provider-ci-contract'
 require_relative 'ci-track-security-validation'
 require_relative 'ci-track-build-validation'
 require_relative 'ci-track-mongo-harness'
+require_relative 'ci-track-pr-validation'
 require_relative 'ci-track-pr-image-validation'
 
 def require_check(value, message)
@@ -145,7 +146,8 @@ FLAKY_STEPS = [
    'working-directory' => '.', 'run' => 'npm ci --prefix web --ignore-scripts --no-audit --no-fund'},
   {'name' => 'Disposable real Mongo persistence contracts', 'id' => 'contracts', 'timeout-minutes' => 75,
    'env' => {'MONGO_SHARD' => '${{ matrix.shard }}', 'CMA_MONGO_FLAKY_RETRIES' => '${{ steps.flaky-retry.outputs.retries }}',
-             'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}'},
+             'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}',
+             'CMA_NEXTEST_KNOWN_FAILURE_PROFILE' => 'mongo-ordinary'},
    'run' => 'bash ../.github/scripts/mongo-contract-tests.sh --shard "$MONGO_SHARD"'},
   {'name' => 'Flag tests that passed only on their retry', 'id' => 'flaky-report',
    'if' => "always() && steps.flaky-retry.outputs.retries == '1'", 'timeout-minutes' => 5, 'working-directory' => '.',
@@ -258,38 +260,7 @@ def validate(documents, actions)
     require_check(job.fetch('needs').sort == dependencies.sort, 'gate dependency omitted')
     require_check(job.fetch('steps').any? { |step| step.fetch('run', '').include?('ci_tracks/gate.py') }, 'gate validator missing')
   end
-  %w[repo am eg web].each_with_index do |track, index|
-    workflow = documents.fetch("ci-pr-#{track}")
-    events = workflow.fetch('on', workflow[true])
-    pr = events.fetch('pull_request')
-    require_check(events.keys == ['pull_request'] && pr.keys.sort == %w[branches types],
-      'PR product workflows must run without path or extra event filters')
-    require_check(pr.fetch('branches') == %w[develop main], 'CI target differs')
-    require_check(pr.fetch('types').sort == %w[opened reopened synchronize edited labeled unlabeled].sort,
-      'label event coverage differs')
-    number = index + 1
-    track_jobs = workflow.fetch('jobs')
-    gate_key = "gate-#{track}"
-    check_name, prerequisites = required.fetch(gate_key)
-    prerequisites -= %w[runtime-images omarchy] if track == 'eg'
-    prerequisites += ['eg-fixture-image'] if track == 'am'
-    selector = track_jobs.fetch('changes')
-    require_check(track_jobs.keys.first == 'changes' && selector['name'] == "#{number}.1 Select changes" &&
-      selector['uses'] == './.github/workflows/ci-track-selection.yml', 'each workflow selects before validating')
-    require_check(track_jobs.keys.sort == (prerequisites + [gate_key]).sort,
-      'product validation task missing or duplicated')
-    gate = track_jobs.fetch(gate_key)
-    require_check(gate['name'] == check_name && gate['if'] == 'always()' && gate['needs'].sort == prerequisites.sort &&
-      gate.fetch('steps').last.fetch('run') == "python3 -B .github/scripts/ci_tracks/gate.py #{track} --split",
-      'product result must use its original required context and check every prerequisite')
-    if %w[am eg].include?(track)
-      archive_condition = "needs.changes.outputs.#{track} == 'true'"
-      archive_condition += " || needs.changes.outputs.approval_contract == 'true'" if track == 'am'
-      require_check(track_jobs.fetch('rust-test-build')['if'] == archive_condition,
-        'each Rust product archive must be built in its own selected workflow')
-    end
-    check_pr_image_validation(track, track_jobs, gate)
-  end
+  check_pr_workflows(documents, required)
   select_workflow = documents.fetch('ci-track-selection')
   require_check(select_workflow.fetch('jobs').fetch('changes') == jobs.fetch('changes').reject { |key, _| key == 'if' },
     'pull requests and post-merge CI must use identical selection')
@@ -313,16 +284,16 @@ def validate(documents, actions)
     startup_steps[2]['run'] == 'bash .github/scripts/mongo-contract-tests.sh --prepared-startup' &&
     !startup_steps[2].key?('if') && !startup_steps[2].key?('continue-on-error'),
     'two-AM startup controls must run from the shared Rust archive')
-  [[jobs, 'eg-images'], [documents.fetch('ci-pr-am').fetch('jobs'), 'eg-fixture-image']].each do |caller, gateway_image|
+  [jobs, documents.fetch('ci-pr-am').fetch('jobs')].each do |caller|
     suite = caller.fetch('two-am-features')
     require_check(suite['uses'] == './.github/workflows/ci-two-am.yml' &&
       suite['permissions'] == two_am_permissions &&
-      suite['needs'] == %w[changes rust-test-build am-images runtime-images omarchy] + [gateway_image] &&
+      suite['needs'] == %w[changes rust-test-build am-images runtime-images omarchy eg-images] &&
       suite['if'] == "!cancelled() && needs.changes.outputs.two_am_features == 'true'" && !suite.key?('continue-on-error') &&
       suite['with'] == {'am_image_result' => '${{ needs.am-images.result }}',
                         'runtime_image_result' => '${{ needs.runtime-images.result }}',
                         'omarchy_image_result' => '${{ needs.omarchy.result }}',
-                        'eg_image_result' => "\${{ needs.#{gateway_image}.result }}"},
+                        'eg_image_result' => '${{ needs.eg-images.result }}'},
                   'two-AM verification must use its own archive, exact images and trusted CI events')
   end
   check_version_label(ci, "!cancelled() && (#{verification_ref})")

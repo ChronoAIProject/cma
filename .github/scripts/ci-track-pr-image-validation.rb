@@ -13,7 +13,11 @@ def check_pr_image_validation(track, jobs, gate)
   guard = "!(vars.CMA_PR_SKIP_UNCHANGED_IMAGES == 'true' && needs.changes.outputs.pr_image_candidate == 'mongo-validation-only')"
   PR_IMAGE_CONDITIONS.fetch(track).each do |name, original|
     job = jobs.fetch(name)
-    require_check(job['if'] == "(#{original}) && #{guard}" && !job.key?('continue-on-error'),
+    condition = "(#{original}) && #{guard}"
+    if name == 'eg-images'
+      condition = "needs.changes.outputs.two_am_features == 'true' || (#{original} && #{guard})"
+    end
+    require_check(job['if'] == condition && !job.key?('continue-on-error'),
       'PR product image selection must retain track coverage and the opt-in proof')
   end
   require_check(gate.fetch('steps').last.dig('env', 'PR_IMAGE_SKIP_ENABLED') == '${{ vars.CMA_PR_SKIP_UNCHANGED_IMAGES }}',
