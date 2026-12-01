@@ -4,6 +4,7 @@ use crate::{
     turns::routed::{delivery_tests::accepted, test_support::*, Phase},
 };
 use axum::response::{IntoResponse, Sse};
+use serde_json::json;
 use std::sync::atomic::Ordering;
 
 async fn setup() -> (Setup, StreamMonitor, Waiter) {
@@ -30,18 +31,70 @@ async fn setup() -> (Setup, StreamMonitor, Waiter) {
 #[tokio::test]
 async fn queued_and_long_running_work_have_no_short_total_stream_deadline() {
     let (setup, monitor, waiter) = setup().await;
-    assert!(!monitor.observe(&setup.plan, setup.target()).await.unwrap());
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
     let _lease = accepted(&setup).await;
-    assert!(!monitor.observe(&setup.plan, setup.target()).await.unwrap());
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
     setup
         .server
         .memory
         .clock
         .store(fixture::NOW + 600, Ordering::SeqCst);
-    assert!(!monitor.observe(&setup.plan, setup.target()).await.unwrap());
+    assert!(monitor
+        .observe(&setup.plan, setup.target())
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(monitor.custom.waiters.len(), 1);
     assert_eq!(setup.port.starts.lock().unwrap().len(), 1);
     drop(waiter);
+}
+
+#[tokio::test]
+async fn original_ordinary_waiter_observes_durable_expiry_without_relay() {
+    let (setup, monitor, waiter) = setup().await;
+    let expiry = setup.target().launch.event.expires_at;
+    setup.server.memory.clock.store(expiry, Ordering::SeqCst);
+    assert!(
+        monitor
+            .observe(&setup.plan, setup.target())
+            .await
+            .unwrap()
+            .is_none(),
+        "the clock alone cannot establish a durable terminal result"
+    );
+    let mut lease = setup
+        .journal()
+        .claim(&setup.plan, setup.target(), "other-worker")
+        .await
+        .unwrap();
+    assert!(matches!(
+        setup.journal().expire_pending(&mut lease).await.unwrap(),
+        Some(Phase::Refused { .. })
+    ));
+    let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+    monitor.start(&setup.plan);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(3),
+        axum::body::to_bytes(Sse::new(waiter.stream()).into_response().into_body(), 4096),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(text.matches("event: cmaeg.failed").count(), 1);
+    assert!(text.contains("event_expired_before_start"));
+    assert!(text.contains(setup.plan.identity.event_id.as_str()));
+    assert!(setup.port.starts.lock().unwrap().is_empty());
+    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
+    assert!(monitor.custom.waiters.is_empty());
 }
 
 #[tokio::test]

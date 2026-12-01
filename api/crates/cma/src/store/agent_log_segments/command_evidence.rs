@@ -6,16 +6,22 @@ use super::{
     projection::{self, EvidenceRecord},
     read_format, read_head, Head, EVIDENCE,
 };
-use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::MongoSandboxStore};
+use crate::store::{
+    agent_log_integrity::TransactionLogError,
+    sandbox_mongo::MongoSandboxStore,
+    task_audit::{measure_evidence_read, EvidenceRead},
+};
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, AgentCommand, CertifiedCommandSource, CommandEvidence},
-    Agent, AgentLogKind, AgentLogProjectionState,
+    Agent, AgentLogKind, AgentLogProjectionState, AgentLogTurnFacts,
 };
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
 
+mod audit;
+pub(in crate::store) use audit::read_for_audit;
 mod points;
 #[cfg(test)]
 mod points_tests;
@@ -79,18 +85,59 @@ pub(in crate::store) async fn read_source(
     }))
 }
 
-pub(in crate::store) async fn read_from_source(
-    store: &MongoSandboxStore,
-    source: &EvidenceSource,
-    command: &AdmittedAgentCommand,
-    session: &mut ClientSession,
-) -> Result<CommandEvidence> {
-    read_certified(store, source, command, session)
-        .await
-        .map_err(|error| match error {
-            ReadError::Read(error) => error,
-            ReadError::Missing | ReadError::Contradiction => corrupt().into(),
-        })
+struct EvidencePlan {
+    facts: Box<AgentLogTurnFacts>,
+    operation_sequence: u64,
+    delivery_sequence: u64,
+    prewrite: Option<u64>,
+    pending: Option<(String, u64)>,
+    approval_close: Option<u64>,
+}
+
+impl EvidencePlan {
+    fn requested(&self) -> [Option<u64>; 8] {
+        [
+            Some(self.facts.turn_sequence),
+            Some(self.operation_sequence),
+            Some(self.delivery_sequence),
+            self.facts.end_sequence,
+            self.prewrite,
+            self.facts.approval_change_sequence,
+            self.pending.as_ref().map(|(_, seq)| *seq),
+            self.approval_close,
+        ]
+    }
+
+    fn certify(
+        &self,
+        source: &EvidenceSource,
+        command: &AdmittedAgentCommand,
+        rows: &std::collections::BTreeMap<u64, layer2_core::sandbox::AgentLogEntry>,
+    ) -> std::result::Result<CommandEvidence, ReadError> {
+        let point = |sequence: u64| rows.get(&sequence).ok_or(ReadError::Missing);
+        let optional = |sequence: Option<u64>| sequence.map(point).transpose();
+        let pending_row = optional(self.pending.as_ref().map(|(_, seq)| *seq))?;
+        if self.pending.as_ref().zip(pending_row).is_some_and(|((key, _), row)|
+            !matches!(&row.kind, AgentLogKind::ApprovalRequested { approval_id, .. } if approval_id == key)) {
+            return Err(ReadError::Contradiction);
+        }
+        CommandEvidence::from_certified_source(
+            command,
+            CertifiedCommandSource {
+                through: source.state.through_seq,
+                facts: &self.facts,
+                start: point(self.facts.turn_sequence)?,
+                fence: point(self.operation_sequence)?,
+                delivery: point(self.delivery_sequence)?,
+                terminal: optional(self.facts.end_sequence)?,
+                prewrite: optional(self.prewrite)?,
+                last_approval: optional(self.facts.approval_change_sequence)?,
+                pending_approval: pending_row,
+                approval_scope_closed_at: optional(self.approval_close)?,
+            },
+        )
+        .map_err(|_| ReadError::Contradiction)
+    }
 }
 
 async fn read_certified(
@@ -99,6 +146,17 @@ async fn read_certified(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> std::result::Result<CommandEvidence, ReadError> {
+    let plan = plan(store, source, command, session).await?;
+    let rows = points::read(store, &source.head, plan.requested(), session).await?;
+    plan.certify(source, command, &rows)
+}
+
+async fn plan(
+    store: &MongoSandboxStore,
+    source: &EvidenceSource,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> std::result::Result<EvidencePlan, ReadError> {
     let EvidenceSource { head, state, .. } = source;
     let dispatch = command
         .work
@@ -166,40 +224,14 @@ async fn read_certified(
     } else {
         None
     };
-    let requested = [
-        Some(turn),
-        Some(operation_sequence),
-        Some(sequence),
-        facts.end_sequence,
+    Ok(EvidencePlan {
+        facts,
+        operation_sequence,
+        delivery_sequence: sequence,
         prewrite,
-        facts.approval_change_sequence,
-        pending.as_ref().map(|(_, seq)| *seq),
+        pending,
         approval_close,
-    ];
-    let rows = points::read(store, head, requested, session).await?;
-    let point = |sequence: u64| rows.get(&sequence).ok_or(ReadError::Missing);
-    let optional = |sequence: Option<u64>| sequence.map(point).transpose();
-    let pending_row = optional(pending.as_ref().map(|(_, seq)| *seq))?;
-    if pending.as_ref().zip(pending_row).is_some_and(|((key, _), row)|
-        !matches!(&row.kind, AgentLogKind::ApprovalRequested { approval_id, .. } if approval_id == key)) {
-        return Err(ReadError::Contradiction);
-    }
-    CommandEvidence::from_certified_source(
-        command,
-        CertifiedCommandSource {
-            through: state.through_seq,
-            facts: &facts,
-            start: point(turn)?,
-            fence: point(operation_sequence)?,
-            delivery: point(sequence)?,
-            terminal: optional(facts.end_sequence)?,
-            prewrite: optional(prewrite)?,
-            last_approval: optional(facts.approval_change_sequence)?,
-            pending_approval: pending_row,
-            approval_scope_closed_at: optional(approval_close)?,
-        },
-    )
-    .map_err(|_| ReadError::Contradiction)
+    })
 }
 
 async fn pending_approval(
@@ -208,14 +240,16 @@ async fn pending_approval(
     turn: u64,
     session: &mut ClientSession,
 ) -> Result<Option<(String, u64)>> {
-    let Some(row) = collection(store, EVIDENCE)
+    let evidence = collection(store, EVIDENCE);
+    let query = evidence
         .find_one(doc! {
             "agent_id": &head.agent_id, "incarnation": &head.incarnation,
             "evidence_generation": &head.evidence_generation, "kind": "approval",
             "record.epoch": turn as i64, "record.request_sequence": {"$gt": 0_i64},
         })
         .sort(doc! {"record.request_sequence":1,"entity_key":1})
-        .session(&mut *session)
+        .session(&mut *session);
+    let Some(row) = measure_evidence_read(EvidenceRead::SegmentedPoint, query)
         .await
         .map_err(TransactionLogError::Driver)?
     else {

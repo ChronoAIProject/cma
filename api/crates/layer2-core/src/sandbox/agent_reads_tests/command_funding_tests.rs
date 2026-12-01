@@ -227,7 +227,7 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
                         &agent.id,
                         3,
                         &mut AgentMessageAssembly::default(),
-                        layer3_adapter::ConversationUpdate::TurnEnded(
+                        &layer3_adapter::ConversationUpdate::TurnEnded(
                             layer3_adapter::PromptResponse::new(
                                 layer3_adapter::TurnStopReason::EndTurn,
                             ),

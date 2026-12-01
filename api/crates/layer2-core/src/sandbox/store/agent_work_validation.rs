@@ -141,7 +141,9 @@ pub fn retiring_sandbox_process_is_absent(agent: &Agent, sandbox: &Sandbox) -> b
                 }))
 }
 
-pub use super::missing_runtime_stop::missing_runtime_stop_is_eligible;
+pub use super::missing_runtime_stop::{
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
+};
 
 fn validate_mutation(
     current: &Agent,

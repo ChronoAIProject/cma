@@ -45,6 +45,8 @@ export const ActivityDeliverySchema = object({
   confirmed_at: optional(nullable(text)),
   answer_response_id: optional(nullable(text)),
   platform_message_id: optional(nullable(text)),
+  effect_id: optional(nullable(text)),
+  confirmed_part_ids: optional(array(text)),
   recipients: array(ActivityRecipientSchema),
 });
 export type ActivityDelivery = Output<typeof ActivityDeliverySchema>;

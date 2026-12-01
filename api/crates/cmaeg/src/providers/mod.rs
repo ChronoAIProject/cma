@@ -10,7 +10,7 @@ pub(crate) use context_retry::diagnostics::attach_request_hash as attach_context
 pub(crate) use context_retry::ContextFailure;
 mod conversation;
 mod inspection;
-pub use inspection::{ConversationInspection, DesiredProfileDrift};
+pub use inspection::{ConversationInspection, DesiredProfileDrift, ResetAdvice};
 mod frozen;
 mod management_auth;
 mod media_continuations;
@@ -39,7 +39,7 @@ pub use client_types::{
     TurnEvents, TurnRequest, TurnStream,
 };
 pub use context::EventContextSnapshot;
-pub(crate) use frozen::FrozenSubmission;
+pub(crate) use frozen::{FrozenSubmission, FrozenSubmissionTelemetry};
 pub use probe::AgentCardProbe;
 pub(crate) use profile_transfer::ProfileTransferRequest;
 pub use recovery::{RecoveryEvent, RecoveryIdentity, RecoverySnapshot, RecoveryStream};

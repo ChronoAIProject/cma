@@ -6,9 +6,9 @@ use kube::{
 use serde_json::json;
 
 use super::{
-    api_error, management, model, rejected, AgentSandboxPools, ColdPoolMutationGuard,
-    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result, API_VERSION,
-    DIGEST_ANNOTATION, OWNER_LABEL,
+    api_error, cold_mutation, management, model, rejected, AgentSandboxPools,
+    ColdPoolMutationGuard, ColdPoolOperation, NativePoolBinding, NativePoolConfiguration,
+    NativePoolRetirement, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL,
 };
 use crate::{AdapterError, HomeVolumeAttachment};
 
@@ -168,7 +168,16 @@ impl AgentSandboxPools {
             if !check_pool(binding, &pool)? || !mutation_allowed(guard, binding).await? {
                 return Ok(NativePoolRetirement::PendingDrain);
             }
-            if !delete_definition(&self.pools, &pool).await? {
+            if !self
+                .delete_retirement_definition(
+                    &self.pools,
+                    &pool,
+                    binding,
+                    guard,
+                    ColdPoolOperation::PoolDelete,
+                )
+                .await?
+            {
                 return Ok(NativePoolRetirement::PendingDeletion);
             }
         }
@@ -181,11 +190,28 @@ impl AgentSandboxPools {
             return Err(rejected("native pool reappeared during retirement"));
         }
         self.prove_retirement_homes(binding, retained_homes).await?;
+        if let Some(guard) = guard {
+            if !guard
+                .confirm_absence(binding, ColdPoolOperation::PoolDelete)
+                .await?
+            {
+                return Ok(NativePoolRetirement::PendingDeletion);
+            }
+        }
         if let Some(template) = template {
             if !mutation_allowed(guard, binding).await? {
                 return Ok(NativePoolRetirement::PendingDrain);
             }
-            if !delete_definition(&self.templates, &template).await? {
+            if !self
+                .delete_retirement_definition(
+                    &self.templates,
+                    &template,
+                    binding,
+                    guard,
+                    ColdPoolOperation::TemplateDelete,
+                )
+                .await?
+            {
                 return Ok(NativePoolRetirement::PendingDeletion);
             }
         }
@@ -194,10 +220,50 @@ impl AgentSandboxPools {
             return Ok(NativePoolRetirement::PendingDeletion);
         }
         if self.retirement_inventory(binding, retained_homes).await? {
+            if let Some(guard) = guard {
+                if !guard
+                    .confirm_absence(binding, ColdPoolOperation::TemplateDelete)
+                    .await?
+                {
+                    return Ok(NativePoolRetirement::PendingDeletion);
+                }
+            }
             Ok(NativePoolRetirement::Removed)
         } else {
             Ok(NativePoolRetirement::PendingDrain)
         }
+    }
+
+    async fn delete_retirement_definition(
+        &self,
+        api: &Api<DynamicObject>,
+        original: &DynamicObject,
+        binding: &NativePoolBinding,
+        guard: Option<&dyn ColdPoolMutationGuard>,
+        operation: ColdPoolOperation,
+    ) -> Result<bool> {
+        let Some(guard) = guard else {
+            return delete_definition(api, original).await;
+        };
+        if original.metadata.deletion_timestamp.is_some() {
+            return Ok(false);
+        }
+        let version = original
+            .resource_version()
+            .filter(|version| !version.is_empty())
+            .ok_or_else(|| rejected("native retirement definition has no CAS identity"))?;
+        Ok(cold_mutation::send(
+            api,
+            guard,
+            binding,
+            operation,
+            &self.config.namespace,
+            &version,
+        )
+        .await?
+            && get_retirement_definition(api, &original.name_any(), operation.resource())
+                .await?
+                .is_none())
     }
 
     pub(super) async fn recover_retirement_binding(
@@ -266,21 +332,7 @@ impl AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
     ) -> Result<Option<DynamicObject>> {
-        match self.pools.get(&binding.name).await {
-            Ok(pool) => Ok(Some(pool)),
-            Err(kube::Error::Api(status))
-                if status.code == 404
-                    && status.reason == "NotFound"
-                    && status.details.as_ref().is_some_and(|details| {
-                        details.group == super::API_GROUP
-                            && details.kind == super::POOL_RESOURCE
-                            && details.name == binding.name
-                    }) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(api_error(error)),
-        }
+        get_retirement_definition(&self.pools, &binding.name, super::POOL_RESOURCE).await
     }
 
     pub(super) async fn retirement_definitions(
@@ -300,10 +352,14 @@ impl AgentSandboxPools {
         }
         desired_template.metadata.uid = Some(binding.template_uid.clone());
         let (template, pool) = tokio::join!(
-            self.templates.get_opt(&binding.template_name),
+            get_retirement_definition(
+                &self.templates,
+                &binding.template_name,
+                super::TEMPLATE_RESOURCE
+            ),
             self.get_original_retirement_pool(binding)
         );
-        let template = template.map_err(api_error)?;
+        let template = template?;
         if let Some(actual) = &template {
             verify_definition_uid(actual, &binding.template_uid)?;
             verify_definition(actual, &desired_template)?;
@@ -323,6 +379,28 @@ impl AgentSandboxPools {
             }
         }
         Ok((template, pool))
+    }
+}
+
+async fn get_retirement_definition(
+    api: &Api<DynamicObject>,
+    name: &str,
+    resource: &str,
+) -> Result<Option<DynamicObject>> {
+    match api.get(name).await {
+        Ok(definition) => Ok(Some(definition)),
+        Err(kube::Error::Api(status))
+            if status.code == 404
+                && status.reason == "NotFound"
+                && status.details.as_ref().is_some_and(|details| {
+                    details.group == super::API_GROUP
+                        && details.kind == resource
+                        && details.name == name
+                }) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(api_error(error)),
     }
 }
 

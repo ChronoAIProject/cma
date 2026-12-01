@@ -458,4 +458,5 @@ pub(in crate::sandbox::worker_tests) mod composed;
 mod process_crash;
 
 mod controls;
+mod reachable_close;
 mod starting_agent_tests;

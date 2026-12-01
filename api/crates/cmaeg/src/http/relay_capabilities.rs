@@ -8,6 +8,9 @@ pub struct RelayAuthoringCapabilities {
     /// New Custom channels may opt into durable execution for recovery-capable providers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_durable_execution_enabled: Option<bool>,
+    /// New routed Custom events can attach to the original authenticated live stream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routed_custom_sync_enabled: Option<bool>,
     /// Registered provider slugs with response replay. Configuration, not connection health.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_recovery_providers: Option<Vec<String>>,
@@ -124,26 +127,16 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
     .collect();
     RelayAuthoringCapabilities {
         custom_durable_execution_enabled: Some(state.custom_durable_execution_enabled),
+        routed_custom_sync_enabled: Some(state.routed_custom_sync_enabled),
         response_recovery_providers: Some(state.providers.response_recovery_providers()),
         native_lark_writes_enabled: Some(
             state.native_lark_writes_enabled
                 && state.native_lark_admission_enabled
                 && state.multi_consumer_writes_enabled,
         ),
-        native_lark_controls_enabled: Some(
-            state.native_lark_controls_enabled
-                && state.native_lark_intake_enabled
-                && state.native_lark_admission_enabled,
-        ),
-        native_lark_forms_enabled: Some(
-            state.native_lark_forms_enabled
-                && state.native_lark_controls_enabled
-                && state.native_lark_intake_enabled
-                && state.native_lark_admission_enabled,
-        ),
-        native_lark_intake_enabled: Some(
-            state.native_lark_intake_enabled && state.native_lark_admission_enabled,
-        ),
+        native_lark_controls_enabled: Some(state.native_lark_admission_enabled),
+        native_lark_forms_enabled: Some(state.native_lark_admission_enabled),
+        native_lark_intake_enabled: Some(state.native_lark_admission_enabled),
         native_telegram_message_events_enabled: Some(
             state.native_telegram_message_events_writes_enabled
                 && state.native_telegram_durable_admission_enabled
@@ -168,9 +161,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
                 && state.multi_consumer_writes_enabled,
         ),
         native_discord_thread_history_enabled: Some(state.native_discord_thread_history_enabled),
-        native_lark_conversation_history_enabled: Some(
-            state.native_lark_conversation_history_enabled,
-        ),
+        native_lark_conversation_history_enabled: Some(true),
         native_discord_conversation_history_enabled: Some(
             state.native_discord_conversation_history_enabled,
         ),
@@ -205,7 +196,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
             state.native_whatsapp_admission_enabled && state.multi_consumer_writes_enabled,
         ),
         dynamic_sources_writes_enabled: state.dynamic_sources_writes_enabled,
-        outbound_messages_writes_enabled: Some(state.outbound_messages_writes_enabled),
+        outbound_messages_writes_enabled: Some(state.outbound_admission().is_ok()),
         native_media_writes_enabled: Some(
             state
                 .outbound_relay
@@ -213,8 +204,8 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
                 .is_some_and(|relay| relay.native_media_enabled()),
         ),
         relay_raw_verification_writes_enabled: state.relay_raw_verification_writes_enabled,
-        lark_resource_writes_enabled: Some(state.lark_resource_writes_enabled),
-        lark_message_effects_writes_enabled: Some(state.lark_message_effects_writes_enabled),
+        lark_resource_writes_enabled: Some(true),
+        lark_message_effects_writes_enabled: Some(true),
         multi_consumer_writes_enabled: state.multi_consumer_writes_enabled,
         native_bot_mentions_writes_enabled: state.native_bot_mentions_writes_enabled,
         thread_contract_writes_enabled: state.thread_contract_writes_enabled,

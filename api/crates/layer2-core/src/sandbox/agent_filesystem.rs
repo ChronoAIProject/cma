@@ -27,6 +27,7 @@ mod environment;
 
 mod read;
 mod read_check;
+mod rename;
 mod scope;
 use scope::{public_path, require_home_mutation};
 mod write_target;
@@ -50,6 +51,12 @@ pub enum AgentFileError {
     NotReady,
     #[error("the current file changed; refresh before saving")]
     Conflict,
+    #[error("file rename is disabled")]
+    RenameDisabled,
+    #[error("a file or folder already has that name")]
+    NameTaken,
+    #[error("the folder does not permit this rename")]
+    RenamePermission,
     #[error("filesystem access is unavailable on this runtime")]
     Unsupported,
     #[error("filesystem operation is temporarily unavailable")]
@@ -99,6 +106,8 @@ pub struct AgentFileService {
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
+    rename_enabled: bool,
     computer_recovery: bool,
     recovery_desktop_admitted: bool,
 }
@@ -110,6 +119,8 @@ impl AgentFileService {
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
+            runtime_policy: None,
+            rename_enabled: false,
             computer_recovery: false,
             recovery_desktop_admitted: false,
         })
@@ -125,6 +136,8 @@ impl AgentFileService {
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
+            runtime_policy: self.runtime_policy.clone(),
+            rename_enabled: self.rename_enabled,
             computer_recovery: self.computer_recovery,
             recovery_desktop_admitted: self.recovery_desktop_admitted,
         })
@@ -137,6 +150,8 @@ impl AgentFileService {
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
+            runtime_policy: self.runtime_policy.clone(),
+            rename_enabled: self.rename_enabled,
             computer_recovery: self.computer_recovery,
             recovery_desktop_admitted: self.recovery_desktop_admitted,
         })

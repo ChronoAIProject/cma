@@ -230,9 +230,12 @@ impl Bridge {
             "sessionId": session,
             "prompt": content,
         });
-        let recoverable =
-            prompt_id.is_some() || self.bounded_raw_output || self.json_pools.is_some();
-        let bounded_permissions = self.permission_state.is_some();
+        let bounded_ingress = self.ingress.is_some()
+            || self.bounded_raw_output
+            || self.json_pools.is_some()
+            || self.permission_state.is_some()
+            || updates.bounded();
+        let recoverable = prompt_id.is_some() || bounded_ingress;
         let terminal_identity = self.ingress.is_none().then(|| prompt_id.clone()).flatten();
         match self.begin_prompt(params, prompt_id).await {
             Ok(waiting) => {
@@ -252,7 +255,7 @@ impl Bridge {
                         // The runtime still owns this identified prompt when
                         // its API attachment closes. Connection recovery must
                         // observe its original result, never invent a failure.
-                        Err(_) if recoverable || bounded_permissions => None,
+                        Err(_) if recoverable => None,
                         Err(_) => Some(scoped_turn_outcome(
                             Outcome::Failed {
                                 message: "agent stopped answering before the turn finished".into(),
@@ -271,7 +274,7 @@ impl Bridge {
             Err(error) => {
                 let previous = self.owned_prompt_waiters.fetch_sub(1, Ordering::SeqCst);
                 debug_assert!(previous > 0, "failed prompt releases its waiter");
-                if self.ingress.is_some() {
+                if bounded_ingress {
                     // Admission or send uncertainty is not a native terminal.
                     // The caller retains the original durable input identity.
                     return Err(error);

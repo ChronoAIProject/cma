@@ -33,7 +33,7 @@ async fn exhausted_terminal_reserve_preserves_prefix_and_never_acknowledges() {
             &f.full.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "Retained private prefix",
                 )),
@@ -233,7 +233,7 @@ async fn committed_unknown_native_terminal_is_proved_and_replayed_once() {
             &f.full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update.clone(),
+            &update,
             MINUTE.into(),
         )
         .await;
@@ -246,7 +246,7 @@ async fn committed_unknown_native_terminal_is_proved_and_replayed_once() {
             &f.full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             MINUTE.into(),
         )
         .await
@@ -270,7 +270,7 @@ async fn unproved_native_terminal_commit_returns_typed_unknown_without_assuming_
     let mut assembly = AgentMessageAssembly::default();
     let started = Instant::now();
     let result = recorder
-        .record_update(&f.full.id, 1, &mut assembly, update.clone(), MINUTE.into())
+        .record_update(&f.full.id, 1, &mut assembly, &update, MINUTE.into())
         .await;
     f.off().await;
     assert!(started.elapsed() < Duration::from_secs(120));
@@ -284,7 +284,7 @@ async fn unproved_native_terminal_commit_returns_typed_unknown_without_assuming_
         Some(f.full.clone())
     );
     recorder
-        .record_update(&f.full.id, 1, &mut assembly, update, MINUTE.into())
+        .record_update(&f.full.id, 1, &mut assembly, &update, MINUTE.into())
         .await
         .unwrap();
     f.one_terminal().await;
@@ -328,7 +328,7 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
             &f.full.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(text.clone())),
             )),
             MINUTE.into(),
@@ -369,7 +369,7 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
     }
     let started = Instant::now();
     let result = recorder
-        .record_update(&current.id, 1, &mut assembly, update.clone(), MINUTE.into())
+        .record_update(&current.id, 1, &mut assembly, &update, MINUTE.into())
         .await;
     f.off().await;
     assert!(started.elapsed() < Duration::from_secs(120));
@@ -430,7 +430,7 @@ async fn prefix_failure_unknown(committed: bool, retained: bool) {
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             MINUTE.into()
         )
         .await
