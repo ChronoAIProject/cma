@@ -10,6 +10,8 @@ async fn seed_agent(store: &MongoAgentOwnership, id: &AgentId, parent: &SandboxI
         .collection::<Document>(super::super::super::sandbox_mongo::AGENTS)
         .insert_one(doc! {
             "_id": id.as_str(),
+            "owner": "batch-fixture-owner",
+            "creation_key": id.as_str(),
             "sandbox_id": parent.as_str(),
             "shard_id": i32::from(sandbox_shard_id(parent.as_str())),
             "record": {"sandbox_id": parent.as_str()},
