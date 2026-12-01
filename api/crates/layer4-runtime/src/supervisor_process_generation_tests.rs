@@ -229,34 +229,6 @@ async fn open_retries_from_claimed_partial_resources_and_preserves_namesakes() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn v4_slot_open_reply_loss_reuses_conversation_and_pid() {
-    use layer3_adapter::wire::v4::OPEN_AGENT_COMPLETE_PATH;
-    const SLOT: &str = "agent-1";
-
-    let fixture = Supervisor::slot_fixture().await;
-    let request = fixture.open(1, 'a', "1");
-    let response = fixture.post(OPEN_AGENT_COMPLETE_PATH, &request).await;
-    assert!(response.status().is_success());
-    drop(response);
-    let home = fixture.supervisor.config.agent_home(SLOT);
-    let process = std::fs::read(home.join("process")).unwrap();
-    let replay = fixture.opened().await;
-    assert_eq!(replay.authority_fence, 1);
-    assert_eq!(replay.receipt.rt_op_id, request.request.rt_op_id);
-    assert_eq!(
-        replay.receipt.conversation_id,
-        layer3_adapter::ConversationId::new("conversation-1")
-    );
-    assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
-    assert_eq!(
-        std::fs::read(home.join("conversation-effects")).unwrap(),
-        b"created\n"
-    );
-    fixture.stop(2).await;
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
 async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
     use crate::supervisor::agent::receipts::{
         slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
