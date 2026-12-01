@@ -170,6 +170,45 @@ fn recorded_pause_requires_all_sources_and_keeps_contradictory_evidence() {
 }
 
 #[test]
+fn replay_expectations_pin_each_terminal_result_and_paused_followup() {
+    let entries: Vec<_> = definitions()
+        .iter()
+        .filter_map(replay_expectation)
+        .collect();
+    let actual: BTreeMap<_, _> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.suffix,
+                (entry.terminal_state, entry.followup_terminal_state),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        BTreeMap::from([
+            ("account_erasure", ("completed", None)),
+            ("pause_idle", ("paused", None)),
+            ("pause_manual", ("paused", None)),
+            ("retire", ("retired", None)),
+            ("revive_manual", ("active", None)),
+            ("revive_message", ("active", None)),
+            ("update_active", ("active", None)),
+            ("update_paused", ("active", Some("active"))),
+        ])
+    );
+    for entry in entries {
+        assert_eq!(entry.durable_deadline, entry.suffix != "account_erasure");
+        assert_eq!(
+            entry.needs_stale_authority,
+            entry.suffix != "account_erasure"
+        );
+        assert_eq!(entry.effect_count, 1);
+        assert!(!entry.superseded);
+    }
+}
+
+#[test]
 fn replay_groups_must_match_the_sandbox_case() {
     let case = definitions()
         .iter()

@@ -56,6 +56,30 @@ pub enum Finding {
 
 type Evaluation = Result<(), Finding>;
 
+/// Expected terminal results for ordinary same-operation replay.
+pub(crate) fn replay_expectation(case: &Case) -> Option<ReplayExpectation<'static>> {
+    if case.class != CaseClass::Conformance {
+        return None;
+    }
+    let suffix = case.variant.strip_prefix("operation_replay_")?;
+    let terminal_state = match suffix {
+        "pause_manual" | "pause_idle" => "paused",
+        "revive_manual" | "revive_message" | "update_active" | "update_paused" => "active",
+        "retire" => "retired",
+        "account_erasure" => "completed",
+        _ => return None,
+    };
+    Some(ReplayExpectation {
+        suffix,
+        durable_deadline: case.operation != Operation::EraseAccount,
+        terminal_state,
+        superseded: false,
+        effect_count: 1,
+        needs_stale_authority: case.operation != Operation::EraseAccount,
+        followup_terminal_state: (case.operation == Operation::PausedUpdate).then_some("active"),
+    })
+}
+
 /// Verify three independent replay groups for the exact case in the catalog.
 pub(crate) fn validate_replay(
     case: &Case,
