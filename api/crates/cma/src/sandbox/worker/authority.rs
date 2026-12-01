@@ -87,9 +87,7 @@ impl SandboxWorker {
                 .await;
         }
         let requires_adoption = match sandbox.work.step {
-            SandboxWorkStep::RunInstall
-            | SandboxWorkStep::DeliverInitialCredential
-            | SandboxWorkStep::DeliverRotatedCredential => true,
+            SandboxWorkStep::RunInstall | SandboxWorkStep::DeliverInitialCredential => true,
             SandboxWorkStep::CreateProfileWorkspace(_) => {
                 self.dependencies.workspaces.requires_runtime_adoption()
             }
@@ -164,24 +162,12 @@ impl SandboxWorker {
             match sandbox.work.step {
                 SandboxWorkStep::ProvisionRuntime => Box::pin(self.provision(sandbox, now)),
                 SandboxWorkStep::RunInstall => Box::pin(self.install(sandbox, now)),
-                SandboxWorkStep::MintInitialCredential | SandboxWorkStep::MintRotatedCredential => {
-                    Box::pin(self.mint(sandbox, now))
-                }
-                SandboxWorkStep::DeliverInitialCredential
-                | SandboxWorkStep::DeliverRotatedCredential => Box::pin(self.deliver(sandbox, now)),
+                SandboxWorkStep::MintInitialCredential => Box::pin(self.mint(sandbox, now)),
+                SandboxWorkStep::DeliverInitialCredential => Box::pin(self.deliver(sandbox, now)),
                 SandboxWorkStep::CreateProfileWorkspace(index) => {
                     Box::pin(self.create_workspace(sandbox, index, now))
                 }
                 SandboxWorkStep::Activate => Box::pin(self.activate(sandbox, now)),
-                SandboxWorkStep::WaitForCredentialRotation => {
-                    Box::pin(self.begin_rotation(sandbox, now))
-                }
-                SandboxWorkStep::RevokeRotatedCredential => {
-                    Box::pin(self.revoke_rotated(sandbox, now))
-                }
-                SandboxWorkStep::FinishCredentialRotation => {
-                    Box::pin(self.finish_rotation(sandbox, now))
-                }
                 _ => {
                     return Err(SandboxStoreError::InvalidTransaction(
                         "fixture work requires an admitted operation",
@@ -193,18 +179,10 @@ impl SandboxWorker {
 }
 
 fn can_follow(sandbox: &Sandbox) -> bool {
-    (sandbox.status == SandboxStatus::CredentialRotating
-        && matches!(
-            sandbox.work.step,
-            SandboxWorkStep::MintRotatedCredential
-                | SandboxWorkStep::DeliverRotatedCredential
-                | SandboxWorkStep::RevokeRotatedCredential
-                | SandboxWorkStep::FinishCredentialRotation
-        ))
-        || (matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Installing
-        ) && sandbox.runtime.is_some())
+    matches!(
+        sandbox.status,
+        SandboxStatus::Provisioning | SandboxStatus::Installing
+    ) && sandbox.runtime.is_some()
 }
 
 impl SandboxWorker {

@@ -359,6 +359,20 @@ mod b1_mongo_contracts {
                 .unwrap();
             assert!(settled.credential.revoke_debt.is_empty());
             assert_eq!(settled.runtime, sandbox.runtime);
+            if managed {
+                super::super::base_credential_rotation::assert_rotation_due_uses_age_or_expiry(
+                    &fixture,
+                    &work_scope,
+                    &settled,
+                )
+                .await;
+                super::super::hot_scope_tests::assert_live_scope_revision_discovered(
+                    &fixture,
+                    &work_scope,
+                    &settled,
+                )
+                .await;
+            }
         }
         fixture.drop_database().await;
     }
