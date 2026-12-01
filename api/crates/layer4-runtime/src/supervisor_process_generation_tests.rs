@@ -1,5 +1,46 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_slot_purge_reclaims_home_checkout_and_git_registration() {
+    use crate::supervisor::agent::receipts::SlotBinding;
+    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotResponse};
+    use std::{fs, os::unix::fs::MetadataExt};
+    let fixture = Supervisor::slot_fixture().await;
+    let opened = fixture.opened().await.receipt;
+    let config = &fixture.supervisor.config;
+    let slot = opened.resources.agent_id;
+    let binding = SlotBinding::read(config, &slot).unwrap().unwrap();
+    let paths = [
+        config.agent_home(slot.as_str()),
+        opened.resources.worktree_path.into(),
+        binding.registration.unwrap().0,
+    ];
+    let originals = paths.each_ref().map(|path| fs::File::open(path).unwrap());
+    let purge = fixture.request(
+        2,
+        2,
+        PurgeAgentSlotPayload {
+            rt_op_id: "b".repeat(64),
+            slot,
+            worktree: Some(binding.worktree),
+        },
+    );
+    let response = fixture.post("/runtime/agents/agent-1/purge", &purge).await;
+    let receipt: PurgeAgentSlotResponse =
+        response.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(receipt.receipt.rt_op_id, purge.request.rt_op_id);
+    assert_eq!(receipt.authority_fence, 2);
+    assert!(paths.iter().all(|path| !path.exists()));
+    fs::create_dir(&paths[0]).unwrap();
+    fs::write(paths[0].join("keep"), b"successor").unwrap();
+    crate::workspace_source::trash::sweep_once(config.home.clone(), 128)
+        .await
+        .unwrap();
+    assert!(originals.map(|file| file.metadata().unwrap().nlink()) == [0; 3]);
+    assert_eq!(fs::read(paths[0].join("keep")).unwrap(), b"successor");
+}
+
 #[tokio::test]
 async fn lower_runtime_generation_cannot_mutate_after_home_authority_advances() {
     let fixture = Fixture::new();
