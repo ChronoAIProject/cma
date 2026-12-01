@@ -12,7 +12,9 @@ async fn adopted_discovery_claim_publication_and_command_admission_keep_v2() {
     let due = store.due_agent_work(NOW, 20).await.unwrap();
     assert!(due.contains(&agent.id));
     let ready = finish_legacy_connection(&store, agent.clone()).await;
-    assert_eq!(ready.conversation.last_seq, agent.conversation.last_seq + 1);
+    assert!(ready.revision > agent.revision);
+    assert!(!ready.work.is_due(NOW));
+    assert_eq!(ready.conversation.last_seq, agent.conversation.last_seq);
     let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let request = super::super::command_ledger_tests::request(&ready, &parent, "ordinary-v2");
     let accepted = store.reserve_command(request.clone()).await.unwrap();
