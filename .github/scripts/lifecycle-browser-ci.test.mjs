@@ -163,6 +163,8 @@ const documentFiles = [
   "documents-unsaved.check.ts",
   "documents-legacy-history.check.ts",
   "documents-creation.check.ts",
+  "documents-image-insertion.check.ts",
+  "documents-outline.check.ts",
   "documents-quota.check.ts",
 ];
 const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;

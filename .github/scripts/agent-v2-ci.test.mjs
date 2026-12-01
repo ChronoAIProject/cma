@@ -131,6 +131,7 @@ test("Usage shards include the Activity and inventory sort accessibility matrice
   const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
   assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
+  assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
 });
 
 test("omitting, duplicating or filtering a shard fails the contract", () => {

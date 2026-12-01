@@ -12,7 +12,8 @@ def needs(track, selected=True, *, split=False):
     outputs = {key: json.dumps(value) for key, value in tracks.items()}
     outputs['approval_contract'] = json.dumps(selected)
     outputs['two_am_features'] = json.dumps(selected)
-    outputs.update(test_tracks=json.dumps(tracks), deployables='[]', am_packages='["cma"]' if selected else '[]', eg_packages='["cmaeg"]' if selected else '[]')
+    outputs.update(test_tracks=json.dumps(tracks), deployables='[]', pr_image_candidate='none',
+                   am_packages='["cma"]' if selected else '[]', eg_packages='["cmaeg"]' if selected else '[]')
     result = {job: {'result': 'success' if selected or track == 'repo' else 'skipped'} for job in EXPECTED[track]}
     if split and track == 'am':
         result['eg-fixture-image'] = {'result': 'success' if selected else 'skipped'}
