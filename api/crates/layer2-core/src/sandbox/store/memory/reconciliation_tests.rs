@@ -26,12 +26,10 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
     let store = InMemorySandboxStore::default();
     let statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,
@@ -100,7 +98,7 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
             .iter()
             .map(|sandbox| sandbox.id.as_str())
             .collect::<Vec<_>>(),
-        (0..11)
+        (0..statuses.len())
             .map(|index| format!("sbx_{index:02}"))
             .collect::<Vec<_>>()
     );
@@ -359,9 +357,6 @@ async fn covered_queued_first_message_reopen_requires_exact_fresh_dispatch_work(
                 agent_id: live.id.clone(),
                 from: AgentStatus::Paused,
                 to: AgentStatus::Ready,
-            },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
             },
         ],
     };

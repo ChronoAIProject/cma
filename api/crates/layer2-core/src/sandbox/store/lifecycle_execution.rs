@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use async_trait::async_trait;
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId};
+use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{
     Agent, AgentLogKind, RuntimeBinding, Sandbox, SandboxCheckpointRef, SandboxEventKind,
-    SandboxLifecycleOperation, SandboxStatus, SandboxWorkLease, SandboxWorkStep,
+    SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep,
 };
 use crate::seconds_from_rfc3339;
 
@@ -59,11 +60,8 @@ pub struct SandboxMutationGuard {
     pub owner: SubjectId,
     pub expected_revision: u64,
     pub status: SandboxStatus,
-    pub work_step: SandboxWorkStep,
-    pub lease: Option<SandboxWorkLease>,
-    pub operation: Option<SandboxLifecycleOperation>,
+    pub op_lease: Option<ActiveOpLease>,
     pub runtime: Option<RuntimeBinding>,
-    pub checkpoint_capture: Option<crate::sandbox::SandboxCheckpointCapture>,
     pub background_checkpoint: Option<Box<crate::sandbox::SandboxBackgroundCheckpoint>>,
     pub checkpoint_epoch_high_water: u64,
 }
@@ -75,11 +73,8 @@ impl SandboxMutationGuard {
             owner: sandbox.owner.clone(),
             expected_revision: sandbox.revision,
             status: sandbox.status,
-            work_step: sandbox.work.step,
-            lease: sandbox.work.lease.clone(),
-            operation: sandbox.lifecycle.operation.clone(),
+            op_lease: sandbox.operation_lease().cloned(),
             runtime: sandbox.runtime.clone(),
-            checkpoint_capture: sandbox.lifecycle.checkpoint_capture.clone(),
             background_checkpoint: sandbox.lifecycle.background_checkpoint.clone(),
             checkpoint_epoch_high_water: sandbox.lifecycle.checkpoint_epoch_high_water,
         }
@@ -92,19 +87,16 @@ impl SandboxMutationGuard {
             && self.owner == sandbox.owner
             && self.expected_revision == sandbox.revision
             && self.status == sandbox.status
-            && self.work_step == sandbox.work.step
-            && match (&self.lease, &sandbox.work.lease) {
-                (Some(original), Some(current)) => {
-                    original.holder == current.holder
-                        && original.fence == current.fence
-                        && original.expires_at <= current.expires_at
+            && match (self.op_lease.as_ref(), sandbox.operation_lease()) {
+                (Some(original), Some(current)) if current.lease_until_ms >= original.lease_until_ms => {
+                    let mut renewed = original.clone();
+                    renewed.lease_until_ms = current.lease_until_ms;
+                    renewed == *current
                 }
                 (None, None) => true,
                 _ => false,
             }
-            && self.operation == sandbox.lifecycle.operation
             && self.runtime == sandbox.runtime
-            && self.checkpoint_capture == sandbox.lifecycle.checkpoint_capture
             && self.background_checkpoint == sandbox.lifecycle.background_checkpoint
             && self.checkpoint_epoch_high_water == sandbox.lifecycle.checkpoint_epoch_high_water
     }
@@ -347,7 +339,6 @@ pub fn validate_lifecycle_mutation(
     }
     validate_next_sandbox(current, &mutation.sandbox, &mutation.appended_at)?;
     if mutation.agents.len() > MAX_SANDBOX_LIFECYCLE_AGENTS
-        || mutation.events.is_empty()
         || mutation.events.len() > MAX_SANDBOX_LIFECYCLE_EVENTS
         || !lifecycle_sandbox_advanced(current, &mutation.sandbox, &mutation.appended_at)
     {

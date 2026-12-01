@@ -99,13 +99,8 @@ async fn checkpoint_publication_is_complete_guarded_and_gap_free() {
         })
     ));
     let events = store.sandbox_events(&stored.id, 0, 10).await.unwrap();
-    assert_eq!(events.len(), 2);
-    assert_eq!(
-        events[1].kind,
-        SandboxEventKind::CheckpointSealed {
-            object_reference: checkpoint.object_reference,
-        }
-    );
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, SandboxEventKind::Created);
 }
 
 #[tokio::test]
@@ -618,9 +613,6 @@ fn pause_agents_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycl
             }
         })
         .collect();
-    events.push(SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    });
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(claimed),
         sandbox: next_sandbox,

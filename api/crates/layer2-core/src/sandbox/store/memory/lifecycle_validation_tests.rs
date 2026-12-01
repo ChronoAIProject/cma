@@ -40,7 +40,7 @@ async fn sandbox_only_phase_rejects_agent_mutation_atomically() {
         }],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![work_completed()],
+        events: Vec::new(),
     };
 
     assert_rejected_atomically(&fixture, mutation).await;
@@ -398,9 +398,7 @@ async fn lifecycle_events_reject_missing_duplicate_and_unrelated_entries() {
     assert_rejected_atomically(&fixture, duplicate).await;
 
     let mut unrelated = valid;
-    unrelated.events[0] = SandboxEventKind::CheckpointSealed {
-        object_reference: "unrelated".into(),
-    };
+    unrelated.events[0] = SandboxEventKind::CredentialChanged { key_generation: 99 };
     assert_rejected_atomically(&fixture, unrelated).await;
 
     let current = claimed_revive_phase(SandboxRevivePhase::PublishActive);
@@ -417,7 +415,7 @@ async fn lifecycle_events_reject_missing_duplicate_and_unrelated_entries() {
     assert_rejected_atomically(&fixture, final_duplicate).await;
 
     let mut final_unrelated = valid;
-    final_unrelated.events[1] = work_completed();
+    final_unrelated.events[1] = SandboxEventKind::CredentialChanged { key_generation: 99 };
     assert_rejected_atomically(&fixture, final_unrelated).await;
 }
 
@@ -650,7 +648,6 @@ fn pause_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
             }
         })
         .collect();
-    events.push(work_completed());
     lifecycle_mutation(
         current,
         next_sandbox,
@@ -703,7 +700,6 @@ fn reopen_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutat
             }
         })
         .collect();
-    events.push(work_completed());
     lifecycle_mutation(
         current,
         next_sandbox,
@@ -774,7 +770,6 @@ fn queue_progress_mutation(
                 from: AgentStatus::Ready,
                 to: AgentStatus::Working,
             },
-            work_completed(),
         ],
     )
 }
@@ -804,7 +799,7 @@ fn queue_completion_mutation(current: &Sandbox, agents: &[Agent]) -> SandboxLife
         next_sandbox,
         changes,
         SandboxLifecycleAgentScope::AllLive,
-        vec![work_completed()],
+        Vec::new(),
     )
 }
 
@@ -863,11 +858,6 @@ fn lifecycle_lease(sandbox: &Sandbox) -> crate::sandbox::SandboxWorkLease {
     sandbox.work.lease.clone().unwrap()
 }
 
-fn work_completed() -> SandboxEventKind {
-    SandboxEventKind::WorkStepCompleted {
-        step: SandboxWorkStep::RunLifecycleOperation,
-    }
-}
 
 #[path = "reopen_output_tests.rs"]
 mod reopen_output_tests;

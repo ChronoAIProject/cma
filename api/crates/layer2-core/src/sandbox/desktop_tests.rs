@@ -145,7 +145,10 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
             AgentStatus::Working,
             AgentStatus::WaitingApproval,
             AgentStatus::Paused,
+            AgentStatus::Stopping,
             AgentStatus::Stopped,
+            AgentStatus::Restarting,
+            AgentStatus::Deleting,
             AgentStatus::Failed,
             AgentStatus::Deleted,
         ] {
