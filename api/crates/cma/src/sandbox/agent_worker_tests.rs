@@ -66,8 +66,8 @@ mod lifecycle_mongo {
     use crate::store::MongoSandboxStore;
     use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
     use layer2_core::agent_ownership::{
-        ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
-        ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+        AgentPlacementTarget, ConfirmedMembership, Member, Membership, MembershipUpdate,
+        OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
     };
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
@@ -76,18 +76,34 @@ mod lifecycle_mongo {
     use std::collections::BTreeSet;
 
     #[derive(Default)]
-    struct StartupEffects(Mutex<Vec<AgentStartupReady>>);
+    struct StartupEffects {
+        ready: Mutex<Vec<AgentStartupReady>>,
+        controls: Mutex<Vec<(AgentId, SandboxId)>>,
+    }
 
     #[async_trait::async_trait]
     impl ScopedAgentOperations for StartupEffects {
         async fn due_control_in(
             &self,
-            _: &WorkScope<'_>,
+            scope: &WorkScope<'_>,
             _: SystemTime,
-            _: u16,
+            limit: u16,
             _: &BTreeSet<AgentId>,
         ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-            Ok(Vec::new())
+            Ok(self
+                .controls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(id, sandbox_id)| ScopedCandidate {
+                    id: id.clone(),
+                    sandbox_id: sandbox_id.clone(),
+                    shard_id: layer2_core::sandbox_shard_id(sandbox_id.as_str()),
+                    placement_revision: scope.placement_revision,
+                })
+                .filter(|candidate| scope.accepts(candidate))
+                .take(usize::from(limit))
+                .collect())
         }
 
         async fn reconcile_in(
@@ -137,7 +153,7 @@ mod lifecycle_mongo {
             _: &AgentOperationClaim,
             receipt: &AgentStartupReady,
         ) -> Result<(), SandboxStoreError> {
-            self.0.lock().unwrap().push(receipt.clone());
+            self.ready.lock().unwrap().push(receipt.clone());
             Ok(())
         }
 
@@ -169,6 +185,10 @@ mod lifecycle_mongo {
 
     impl StartupFixture {
         async fn new(skills: Arc<dyn AgentSkillResolver>) -> Self {
+            Self::with_capacity(skills, 8).await
+        }
+
+        async fn with_capacity(skills: Arc<dyn AgentSkillResolver>, max_owned_agents: u32) -> Self {
             let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
                 .expect("C3 MongoDB replica set fixture is required");
             let client = mongodb::Client::with_uri_str(uri).await.unwrap();
@@ -184,7 +204,7 @@ mod lifecycle_mongo {
                     expires_at_ms: 0,
                     draining: false,
                     owned_agents: 0,
-                    max_owned_agents: 8,
+                    max_owned_agents,
                 },
             )
             .await
@@ -411,6 +431,88 @@ mod lifecycle_mongo {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_discovery_pages_past_refused_receiver_with_control_load() {
+        let fixture = StartupFixture::with_capacity(Arc::new(EmptyAgentSkillResolver), 1).await;
+        let mut agents = [
+            fixture.harness.admit("page-one", Vec::new()).await,
+            fixture.harness.admit("page-two", Vec::new()).await,
+        ];
+        agents.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+        let [refused, eligible] = &agents;
+        let control_id = AgentId::generate();
+        fixture
+            .effects
+            .controls
+            .lock()
+            .unwrap()
+            .push((control_id.clone(), eligible.sandbox_id.clone()));
+        let eligible_target = AgentPlacementTarget {
+            agent_id: eligible.id.clone(),
+            sandbox_id: eligible.sandbox_id.clone(),
+        };
+        let _held = fixture
+            .coordinator
+            .acquire_target(&eligible_target)
+            .await
+            .unwrap()
+            .unwrap();
+        let routing = DispatchRouting::fixture();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = placement.work_scope().unwrap();
+        let worker = &fixture.worker;
+        let now = SystemTime::now();
+
+        let initial = worker.due_work_in(now, 2, &scope).await.unwrap();
+        assert_eq!(initial.len(), 2);
+        assert_eq!(initial[0].id, control_id);
+        assert_eq!(initial[1].id, refused.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&refused.id));
+        assert_eq!(
+            worker
+                .run_scheduled_outcome_in(&initial[1], now, &attempt, &routing)
+                .await
+                .unwrap(),
+            ScheduleOutcome::Idle
+        );
+        assert_eq!(
+            fixture.admitted_lease(&refused.id).await.owner_member,
+            "unclaimed"
+        );
+
+        let reassigned = WorkScope {
+            placement_revision: scope.placement_revision + 1,
+            ..scope
+        };
+        let restarted = worker.due_work_in(now, 2, &reassigned).await.unwrap();
+        assert_eq!(restarted[1].id, refused.id);
+        let next = worker.due_work_in(now, 2, &reassigned).await.unwrap();
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0].id, control_id);
+        assert_eq!(next[1].id, eligible.id);
+
+        let control_only = worker.due_work_in(now, 1, &scope).await.unwrap();
+        assert_eq!(control_only[0].id, control_id);
+        let startup_only = worker.due_work_in(now, 1, &scope).await.unwrap();
+        assert_eq!(startup_only[0].id, refused.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&eligible.id));
+        let current = worker.due_work_in(now, 2, &scope).await.unwrap();
+        assert_eq!(current[1].id, eligible.id);
+        assert_eq!(
+            worker
+                .run_scheduled_outcome_in(&current[1], now, &attempt, &routing)
+                .await
+                .unwrap(),
+            ScheduleOutcome::Completed
+        );
+        assert_eq!(
+            fixture.harness.stored(&eligible.id).await.status,
+            AgentStatus::Ready
+        );
+        fixture.database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c3_withdrawn_scope_cannot_start_open() {
         let skills = Arc::new(HeldSkillResolution::default());
         let StartupFixture {
@@ -448,7 +550,7 @@ mod lifecycle_mongo {
         let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert!(snapshot.agents.is_empty());
         assert!(snapshot.worktrees.is_empty());
-        assert!(effects.0.lock().unwrap().is_empty());
+        assert!(effects.ready.lock().unwrap().is_empty());
         let agent_row = database
             .collection::<Document>("agents")
             .find_one(doc! {"_id": admitted.id.as_str()})
@@ -505,7 +607,7 @@ mod lifecycle_mongo {
         let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(snapshot.agents.len(), 1);
         assert_eq!(snapshot.worktrees.len(), 1);
-        assert!(fixture.effects.0.lock().unwrap().is_empty());
+        assert!(fixture.effects.ready.lock().unwrap().is_empty());
         fixture.database.drop().await.unwrap();
     }
 
@@ -570,7 +672,7 @@ mod lifecycle_mongo {
         let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert!(snapshot.agents.is_empty());
         assert!(snapshot.worktrees.is_empty());
-        assert!(effects.0.lock().unwrap().is_empty());
+        assert!(effects.ready.lock().unwrap().is_empty());
         database.drop().await.unwrap();
     }
 
@@ -641,7 +743,7 @@ mod lifecycle_mongo {
         let first = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(first.agents.len(), 1);
         assert_eq!(first.worktrees.len(), 1);
-        assert!(effects.0.lock().unwrap().is_empty());
+        assert!(effects.ready.lock().unwrap().is_empty());
         // The receiver drops a reply only when it physically executes the
         // effect. A replay of the admitted operation returns its saved receipt.
         harness
@@ -711,7 +813,7 @@ mod lifecycle_mongo {
             1
         );
         {
-            let receipts = effects.0.lock().unwrap();
+            let receipts = effects.ready.lock().unwrap();
             assert_eq!(receipts.len(), 1);
             assert_eq!(receipts[0].effect_key, key.as_str());
         }

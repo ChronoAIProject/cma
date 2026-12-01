@@ -1,6 +1,8 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
-use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
+use layer2_core::agent_ownership::{
+    AgentPlacementTarget, ScopedCandidate, ScopedCursor, WorkScope,
+};
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
 
 #[cfg(test)]
@@ -28,6 +30,68 @@ pub(in crate::sandbox) enum ScheduleOutcome {
     WorkspaceWaitRetrySuperseded,
 }
 
+#[derive(Default)]
+pub(super) struct StartupDiscovery {
+    placement: Option<(String, u32, u64)>,
+    after: Option<ScopedCursor<(String, AgentId)>>,
+    startup_first: bool,
+}
+
+impl StartupDiscovery {
+    fn enter(&mut self, scope: &WorkScope<'_>) {
+        if self
+            .placement
+            .as_ref()
+            .is_some_and(|(member, protocol, revision)| {
+                member == scope.member_instance_id
+                    && *protocol == scope.protocol
+                    && *revision == scope.placement_revision
+            })
+        {
+            return;
+        }
+        *self = Self {
+            placement: Some((
+                scope.member_instance_id.into(),
+                scope.protocol,
+                scope.placement_revision,
+            )),
+            ..Self::default()
+        };
+    }
+
+    async fn page(
+        &mut self,
+        worker: &AgentWorker,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        filter: AgentWorkDiscovery<'_>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        let page = worker
+            .dependencies
+            .store
+            .due_in(scope, now, self.after.as_ref(), limit, filter)
+            .await?;
+        if page.candidates.len() > usize::from(limit)
+            || page
+                .candidates
+                .iter()
+                .any(|candidate| !scope.accepts(candidate))
+            || page.next.as_ref().is_some_and(|next| {
+                !scope.accepts_cursor(next)
+                    || self.after.as_ref().is_some_and(|after| next == after)
+            })
+        {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Invalid scoped Agent startup page",
+            ));
+        }
+        self.after = page.next;
+        Ok(page.candidates)
+    }
+}
+
 impl AgentWorker {
     pub(crate) async fn due_work_in(
         &self,
@@ -38,9 +102,12 @@ impl AgentWorker {
         if limit == 0 || limit > layer2_core::sandbox::store::MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
+        let mut discovery = self.startup_discovery.lock().await;
         if scope.buckets.is_empty() {
+            *discovery = StartupDiscovery::default();
             return Ok(Vec::new());
         }
+        discovery.enter(scope);
         let operations = self
             .scoped_operations
             .get()
@@ -49,32 +116,44 @@ impl AgentWorker {
             Some(coordinator) => coordinator.background_cleanup_holds().await,
             None => Default::default(),
         };
-        let mut due = operations
-            .effects
-            .due_control_in(scope, now, limit, &holds)
-            .await?;
-        let used = u16::try_from(due.len()).map_err(|_| {
-            SandboxStoreError::InvalidTransaction("Agent discovery exceeded the page limit")
-        })?;
-        if let Some(remaining) = limit.checked_sub(used).filter(|remaining| *remaining > 0) {
+        let startup_filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+        // A full control page must leave room for startup. Single-slot callers
+        // alternate priority and can use the slot for the other lane if idle.
+        let startup_first = limit == 1 && discovery.startup_first;
+        let mut due = Vec::new();
+        if startup_first {
+            due = discovery.page(self, scope, now, 1, startup_filter).await?;
+        }
+        let control_limit = if limit > 1 {
+            limit - 1
+        } else {
+            u16::from(due.is_empty())
+        };
+        if control_limit > 0 {
+            let controls = operations
+                .effects
+                .due_control_in(scope, now, control_limit, &holds)
+                .await?;
+            if controls.len() > usize::from(control_limit)
+                || controls.iter().any(|candidate| !scope.accepts(candidate))
+            {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Invalid scoped Agent control page",
+                ));
+            }
+            due.extend(controls);
+        }
+        let remaining =
+            limit - u16::try_from(due.len()).map_err(|_| SandboxStoreError::InvalidPage)?;
+        if !startup_first && remaining > 0 {
             due.extend(
-                self.dependencies
-                    .store
-                    .due_in(
-                        scope,
-                        now,
-                        None,
-                        remaining,
-                        AgentWorkDiscovery::new(&holds, StartupWorkFilter::All),
-                    )
-                    .await?
-                    .candidates,
+                discovery
+                    .page(self, scope, now, remaining, startup_filter)
+                    .await?,
             );
         }
-        if due.len() > usize::from(limit) || due.iter().any(|candidate| !scope.accepts(candidate)) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent discovery returned work outside its scope",
-            ));
+        if limit == 1 {
+            discovery.startup_first = !startup_first;
         }
         Ok(due)
     }
