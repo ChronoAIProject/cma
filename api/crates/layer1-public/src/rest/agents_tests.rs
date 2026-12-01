@@ -42,11 +42,11 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentOrigin, AgentReadService,
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
-    AgentService, AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep, ConversationState,
-    RuntimeBinding, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxResourceReadError, SandboxResourceReader, SandboxResourceReading, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep, Workspace, WorkspaceOrigin, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkState, Worktree, WorktreeStatus,
+    AgentService, AgentStatus, AgentStopReason, AgentWorkState, ConversationState, RuntimeBinding,
+    Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxResourceReadError,
+    SandboxResourceReader, SandboxResourceReading, SandboxSignInState, SandboxStatus,
+    SandboxWorkState, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState, Worktree, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, Authorization, Capability, OperationClaim, OperationReservation,
@@ -400,7 +400,7 @@ pub(super) fn sandbox(id: &str, owner: &str) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -488,7 +488,7 @@ pub(crate) fn seeded_agent(
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: Some(format!("Agent {id}")),
         created_at: NOW.into(),
