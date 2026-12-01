@@ -10,9 +10,9 @@ fn d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold() {
     let kind = CompensationDebtKind::CredentialRevoke;
     let mut rows = Vec::new();
     for (status, count, created) in [
-        (OutboxStatus::GuardPending, 1, 150_000),
+        (OutboxStatus::GuardPending, 1, 1_000),
         (OutboxStatus::Pending, 3, 10_000),
-        (OutboxStatus::DeadLetter, 2, 200_000),
+        (OutboxStatus::DeadLetter, 2, 2_000),
         (OutboxStatus::Settled, 99, 0),
     ] {
         rows.push(OutboxInventory {
