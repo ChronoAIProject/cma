@@ -87,6 +87,7 @@ it('retries the failed continuation explicitly and makes the next page selectabl
 
   await actor.click(screen.getByRole('button', { name: 'More Agents' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Select More Agents to try again.');
+  expect(screen.getByRole('button', { name: 'More Agents' })).toHaveFocus();
   expect(screen.getAllByRole('option')).toHaveLength(20);
   expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('agt_20');
   expect(fetchInventory).toHaveBeenCalledTimes(2);
@@ -94,6 +95,7 @@ it('retries the failed continuation explicitly and makes the next page selectabl
   await actor.click(screen.getByRole('button', { name: 'More Agents' }));
   await screen.findByRole('option', { name: 'Agent 21' });
   expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('agt_21');
+  expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Download conversation' })).toBeEnabled();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(fetchInventory.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
@@ -121,6 +123,9 @@ it('aborts a continuation retry when the dialog closes and ignores its late resp
   const [url, init] = fetchInventory.mock.calls[2]!;
   expect(url).toBe(continuationPath);
   expect(init?.signal?.aborted).toBe(false);
+  expect(screen.getByRole('button', { name: 'More Agents' })).toHaveFocus();
+  await actor.keyboard('{Enter}');
+  expect(fetchInventory).toHaveBeenCalledTimes(3);
   expect(screen.getByRole('button', { name: 'Download conversation' })).toBeDisabled();
 
   await actor.click(screen.getAllByRole('button', { name: /^Close$/ }).at(-1)!);

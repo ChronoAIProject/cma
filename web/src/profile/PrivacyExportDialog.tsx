@@ -18,6 +18,8 @@ export function PrivacyExportDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [selected, setSelected] = useState('');
+  const moreAgents = useRef<HTMLButtonElement>(null);
+  const agentSelector = useRef<HTMLSelectElement>(null);
   const download = useRef<AbortController | undefined>(undefined);
   const [downloading, setDownloading] = useState(false);
 
@@ -27,6 +29,14 @@ export function PrivacyExportDialog({
     void client.inventory(owner, cursor, { signal: request.signal }).then(
       (result) => {
         if (request.signal.aborted) return;
+        // Transfer focus before the last page removes its pagination button.
+        if (
+          result.next == null &&
+          result.agents.length > 0 &&
+          document.activeElement === moreAgents.current
+        ) {
+          agentSelector.current?.focus();
+        }
         setPage(result);
         setSelected(result.agents[0]?.id ?? '');
         setLoading(false);
@@ -85,6 +95,7 @@ export function PrivacyExportDialog({
       title="Export account data"
       description="Download recorded messages and turn outcomes from an Agent you own. Messages may include text shared with other participants."
       onClose={onClose}
+      recoverFocusOnContentChange
       footer={
         <>
           <Button onClick={onClose}>Close</Button>
@@ -104,10 +115,11 @@ export function PrivacyExportDialog({
       </p>
       {loading && <p role="status">Loading your Agents…</p>}
       {!loading && page?.agents.length === 0 && <p>No Agents to export.</p>}
-      {!loading && page !== undefined && page.agents.length > 0 && (
+      {page !== undefined && page.agents.length > 0 && (
         <label>
           Agent
           <select
+            ref={agentSelector}
             value={selected}
             disabled={downloading}
             onChange={(event) => setSelected(event.target.value)}
@@ -120,10 +132,12 @@ export function PrivacyExportDialog({
           </select>
         </label>
       )}
-      {!loading && page?.next != null && (
+      {page?.next != null && (
         <Button
-          disabled={downloading}
+          ref={moreAgents}
+          aria-disabled={loading || downloading}
           onClick={() => {
+            if (loading || downloading) return;
             setLoading(true);
             setError(undefined);
             // Each attempt must run, even when it retries the same continuation.
