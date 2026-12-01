@@ -4,7 +4,7 @@ import {
   ActivityTimestamp,
   formatActivityTimestamp,
 } from './ChannelActivityStatus';
-import { deliveryLabel, deliveryTime } from './activityDelivery';
+import { deliveryLabel, deliveryStepLabel, deliveryTime } from './activityDelivery';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from '../ui/icons';
 
 function ReceiptIcon({ tone }: { readonly tone: 'confirmed' | 'unknown' | 'failed' }) {
@@ -105,14 +105,14 @@ export function ChannelReceiptFacts({
         <ul className="channel-activity__deliveries" aria-label={`Delivery receipts for ${name}`}>
           {consumer.deliveries.map((delivery, index) => (
             <li
-              key={`${delivery.step}:${delivery.observed_at}:${index}`}
+              key={delivery.effect_id ?? `${delivery.step}:${delivery.observed_at}:${index}`}
               className="channel-activity__fact"
             >
               <ReceiptIcon tone={deliveryTone(delivery)} />
               <div>
                 <strong>{deliveryLabel(delivery)}</strong>
                 <p>
-                  {delivery.step.replaceAll('_', ' ')} ·{' '}
+                  {deliveryStepLabel(delivery, consumer.deliveries)} ·{' '}
                   {delivery.destination === 'origin'
                     ? 'Original destination'
                     : 'Default destination'}

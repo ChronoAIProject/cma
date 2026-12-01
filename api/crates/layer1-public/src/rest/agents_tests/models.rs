@@ -72,9 +72,20 @@ async fn model_catalogue_checks_agent_ownership_before_using_its_credential() {
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(
-        body,
-        json!({"models":[{"id":"provider-model","label":"Provider model","available":true}]})
+        body["models"],
+        json!([{"id":"provider-model","label":"Provider model","available":true}])
     );
+    assert_eq!(body["catalogue"]["status"], "fresh");
+    assert_eq!(body["catalogue"]["retryable"], false);
+    assert!(
+        layer2_core::seconds_from_rfc3339(body["catalogue"]["fetched_at"].as_str().unwrap())
+            .is_some()
+    );
+    assert_eq!(body["catalogue"]["age_seconds"], 0);
+    assert!(body["catalogue"]["valid_for_seconds"]
+        .as_u64()
+        .is_some_and(|seconds| seconds > 0 && seconds <= 30));
+    assert_eq!(body["runtime"]["status"], "supported");
     assert_eq!(catalog.0.load(Ordering::SeqCst), 1);
     assert_eq!(support.calls.load(Ordering::SeqCst), 1);
 }
@@ -108,9 +119,11 @@ async fn retained_or_unknown_runtime_keeps_catalogue_visible_without_advertising
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        body,
-        json!({"models":[{"id":"provider-model","label":"Provider model","available":false}]})
+        body["models"],
+        json!([{"id":"provider-model","label":"Provider model","available":false}])
     );
+    assert_eq!(body["catalogue"]["status"], "fresh");
+    assert_eq!(body["runtime"]["status"], "unknown");
     assert_eq!(support.calls.load(Ordering::SeqCst), 1);
 }
 
@@ -171,12 +184,12 @@ struct FailedCatalog;
 impl AgentModelCatalog for FailedCatalog {
     async fn models(&self, _: &Sandbox) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
         tokio::task::yield_now().await;
-        Err(AgentModelCatalogError::Unavailable)
+        Err(AgentModelCatalogError::Transient)
     }
 }
 
 #[tokio::test(start_paused = true)]
-async fn catalogue_failure_cancels_unneeded_runtime_observation() {
+async fn catalogue_failure_preserves_the_independent_runtime_observation() {
     let fixture = fixture().await;
     let agent = seeded_agent("agt_failed_models", AgentStatus::Ready, 0, None);
     fixture
@@ -191,7 +204,7 @@ async fn catalogue_failure_cancels_unneeded_runtime_observation() {
         Arc::new(DelayedDiscovery),
     );
     let started = tokio::time::Instant::now();
-    let (status, _) = json_response(
+    let (status, body) = json_response(
         &router,
         request(
             Method::GET,
@@ -203,5 +216,78 @@ async fn catalogue_failure_cancels_unneeded_runtime_observation() {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+    assert_eq!(body["component"], "catalogue");
+    assert_eq!(body["reason_code"], "catalogue_transient_failure");
+    assert_eq!(body["retryable"], true);
+    assert!(body.get("models").is_none());
+    assert_eq!(started.elapsed(), std::time::Duration::from_millis(800));
+}
+
+struct FailingDiscovery(AgentModelCatalogError);
+
+#[async_trait]
+impl AgentModelCatalog for FailingDiscovery {
+    async fn models(&self, _: &Sandbox) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
+        Err(self.0)
+    }
+}
+
+#[async_trait]
+impl AgentModelRuntimeSupport for FailingDiscovery {
+    async fn supported(&self, _: &Sandbox) -> bool {
+        false
+    }
+
+    async fn checked_supported(
+        &self,
+        _: &Sandbox,
+    ) -> Result<bool, layer2_core::sandbox::RuntimeCapacityError> {
+        Err(layer2_core::sandbox::RuntimeCapacityError::Request)
+    }
+}
+
+#[tokio::test]
+async fn authority_refusal_precedes_capacity_and_capacity_precedes_catalogue_failure() {
+    let fixture = fixture().await;
+    let agent = seeded_agent("agt_discovery_errors", AgentStatus::Ready, 0, None);
+    fixture
+        .store
+        .create_worktree(seeded_worktree(&agent))
+        .await
+        .unwrap();
+    fixture.store.create_agent(agent).await.unwrap();
+    for (error, status, component) in [
+        (
+            AgentModelCatalogError::AuthorityDenied,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "authority",
+        ),
+        (
+            AgentModelCatalogError::Transient,
+            StatusCode::TOO_MANY_REQUESTS,
+            "runtime",
+        ),
+    ] {
+        let probe = Arc::new(FailingDiscovery(error));
+        let router = agent_models_router(fixture.reads(), probe.clone(), probe);
+        let response = router
+            .oneshot(request(
+                Method::GET,
+                "/api/v1/agents/agt_discovery_errors/models",
+                OWNER,
+                None,
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response.headers().get(header::RETRY_AFTER).is_some(),
+            status == StatusCode::TOO_MANY_REQUESTS
+        );
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["component"], component);
+        assert!(body.get("models").is_none());
+    }
 }

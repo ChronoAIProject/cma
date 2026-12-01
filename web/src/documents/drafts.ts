@@ -1,3 +1,5 @@
+import type { DocumentLimit } from './documentLimits';
+
 export interface DocumentSaveIntent {
   readonly key: string;
   readonly body: { title: string; markdown: string; expected_revision: number };
@@ -7,6 +9,7 @@ export interface DocumentDraft {
   readonly markdown: string;
   readonly sourceRevision: number;
   readonly saveIntent?: DocumentSaveIntent;
+  readonly limit?: DocumentLimit;
 }
 /** Unsaved edits survive SPA navigation in this tab; access is revalidated before restoring them. */
 const drafts = new Map<string, DocumentDraft>();

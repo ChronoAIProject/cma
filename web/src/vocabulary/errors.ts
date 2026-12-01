@@ -1,3 +1,4 @@
+import { limitMessage } from './limits';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { CredentialAccountError, credentialSetupMessage } from '../auth/credentialSetup';
 import { visitorAllowanceGuidanceEnabled } from '../public/visitorAllowanceFeature';
@@ -53,8 +54,11 @@ export function settledAllowanceReset(error: unknown): Date | undefined {
   return Number.isNaN(resetAt.getTime()) ? undefined : resetAt;
 }
 
-export function refusalSentence(error: unknown): string {
+export function refusalSentence(error: unknown, choicesSaved = false): string {
   if (error instanceof CredentialAccountError) return error.message;
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
+  if (limit !== undefined)
+    return choicesSaved ? `${limit} Your previous choices are saved.` : limit;
   const resetAt = visitorAllowanceGuidanceEnabled() ? settledAllowanceReset(error) : undefined;
   if (resetAt !== undefined) {
     const resetTime = new Intl.DateTimeFormat(undefined, {

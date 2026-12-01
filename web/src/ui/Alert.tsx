@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from './icons';
 import './Alert.css';
 
@@ -25,7 +25,7 @@ export function Alert({
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
   readonly live?: boolean;
-} & Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'role' | 'className' | 'children'>) {
+} & Omit<ComponentPropsWithRef<'div'>, 'title' | 'role' | 'className' | 'children'>) {
   // Rest carries an id and the attributes a parent such as Presence adds.
   return (
     <div

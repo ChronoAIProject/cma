@@ -1,5 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { LocalDocuments, documentId } from './documents.fixture';
+import {
+  deleteSpareDocument,
+  documentCapacityAppearance,
+  routeDocumentCapacity,
+} from './documents-capacity.fixture';
 
 async function start(page: Page) {
   await page.goto('/artifacts');
@@ -8,6 +14,71 @@ async function start(page: Page) {
   await page.getByRole('button', { name: 'Create document', exact: true }).click();
 }
 type Attempt = { key: string | undefined; body: unknown };
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL document count refusal keeps the creation draft at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await documentCapacityAppearance(page, width, theme);
+      const { attempts, fixture, holdRefusal } = await routeDocumentCapacity(page, baseURL!, {
+        count: 2,
+      });
+      await start(page);
+      await expect(page).toHaveURL(`/artifacts/${documentId}`);
+      expect(attempts[0]?.projected).toBe(2);
+      await page.getByRole('button', { name: 'Back to artifacts' }).click();
+      await page.getByRole('button', { name: 'New document', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'New document' });
+      const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
+      await title.fill('Draft at capacity');
+      const release = holdRefusal();
+      await dialog.getByRole('button', { name: 'Create document', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      const creating = dialog.getByRole('button', { name: 'Creating…', exact: true });
+      await expect(creating).toBeFocused();
+      await expect(creating).toBeDisabled();
+      await page.keyboard.press('Enter');
+      release();
+      const notice = dialog
+        .getByRole('alert')
+        .filter({ hasText: 'document count or storage limit' });
+      await expect(notice).toContainText('Download your draft title');
+      await expect(dialog.getByRole('button', { name: 'Retry creation' })).toBeFocused();
+      await expect(title).toHaveValue('Draft at capacity');
+      await expect(title).toBeDisabled();
+      expect(attempts[1]?.projected).toBe(3);
+      expect(attempts).toHaveLength(2);
+      expect(fixture.writes).toHaveLength(1);
+      const exported = page.waitForEvent('download');
+      await notice.getByRole('button', { name: 'Download draft' }).click();
+      const file = await exported;
+      expect(file.suggestedFilename()).toBe('document-title.txt');
+      expect(await readFile((await file.path())!, 'utf8')).toBe('Draft at capacity');
+      await expect
+        .poll(() => notice.evaluate((node) => node.scrollWidth <= node.clientWidth))
+        .toBe(true);
+
+      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page.reload();
+      await page.getByRole('button', { name: 'Resume creation' }).click();
+      await expect(notice).toBeVisible();
+      await expect(title).toHaveValue('Draft at capacity');
+      await deleteSpareDocument(page);
+      await dialog.getByRole('button', { name: 'Retry creation', exact: true }).click();
+      await expect(page).toHaveURL(`/artifacts/doc_${'c'.repeat(32)}`);
+      await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue(
+        'Draft at capacity',
+      );
+      expect(attempts[1]?.key).toBeTruthy();
+      expect(attempts[2]).toEqual({ ...attempts[1], projected: 2 });
+      expect(fixture.writes).toHaveLength(2);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+    });
+  }
+}
 
 for (const status of [503, 408, 409]) {
   test(`LOCAL creation HTTP ${status} followed by refusal cannot unlock the original request`, async ({
