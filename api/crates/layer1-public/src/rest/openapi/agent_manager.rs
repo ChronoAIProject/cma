@@ -48,6 +48,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v1/admin/usage", &["get"]),
     ("/api/v1/admin/usage/sandboxes", &["get"]),
     ("/api/v1/documents", &["get", "post"]),
+    ("/api/v1/documents/quota", &["get"]),
     ("/api/v1/documents/{id}", &["get", "patch"]),
     ("/api/v1/documents/{id}/source", &["get"]),
     ("/api/v1/documents/{id}/revisions", &["get"]),

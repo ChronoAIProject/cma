@@ -95,6 +95,7 @@ fn activity(change: &ChangeReceipt) -> ActivityRecord {
     ActivityRecord {
         id: ActivityId(format!("act_{}", stable.simple())),
         at: rfc3339_at(committed_at),
+        recorded_at: None,
         actor: Some(change.actor.clone()),
         action: ActivityAction::Configure,
         target: Some(ActivityTarget::Resource("platform_runtime_switches".into())),

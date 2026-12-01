@@ -100,3 +100,5 @@ async fn retry_delay(attempt: usize) {
 mod fixture_tests;
 #[cfg(test)]
 mod mongo_tests;
+#[cfg(test)]
+mod shadow_drill;
