@@ -485,12 +485,9 @@ async fn checked_prepared_adoption(
         || resources.agent_id != plan.agent_id
         || resources.home != home
         || resources.worktree_path != worktree
-        || resources.branch != format!("cma/{}", plan.worktree.name)
+        || !matches_worktree_branch(&plan.worktree.name, &resources.branch)
         || !matches!(resources.base_commit.len(), 40 | 64)
-        || !resources
-            .base_commit
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !is_lower_hex(&resources.base_commit)
     {
         return Err(crate::AdapterError::Rejected(
             "runtime returned mismatched prepared Agent adoption evidence".into(),
