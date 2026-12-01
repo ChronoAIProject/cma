@@ -1,4 +1,4 @@
-use std::{io, sync::Arc};
+use std::sync::Arc;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, State},
@@ -14,11 +14,14 @@ use sha2::{Digest, Sha256};
 use crate::{
     failure::{Result, RuntimeError},
     mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime},
-    supervisor::{MutationExecutor, Supervisor},
+    supervisor::{
+        mutation_fingerprint as fingerprint, MutationChecks, MutationExecutor, Supervisor,
+    },
 };
 
 use super::{
     conversation::ownership_header,
+    credential_identity,
     ownership::{invalid_target, MutationTarget as Target},
     respond, runtime_failure,
 };
@@ -41,6 +44,7 @@ struct Action<P, R> {
     descendants: Descendants,
     home_bound: bool,
     effect: MutationExecutor<P, R>,
+    checks: Option<MutationChecks<P, R>>,
 }
 
 macro_rules! action {
@@ -52,6 +56,7 @@ macro_rules! action {
             effect: |supervisor, permit, started, payload| {
                 Box::pin(supervisor.$effect(permit, started, payload))
             },
+            checks: None,
         }
     };
 }
@@ -158,20 +163,14 @@ async fn open(
         Some(request.request.resources.worktree.clone()),
     );
     let fingerprint = fingerprint(&request.request);
-    direct(
-        supervisor,
-        headers,
-        request,
-        target,
-        fingerprint,
-        action!(
-            "open_agent_complete",
-            Preserve,
-            false,
-            open_agent_complete_effect
-        ),
-    )
-    .await
+    let mut action = action!(
+        "open_agent_complete",
+        Preserve,
+        false,
+        open_agent_complete_effect
+    );
+    action.checks = Some(Supervisor::open_agent_checks());
+    direct(supervisor, headers, request, target, fingerprint, action).await
 }
 
 async fn purge(
@@ -401,6 +400,7 @@ async fn dispatch<P, R>(
         descendants,
         home_bound,
         effect,
+        checks,
     }: Action<P, R>,
 ) -> Fenced<FencedReceipt<R>>
 where
@@ -448,9 +448,27 @@ where
             Some(slot) => Some(supervisor.manager_ownership.session(&slot, owner).await?),
             None => None,
         };
-        supervisor
-            .dispatch_mutation(fence, mutation, request.request, session.as_ref(), effect)
-            .await
+        let payload = request.request;
+        let session = session.as_ref();
+        match checks {
+            Some(checks) => {
+                supervisor
+                    .dispatch_mutation_checked(
+                        fence,
+                        mutation,
+                        payload,
+                        session,
+                        effect,
+                        Some(checks),
+                    )
+                    .await
+            }
+            None => {
+                supervisor
+                    .dispatch_mutation(fence, mutation, payload, session, effect)
+                    .await
+            }
+        }
     })
     .await
     .unwrap_or_else(|error| {
@@ -477,32 +495,4 @@ where
         "runtime fenced mutation"
     );
     result.map(|result| result.map(|receipt| FencedReceipt::new(fence, receipt)))
-}
-
-fn credential_identity(
-    credential: &CredentialPlan,
-) -> (Option<u64>, &Option<layer3_adapter::GithubCredentialRoute>) {
-    (credential.custody_generation, &credential.github_route)
-}
-
-fn fingerprint<T: Serialize>(payload: &T) -> Result<[u8; 32]> {
-    struct DigestWriter(Sha256);
-    impl io::Write for DigestWriter {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.update(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut digest = DigestWriter(Sha256::new());
-    serde_json::to_writer(&mut digest, payload).map_err(|_| {
-        RuntimeError::rejected(
-            "runtime_mutation_payload",
-            "could not fingerprint mutation payload",
-        )
-    })?;
-    Ok(digest.0.finalize().into())
 }

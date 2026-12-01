@@ -251,6 +251,12 @@ fn runtime_failure(error: RuntimeError) -> Response {
     protocol_failure(status, error.code, error.detail, error.retryable)
 }
 
+fn credential_identity(
+    credential: &layer3_adapter::wire::v4::CredentialPlan,
+) -> (Option<u64>, &Option<layer3_adapter::GithubCredentialRoute>) {
+    (credential.custody_generation, &credential.github_route)
+}
+
 fn respond<R: Serialize, T: Serialize>(
     result: crate::mutation_ledger::Fenced<R>,
     wrap: impl FnOnce(R) -> T,
