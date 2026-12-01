@@ -9,7 +9,10 @@ pub(super) fn spec() -> NativePoolSpec {
         image: crate::RuntimeImage {
             uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
             labels: BTreeMap::from([
-                (crate::RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                (
+                    crate::RUNTIME_CONTRACT_LABEL.into(),
+                    crate::RUNTIME_CONTRACT_VERSION.into(),
+                ),
                 (
                     crate::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
                     "1".into(),
