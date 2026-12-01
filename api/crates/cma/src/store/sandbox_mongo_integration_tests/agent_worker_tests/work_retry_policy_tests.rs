@@ -11,6 +11,113 @@ fn stamp(seconds: u64) -> String {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_connection_retry_reopens_without_advancing_agent_or_log_custody() {
+    use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
+    use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+
+    let (client, name) = database("retained_connection_retry").await;
+    let (peer_client, _) = database("retained_connection_retry_peer").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let peer = MongoSandboxStore::open(&peer_client, &name).await.unwrap();
+    let agent = idle_connection_fixture(&store, "retained_retry", AgentStatus::Ready).await;
+    let filter = doc! {"_id": agent.id.as_str()};
+    let before = store
+        .agents
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let history = store.agent_log(&agent.id, 0, 10).await.unwrap();
+    let events = store
+        .sandbox_events(&agent.sandbox_id, 0, 10)
+        .await
+        .unwrap();
+    let persisted = peer.get_agent(&agent.id).await.unwrap().unwrap();
+    let candidate = AgentConnectionRecoveryCandidate::from_agent(&persisted).unwrap();
+    assert!(candidate.recovery_eligible);
+    let seconds = layer2_core::seconds_from_rfc3339(NOW).unwrap();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    let base = Duration::from_secs(30);
+    let class = ConnectionRetryRefusal::RuntimeUnavailable;
+    let (left, right) = tokio::join!(
+        store.admit_connection_retry(&candidate, at),
+        peer.admit_connection_retry(&candidate, at)
+    );
+    let (ConnectionRetryAdmission::Due(left), ConnectionRetryAdmission::Due(right)) =
+        (left.unwrap(), right.unwrap())
+    else {
+        panic!("both replicas should capture the same initial observation");
+    };
+    let (left_write, right_write) = tokio::join!(
+        store.record_connection_retry(&left, class, at, base),
+        peer.record_connection_retry(&right, class, at, base)
+    );
+    assert_ne!(left_write.unwrap(), right_write.unwrap());
+
+    let reopened = MongoSandboxStore::open(&peer_client, &name).await.unwrap();
+    assert!(matches!(
+        reopened
+            .admit_connection_retry(&candidate, at + base - Duration::from_secs(1))
+            .await
+            .unwrap(),
+        ConnectionRetryAdmission::Held
+    ));
+    let retry_at = at + base;
+    let ConnectionRetryAdmission::Due(retry) = reopened
+        .admit_connection_retry(&candidate, retry_at)
+        .await
+        .unwrap()
+    else {
+        panic!("the stored retry should become due at its boundary");
+    };
+    assert!(reopened
+        .record_connection_retry(&retry, class, retry_at, base)
+        .await
+        .unwrap());
+    assert!(!store.clear_connection_retry(&retry).await.unwrap());
+    let paced = reopened
+        .agents
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let marker = paced.get_document("retained_connection_retry_v1").unwrap();
+    assert_eq!(marker.get_i64("attempts").unwrap(), 2);
+    assert_eq!(marker.get_i64("repeats").unwrap(), 1);
+    assert_eq!(
+        marker.get_str("ready_at").unwrap(),
+        layer2_core::rfc3339_at(retry_at + base)
+    );
+    let until = retry_at + base * 2;
+    assert_eq!(
+        marker.get_str("until").unwrap(),
+        layer2_core::rfc3339_at(until)
+    );
+    let ConnectionRetryAdmission::Due(current) = store
+        .admit_connection_retry(&candidate, until)
+        .await
+        .unwrap()
+    else {
+        panic!("the exact backoff boundary should release the observation");
+    };
+    assert!(store.clear_connection_retry(&current).await.unwrap());
+    assert_eq!(
+        reopened.agents.find_one(filter).await.unwrap(),
+        Some(before)
+    );
+    assert_eq!(reopened.agent_log(&agent.id, 0, 10).await.unwrap(), history);
+    assert_eq!(
+        reopened
+            .sandbox_events(&agent.sandbox_id, 0, 10)
+            .await
+            .unwrap(),
+        events
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retry_policy_mongo_agent_due_time_survives_reopen_and_lease_takeover() {
     let (client, name) = database("retry_policy_agent").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
