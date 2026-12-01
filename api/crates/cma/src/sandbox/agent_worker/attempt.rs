@@ -21,7 +21,7 @@ pub(in crate::sandbox) enum ScheduleOutcome {
 impl AgentWorker {
     pub(crate) async fn due_work_in(
         &self,
-        _now: SystemTime,
+        now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
     ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
@@ -31,7 +31,21 @@ impl AgentWorker {
         if scope.buckets.is_empty() {
             return Ok(Vec::new());
         }
-        Err(scoped_store_unavailable())
+        let operations = self
+            .scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?;
+        let holds = match &self.config.ownership {
+            Some(coordinator) => coordinator.background_cleanup_holds().await,
+            None => Default::default(),
+        };
+        let due = operations.due_in(scope, now, limit, &holds).await?;
+        if due.len() > usize::from(limit) || due.iter().any(|candidate| !scope.accepts(candidate)) {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent discovery returned work outside its scope",
+            ));
+        }
+        Ok(due)
     }
 
     pub(in crate::sandbox) async fn run_scheduled_outcome_in(
@@ -42,14 +56,58 @@ impl AgentWorker {
         routing: &DispatchRouting,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         let current = routing.snapshot(tokio::time::Instant::now());
-        if !current
+        let Some(scope) = current
             .as_ref()
             .and_then(|view| view.work_scope())
-            .is_some_and(|scope| scope.accepts(candidate))
-        {
+            .filter(|scope| scope.accepts(candidate))
+        else {
+            return Ok(ScheduleOutcome::Idle);
+        };
+        let operations = self
+            .scoped_operations
+            .get()
+            .ok_or_else(|| attempt.store(Origin::Claim, scoped_store_unavailable()))?;
+        let Some(claim) = operations
+            .claim_in(&scope, candidate, attempt.workspace_wait_revision())
+            .await
+            .map_err(|error| attempt.store(Origin::Claim, error))?
+        else {
+            return Ok(ScheduleOutcome::Idle);
+        };
+        if !claim.matches_candidate(candidate, scope.member_instance_id) {
+            return Err(attempt.store(
+                Origin::Claim,
+                SandboxStoreError::InvalidTransaction("Agent claim returned different lineage"),
+            ));
+        }
+        let scope_is_current = || {
+            routing
+                .snapshot(tokio::time::Instant::now())
+                .is_some_and(|view| {
+                    view.work_scope().is_some_and(|scope| {
+                        scope.member_instance_id == claim.context.lease.owner_member
+                            && scope.accepts(candidate)
+                    })
+                })
+        };
+        if !scope_is_current() {
             return Ok(ScheduleOutcome::Idle);
         }
-        Err(attempt.store(Origin::Claim, scoped_store_unavailable()))
+        use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+        let outcome = claim
+            .execute(operations.as_ref(), &scope_is_current)
+            .await
+            .map_err(|error| {
+                let error = match error {
+                    ExecError::Store(error) => error,
+                    other => SandboxStoreError::Corrupt(other.to_string()),
+                };
+                attempt.store(Origin::Execute, error)
+            })?;
+        Ok(match outcome {
+            Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
+            _ => ScheduleOutcome::Completed,
+        })
     }
 
     /// Keep the startup/cleanup execution state machine behind a boxed boundary

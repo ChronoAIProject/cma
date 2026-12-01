@@ -61,7 +61,8 @@ mod startup_support;
 mod startup_timing;
 mod startup_wait;
 use startup_wait::WorkspaceWaitOutcome;
-mod support;
+pub(in crate::sandbox) mod support;
+use support::effects::ScopedAgentOperations;
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
 
@@ -242,6 +243,7 @@ impl From<WorkspaceWaitOutcome> for WorkExecution {
 pub(crate) struct AgentWorker {
     dependencies: AgentWorkerDependencies,
     config: AgentWorkerConfig,
+    scoped_operations: OnceLock<Arc<dyn ScopedAgentOperations>>,
     acquisition_backoff: acquisition_backoff::Backoff,
     startup_holds: Option<startup_holds::StartupHolds>,
     maintenance: reconcile::MaintenanceChecks,
@@ -267,6 +269,7 @@ impl AgentWorker {
                 .startup_sibling_hold_enabled
                 .then(startup_holds::StartupHolds::default),
             config,
+            scoped_operations: OnceLock::new(),
             acquisition_backoff: acquisition_backoff::Backoff::default(),
             maintenance: reconcile::MaintenanceChecks::default(),
             capacity_restart,
@@ -274,6 +277,19 @@ impl AgentWorker {
             completion_admission_slots: Arc::new(Semaphore::new(CREATE_COMPLETION_ADMISSION_SLOTS)),
             #[cfg(test)]
             completion_admission_lookup: Mutex::new(None),
+        })
+    }
+
+    #[allow(
+        dead_code,
+        reason = "C3b and C3f register the durable Agent operations"
+    )]
+    pub(crate) fn install_scoped_operations(
+        &self,
+        operations: Arc<dyn ScopedAgentOperations>,
+    ) -> Result<(), SandboxStoreError> {
+        self.scoped_operations.set(operations).map_err(|_| {
+            SandboxStoreError::InvalidTransaction("Agent operation handlers already installed")
         })
     }
 

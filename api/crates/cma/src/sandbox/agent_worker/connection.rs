@@ -24,18 +24,22 @@ impl super::AgentWorkerConfig {
 impl AgentWorker {
     pub(crate) async fn reconcile_connections_in(
         &self,
-        _now: SystemTime,
+        now: SystemTime,
         scope: &WorkScope<'_>,
     ) -> Result<usize, SandboxStoreError> {
         if scope.buckets.is_empty() {
             return Ok(0);
         }
-        Err(scoped_store_unavailable())
+        self.scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?
+            .reconcile_in(scope, now)
+            .await
     }
 
     pub(crate) async fn reconcile_connection_slice_in(
         &self,
-        _now: SystemTime,
+        now: SystemTime,
         sweep: &mut ConnectionSweep,
         scope: &WorkScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
@@ -43,7 +47,11 @@ impl AgentWorker {
             *sweep = ConnectionSweep::default();
             return Ok(true);
         }
-        Err(scoped_store_unavailable())
+        self.scoped_operations
+            .get()
+            .ok_or_else(scoped_store_unavailable)?
+            .reconcile_slice_in(scope, now, sweep)
+            .await
     }
 
     pub(super) async fn publish_connection(

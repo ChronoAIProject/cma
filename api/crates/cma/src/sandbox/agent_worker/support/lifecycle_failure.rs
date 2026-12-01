@@ -1,7 +1,43 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
 use std::time::Duration;
 
+use super::effects::{AgentOperationClaim, ScopedAgentOperations};
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
+    QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+};
+use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotRequest};
+
+pub(super) struct ScopedTimeout<'a> {
+    pub(super) operations: &'a dyn ScopedAgentOperations,
+    pub(super) scope_is_current: &'a (dyn Fn() -> bool + Sync),
+}
+
+#[async_trait::async_trait]
+impl TimeoutPersistence for ScopedTimeout<'_> {
+    async fn mark_fencing_rollback(
+        &self,
+        context: &OperationContext,
+        cause: Option<RollbackCause>,
+    ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        if !(self.scope_is_current)() {
+            return Ok(Confirmed::Superseded);
+        }
+        self.operations.mark_fencing_rollback(context, cause).await
+    }
+
+    async fn schedule_retry(
+        &self,
+        context: &OperationContext,
+        ready_at_ms: i64,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        if !(self.scope_is_current)() {
+            return Ok(Confirmed::Superseded);
+        }
+        self.operations.schedule_retry(context, ready_at_ms).await
+    }
+}
 
 fn can_rebuild(step: AgentWorkStep) -> bool {
     matches!(
@@ -338,5 +374,70 @@ impl AgentWorker {
                 failure: typed,
             }],
         })
+    }
+}
+
+impl AgentOperationClaim {
+    pub(super) async fn purge(
+        &self,
+        operations: &dyn ScopedAgentOperations,
+        rollback: &OperationContext,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<QuiescenceProof>, ExecError> {
+        let QuiescenceTarget::AgentSlot {
+            runtime_id,
+            boot_id,
+            slot,
+            authority_fence,
+        } = &rollback.quiescence_target
+        else {
+            return Err(ExecError::MismatchedProof);
+        };
+        let Some(plan) = operations.purge_plan(self, rollback).await? else {
+            return Ok(None);
+        };
+        if !scope_is_current() {
+            return Ok(None);
+        }
+        if plan.authority_fence <= *authority_fence
+            || !self.matches_provenance(&plan.provenance, plan.authority_fence)
+        {
+            return Err(ExecError::MismatchedProof);
+        }
+        let key = rollback.quiescence_key();
+        let request = PurgeAgentSlotRequest::new_v4(
+            plan.authority_fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: key.as_str().to_owned(),
+                slot: layer3_adapter::AgentSlot::new(slot),
+                worktree: Some(self.worktree.clone()),
+            },
+            plan.provenance,
+        );
+        let Some(reply) = operations.purge_slot(self, request).await? else {
+            return Ok(None);
+        };
+        if reply.authority_fence != plan.authority_fence
+            || reply.receipt.rt_op_id != key.as_str()
+            || reply.receipt.slot.as_str() != slot
+        {
+            return Err(ExecError::MismatchedProof);
+        }
+        Ok(QuiescenceProof::confirm(
+            rollback,
+            QuiescenceEvidence::AgentSlot {
+                authority: QuiescenceAuthority {
+                    action_key: reply.receipt.rt_op_id,
+                    runtime_generation: rollback.runtime_generation,
+                    owner_member: rollback.lease.owner_member.clone(),
+                    owner_epoch: rollback.owner_epoch,
+                },
+                runtime_id: runtime_id.clone(),
+                boot_id: boot_id.clone(),
+                slot: slot.clone(),
+                authority_fence: reply.authority_fence,
+                surviving_processes: 0,
+            },
+        ))
     }
 }

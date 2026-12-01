@@ -1,5 +1,91 @@
 use super::*;
 
+#[test]
+fn scoped_worker_preserves_the_open_key_across_custody_and_rejects_old_receipts() {
+    use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind};
+    use layer3_adapter::wire::v4::{
+        OpenAgentCompleteReceipt, OpenAgentCompleteResponse, PreparedAgentResources, WorktreeTarget,
+    };
+    use layer3_adapter::{AgentSlot, ConversationId};
+
+    let mut claim = AgentOperationClaim {
+        context: OperationContext {
+            sandbox_id: SandboxId("sandbox-fixture".into()),
+            resource: OperationResource::Agent("agent-fixture".into()),
+            lease: ActiveOpLease::successor(
+                None,
+                "operation-fixture".into(),
+                MajorOpKind::StartAgent,
+                "member-a".into(),
+                100,
+            )
+            .unwrap(),
+            owner_epoch: 1,
+            runtime_generation: 3,
+            attempt: 0,
+            quiescence_target: QuiescenceTarget::AgentSlot {
+                runtime_id: "runtime-fixture".into(),
+                boot_id: "boot-fixture".into(),
+                slot: "agent-fixture".into(),
+                authority_fence: 9,
+            },
+        },
+        status: AgentStatus::Starting,
+        owner: SubjectId("owner-fixture".into()),
+        workspace_id: WorkspaceId("workspace-fixture".into()),
+        worktree_id: WorktreeId("worktree-fixture".into()),
+        worktree: WorktreeTarget {
+            workspace: "workspace".into(),
+            name: "worktree".into(),
+        },
+        home_identity: "home-fixture".into(),
+    };
+    let key = claim
+        .context
+        .keys()
+        .supervisor_operation_key("open_agent_complete");
+    let original = OpenAgentCompleteResponse::new(
+        9,
+        OpenAgentCompleteReceipt {
+            rt_op_id: key.as_str().into(),
+            resources: PreparedAgentResources {
+                agent_id: AgentSlot::new("agent-fixture"),
+                worktree_path: "/fixture/worktree".into(),
+                branch: "worktree".into(),
+                base_commit: "a".repeat(40),
+                home: "/fixture/home".into(),
+            },
+            conversation_id: ConversationId::new("conversation-fixture"),
+        },
+    );
+    assert!(claim.verify_open_reply(original.clone()).is_ok());
+    claim.context.lease = claim
+        .context
+        .lease
+        .take_over("member-b".into(), 6_000)
+        .unwrap();
+    assert_eq!(claim.context.lease.deadline_at_ms, 60_100);
+    let QuiescenceTarget::AgentSlot {
+        authority_fence, ..
+    } = &mut claim.context.quiescence_target
+    else {
+        panic!("expected an Agent slot")
+    };
+    *authority_fence += 1;
+    assert!(claim.verify_open_reply(original.clone()).is_err());
+    let mut replay = OpenAgentCompleteResponse::new(10, original.receipt);
+    assert_eq!(
+        claim.verify_open_reply(replay.clone()).unwrap().response(),
+        &replay
+    );
+    replay.receipt.resources.agent_id = AgentSlot::new("another-agent");
+    assert!(claim.verify_open_reply(replay).is_err());
+}
+
 pub(super) const DEPLOYMENT_ID: &str = "lifecycle-test";
 
 pub(super) fn sandbox(id: &SandboxId, owner: SubjectId, stamp: &str) -> Sandbox {

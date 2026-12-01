@@ -16,7 +16,7 @@ use super::super::agent_skills::AgentSkillResolutionError;
 use super::AgentWorker;
 
 mod context;
-mod effects;
+pub(in crate::sandbox) mod effects;
 mod failures;
 mod lifecycle_failure;
 pub(super) use failures::{

@@ -1,11 +1,338 @@
-use std::time::SystemTime;
+use std::{
+    collections::BTreeSet,
+    time::{Duration, SystemTime},
+};
 
-use layer2_core::rfc3339_at;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentWorkMutation, SandboxStoreError, MAX_AGENT_CLEANUP_DEBT};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, AgentWorkStep, ResolvedAgentSkill, Sandbox};
+use layer2_core::{rfc3339_at, AgentId, SubjectId, WorkspaceId, WorktreeId};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+    OpenAgentCompleteRequest, OpenAgentCompleteResponse, PurgeAgentSlotRequest,
+    PurgeAgentSlotResponse, WorktreeTarget,
+};
 
-use super::{claimed_fence, RequestEvidence};
-use crate::sandbox::agent_worker::AgentWorker;
+use super::{claimed_fence, lifecycle_failure::ScopedTimeout, RequestEvidence};
+use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep};
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
+    PhaseBError, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+};
+
+pub(crate) struct AgentOperationClaim {
+    pub(crate) context: OperationContext,
+    pub(crate) status: AgentStatus,
+    pub(crate) owner: SubjectId,
+    pub(crate) workspace_id: WorkspaceId,
+    pub(crate) worktree_id: WorktreeId,
+    pub(crate) worktree: WorktreeTarget,
+    pub(crate) home_identity: String,
+}
+
+pub(crate) struct AgentOpenPlan {
+    pub(crate) provenance: MutationProvenance,
+    pub(crate) resources: AgentResourcePlan,
+    pub(crate) launch: AgentProcessPlan,
+}
+
+pub(crate) struct AgentPurgePlan {
+    pub(crate) authority_fence: u64,
+    pub(crate) provenance: MutationProvenance,
+}
+
+/// Only a reply that matches the admitted open can reach Ready publication.
+#[derive(Debug)]
+pub(crate) struct VerifiedAgentOpen(OpenAgentCompleteResponse);
+
+impl VerifiedAgentOpen {
+    pub(crate) fn response(&self) -> &OpenAgentCompleteResponse {
+        &self.0
+    }
+}
+
+/// The durable store owns guarded writes. The receiver operations use the
+/// authenticated target in the claim and run outside MongoDB transactions.
+#[async_trait::async_trait]
+pub(crate) trait ScopedAgentOperations: TimeoutPersistence {
+    async fn due_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError>;
+
+    async fn reconcile_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+    ) -> Result<usize, SandboxStoreError>;
+
+    async fn reconcile_slice_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError>;
+
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        workspace_wait_revision: Option<u64>,
+    ) -> Result<Option<AgentOperationClaim>, SandboxStoreError>;
+
+    async fn confirm_claim(
+        &self,
+        claim: &AgentOperationClaim,
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
+
+    async fn server_time_ms(&self) -> Result<i64, SandboxStoreError>;
+
+    async fn renew_claim(
+        &self,
+        claim: &AgentOperationClaim,
+        incumbent: &ActiveOpLease,
+        now_ms: i64,
+    ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError>;
+
+    /// Resolve the immutable request under the current startup fence.
+    async fn open_plan(&self, claim: &AgentOperationClaim) -> Result<AgentOpenPlan, PhaseBError>;
+
+    async fn open_complete(
+        &self,
+        claim: &AgentOperationClaim,
+        request: OpenAgentCompleteRequest,
+    ) -> Result<OpenAgentCompleteResponse, PhaseBError>;
+
+    /// After R1, confirm current custody and reserve newer receiver authority.
+    async fn purge_plan(
+        &self,
+        claim: &AgentOperationClaim,
+        rollback: &OperationContext,
+    ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
+
+    /// Return a receipt only after the authenticated receiver has fenced the
+    /// slot, removed its resources and verified zero surviving processes.
+    async fn purge_slot(
+        &self,
+        claim: &AgentOperationClaim,
+        request: PurgeAgentSlotRequest,
+    ) -> Result<Option<PurgeAgentSlotResponse>, SandboxStoreError>;
+
+    /// Confirm Phase C or exact replay before attachment and command wake.
+    async fn publish_ready(
+        &self,
+        claim: &AgentOperationClaim,
+        receipt: VerifiedAgentOpen,
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
+
+    async fn publish_failed(
+        &self,
+        claim: &AgentOperationClaim,
+        rollback: &OperationContext,
+        proof: QuiescenceProof,
+        cause: RollbackCause,
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
+
+    async fn run_control(&self, claim: &AgentOperationClaim) -> Result<Outcome, ExecError>;
+}
+
+impl AgentOperationClaim {
+    pub(in crate::sandbox::agent_worker) async fn execute(
+        &self,
+        operations: &dyn ScopedAgentOperations,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Outcome, ExecError> {
+        let context = &self.context;
+        match (context.lease.op_kind, self.status) {
+            (MajorOpKind::StartAgent, AgentStatus::Starting)
+            | (MajorOpKind::StopAgent, AgentStatus::Stopping)
+            | (MajorOpKind::RestartAgent, AgentStatus::Restarting)
+            | (MajorOpKind::DeleteAgent, AgentStatus::Deleting) => {}
+            _ => {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "Agent status does not match its admitted operation",
+                )
+                .into());
+            }
+        }
+        match operations.confirm_claim(self).await? {
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+            Confirmed::StaleFence => return Ok(Outcome::StaleFence),
+            Confirmed::Superseded => return Ok(Outcome::Superseded),
+        }
+        if !scope_is_current() {
+            return Ok(Outcome::Superseded);
+        }
+        if context.lease.op_kind != MajorOpKind::StartAgent {
+            return operations.run_control(self).await;
+        }
+
+        let server_now = operations.server_time_ms().await?;
+        let started = tokio::time::Instant::now();
+        let clock = || {
+            let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+            server_now.saturating_add(elapsed)
+        };
+        let persistence = ScopedTimeout {
+            operations,
+            scope_is_current,
+        };
+        let timeout = FencedTimeoutGuard::new(&persistence, &clock);
+        let run = timeout.run(
+            context,
+            self.open(operations, scope_is_current),
+            async |rollback| self.purge(operations, rollback, scope_is_current).await,
+            async |receipt: VerifiedAgentOpen| {
+                if !scope_is_current() {
+                    return Ok(Confirmed::Superseded);
+                }
+                tracing::debug!(
+                    action_key = %receipt.response().receipt.rt_op_id,
+                    write_fence = context.lease.op_fence,
+                    "Agent open receipt verified"
+                );
+                operations.publish_ready(self, receipt).await
+            },
+            async |proof, cause| {
+                if !scope_is_current() {
+                    return Ok(Confirmed::Superseded);
+                }
+                let mut rollback = context.clone();
+                rollback.lease.phase = OpExecPhase::FencingRollback;
+                operations
+                    .publish_failed(self, &rollback, proof, cause)
+                    .await
+            },
+        );
+        tokio::pin!(run);
+        let mut incumbent = context.lease.clone();
+        loop {
+            tokio::select! {
+                result = &mut run => return result,
+                () = tokio::time::sleep(ActiveOpLease::LEASE_DURATION / 2) => {
+                    if !scope_is_current() {
+                        return Ok(Outcome::Superseded);
+                    }
+                    let now_ms = operations.server_time_ms().await?;
+                    match operations.renew_claim(self, &incumbent, now_ms).await? {
+                        Confirmed::Applied(lease) | Confirmed::Replayed(lease) => incumbent = lease,
+                        Confirmed::StaleFence => return Ok(Outcome::StaleFence),
+                        Confirmed::Superseded => return Ok(Outcome::Superseded),
+                    }
+                }
+            }
+        }
+    }
+
+    async fn open(
+        &self,
+        operations: &dyn ScopedAgentOperations,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<VerifiedAgentOpen, PhaseBError> {
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            ..
+        } = &self.context.quiescence_target
+        else {
+            return Err(PhaseBError::Fatal);
+        };
+        let plan = operations.open_plan(self).await?;
+        if !scope_is_current() {
+            return Err(PhaseBError::RetryAfter(Duration::ZERO));
+        }
+        if !self.matches_provenance(&plan.provenance, *authority_fence)
+            || plan.resources.agent_id.as_str() != slot
+            || plan.resources.worktree != self.worktree
+        {
+            return Err(PhaseBError::Fatal);
+        }
+        let key = self
+            .context
+            .keys()
+            .supervisor_operation_key("open_agent_complete");
+        let request = OpenAgentCompleteRequest::new_v4(
+            *authority_fence,
+            OpenAgentCompletePayload {
+                rt_op_id: key.as_str().to_owned(),
+                resources: plan.resources,
+                launch: plan.launch,
+            },
+            plan.provenance,
+        );
+        let reply = operations.open_complete(self, request).await?;
+        self.verify_open_reply(reply)
+    }
+
+    pub(in crate::sandbox) fn verify_open_reply(
+        &self,
+        reply: OpenAgentCompleteResponse,
+    ) -> Result<VerifiedAgentOpen, PhaseBError> {
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            ..
+        } = &self.context.quiescence_target
+        else {
+            return Err(PhaseBError::Fatal);
+        };
+        let key = self
+            .context
+            .keys()
+            .supervisor_operation_key("open_agent_complete");
+        let resources = &reply.receipt.resources;
+        if reply.authority_fence != *authority_fence
+            || reply.receipt.rt_op_id != key.as_str()
+            || resources.agent_id.as_str() != slot
+            || resources.worktree_path.is_empty()
+            || resources.base_commit.is_empty()
+            || resources.home.is_empty()
+            || reply.receipt.conversation_id.0.is_empty()
+        {
+            return Err(PhaseBError::Fatal);
+        }
+        Ok(VerifiedAgentOpen(reply))
+    }
+
+    pub(super) fn matches_provenance(
+        &self,
+        provenance: &MutationProvenance,
+        authority: u64,
+    ) -> bool {
+        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
+            return false;
+        };
+        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
+            && provenance.runtime.generation == self.context.runtime_generation
+            && provenance.runtime.boot_id == *boot_id
+            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
+            && !self.home_identity.is_empty()
+            && provenance.runtime.home_identity == self.home_identity
+            && provenance.originating_fence > 0
+            && provenance.originating_fence <= authority
+    }
+
+    pub(in crate::sandbox::agent_worker) fn matches_candidate(
+        &self,
+        candidate: &ScopedCandidate<AgentId>,
+        owner_member: &str,
+    ) -> bool {
+        let context = &self.context;
+        matches!(&context.resource, OperationResource::Agent(id) if id == candidate.id.as_str())
+            && context.sandbox_id == candidate.sandbox_id
+            && context.lease.owner_member == owner_member
+            && !self.owner.as_str().is_empty()
+            && !self.worktree_id.as_str().is_empty()
+            && matches!(
+                &context.quiescence_target,
+                QuiescenceTarget::AgentSlot { slot, .. } if slot == candidate.id.as_str()
+            )
+    }
+}
 
 impl AgentWorker {
     pub(in crate::sandbox::agent_worker) async fn prepare_side_effect(
