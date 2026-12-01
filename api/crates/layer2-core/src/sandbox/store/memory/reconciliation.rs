@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::agent_ownership::{ScopedCursor, WorkScope};
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     apply_sandbox_runtime_loss, validate_sandbox_runtime_loss_request, SandboxReconciliationStore,
     SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
@@ -125,14 +126,12 @@ impl InMemorySandboxStore {
         if let Some(image) = mutation.recovery_image {
             let operation = mutation
                 .sandbox
-                .lifecycle
-                .operation
-                .as_ref()
+                .in_flight_operation()
+                .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
                 .ok_or_else(|| SandboxStoreError::Corrupt("recovery operation is absent".into()))?;
-            candidate.runtime_loss_images.insert(
-                id.clone(),
-                (operation.authority().operation_id.clone(), image),
-            );
+            candidate
+                .runtime_loss_images
+                .insert(id.clone(), (operation.op_id.clone(), image));
         } else {
             candidate.runtime_loss_images.remove(&id);
         }
