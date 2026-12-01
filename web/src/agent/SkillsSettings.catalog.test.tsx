@@ -278,3 +278,64 @@ it('retains search and a chosen version across catalog page failure and retry', 
   expect(search).toHaveValue('typescript');
   expect(f.install).not.toHaveBeenCalled();
 });
+
+it('announces the latest search result and keeps focus through empty results and failure', async () => {
+  const f = fixture();
+  const user = userEvent.setup();
+  let finishOld!: (result: { items: (typeof skill)[] }) => void;
+  const oldResult = new Promise<{ items: (typeof skill)[] }>((resolve) => {
+    finishOld = resolve;
+  });
+  f.search.mockImplementation((query: string) => {
+    switch (query) {
+      case 'old':
+        return oldResult;
+      case 'missing':
+        return Promise.resolve({ items: [] });
+      case 'offline':
+        return Promise.reject(new ApiError(503, privateBody));
+      default:
+        return Promise.resolve({ items: [skill] });
+    }
+  });
+  render(f.view());
+  await open();
+  const search = screen.getByRole('textbox', { name: 'Search available Ornn skills' });
+  await screen.findByRole('button', { name: 'Install TypeScript' });
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('1 skill');
+  await user.type(search, 'old');
+  await waitFor(() => expect(f.search).toHaveBeenLastCalledWith('old', expect.anything()));
+  await user.clear(search);
+  await user.type(search, 'missing');
+  await waitFor(() => expect(status).toHaveTextContent('No matching Ornn skills.'));
+  await act(async () => finishOld({ items: [{ ...skill, name: 'Stale skill' }] }));
+  expect(screen.queryByText('Stale skill')).not.toBeInTheDocument();
+  expect(search).toHaveFocus();
+  await user.clear(search);
+  await user.type(search, 'offline');
+  expect(await screen.findByRole('alert')).toHaveTextContent('temporarily unavailable');
+  expect(status).not.toHaveTextContent('No matching');
+  expect(search).toHaveFocus();
+  await user.clear(search);
+  await waitFor(() => expect(status).toHaveTextContent('1 skill'));
+  expect(screen.getByRole('status')).toBe(status);
+  expect(search).toHaveFocus();
+});
+
+it('keeps a focused search readable when catalog access is refused', async () => {
+  const f = fixture();
+  const user = userEvent.setup();
+  f.search.mockResolvedValueOnce(page).mockRejectedValue(new ApiError(403, privateBody));
+  render(f.view());
+  await open();
+  await screen.findByRole('button', { name: 'Install TypeScript' });
+  const search = screen.getByRole('textbox', { name: 'Search available Ornn skills' });
+  await user.type(search, 'blocked');
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have permission');
+  expect(search).toHaveFocus();
+  expect(search).toHaveAttribute('readonly');
+  await user.keyboard('more');
+  expect(search).toHaveValue('blocked');
+  expect(f.search).toHaveBeenCalledTimes(2);
+});
