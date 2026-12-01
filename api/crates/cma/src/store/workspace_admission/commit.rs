@@ -1,8 +1,7 @@
 //! Retry catalogue and snapshot workspace admissions with the same transaction.
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::workspace_removal::{PreparedWorkspaceRemoval, TombstoneParent};
-use crate::store::workspace_worker_store::cascade::stage_child_controls;
+use crate::store::workspace_removal::{apply_removal, TombstoneParent};
 use crate::store::workspaces::workspace_replacement_fields;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
@@ -65,57 +64,70 @@ pub(in crate::store) async fn read_removal_children(
     tx: &mut mongodb::ClientSession,
 ) -> Result<RemovalChildren, ApplyError> {
     let filter = doc! {"workspace_id": workspace.id.as_str()};
-    let worktrees = {
-        let mut cursor = store
+    let mut tree_cursor = store
+        .worktrees
+        .find(filter.clone())
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let trees: Vec<_> = tree_cursor
+        .stream(&mut *tx)
+        .try_collect()
+        .await
+        .map_err(ApplyError::Driver)?;
+    let mut agent_cursor = store
+        .agents
+        .find(filter)
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?;
+    let agents: Vec<_> = agent_cursor
+        .stream(tx)
+        .try_collect()
+        .await
+        .map_err(ApplyError::Driver)?;
+    parse_removal_children(workspace, trees, agents)
+}
+
+pub(in crate::store) fn parse_removal_children(
+    workspace: &Workspace,
+    trees: Vec<mongodb::bson::Document>,
+    agents: Vec<mongodb::bson::Document>,
+) -> Result<RemovalChildren, ApplyError> {
+    let mut children = RemovalChildren {
+        worktrees: BTreeMap::new(),
+        agents: Vec::with_capacity(agents.len()),
+    };
+    for row in trees {
+        let child = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
+        if child.owner != workspace.owner
+            || child.sandbox_id != workspace.sandbox_id
+            || child.workspace_id != workspace.id
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                "Workspace child Worktree lineage is inconsistent".into(),
+            )));
+        }
+        children.worktrees.insert(child.id.clone(), child);
+    }
+    for row in agents {
+        let child = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
+        let linked = children
             .worktrees
-            .find(filter.clone())
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let mut items = BTreeMap::new();
-        let mut rows = cursor.stream(&mut *tx);
-        while let Some(row) = rows.try_next().await.map_err(ApplyError::Driver)? {
-            let child = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
-            if child.owner != workspace.owner
-                || child.sandbox_id != workspace.sandbox_id
-                || child.workspace_id != workspace.id
-            {
-                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "Workspace child Worktree lineage is inconsistent".into(),
-                )));
-            }
-            items.insert(child.id.clone(), child);
+            .get(&child.worktree_id)
+            .is_some_and(|worktree| worktree.agent_id.as_ref() == Some(&child.id));
+        if child.owner != workspace.owner
+            || child.sandbox_id != workspace.sandbox_id
+            || child.workspace_id != workspace.id
+            || (!linked && child.status != AgentStatus::Deleted)
+        {
+            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                "Workspace child Agent lineage is inconsistent".into(),
+            )));
         }
-        items
-    };
-    let agents = {
-        let mut cursor = store
-            .agents
-            .find(filter)
-            .session(&mut *tx)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let mut rows = cursor.stream(tx);
-        let mut items = Vec::new();
-        while let Some(row) = rows.try_next().await.map_err(ApplyError::Driver)? {
-            let child = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
-            let linked = worktrees
-                .get(&child.worktree_id)
-                .is_some_and(|worktree| worktree.agent_id.as_ref() == Some(&child.id));
-            if child.owner != workspace.owner
-                || child.sandbox_id != workspace.sandbox_id
-                || child.workspace_id != workspace.id
-                || (!linked && child.status != AgentStatus::Deleted)
-            {
-                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "Workspace child Agent lineage is inconsistent".into(),
-                )));
-            }
-            items.push(child);
-        }
-        items
-    };
-    Ok(RemovalChildren { agents, worktrees })
+        children.agents.push(child);
+    }
+    Ok(children)
 }
 
 pub(in crate::store) async fn admitted_candidate(
@@ -310,51 +322,6 @@ pub(super) async fn reconcile_workspace_admission(
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let actual = row.as_ref().map(read_workspace).transpose()?;
     Ok(actual.as_ref() == Some(expected))
-}
-
-async fn apply_removal(
-    store: &MongoSandboxStore,
-    id: &WorkspaceId,
-    owner: &SubjectId,
-    at: &str,
-    claimed: Option<&Workspace>,
-    mut scope: TransactionScope<'_>,
-) -> Result<Workspace, ApplyError> {
-    let prepared = scope
-        .prepare_workspace_removal(store, id, owner, at, claimed)
-        .await?;
-    let prepared = match prepared {
-        PreparedWorkspaceRemoval::Complete(workspace) => return Ok(workspace),
-        PreparedWorkspaceRemoval::Paused(prepared) => prepared,
-    };
-
-    stage_child_controls(
-        store,
-        &mut scope,
-        &prepared.lease,
-        prepared.parent.status,
-        &prepared.children.agents,
-        at,
-    )
-    .await?;
-    let session = scope.release();
-    let children = read_removal_children(store, &prepared.workspace, session).await?;
-    if children.identities() != prepared.children.identities() || !children.is_terminal() {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    settle_paused_workspace_removal(
-        store,
-        session,
-        prepared.workspace,
-        &prepared.lease,
-        &TombstoneParent {
-            sandbox: &prepared.parent,
-            op_fence: prepared.parent_fence,
-        },
-        &children,
-        at,
-    )
-    .await
 }
 
 impl MongoSandboxStore {

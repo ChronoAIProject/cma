@@ -6,7 +6,7 @@ use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFi
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentConversationMutation, AgentDeleteRequest, AgentStopRequest, SandboxMutationGuard,
+    AgentConversationMutation, AgentStopRequest, SandboxMutationGuard,
 };
 use layer2_core::sandbox::AgentLogProjectionState;
 use std::collections::VecDeque;
@@ -384,23 +384,56 @@ async fn stop_replays_exact_result_after_publication_aborts() {
 async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_deletion() {
     let fixture = SettlementFixture::working_agent().await;
     let harness = &fixture.scoped.harness;
-    let admitted = fixture.begin_stop().await;
-    let stopped = fixture.finish_stop(&admitted).await;
-    harness
+    let mut config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
+    config.retry_delay = Duration::ZERO;
+    let worker = WorkspaceWorker::new(
+        WorkspaceWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+        },
+        config,
+    );
+    let removing = harness
         .store
-        .schedule_agent_delete(AgentDeleteRequest {
-            target: AgentControlTarget::from(&stopped),
-            requested_at: rfc3339_at(SystemTime::now()),
-        })
+        .begin_workspace_removal(
+            &harness.workspace.id,
+            &harness.workspace.owner,
+            rfc3339_at(SystemTime::now()),
+        )
         .await
         .unwrap();
+    assert_eq!(removing.status, WorkspaceStatus::Removing);
+    assert!(worker
+        .run_one(&harness.workspace.id, SystemTime::now())
+        .await
+        .unwrap());
+    let admitted = fixture.scoped.lease(&fixture.agent.id).await;
+    assert_eq!(admitted.op_kind, MajorOpKind::StopAgent);
+    assert_eq!(admitted.phase, OpExecPhase::Executing);
+    assert_eq!(
+        harness
+            .stored(&fixture.agent.id)
+            .await
+            .requested_stop_reason,
+        Some(AgentStopReason::Owner)
+    );
+    fixture.assert_pending(&admitted).await;
+
+    fixture.finish_stop(&admitted).await;
+    assert!(worker
+        .run_one(&harness.workspace.id, SystemTime::now())
+        .await
+        .unwrap());
+    assert_eq!(
+        fixture.scoped.lease(&fixture.agent.id).await.op_kind,
+        MajorOpKind::DeleteAgent
+    );
     let candidate = fixture.scoped.candidate(&fixture.agent.id).await;
     assert_eq!(
         fixture.scoped.run(&candidate).await,
         ScheduleOutcome::Completed
     );
     fixture.assert_settled_once(AgentStatus::Deleted).await;
-    let worker = workspace_worker(harness);
     assert!(worker
         .run_one(&harness.workspace.id, SystemTime::now())
         .await

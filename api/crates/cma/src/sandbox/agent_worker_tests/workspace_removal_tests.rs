@@ -352,52 +352,50 @@ async fn workspace_removal_survives_worker_recreation_and_ambiguous_child_stop()
 
 #[tokio::test]
 async fn removing_workspace_fences_new_agent_admission_without_requiring_an_owner_stop() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let agent = harness.admit("starting", Vec::new()).await;
     harness
         .store
         .begin_workspace_removal(
             &harness.workspace.id,
             &harness.workspace.owner,
-            rfc3339_at(harness.now),
+            rfc3339_at(SystemTime::now()),
         )
         .await
         .unwrap();
-    let result = harness
-        .store
-        .admit_agent(AgentAdmission {
-            binding: None,
-            created_by: None,
-            owner: harness.workspace.owner.clone(),
-            workspace_id: harness.workspace.id.clone(),
-            agent_id: AgentId::generate(),
-            worktree_id: WorktreeId::generate(),
-            profile: agent.profile.clone(),
-            capabilities: agent.capabilities.clone(),
-            title: None,
-            first_message: None,
-            origin: AgentOrigin::Manual,
-            creation_key: "after-removal".into(),
-            event_at: rfc3339_at(harness.now),
-        })
-        .await;
-    assert!(matches!(result, Err(SandboxStoreError::WorkspaceNotReady)));
-    workspace_worker(&harness)
-        .run_one(&harness.workspace.id, harness.now)
+    settlement_fixture::assert_new_child_refused(&harness, &agent).await;
+    let mut config = WorkspaceWorkerConfig::new("workspace-cascade", DEPLOYMENT_ID);
+    config.retry_delay = Duration::ZERO;
+    let worker = WorkspaceWorker::new(
+        WorkspaceWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+        },
+        config,
+    );
+    assert!(worker
+        .run_one(&harness.workspace.id, SystemTime::now())
         .await
-        .unwrap();
+        .unwrap());
     assert_eq!(
         harness.stored(&agent.id).await.requested_stop_reason,
         Some(AgentStopReason::Owner)
     );
-    for tick in 1..20 {
-        let now = harness.now + Duration::from_secs(tick);
-        harness.worker.run_one(&agent.id, now).await.unwrap();
-        workspace_worker(&harness)
-            .run_one(&harness.workspace.id, now)
-            .await
-            .unwrap();
-    }
+    settlement_fixture::settle_memory_removal_control(&harness, &agent.id).await;
+    assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Stopped);
+    assert!(worker
+        .run_one(&harness.workspace.id, SystemTime::now())
+        .await
+        .unwrap());
+    assert_eq!(
+        harness.stored(&agent.id).await.status,
+        AgentStatus::Deleting
+    );
+    settlement_fixture::settle_memory_removal_control(&harness, &agent.id).await;
+    assert!(worker
+        .run_one(&harness.workspace.id, SystemTime::now())
+        .await
+        .unwrap());
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Deleted);
     assert_eq!(
         harness

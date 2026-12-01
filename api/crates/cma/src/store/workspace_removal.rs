@@ -15,7 +15,7 @@ use super::workspace_admission::commit::RemovalChildren;
 use super::workspace_admission::ApplyError;
 
 mod admission;
-pub(in crate::store) use admission::{prepare_removal, PreparedWorkspaceRemoval};
+pub(in crate::store) use admission::{apply_removal, prepare_removal, PreparedWorkspaceRemoval};
 
 const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 

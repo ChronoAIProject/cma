@@ -1,11 +1,17 @@
 //! Qualify Workspace removal and stage its numbered lease in the caller transaction.
 
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::workspace_admission::commit::{
+    read_removal_children, settle_paused_workspace_removal,
+};
 use crate::store::workspace_admission::lock_sandbox;
+use crate::store::workspace_worker_store::cascade::stage_child_controls;
+
 use crate::store::workspaces::{read_workspace, workspace_replacement_fields};
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use layer2_core::ids::{SubjectId, WorkspaceId};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Workspace, WorkspaceStatus};
 
 pub(in crate::store) enum PreparedWorkspaceRemoval {
@@ -131,7 +137,14 @@ pub(in crate::store) async fn prepare_removal(
         .map(mongodb::bson::deserialize_from_bson)
         .transpose()
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    if removing && previous.is_none() {
+    if removing
+        && (previous.is_none()
+            || paused_fence.is_some()
+                && !children.is_terminal()
+                && previous
+                    .as_ref()
+                    .is_some_and(|lease| lease.phase != OpExecPhase::Executing))
+    {
         return Ok(PreparedWorkspaceRemoval::Complete(workspace));
     }
     if retired || paused_fence.is_some() {
@@ -282,4 +295,49 @@ fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, ApplyErro
         "revision": signed(workspace.revision, "workspace removal revision")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
     })
+}
+
+pub(in crate::store) async fn apply_removal(
+    store: &MongoSandboxStore,
+    id: &WorkspaceId,
+    owner: &SubjectId,
+    at: &str,
+    claimed: Option<&Workspace>,
+    mut scope: TransactionScope<'_>,
+) -> Result<Workspace, ApplyError> {
+    let prepared = scope
+        .prepare_workspace_removal(store, id, owner, at, claimed)
+        .await?;
+    let prepared = match prepared {
+        PreparedWorkspaceRemoval::Complete(workspace) => return Ok(workspace),
+        PreparedWorkspaceRemoval::Paused(prepared) => prepared,
+    };
+
+    stage_child_controls(
+        store,
+        &mut scope,
+        &prepared.lease,
+        prepared.parent.status,
+        &prepared.children.agents,
+        at,
+    )
+    .await?;
+    let session = scope.release();
+    let children = read_removal_children(store, &prepared.workspace, session).await?;
+    if children.identities() != prepared.children.identities() || !children.is_terminal() {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    settle_paused_workspace_removal(
+        store,
+        session,
+        prepared.workspace,
+        &prepared.lease,
+        &TombstoneParent {
+            sandbox: &prepared.parent,
+            op_fence: prepared.parent_fence,
+        },
+        &children,
+        at,
+    )
+    .await
 }

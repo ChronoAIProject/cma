@@ -5,6 +5,171 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::RuntimeObservation;
 use std::collections::VecDeque;
 
+pub(super) async fn assert_new_child_refused(harness: &Harness, agent: &Agent) {
+    let result = harness
+        .store
+        .admit_agent(AgentAdmission {
+            binding: None,
+            created_by: None,
+            owner: harness.workspace.owner.clone(),
+            workspace_id: harness.workspace.id.clone(),
+            agent_id: AgentId::generate(),
+            worktree_id: WorktreeId::generate(),
+            profile: agent.profile.clone(),
+            capabilities: agent.capabilities.clone(),
+            title: None,
+            first_message: None,
+            origin: AgentOrigin::Manual,
+            creation_key: "after-removal".into(),
+            event_at: rfc3339_at(SystemTime::now()),
+        })
+        .await;
+    assert!(matches!(result, Err(SandboxStoreError::WorkspaceNotReady)));
+}
+
+// The memory fixture has no shard-routed Agent dispatcher. Use its guarded
+// publication entry points with the real numbered receiver receipts.
+pub(super) async fn settle_memory_removal_control(harness: &Harness, id: &AgentId) {
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::store::{AgentWorkMutation, VersionedWorktree};
+    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotRequest, WorktreeTarget};
+
+    let store = &harness.store;
+    let mut current = harness.stored(id).await;
+    let admitted = current.operation_lease().unwrap();
+    let claim_at = admitted.lease_until_ms;
+    let lease = admitted
+        .take_over("workspace-removal-agent".into(), claim_at)
+        .unwrap();
+    let at = rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_millis(claim_at as u64));
+    current.hydrate_operation_lease(Some(lease.clone()));
+    current.revision += 1;
+    store
+        .save_agent(current.revision - 1, current.clone())
+        .await
+        .unwrap();
+    let mut tree = store
+        .get_worktree(&current.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let expected_tree_revision = tree.revision;
+    let runtime = harness
+        .adapter
+        .runtime_status(&harness.runtime)
+        .await
+        .unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: runtime.sandbox_id,
+            generation: runtime.generation,
+            home_identity: runtime.home_identity,
+            boot_id: runtime.boot_id,
+        },
+        workspace_id: Some(current.workspace_id.to_string()),
+    };
+
+    let mut next = current.clone();
+    let mut logs = Vec::new();
+    let event;
+    let mut stop = None;
+    let mut purge = None;
+    let keys = lease.effect_keys(id.as_str());
+    let slot = AgentSlot::new(id.as_str());
+    if lease.op_kind == MajorOpKind::StopAgent {
+        let request = StopAgentRequest::new_v4(
+            lease.op_fence,
+            StopAgentPayload {
+                rt_op_id: keys.supervisor_operation_key("stop_agent").to_string(),
+                slot,
+            },
+            provenance,
+        );
+        stop = Some(
+            harness
+                .adapter
+                .stop_agent(&harness.runtime, &request)
+                .await
+                .unwrap(),
+        );
+        logs.extend(next.settle_owner_stop(&at).unwrap());
+        next.work.settle(at.clone());
+        next.transition(
+            AgentStatus::Stopped,
+            at.clone(),
+            Some(AgentStopReason::Owner),
+        )
+        .unwrap();
+        if tree.status == WorktreeStatus::Creating {
+            tree.transition(WorktreeStatus::Failed).unwrap();
+        }
+        logs.push(AgentLogKind::Stopped {
+            reason: AgentStopReason::Owner.as_str().into(),
+        });
+        event = SandboxEventKind::AgentStatusChanged {
+            agent_id: id.clone(),
+            from: AgentStatus::Stopping,
+            to: AgentStatus::Stopped,
+        };
+    } else {
+        assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+        let request = PurgeAgentSlotRequest::new_v4(
+            lease.op_fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: keys
+                    .supervisor_operation_key("purge_agent_slot")
+                    .to_string(),
+                slot,
+                worktree: Some(WorktreeTarget {
+                    workspace: harness.workspace.name.clone(),
+                    name: tree.name.clone(),
+                }),
+            },
+            provenance,
+        );
+        purge = Some(
+            harness
+                .adapter
+                .purge_agent_slot(&harness.runtime, &request)
+                .await
+                .unwrap(),
+        );
+        next.work.cleanup_debt.clear();
+        next.work.settle(at.clone());
+        next.transition(AgentStatus::Deleted, at.clone(), None)
+            .unwrap();
+        tree.status = WorktreeStatus::Removed;
+        tree.revision += 1;
+        logs.push(AgentLogKind::Deleted);
+        event = SandboxEventKind::AgentDeleted {
+            agent_id: id.clone(),
+        };
+    }
+
+    next.conversation.last_seq += logs.len() as u64;
+    let mutation = AgentWorkMutation {
+        expected_agent_revision: current.revision,
+        holder: lease.owner_member,
+        fence: lease.op_fence,
+        agent: next,
+        worktree: (tree.revision != expected_tree_revision).then_some(VersionedWorktree {
+            expected_revision: expected_tree_revision,
+            worktree: tree,
+        }),
+        appended_at: at,
+        sandbox_event: Some(event),
+        agent_logs: logs,
+    };
+    if let Some(receipt) = stop.as_ref() {
+        store.commit_agent_stop(mutation, receipt).unwrap();
+    } else {
+        store
+            .commit_agent_delete(mutation, purge.as_ref().unwrap())
+            .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
     use layer2_core::sandbox::store::{WorkspaceAdmission, WorkspaceAdmissionKind};

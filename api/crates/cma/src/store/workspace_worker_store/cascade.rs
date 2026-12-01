@@ -6,12 +6,13 @@ use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::workspace_admission::{
-    commit::{live_workspace_operation_claim, RemovalChildren},
+    commit::{live_workspace_operation_claim, parse_removal_children},
     ApplyError,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentControlTarget, AgentDeleteRequest, AgentStopRequest, SandboxStoreError, MAX_PAGE_SIZE,
+    AgentControlResult, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
+    SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{
     Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus, Workspace,
@@ -20,6 +21,11 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
 
 use super::TRANSACTION_ATTEMPTS;
+
+enum CascadeProgress {
+    Terminal(Vec<Agent>),
+    Pending { admitted: bool },
+}
 
 pub(super) async fn advance(
     store: &MongoSandboxStore,
@@ -65,7 +71,15 @@ pub(super) async fn advance(
             }
         };
         match commit_transaction(session).await {
-            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Committed => match result {
+                CascadeProgress::Terminal(agents) => return Ok(Some(agents)),
+                CascadeProgress::Pending { admitted } => {
+                    if admitted {
+                        store.agent_admitted.notify_one();
+                    }
+                    return Ok(None);
+                }
+            },
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
                 return Err(unavailable(error));
@@ -82,7 +96,7 @@ async fn advance_in_scope(
     parent: &Sandbox,
     lease: &ActiveOpLease,
     at: &str,
-) -> Result<Option<Vec<Agent>>, ApplyError> {
+) -> Result<CascadeProgress, ApplyError> {
     let workspace_fence = crate::store::work_claim_authority::workspace_claim(workspace)
         .map_err(ApplyError::Domain)?;
     let filter = doc! {"$and": [workspace_fence, {
@@ -104,6 +118,15 @@ async fn advance_in_scope(
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
+    let current_lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+        row.get_document("op_lease")
+            .map_err(|_| conflict())?
+            .clone(),
+    )
+    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    if current_lease.originating_fence() != lease.originating_fence() {
+        return Err(conflict());
+    }
     let parent_filter = doc! {
         "_id": parent.id.as_str(),
         "owner": parent.owner.as_str(),
@@ -120,12 +143,14 @@ async fn advance_in_scope(
     if crate::store::sandboxes::read_sandbox(&parent_row).map_err(ApplyError::Domain)? != *parent {
         return Err(conflict());
     }
-    let children = read_children(store, scope, workspace).await?;
+    let trees = workspace_rows(scope, &store.worktrees, workspace).await?;
+    let agents = workspace_rows(scope, &store.agents, workspace).await?;
+    let children = parse_removal_children(workspace, trees, agents)?;
     if row.get_document("workspace_removal_victims").ok() != Some(&children.identities()) {
         return Err(conflict());
     }
     if children.is_terminal() {
-        return Ok(Some(children.agents));
+        return Ok(CascadeProgress::Terminal(children.agents));
     }
 
     let locked_parent = scope
@@ -147,8 +172,16 @@ async fn advance_in_scope(
     if locked_parent.matched_count != 1 || locked_workspace.matched_count != 1 {
         return Err(conflict());
     }
-    stage_child_controls(store, scope, lease, parent.status, &children.agents, at).await?;
-    Ok(None)
+    let admitted = stage_child_controls(
+        store,
+        scope,
+        &current_lease,
+        parent.status,
+        &children.agents,
+        at,
+    )
+    .await?;
+    Ok(CascadeProgress::Pending { admitted })
 }
 
 pub(in crate::store) async fn stage_child_controls(
@@ -158,11 +191,17 @@ pub(in crate::store) async fn stage_child_controls(
     parent_status: SandboxStatus,
     children: &[Agent],
     at: &str,
-) -> Result<(), ApplyError> {
+) -> Result<bool, ApplyError> {
+    let mut admitted = false;
     for child in children {
-        let Some(kind) = Workspace::removal_agent_action(parent_status, child.status) else {
-            continue;
+        let kind = match (parent_status, child.status) {
+            (SandboxStatus::Active, AgentStatus::Stopping | AgentStatus::Paused) => {
+                Some(MajorOpKind::StopAgent)
+            }
+            (SandboxStatus::Active, AgentStatus::Deleting) => Some(MajorOpKind::DeleteAgent),
+            _ => Workspace::removal_agent_action(parent_status, child.status),
         };
+        let Some(kind) = kind else { continue };
         let target = AgentControlTarget::from(child);
         let request = match kind {
             MajorOpKind::StopAgent => ControlRequest::Stop(AgentStopRequest {
@@ -176,55 +215,16 @@ pub(in crate::store) async fn stage_child_controls(
             }),
             _ => return Err(conflict()),
         };
-        store
+        let result = store
             .stage_workspace_child_control(scope, request, lease)
             .await
             .map_err(|error| match error {
                 TransactionLogError::Domain(error) => ApplyError::Domain(error),
                 TransactionLogError::Driver(error) => ApplyError::Driver(error),
             })?;
+        admitted |= matches!(result, AgentControlResult::Scheduled(_));
     }
-    Ok(())
-}
-
-async fn read_children(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    workspace: &Workspace,
-) -> Result<RemovalChildren, ApplyError> {
-    let worktrees = workspace_rows(scope, &store.worktrees, workspace).await?;
-    let agents = workspace_rows(scope, &store.agents, workspace).await?;
-
-    let mut children = RemovalChildren {
-        agents: Vec::with_capacity(agents.len()),
-        worktrees: Default::default(),
-    };
-    for row in worktrees {
-        let tree = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
-        if tree.workspace_id != workspace.id
-            || tree.owner != workspace.owner
-            || tree.sandbox_id != workspace.sandbox_id
-        {
-            return Err(invalid_lineage());
-        }
-        children.worktrees.insert(tree.id.clone(), tree);
-    }
-    for row in agents {
-        let agent = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
-        if agent.workspace_id != workspace.id
-            || agent.owner != workspace.owner
-            || agent.sandbox_id != workspace.sandbox_id
-            || (agent.status != AgentStatus::Deleted
-                && children
-                    .worktrees
-                    .get(&agent.worktree_id)
-                    .is_none_or(|tree| tree.agent_id.as_ref() != Some(&agent.id)))
-        {
-            return Err(invalid_lineage());
-        }
-        children.agents.push(agent);
-    }
-    Ok(children)
+    Ok(admitted)
 }
 
 async fn workspace_rows(
