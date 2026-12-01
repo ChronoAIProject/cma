@@ -5,10 +5,10 @@ pub(super) async fn exercise_distinct_home_finality() {
         RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
     };
     use crate::store::outbox_debts::{
-        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality,
+        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality, HomeReleaseTarget,
     };
     use crate::store::MongoSandboxStore;
-    use layer2_core::sandbox::{SandboxHome, SandboxSupersededHome};
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxSupersededHome};
     use layer2_core::sandbox_shard_id;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 
@@ -48,8 +48,35 @@ pub(super) async fn exercise_distinct_home_finality() {
         .unwrap();
         Box::new(home)
     };
-    sandbox.lifecycle.home = Some(make_home("fixture-current"));
     let old = make_home("fixture-superseded");
+    let policy = doc! {"mode": "native_vct_full_home_v2", "storage_class": "fixture-storage", "capacity_gib": 1};
+    let reservation: layer3_adapter::agent_sandbox::NativePoolClaimRequest =
+        mongodb::bson::deserialize_from_document(doc! {
+            "home": {"sandbox_id": sandbox.id.as_str(), "volume_id": "fixture-current", "policy": &policy},
+            "runtime_generation": 1_i64,
+            "pool": {
+                "name": "fixture-pool", "uid": "pool-uid", "template_name": "fixture-template",
+                "template_uid": "template-uid", "config_sha256": "c".repeat(64),
+                "spec": {"image": {"uri": format!("example.invalid/runtime@sha256:{}", "a".repeat(64)),
+                    "labels": {
+                        "dev.chrono.cma.runtime-contract": layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                        "dev.chrono.cma.runtime-bootstrap": layer3_adapter::runtime_versions::RUNTIME_BOOTSTRAP_VERSION_LABEL,
+                        "dev.chrono.cma.home-layout": layer3_adapter::runtime_versions::RUNTIME_HOME_LAYOUT_VERSION,
+                    }}, "cpu_millis": 1, "memory_mib": 1, "home": &policy},
+                "pod_policy": {"service_account": "fixture-runtime", "image_pull_secrets": []},
+            },
+        }).unwrap();
+    sandbox.lifecycle.home = Some(Box::new(SandboxHome {
+        request: reservation.home.clone(),
+        receipt: None,
+        released: false,
+        native_pool: Some(Box::new(SandboxNativePool {
+            request: reservation,
+            claim: None,
+            cleanup: None,
+            cleaned: false,
+        })),
+    }));
     sandbox.lifecycle.runtime_generation_high_water = 1;
     sandbox
         .lifecycle
@@ -93,14 +120,26 @@ pub(super) async fn exercise_distinct_home_finality() {
         panic!("expected one shared debt with both original home targets");
     };
     assert_eq!(targets.len(), 2);
+    assert!(targets
+        .iter()
+        .any(|target| matches!(target, HomeReleaseTarget::Confirmed(_))));
+    assert!(targets
+        .iter()
+        .any(|target| matches!(target, HomeReleaseTarget::Reservation(_))));
     let finality: Vec<_> = targets
         .iter()
         .cloned()
         .enumerate()
-        .map(|(index, target)| HomeReleaseFinality {
-            target,
-            evidence_id: format!("fixture-home-absence-{index}"),
-            observed: None,
+        .map(|(index, target)| {
+            let observed = match &target {
+                HomeReleaseTarget::Confirmed(_) => None,
+                HomeReleaseTarget::Reservation(cleanup) => Some(cleanup.as_ref().clone()),
+            };
+            HomeReleaseFinality {
+                target,
+                evidence_id: format!("fixture-home-absence-{index}"),
+                observed,
+            }
         })
         .collect();
     let claimed_at = server_time().await;
