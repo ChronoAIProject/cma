@@ -6,6 +6,7 @@ mod workspace;
 
 mod b1_mongo_contracts {
     use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
+    use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::fenced_rollback;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use crate::store::transaction_terminal::GuardedTerminal as _;
@@ -606,6 +607,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn diagnostic_renewal_conflict_keeps_execution_origin_and_stale_worker_fenced() {
+        assert_delayed_effect_retry_preserves_the_admission_clock().await;
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
         let successor = fixture.take_over("fixture-owner-b", 2).await;
         let phases = fixture.store.sandbox_phases("reviving");

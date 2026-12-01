@@ -2,7 +2,7 @@
 
 use super::*;
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority, WORK_LEASE_SECONDS};
-use layer2_core::sandbox::{SandboxLifecycleOperation, SandboxStatus};
+use layer2_core::sandbox::SandboxStatus;
 
 impl SandboxWorker {
     pub(super) async fn run_renewable(
@@ -61,30 +61,6 @@ impl SandboxWorker {
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        if sandbox.work.step == SandboxWorkStep::RunLifecycleOperation
-            && sandbox
-                .lifecycle
-                .home_restore
-                .as_ref()
-                .is_some_and(|restore| {
-                    restore.receipt.is_none()
-                        || sandbox
-                            .lifecycle
-                            .operation
-                            .as_ref()
-                            .is_some_and(|operation| {
-                                operation.authority().operation_id == restore.operation_id
-                            })
-                })
-        {
-            let waiting = support::WorkerFailure::new(
-                "home_restore_wait_for_compatible_worker",
-                "home restoration requires a compatible worker; pinned authority is retained",
-                true,
-            )
-            .with_retry_kind(layer2_core::sandbox::work_retry::WorkRetryFailure::Waiting);
-            return self.handle_lifecycle_failure(sandbox, waiting, now).await;
-        }
         // A replacement is funded only after its exact generation and home
         // are durably reserved. Cleanup must remain available without credit.
         if sandbox.runtime.is_some()
@@ -206,9 +182,6 @@ impl SandboxWorker {
                 SandboxWorkStep::FinishCredentialRotation => {
                     Box::pin(self.finish_rotation(sandbox, now))
                 }
-                SandboxWorkStep::RunLifecycleOperation => {
-                    Box::pin(self.run_lifecycle(sandbox, now))
-                }
                 _ => {
                     return Err(SandboxStoreError::InvalidTransaction(
                         "fixture work requires an admitted operation",
@@ -232,21 +205,6 @@ fn can_follow(sandbox: &Sandbox) -> bool {
             sandbox.status,
             SandboxStatus::Provisioning | SandboxStatus::Installing
         ) && sandbox.runtime.is_some())
-        || (sandbox.work.step == SandboxWorkStep::RunLifecycleOperation
-            && sandbox.lifecycle.operation.is_some())
-}
-
-/// Only enum phase names enter telemetry, never operation authority or credentials.
-fn phase(sandbox: &Sandbox) -> Option<String> {
-    sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(|operation| match operation {
-            SandboxLifecycleOperation::Pause { phase, .. } => format!("pause.{phase:?}"),
-            SandboxLifecycleOperation::Revive { phase, .. } => format!("revive.{phase:?}"),
-            SandboxLifecycleOperation::ImageRotation { phase, .. } => format!("rotation.{phase:?}"),
-        })
 }
 
 impl SandboxWorker {
@@ -292,21 +250,12 @@ impl SandboxWorker {
         tracing::info!(
             sandbox_id = %sandbox.id,
             step = ?sandbox.work.step,
-            lifecycle_phase = ?phase(&sandbox),
             claim_ms,
             execution_ms = started.elapsed().as_millis() as u64,
             published = result.is_ok(),
             "Sandbox work attempt completed"
         );
-        if let Err(error) = result {
-            if error != SandboxStoreError::Conflict
-                || !self
-                    .retry_conflicted_lifecycle(&sandbox, now + started.elapsed())
-                    .await?
-            {
-                return Err(error);
-            }
-        }
+        result?;
         Ok(true)
     }
 
@@ -326,56 +275,6 @@ impl SandboxWorker {
     ) -> Result<bool, SandboxStoreError> {
         layer2_core::agent_ownership::transport_observation_scope(self.run_claimed(sandbox, now, 0))
             .await
-    }
-
-    /// A finished attempt must not leave its long capture lease blocking a retry
-    /// after unrelated metadata cleanup wins the revision CAS. Re-read current
-    /// state, preserve its changes, and release only our unchanged operation.
-    async fn retry_conflicted_lifecycle(
-        &self,
-        claimed: &Sandbox,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        if claimed.work.step != SandboxWorkStep::RunLifecycleOperation {
-            return Ok(false);
-        }
-        let started = tokio::time::Instant::now();
-        for attempt in 0..3 {
-            if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(50 << (attempt - 1))).await;
-            }
-            let Some(current) = self.dependencies.store.get_sandbox(&claimed.id).await? else {
-                return Ok(false);
-            };
-            if !matches!((&current.work.lease, &claimed.work.lease),
-                (Some(current), Some(original)) if current.holder == original.holder
-                    && current.fence == original.fence && current.expires_at >= original.expires_at)
-                || current.work.step != claimed.work.step
-                || current.lifecycle.operation != claimed.lifecycle.operation
-                || current.runtime != claimed.runtime
-                || current.credential != claimed.credential
-                || current.status != claimed.status
-            {
-                return Ok(false);
-            }
-            match self
-                .handle_lifecycle_failure(
-                    current,
-                    support::WorkerFailure::retryable(
-                        "lifecycle publication conflicted with concurrent metadata changes",
-                    ),
-                    now + started.elapsed(),
-                )
-                .await
-            {
-                Ok(()) => return Ok(true),
-                // Retry publication can contend too. Re-read all guards before
-                // releasing the same lease; an unknown commit never loops here.
-                Err(SandboxStoreError::Conflict) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(SandboxStoreError::Conflict)
     }
 
     pub(in crate::sandbox) async fn run_claimed_for_test(
