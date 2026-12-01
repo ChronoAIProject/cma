@@ -438,3 +438,54 @@ touch install-complete"#,
     .unwrap()
     .unwrap();
 }
+
+#[tokio::test]
+async fn old_workspace_tombstone_keeps_a_same_name_successor() {
+    let fixture = Fixture::new();
+    let supervisor = fixture.start().await;
+    let install = fixture.request(&supervisor, 1, bootstrap(8, vec![]));
+    let _: BootstrapRuntimeResponse = receipt(&supervisor, BOOTSTRAP_RUNTIME_PATH, &install).await;
+    let project = fixture.config.home.join("project");
+    let marker = project.join(".git/info/cma-workspace-id");
+    let replacement = std::fs::read(&marker).unwrap();
+    let old = RetainedDirectoryTombstone {
+        home_identity: HOME_IDENTITY.into(),
+        incarnation_id: "previous-workspace".into(),
+        path: project.to_str().unwrap().into(),
+    };
+    let mut request = fixture.request(
+        &supervisor,
+        2,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: format!("{:064x}", 9),
+            credential: credential(),
+            pending_dir_tombstones: vec![old],
+            agents: vec![],
+        },
+    );
+    let response: RestoreAndReopenBatchResponse =
+        receipt(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+    validate_reopen_batch_receipt(&request, &response).unwrap();
+    assert_eq!(std::fs::read(marker).unwrap(), replacement);
+
+    let worktree = project.join(".worktrees/wt-1");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join("visible"), b"retained").unwrap();
+    request.authority_fence = 3;
+    request.provenance.as_mut().unwrap().originating_fence = 3;
+    request.request.rt_op_id = format!("{:064x}", 10);
+    request.request.pending_dir_tombstones = vec![RetainedDirectoryTombstone {
+        home_identity: HOME_IDENTITY.into(),
+        incarnation_id: "wkt_domain_fixture".into(),
+        path: worktree.to_str().unwrap().into(),
+    }];
+    let (status, body) = post(&supervisor, RESTORE_AND_REOPEN_BATCH_PATH, &request).await;
+    assert!(!status.is_success());
+    assert!(
+        String::from_utf8_lossy(&body).contains("worktree tombstone lacks its materialization key")
+    );
+    assert_eq!(
+        std::fs::read(worktree.join("visible")).unwrap(),
+        b"retained"
+    );
+}

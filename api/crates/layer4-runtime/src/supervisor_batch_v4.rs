@@ -195,6 +195,17 @@ fn apply_tombstones(
             [workspace, ".worktrees", name] => {
                 safe_component(workspace, "workspace")?;
                 safe_component(name, "worktree")?;
+                let incarnation = &tombstone.incarnation_id;
+                if present
+                    && (incarnation.len() != 64
+                        || !incarnation
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+                {
+                    return Err(invalid_batch(
+                        "worktree tombstone lacks its materialization key",
+                    ));
+                }
                 present
                     && crate::worktree::matches_retained_incarnation(
                         &config.home,
@@ -474,24 +485,5 @@ done
         for slot in ["left", "right", "bad"] {
             assert_eq!(std::fs::read(fixture.root.join(slot)).unwrap(), b"load\n");
         }
-    }
-
-    #[tokio::test]
-    async fn old_workspace_tombstone_keeps_a_same_name_successor() {
-        let fixture = Fixture::new();
-        let supervisor = fixture.start().await;
-        let workspace = fixture.config.home.join("reused-name");
-        let marker = workspace.join(".git/info/cma-workspace-id");
-        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        std::fs::write(&marker, b"new-incarnation").unwrap();
-        let old = RetainedDirectoryTombstone {
-            home_identity: fixture.config.home_identity.clone().unwrap(),
-            incarnation_id: "old-incarnation".into(),
-            path: workspace.to_str().unwrap().into(),
-        };
-        let operation = format!("{:064x}", 50);
-        apply_tombstones(&fixture.config, &operation, &[old], &[]).unwrap();
-        assert_eq!(std::fs::read(marker).unwrap(), b"new-incarnation");
-        drop(supervisor);
     }
 }
