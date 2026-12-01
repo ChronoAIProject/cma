@@ -101,7 +101,7 @@ impl SandboxOperationEffects for UpdateEffects {
                     ReopenAgent {
                         agent_id: AgentSlot::new(agent.id.to_string()),
                         conversation_id: ConversationId::new(
-                            agent.conversation.conversation_id.as_ref().unwrap(),
+                            agent.conversation.conversation_id.as_deref().unwrap(),
                         ),
                         cwd: worktree.path.clone(),
                         home: "/home/fixture/agent".into(),
