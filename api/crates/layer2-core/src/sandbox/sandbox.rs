@@ -73,6 +73,16 @@ pub struct Sandbox {
 }
 
 impl Sandbox {
+    /// Read the stored operation identity and fence, including after settlement.
+    pub fn operation_lease(&self) -> Option<&super::lifecycle::ActiveOpLease> {
+        self.lifecycle.op_lease.as_ref()
+    }
+
+    /// Attach the lease verified against this Sandbox by the persistence adapter.
+    pub fn hydrate_operation_lease(&mut self, lease: Option<super::lifecycle::ActiveOpLease>) {
+        self.lifecycle.op_lease = lease;
+    }
+
     /// The pinned image to apply after the current same-image revival.
     pub fn pending_followup_update(&self) -> Option<&str> {
         self.lifecycle
