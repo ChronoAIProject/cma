@@ -178,12 +178,40 @@ async fn parent_pacing_class_changes_reset_and_owner_stop_wakes() {
         })
         .await
         .unwrap();
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = layer2_core::agent_ownership::WorkScope {
+        member_instance_id: "fixture-stop-worker",
+        protocol: layer2_core::agent_ownership::PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let at = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&stamp(121)).unwrap());
+    let due = store
+        .due_scoped_agent_controls(&scope, at, 1, &Default::default())
+        .await
+        .unwrap();
     assert_eq!(
-        store.due_agent_work(&stamp(121), 1).await.unwrap(),
-        vec![agent.id.clone()]
+        due.iter()
+            .map(|candidate| &candidate.id)
+            .collect::<Vec<_>>(),
+        vec![&agent.id]
     );
     let stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.requested_stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stopped.status, AgentStatus::Stopping);
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
+        mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+            .unwrap();
+    assert_eq!(
+        lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
+    );
     client.database(&name).drop().await.unwrap();
 }
