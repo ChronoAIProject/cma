@@ -6,6 +6,7 @@ mod nyxid;
 mod profile;
 #[cfg(test)]
 mod tests;
+pub(crate) mod unbind;
 mod wire;
 use crate::{
     auth::{keys::KeyIssuer, AuthState},
@@ -306,9 +307,19 @@ impl BotExternal for GatewayBots {
         let admission = EffectAdmission::from_bot(bot)?;
         bounded_effect(bot, async {
             let token = self.auth.bot_authority_token(bot).await?;
-            self.gateway
-                .delete_with_bot_admitted(token.expose(), Some(bot), current, admission.as_ref())
-                .await
+            if let Some(admission) = &admission {
+                admission.check(bot)?;
+            }
+            let response = self
+                .gateway
+                .delete_channel(
+                    token.expose(),
+                    &bot.resource_owner(),
+                    &current.channel.channel_id,
+                    current.channel.version,
+                )
+                .await?;
+            unbind::interactive_delete(&response)
         })
         .await
     }
