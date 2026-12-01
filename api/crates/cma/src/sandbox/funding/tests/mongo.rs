@@ -1,8 +1,9 @@
 use super::super::mongo::MongoFundingStateStore;
 use super::*;
-use layer2_core::sandbox::store::{SandboxEventStore as _, SandboxStore as _};
-use layer2_core::sandbox::{SandboxEventKind, SandboxStatus};
+use layer2_core::sandbox::store::{AgentStore as _, SandboxEventStore as _, SandboxStore as _};
+use layer2_core::sandbox::{AgentStatus, SandboxEventKind, SandboxStatus};
 use layer2_core::sandbox_usage_service::SandboxUsageStore as _;
+use mongodb::bson::{doc, Document};
 mod runtime_controls;
 
 mod missing_tests;
@@ -132,12 +133,8 @@ async fn funding_mongo_cas_restart_retained_zero_evidence_and_due_recovery() {
         .pause(target(&sandbox), "unfunded", at(start + 300))
         .await
         .unwrap(); // retired is not eligible
-    let mut active = fixture::sandbox();
-    active.id = missing.clone();
-    active.revision = 1;
-    active.name = "funding-pause".into();
-    active.lifecycle.home = None;
-    store.create_sandbox(active.clone()).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let (active, agents) = store.seed_prepaid_pause_fixture().await;
     assert!(matches!(
         control.deadline(deadline(&active, start + 400)).await,
         Err(FundingError::Retryable(_))
@@ -150,6 +147,26 @@ async fn funding_mongo_cas_restart_retained_zero_evidence_and_due_recovery() {
         store.get_sandbox(&active.id).await.unwrap().unwrap().status,
         SandboxStatus::Pausing
     );
+    let row = client
+        .database(&name)
+        .collection::<Document>("sandboxes")
+        .find_one(doc! { "_id": active.id.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("op_pause_cause").unwrap(), "prepaid_funding");
+    assert!(agents
+        .iter()
+        .any(|agent| agent.status == AgentStatus::Working));
+    for agent in agents {
+        let parked = store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(parked.status, AgentStatus::Paused);
+        assert_eq!(parked.revision, agent.revision + 1);
+        assert_eq!(
+            parked.conversation.last_seq,
+            agent.conversation.last_seq + 1
+        );
+    }
     let disabled = production(None, store.clone(), adapter.clone(), "test".into()).unwrap();
     assert_eq!(
         disabled.ensure_coverage(&active, at(start)).await.unwrap(),

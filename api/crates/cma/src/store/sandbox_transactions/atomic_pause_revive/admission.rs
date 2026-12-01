@@ -1,365 +1,16 @@
-use crate::sandbox::worker::fenced_timeout::RollbackCause;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::sandbox_events;
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, signed, unsigned, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore,
-};
+use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
-use layer2_core::sandbox::store::{
-    apply_sandbox_lifecycle_command, SandboxLifecycleAgentMutation, SandboxLifecycleCommand,
-    SandboxLifecycleCommandApplication, SandboxLifecycleCommandDisposition,
-    SandboxLifecycleCommandKind, SandboxLifecycleCommandOutcome, SandboxLifecycleCommandResult,
-    SandboxStoreError,
-};
-use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause,
-    SandboxStatus,
-};
-use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
+use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, Sandbox, SandboxReviveCause};
 use mongodb::bson::{self, doc, Bson, Document};
-use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
 use super::super::transaction::{retained_operation_fields, validate_retained_admission};
 use super::{
-    command_apply_error, conflict, corrupt, db_unavailable, domain_error, guarded_error,
-    numeric_matches, RetainedAgentPublication, RetainedPause, RetainedPauseCause,
-    ReviveCredentialRenewal, SameImageRevive,
+    command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
+    RetainedPause, RetainedPauseCause, ReviveCredentialRenewal, SameImageRevive,
 };
-
-struct LifecycleCommandReceipt {
-    event: SandboxEvent,
-    digest: String,
-}
-
-impl MongoSandboxStore {
-    pub(in crate::store) async fn commit_retained_lifecycle_command(
-        &self,
-        current: &Sandbox,
-        command: &SandboxLifecycleCommand,
-    ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
-        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
-        let scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(db_unavailable)?;
-        let (result, receipt) = match self.stage_lifecycle_command(scope, current, command).await {
-            Ok(staged) => staged,
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(match error {
-                    ApplyError::Driver(error) if is_confirmed_body_retry(&error) => {
-                        SandboxStoreError::Conflict
-                    }
-                    error => domain_error(error),
-                });
-            }
-        };
-        let Some(receipt) = receipt else {
-            session.abort_guarded().await.map_err(db_unavailable)?;
-            return Ok(result);
-        };
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {}
-            CommitOutcome::Retry(_) => return Err(SandboxStoreError::Conflict),
-            CommitOutcome::Failed(error) => return Err(db_unavailable(error)),
-            CommitOutcome::Unknown(error) => {
-                self.confirm_lifecycle_command(&session, receipt, error)
-                    .await?;
-            }
-        }
-        self.sandbox_admitted.notify_one();
-        Ok(result)
-    }
-
-    async fn confirm_lifecycle_command(
-        &self,
-        session: &ClientSession,
-        receipt: LifecycleCommandReceipt,
-        error: mongodb::error::Error,
-    ) -> Result<(), SandboxStoreError> {
-        let at = session
-            .operation_time()
-            .ok_or_else(|| db_unavailable(error.clone()))?;
-        let client = self.client.clone();
-        let events = self.sandbox_events.clone();
-        let predicate = doc! {
-            "_id": sandbox_events::event_id(&receipt.event.sandbox_id, receipt.event.seq),
-            "lifecycle_command_receipt": receipt.digest,
-        };
-        let row = wait_for_reconciliation("Sandbox lifecycle command", async move {
-            let mut session = client.start_session().await?;
-            session.advance_operation_time(at);
-            events
-                .find_one(predicate)
-                .session(&mut session)
-                .read_concern(ReadConcern::majority())
-                .await
-        })
-        .await
-        .map_err(SandboxStoreError::Unavailable)?
-        .map_err(db_unavailable)?
-        .ok_or_else(|| db_unavailable(error))?;
-        if sandbox_events::read_event(&row)? != receipt.event {
-            return Err(SandboxStoreError::Corrupt(
-                "Sandbox lifecycle receipt disagrees with its event".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    async fn stage_lifecycle_command(
-        &self,
-        mut scope: TransactionScope<'_>,
-        expected: &Sandbox,
-        command: &SandboxLifecycleCommand,
-    ) -> Result<
-        (
-            SandboxLifecycleCommandResult,
-            Option<LifecycleCommandReceipt>,
-        ),
-        ApplyError,
-    > {
-        if expected.id != command.sandbox_id || expected.owner != command.owner {
-            return Err(ApplyError::Domain(SandboxStoreError::NotFound));
-        }
-        if command
-            .expected_revision
-            .is_some_and(|revision| revision != expected.revision)
-        {
-            return Err(conflict());
-        }
-        let row = scope
-            .find_one(
-                &self.sandboxes,
-                doc! { "_id": expected.id.as_str(), "owner": expected.owner.as_str() },
-            )
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-        if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
-            return Err(conflict());
-        }
-        let fresh = match (&command.kind, expected.status) {
-            (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
-                Some((AdmissionRequest::Pause, MajorOpKind::PauseSandbox))
-            }
-            (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
-                Some((AdmissionRequest::Revive, MajorOpKind::ReviveSandbox))
-            }
-            _ => None,
-        };
-        let lease = if let Some((_, kind)) = fresh {
-            let shard = sandbox_shard_id(expected.id.as_str());
-            let member = self
-                .sandbox_admission_routing()
-                .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
-                .and_then(|view| {
-                    view.owner_of(shard)
-                        .map(|member| member.instance_id.clone())
-                })
-                .ok_or_else(|| {
-                    ApplyError::Domain(SandboxStoreError::Unavailable(
-                        "Sandbox lifecycle placement is unavailable".into(),
-                    ))
-                })?;
-            let operation_id =
-                DeterministicKeyTree::new(expected.id.as_str(), "lifecycle", expected.revision)
-                    .supervisor_operation_key(match kind {
-                        MajorOpKind::PauseSandbox => "pause.admit",
-                        _ => "revive.admit",
-                    })
-                    .to_string();
-            Some(
-                self.retained_successor(&row, kind, &operation_id, &member)
-                    .await?,
-            )
-        } else {
-            None
-        };
-        let (candidate, event) =
-            match apply_sandbox_lifecycle_command(expected.clone(), command, lease.clone())
-                .map_err(ApplyError::Domain)?
-            {
-                SandboxLifecycleCommandApplication::Accepted(outcome) => {
-                    return Ok((SandboxLifecycleCommandResult::Accepted(outcome), None));
-                }
-                SandboxLifecycleCommandApplication::NotEligible(sandbox) => {
-                    return Ok((SandboxLifecycleCommandResult::NotEligible(sandbox), None));
-                }
-                SandboxLifecycleCommandApplication::Commit { sandbox, event, .. } => {
-                    (sandbox, event)
-                }
-            };
-        let (session, sandbox) = if let (Some((admission, _)), Some(lease)) = (fresh, lease) {
-            validate_retained_admission(&row, expected, admission)?;
-            let epoch = retained_command_epoch(&row, expected)?;
-            match &command.kind {
-                SandboxLifecycleCommandKind::Pause { notice } => {
-                    self.stage_pause_cohort(
-                        scope,
-                        expected,
-                        &row,
-                        RetainedPause {
-                            operation_id: &lease.op_id,
-                            owner_member: &lease.owner_member,
-                            owner_epoch: epoch,
-                            at: &command.requested_at,
-                            cause: RetainedPauseCause::Manual,
-                            notice: notice.clone(),
-                        },
-                        &lease,
-                    )
-                    .await?
-                }
-                SandboxLifecycleCommandKind::Revive { cause } => {
-                    let session = scope.release();
-                    let reviving = self
-                        .stage_same_image_revive(
-                            session,
-                            expected,
-                            &row,
-                            SameImageRevive {
-                                operation_id: &lease.op_id,
-                                owner_member: &lease.owner_member,
-                                owner_epoch: epoch,
-                                cause: *cause,
-                                at: &command.requested_at,
-                                pending_followup_update: None,
-                            },
-                            &lease,
-                        )
-                        .await?;
-                    (session, reviving)
-                }
-            }
-        } else {
-            let session = scope.release();
-            self.stage_lifecycle_cancellation(session, &row, expected, &candidate, &event)
-                .await?;
-            (session, candidate)
-        };
-        let previous = row
-            .get_i64("last_seq")
-            .map_err(|error| corrupt(error.to_string()))?;
-        let seq = unsigned(previous, "sandbox event sequence")
-            .map_err(corrupt)?
-            .checked_add(1)
-            .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
-        let event = SandboxEvent {
-            sandbox_id: sandbox.id.clone(),
-            seq,
-            appended_at: command.requested_at.clone(),
-            kind: event,
-        };
-        // Keep the exact result in the event's durable receipt so a worker
-        // can advance the Sandbox while an ambiguous commit is reconciled.
-        let digest =
-            layer2_core::profiles::content_digest(&(&sandbox, sandbox.operation_lease(), &event))
-                .map_err(|error| corrupt(error.to_string()))?;
-        let marked = self
-            .sandbox_events
-            .update_one(
-                doc! { "_id": sandbox_events::event_id(&event.sandbox_id, event.seq) },
-                doc! { "$set": { "lifecycle_command_receipt": &digest } },
-            )
-            .session(session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if marked.matched_count != 1 {
-            return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
-        }
-        let outcome = SandboxLifecycleCommandOutcome {
-            sandbox,
-            disposition: SandboxLifecycleCommandDisposition::Scheduled,
-        };
-        Ok((
-            SandboxLifecycleCommandResult::Accepted(outcome),
-            Some(LifecycleCommandReceipt { event, digest }),
-        ))
-    }
-
-    async fn stage_lifecycle_cancellation(
-        &self,
-        session: &mut ClientSession,
-        row: &Document,
-        expected: &Sandbox,
-        next: &Sandbox,
-        event: &SandboxEventKind,
-    ) -> Result<(), ApplyError> {
-        let old_lease = expected.in_flight_operation().ok_or_else(conflict)?;
-        let new_lease = next.in_flight_operation().ok_or_else(conflict)?;
-        let old_custody = row.get("op_lease").cloned().ok_or_else(conflict)?;
-        let predicate = lifecycle_admission_filter(
-            expected.id.as_str(),
-            Some(old_lease.op_fence),
-            expected.status.as_str(),
-            doc! {
-                "owner": expected.owner.as_str(),
-                "revision": signed(expected.revision, "predecessor revision").map_err(corrupt)?,
-                "owner_epoch": row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
-                "op_lease": old_custody,
-                "channel_reuse_cleanup_execution": { "$exists": false },
-            },
-        )
-        .map_err(guarded_error)?;
-        let predicate = crate::store::work_publication::sandbox(predicate, expected.id.as_str())
-            .map_err(ApplyError::Domain)?;
-        let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
-        if matches!(event, SandboxEventKind::PauseCancellationRequested { .. }) {
-            fields.insert(
-                "op_lease.phase",
-                bson::serialize_to_bson(&new_lease.phase)
-                    .map_err(|error| corrupt(error.to_string()))?,
-            );
-            fields.insert(
-                "op_rollback_cause",
-                bson::serialize_to_bson(&RollbackCause::EffectRefused)
-                    .map_err(|error| corrupt(error.to_string()))?,
-            );
-        }
-        let advanced = self
-            .sandboxes
-            .update_one(
-                crate::store::work_schema::query(predicate),
-                doc! { "$set": fields },
-            )
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if advanced.matched_count != 1 {
-            return Err(conflict());
-        }
-        crate::store::sandbox_usage::save::record_saved(self, session, next, expected.revision)
-            .await?;
-        sandbox_events::append_in_transaction(
-            self,
-            session,
-            &next.id,
-            next.updated_at.clone(),
-            event.clone(),
-        )
-        .await?;
-        Ok(())
-    }
-}
-
-fn retained_command_epoch(row: &Document, current: &Sandbox) -> Result<u64, ApplyError> {
-    let raw = match row.get("owner_epoch") {
-        Some(Bson::Int32(epoch)) => i64::from(*epoch),
-        Some(Bson::Int64(epoch)) => *epoch,
-        None | Some(Bson::Null) if current.operation_lease().is_none() => 1,
-        _ => return Err(conflict()),
-    };
-    u64::try_from(raw)
-        .ok()
-        .filter(|epoch| *epoch > 0)
-        .ok_or_else(conflict)
-}
 
 fn has_active_agent_operation(row: &Document) -> bool {
     match row.get("op_lease") {
@@ -412,6 +63,7 @@ impl MongoSandboxStore {
     ) -> Result<Sandbox, ApplyError> {
         let (cause, eligible_at) = match request.cause {
             RetainedPauseCause::Manual => ("manual", Bson::Null),
+            RetainedPauseCause::PrepaidFunding => ("prepaid_funding", Bson::Null),
             RetainedPauseCause::Inactivity { eligible_at } => {
                 let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
                 if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
@@ -503,7 +155,7 @@ impl MongoSandboxStore {
         Ok((session, pausing, lease))
     }
 
-    async fn stage_pause_cohort<'session>(
+    pub(super) async fn stage_pause_cohort<'session>(
         &self,
         mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
         expected: &Sandbox,
@@ -527,16 +179,17 @@ impl MongoSandboxStore {
             .map(read_agent)
             .collect::<Result<Vec<_>, _>>()
             .map_err(ApplyError::Domain)?;
-        if !matches!(request.cause, RetainedPauseCause::Manual)
-            && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
-                !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
-                    || agent.conversation.active_turn.is_some()
-                    || !agent.work.is_settled()
-                    || has_active_agent_operation(row)
-                    || agent.requested_stop_reason.is_some()
-                    || !agent.conversation.queued_messages.is_empty()
-            })
-        {
+        if matches!(
+            request.cause,
+            RetainedPauseCause::Inactivity { .. } | RetainedPauseCause::SpendStop
+        ) && rows.iter().zip(&agent_sequence).any(|(row, agent)| {
+            !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
+                || agent.conversation.active_turn.is_some()
+                || !agent.work.is_settled()
+                || has_active_agent_operation(row)
+                || agent.requested_stop_reason.is_some()
+                || !agent.conversation.queued_messages.is_empty()
+        }) {
             return Err(conflict());
         }
         let mut changes = Vec::with_capacity(rows.len());
@@ -714,7 +367,7 @@ impl MongoSandboxStore {
         Ok((next, lease))
     }
 
-    async fn stage_same_image_revive(
+    pub(super) async fn stage_same_image_revive(
         &self,
         session: &mut ClientSession,
         expected: &Sandbox,
