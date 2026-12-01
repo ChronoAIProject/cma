@@ -2,9 +2,10 @@ use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, IDLE_AT, NOW};
 use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
-    AgentConversationMutation, AgentConversationStore, AgentStore, InMemorySandboxStore,
-    SandboxLifecycleCommand, SandboxLifecycleCommandStore, SandboxMutationGuard, SandboxStore,
-    SandboxWorkerStore,
+    apply_sandbox_runtime_loss, AgentConversationMutation, AgentConversationStore, AgentStore,
+    InMemorySandboxStore, SandboxLifecycleCommand, SandboxLifecycleCommandStore,
+    SandboxMutationGuard, SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome,
+    SandboxRuntimeLossRequest, SandboxStore, SandboxWorkerStore,
 };
 use crate::sandbox::*;
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -52,9 +53,29 @@ fn pausing() -> Sandbox {
 }
 
 fn lost_pause() -> Sandbox {
-    let mut value = pausing();
-    value.recover_runtime_loss(&[], false, NOW.into()).unwrap();
-    value
+    apply_pause_runtime_loss(&pausing(), false)
+}
+
+fn apply_pause_runtime_loss(pausing: &Sandbox, retain_runtime: bool) -> Sandbox {
+    let request = SandboxRuntimeLossRequest {
+        sandbox_id: pausing.id.clone(),
+        expected_revision: pausing.revision,
+        expected_runtime: pausing.runtime.clone(),
+        retain_runtime,
+        native_retirement_finality: false,
+        interruption_cause: SandboxInterruptionCause::RuntimeRestarted,
+        observed_at: NOW.into(),
+    };
+    let SandboxRuntimeLossApplication::Persist(mutation) =
+        apply_sandbox_runtime_loss(pausing, &[], &request).unwrap()
+    else {
+        panic!("interrupted Pause must produce a durable recovery mutation");
+    };
+    assert_eq!(
+        mutation.outcome,
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    mutation.sandbox
 }
 
 #[test]
@@ -184,7 +205,7 @@ fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
     let source_binding = value.runtime.as_ref().unwrap().clone();
     let original_home = value.retained_home_recovery().unwrap().clone();
 
-    value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    value = apply_pause_runtime_loss(&value, true);
     let revive = value.in_flight_operation().unwrap().clone();
     assert_eq!(revive.op_kind, MajorOpKind::ReviveSandbox);
     assert_eq!(revive.phase, OpExecPhase::Executing);
@@ -193,7 +214,7 @@ fn interrupted_pause_blocks_active_publication_until_the_intent_is_cancelled() {
     assert_eq!(
         value.lifecycle.interruption,
         Some(SandboxInterruption {
-            cause: SandboxInterruptionCause::RuntimeUnavailable,
+            cause: SandboxInterruptionCause::RuntimeRestarted,
             detected_at: NOW.into(),
             memory_limit_mib: value.profile.content.memory_mib,
         })

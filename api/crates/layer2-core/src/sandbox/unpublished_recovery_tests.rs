@@ -471,8 +471,32 @@ fn no_agent_recovery_accepts_verified_home_without_a_live_supervisor() {
 }
 
 fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
-    let mut sandbox = native();
-    sandbox.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    use crate::sandbox::store::{
+        apply_sandbox_runtime_loss, SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome,
+        SandboxRuntimeLossRequest,
+    };
+    use crate::sandbox::SandboxInterruptionCause;
+
+    let original = native();
+    let request = SandboxRuntimeLossRequest {
+        sandbox_id: original.id.clone(),
+        expected_revision: original.revision,
+        expected_runtime: original.runtime.clone(),
+        retain_runtime: true,
+        native_retirement_finality: false,
+        interruption_cause: SandboxInterruptionCause::RuntimeRestarted,
+        observed_at: NOW.into(),
+    };
+    let SandboxRuntimeLossApplication::Persist(mutation) =
+        apply_sandbox_runtime_loss(&original, &[], &request).unwrap()
+    else {
+        panic!("runtime loss must reserve a same-image recovery");
+    };
+    assert_eq!(
+        mutation.outcome,
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    let mut sandbox = mutation.sandbox;
     let lease = sandbox.in_flight_operation().unwrap().clone();
     sandbox
         .verify_revive_home(sandbox.retained_home_recovery().unwrap(), &lease)
