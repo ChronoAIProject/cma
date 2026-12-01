@@ -152,7 +152,7 @@ async fn generic_badges_replace_the_old_cached_mark_in_every_theme() {
         let tag = response.headers()[header::ETAG].clone();
         assert_ne!(tag, old_tag);
         let svg = body(response).await;
-        assert!(svg.contains("M10 4H29V8H34V12H38V31"));
+        assert!(svg.contains("M10 4h19v4h-19z"));
         assert!(!svg.contains("M71 71 A30 30"));
         let golden = fixture_dir.join(format!("cma-{theme}-generic.svg"));
         if update {

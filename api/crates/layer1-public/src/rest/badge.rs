@@ -347,22 +347,22 @@ fn palette_style(theme: Theme, availability: BadgeAvailability) -> &'static str 
     let unavailable = availability == BadgeAvailability::Unavailable;
     match (theme, unavailable) {
         (Theme::Auto, false) => {
-            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d3f56a;--badge-mark-edge:#1b1a1f}@media (prefers-color-scheme:dark){:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f46c;--badge-mark-edge:var(--badge-mark)}}"
+            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d3f56a;--badge-mark-edge:#1b1a1f}@media (prefers-color-scheme:dark){:root{--badge-bg:#0d1117;--badge-light-mark:none;--badge-dark-mark:inline;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f46c;--badge-mark-edge:var(--badge-mark)}}"
         }
         (Theme::Light, false) => {
             ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d3f56a;--badge-mark-edge:#1b1a1f}"
         }
         (Theme::Dark, false) => {
-            ":root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f46c}"
+            ":root{--badge-bg:#0d1117;--badge-light-mark:none;--badge-dark-mark:inline;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f46c}"
         }
         (Theme::Auto, true) => {
-            ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f;--badge-mark-eyes:var(--badge-bg)}@media (prefers-color-scheme:dark){:root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681}}"
+            ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f;--badge-mark-eyes:var(--badge-bg)}@media (prefers-color-scheme:dark){:root{--badge-bg:#21262d;--badge-light-mark:none;--badge-dark-mark:inline;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681}}"
         }
         (Theme::Light, true) => {
             ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f;--badge-mark-eyes:var(--badge-bg)}"
         }
         (Theme::Dark, true) => {
-            ":root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681;--badge-mark-eyes:var(--badge-bg)}"
+            ":root{--badge-bg:#21262d;--badge-light-mark:none;--badge-dark-mark:inline;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681;--badge-mark-eyes:var(--badge-bg)}"
         }
     }
 }

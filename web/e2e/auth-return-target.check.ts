@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalSignIn } from './auth-return-target.fixture';
+import { brandMarkGrid } from './brand-mark-grid.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -202,16 +203,18 @@ for (const width of [390, 1600]) {
       expect(cells[0]).toEqual(cells[1]);
       const ink = theme === 'light' ? '27,26,31,255' : '29,28,33,255';
       const green = theme === 'light' ? '211,245,106,255' : '209,244,108,255';
-      const at = (x: number, y: number) => cells[0]?.[y * 40 + x];
-      expect(at(17, 15)).toBe(ink);
-      expect(at(26, 15)).toBe(ink);
-      expect(at(13, 15)).toBe(green);
-      expect(at(20, 15)).toBe(green);
-      expect(at(28, 33)).toBe(theme === 'light' ? ink : green);
-      expect(at(33, 33)).toBe('0,0,0,0');
-      expect(at(6, 33)).toBe(theme === 'light' ? ink : green);
-      expect(at(12, 33)).toBe('0,0,0,0');
-      expect(at(22, 33)).toBe(theme === 'light' ? ink : green);
+      const palette: Readonly<Record<string, string>> = {
+        '.': '0,0,0,0',
+        K: ink,
+        G: green,
+      };
+      const expected = Array<string>(40 * 40).fill('0,0,0,0');
+      for (const [y, row] of brandMarkGrid[theme].entries()) {
+        for (const [x, cell] of [...row].entries()) {
+          expected[(y + 4) * 40 + x + 2] = palette[cell]!;
+        }
+      }
+      expect(cells[0]).toEqual(expected);
       // Verify the actual themed foregrounds on the surface behind each text.
       const contrast = await landing.evaluate((root) => {
         const channels = (color: string) => color.match(/[\d.]+/g)!.map(Number);
