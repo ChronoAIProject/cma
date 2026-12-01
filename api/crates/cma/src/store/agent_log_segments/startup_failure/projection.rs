@@ -1,7 +1,7 @@
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxEvent, SandboxEventKind, TypedFailure,
@@ -13,7 +13,7 @@ use super::{
     invalid, Failure, OperationContext, RollbackCause, TransactionScope, SETTLED_OPERATION, WITNESS,
 };
 use crate::sandbox::worker::fenced_timeout::Confirmed;
-use crate::store::agent_log_integrity::{AppendCapacity, TransactionLogError};
+use crate::store::agent_log_integrity::AppendCapacity;
 use crate::store::agent_log_segments::{
     publication::{self, PublicationIdentity},
     writer_commit::{self, AggregateUpdate, PublicationInput},
@@ -22,7 +22,10 @@ use crate::store::agents::{agent_replacement_fields, read_agent};
 use crate::store::sandbox_events;
 use crate::store::sandbox_mongo::{record_bson, signed};
 use crate::store::worktrees::{read_worktree, worktree_replacement_fields};
-use crate::store::{AgentCommandApplyError, MongoSandboxStore};
+use crate::store::MongoSandboxStore;
+
+mod classification;
+pub(super) use classification::{unavailable, ApplyError};
 
 pub(super) struct FailedProjection {
     agent: Agent,
@@ -306,69 +309,6 @@ impl FailedProjection {
         }
         Ok(())
     }
-}
-
-#[derive(Debug)]
-pub(super) enum ApplyError {
-    Driver(mongodb::error::Error),
-    Domain(SandboxStoreError),
-    Command(CommandLedgerError),
-}
-
-impl ApplyError {
-    pub(super) fn log(error: TransactionLogError) -> Self {
-        match error {
-            TransactionLogError::Driver(error) => Self::Driver(error),
-            TransactionLogError::Domain(error) => Self::Domain(error),
-        }
-    }
-    pub(super) fn command(error: AgentCommandApplyError) -> Self {
-        match error {
-            AgentCommandApplyError::Driver(error) => Self::Driver(error),
-            AgentCommandApplyError::Domain(error) => Self::Command(error),
-        }
-    }
-}
-
-impl From<mongodb::error::Error> for ApplyError {
-    fn from(error: mongodb::error::Error) -> Self {
-        Self::Driver(error)
-    }
-}
-
-impl From<SandboxStoreError> for ApplyError {
-    fn from(error: SandboxStoreError) -> Self {
-        Self::Domain(error)
-    }
-}
-
-impl From<GuardedWriteError> for ApplyError {
-    fn from(error: GuardedWriteError) -> Self {
-        match error {
-            GuardedWriteError::Mongo(error) => Self::Driver(error),
-            GuardedWriteError::Invalid(error) => invalid(error),
-        }
-    }
-}
-
-impl ApplyError {
-    pub(super) fn into_store(self) -> SandboxStoreError {
-        match self {
-            Self::Driver(error) => unavailable(error),
-            Self::Domain(error) => error,
-            Self::Command(CommandLedgerError::StaleClaim | CommandLedgerError::Conflict) => {
-                SandboxStoreError::Conflict
-            }
-            Self::Command(error) => SandboxStoreError::Corrupt(format!(
-                "Original startup settlement refused: {}",
-                error.code()
-            )),
-        }
-    }
-}
-
-pub(super) fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
 
 impl Failure<'_> {
