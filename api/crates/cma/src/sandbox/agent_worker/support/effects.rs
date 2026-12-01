@@ -414,7 +414,7 @@ impl AgentOperationClaim {
             },
         )
         .await?;
-        if let Some(result) = stopped.into_inner() {
+        if let Some(result) = stopped.get().cloned() {
             return result.map_err(ExecError::from);
         }
         if let Some(receipt) = published

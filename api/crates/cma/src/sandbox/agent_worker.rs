@@ -4,10 +4,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
+#[cfg(test)]
+use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::AgentCreateAdmission;
 use layer2_core::sandbox::store::{AgentLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentOperationService, AgentUpdateRecorder};
-use layer2_core::{rfc3339_at, AgentId};
+use layer2_core::AgentId;
 use layer3_adapter::SandboxAdapter;
 use tokio::sync::Semaphore;
 
