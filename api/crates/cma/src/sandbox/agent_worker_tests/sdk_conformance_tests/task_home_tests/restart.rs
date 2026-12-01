@@ -33,6 +33,7 @@ struct RestartedSession {
     request: RestartAgentRequest,
     receipt: DurableAgentControlReceipt,
     replay_history: bool,
+    replay: Option<tokio::task::JoinHandle<layer3_adapter::Result<()>>>,
 }
 
 impl RuntimeBoundary {
@@ -64,6 +65,20 @@ impl RuntimeBoundary {
             0,
             "restart admission refusal must precede the typed receiver call"
         );
+    }
+
+    async fn wait_for_restart_replay(&self) {
+        let replay = {
+            let mut restarts = self.restarted_sessions.lock().unwrap();
+            let [restart] = restarts.as_mut_slice() else {
+                panic!("expected exactly one typed Restart acknowledgement");
+            };
+            restart
+                .replay
+                .take()
+                .expect("Restart opened a replay stream")
+        };
+        replay.await.unwrap().unwrap();
     }
 
     fn assert_restarted(
@@ -171,6 +186,7 @@ impl HostedBackend for RuntimeBoundary {
                         request: restart.clone(),
                         receipt,
                         replay_history: self.replay_restart_history,
+                        replay: None,
                     });
             }
             _ => {}
@@ -213,13 +229,6 @@ impl HostedBackend for RuntimeBoundary {
                     && agent.cwd == cwd
             })
             .is_some_and(|session| std::mem::take(&mut session.replay_history));
-        if replay_history {
-            owner_stop::replay_retained_history(
-                channel.conversation_id.as_deref().unwrap(),
-                &updates,
-            )
-            .await?;
-        }
         if let Some((store, sandbox_id)) = self
             .touch_sandbox_on_restart
             .as_ref()
@@ -230,6 +239,18 @@ impl HostedBackend for RuntimeBoundary {
             sandbox.revision += 1;
             sandbox.last_activity_at = rfc3339_at(SystemTime::now() + Duration::from_secs(1));
             store.save_sandbox(previous, sandbox).await.unwrap();
+        }
+        if replay_history {
+            let conversation = channel.conversation_id.clone().unwrap();
+            // The recorder can acknowledge output only after the channel is attached.
+            let replay = tokio::spawn(async move {
+                owner_stop::replay_retained_history(&conversation, &updates).await
+            });
+            let mut sessions = self.restarted_sessions.lock().unwrap();
+            let [session] = sessions.as_mut_slice() else {
+                panic!("expected exactly one typed Restart before replay");
+            };
+            assert!(session.replay.replace(replay).is_none());
         }
         let prompts = self.prompts.clone();
         let lose_response = self.lose_prompt_response;
