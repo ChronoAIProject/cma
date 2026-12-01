@@ -535,13 +535,15 @@ pub(crate) async fn insert_agent(
             worktree_id: agent.worktree_id.clone(),
         },
     );
-    kinds.insert(
-        1,
-        AgentLogKind::ConversationOpened {
-            conversation_id: agent.conversation.conversation_id.clone().unwrap(),
-            runtime_generation: 1,
-        },
-    );
+    if let Some(conversation_id) = &agent.conversation.conversation_id {
+        kinds.insert(
+            1,
+            AgentLogKind::ConversationOpened {
+                conversation_id: conversation_id.clone(),
+                runtime_generation: agent.conversation.runtime_generation.unwrap(),
+            },
+        );
+    }
     for kind in kinds {
         store
             .append_agent_log(&agent.id, NOW.into(), kind)
@@ -1104,6 +1106,26 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
     let fixture = fixture().await;
     let ready = seeded_agent("agt_stop", AgentStatus::Ready, 2, None);
     insert_agent(&fixture.store, ready.clone(), vec![]).await;
+    let delete_path = format!("/api/v1/agents/{}", ready.id);
+    // Ready is live and cannot be deleted. Stopping can be preempted by Delete.
+    let (status, problem) = json_response(
+        &fixture.router,
+        request(
+            Method::DELETE,
+            &delete_path,
+            OWNER,
+            Some("delete-live"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "agent_not_stopped");
+    assert_eq!(
+        fixture.store.get_agent(&ready.id).await.unwrap(),
+        Some(ready.clone())
+    );
+
     let stop_path = format!("/api/v1/agents/{}/stop", ready.id);
     let body = json!({});
     let first = response(
@@ -1131,19 +1153,26 @@ async fn stop_is_idempotent_and_delete_names_the_live_state_conflict() {
     assert_eq!(first, replay);
     assert_eq!(first.0, StatusCode::ACCEPTED);
 
-    let (status, problem) = json_response(
+    let stopping = fixture.store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+    let stopped_revision = stopping.revision;
+    let deletion = response(
         &fixture.router,
         request(
             Method::DELETE,
-            &format!("/api/v1/agents/{}", ready.id),
+            &delete_path,
             OWNER,
-            Some("delete-live"),
+            Some("delete-stopping"),
             None,
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(problem["code"], "agent_not_stopped");
+    assert_eq!(deletion.0, StatusCode::ACCEPTED);
+    assert!(deletion.1.is_empty());
+    let deleting = fixture.store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(deleting.status, AgentStatus::Deleting);
+    assert_eq!(deleting.revision, stopped_revision + 1);
+    assert!(deleting.operation_fence() > stopping.operation_fence());
 }
 
 #[tokio::test]

@@ -646,8 +646,14 @@ async fn sandbox_lifecycle_routes_enforce_auth_and_operation_keys() {
 #[tokio::test]
 async fn sandbox_lifecycle_commands_are_bodyless_accepted_and_exactly_replayed() {
     let fixture = fixture(10);
-    let active = stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4);
-    let paused = paused_sandbox("sbx_revive", "owner");
+    let active = runtime_update_tests::native_runtime_update_sandbox(
+        stored_sandbox("sbx_pause", "owner", SandboxStatus::Active, 4),
+        false,
+    );
+    let paused = runtime_update_tests::retained::reopen::paused_with_retained_home(paused_sandbox(
+        "sbx_revive",
+        "owner",
+    ));
     fixture.store.create_sandbox(active.clone()).await.unwrap();
     fixture.store.create_sandbox(paused.clone()).await.unwrap();
 

@@ -295,7 +295,13 @@ async fn first_responses_post_refreshes_after_connection_publication() {
         ))
         .await
         .unwrap();
-    assert_eq!(changed.status(), StatusCode::CONFLICT);
+    // A changed ordinary message under an admitted key returns 422 (#4945).
+    assert_eq!(changed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(changed.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
     assert_eq!(
         store
             .command_work_page(&PageRequest::default())

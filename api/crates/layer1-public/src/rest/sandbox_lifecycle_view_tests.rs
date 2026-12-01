@@ -152,12 +152,24 @@ async fn retained_home_keeps_actions_available_and_hides_storage_authority() {
 #[tokio::test]
 async fn sandbox_list_and_detail_project_busy_lifecycle_and_refuse_competing_pause() {
     let fixture = fixture(10);
-    let mut value = observed_sandbox();
-    observe_operation(
-        &mut value,
-        SandboxStatus::Rotating,
+    let mut value = runtime_update_tests::native_runtime_update_sandbox(observed_sandbox(), false);
+    let at_ms = i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let target = "runtime-image-next".to_owned();
+    assert!(value
+        .request_runtime_update(target.clone(), false, NOW.into())
+        .unwrap());
+    let lease = ActiveOpLease::successor(
+        value.operation_lease(),
+        format!("{}-fixture-operation", value.id),
         MajorOpKind::UpdateSandboxImage,
-    );
+        "private-fixture-holder".into(),
+        at_ms,
+    )
+    .unwrap();
+    value
+        .begin_image_rotation(target, NOW.into(), lease)
+        .unwrap();
+    value.validate().unwrap();
     fixture.store.create_sandbox(value.clone()).await.unwrap();
     for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/sbx_capturing"] {
         let (status, body) = json_response(
