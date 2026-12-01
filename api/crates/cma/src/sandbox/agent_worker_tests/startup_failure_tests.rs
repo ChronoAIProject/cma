@@ -45,7 +45,7 @@ async fn desktop_retry_stays_due_after_publication_reads_cross_a_second_boundary
         assert_eq!(pending.originating_fence(), claimed.originating_fence());
         assert_eq!(pending.deadline_at_ms, claimed.deadline_at_ms);
         assert_eq!(pending.phase, OpExecPhase::Executing);
-        assert!(due >= before + i64::from(read_ms));
+        assert!(due >= before + i64::try_from(read_ms).unwrap());
         assert!(due <= after + 1_000);
         assert!(pending.lease_until_ms <= due);
         assert!(due <= pending.deadline_at_ms);
