@@ -199,7 +199,7 @@ pub(super) fn inline_sandbox_content(
         runtime_image,
         cpu_millis: capacity.cpu_millis,
         memory_mib: capacity.memory_mib,
-        nyxid_services: permissions,
+        service_scopes: permissions,
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: limits.max_workspaces,
