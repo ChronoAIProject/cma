@@ -275,7 +275,7 @@ fn sandbox(status: SandboxStatus, limit: u8) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: limit,
@@ -314,7 +314,7 @@ pub(super) fn workspace(status: WorkspaceStatus) -> Workspace {
         source: WorkspaceSource::Empty,
         resolved_commit: (status == WorkspaceStatus::Ready).then(|| "a".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::settled(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: None,
