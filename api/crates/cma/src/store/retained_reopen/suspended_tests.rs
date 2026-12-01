@@ -10,8 +10,7 @@ use layer2_core::{
     sandbox::{
         store::{AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, WorkspaceStore},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, RetainedReopenError, RetainedReopenProof,
-        RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof,
-        SandboxEventKind, SandboxStatus,
+        RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof, SandboxStatus,
     },
     Authorization, Caller, Capability, SubjectId,
 };
