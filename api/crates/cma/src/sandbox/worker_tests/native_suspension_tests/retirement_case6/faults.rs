@@ -1,20 +1,20 @@
 use super::preclose::mongo::SealedFixture;
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::outbox::home::tests::settle_claimed_home;
 use crate::outbox::home::{
     HomeRelease, HomeReleaseFailure, HomeRetirementAuthority, RecoveredHome,
 };
-use crate::outbox::worker::{OutboxDependencies, OutboxWorker};
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
-use crate::store::outbox_debts::{AttemptError, ClaimToken, DebtCandidate, HomeReleaseTarget};
+use crate::store::outbox_debts::{
+    AttemptError, AttemptResult, ClaimOutcome, ClaimToken, DebtCandidate, DebtPayload,
+    HomeReleaseTarget, WriteDisposition,
+};
 use layer2_core::sandbox::store::SandboxStore;
-use layer2_core::{sandbox_shard_id, CompensationDebtKind};
+use layer2_core::{sandbox_shard_id, CompensationDebtKind, OutboxStatus};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::{DateTime, Document};
 use serde_json::{json, Value};
 use std::sync::atomic::AtomicUsize;
-use tokio::sync::{watch, Notify};
-use tokio::time::timeout;
 
 #[path = "../binding_authority_api.rs"]
 mod api;
@@ -93,6 +93,7 @@ pub(super) async fn exercise_refused_finality() {
         ProviderCase::ReplacedMember,
         ProviderCase::TerminatingMember,
         ProviderCase::ObservedAbsence,
+        ProviderCase::RetainedPod,
         ProviderCase::LostDeleteReply,
     ] {
         Box::pin(exercise_provider(case)).await;
@@ -105,6 +106,7 @@ enum ProviderCase {
     ReplacedMember,
     TerminatingMember,
     ObservedAbsence,
+    RetainedPod,
     LostDeleteReply,
 }
 
@@ -113,19 +115,13 @@ async fn exercise_provider(case: ProviderCase) {
     let mut parent = fixture.parent.clone();
     let provider = RecordingRetirementProvider::new(&mut parent).await;
     let native = &provider.native;
-    let attachment = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .attachment()
-        .unwrap();
     parent.revision += 1;
     fixture
         .store
-        .save_sandbox(fixture.parent.revision, parent.clone())
+        .save_sandbox(fixture.parent.revision, parent)
         .await
         .unwrap();
+
     let before = native.api.state.lock().unwrap().calls.len();
     let before_runtime = native.transport.responses.load(Ordering::SeqCst);
     let receipt = fixture.seal().await;
@@ -141,153 +137,179 @@ async fn exercise_provider(case: ProviderCase) {
         write_fence: receipt.op_fence,
     };
     let sealed = fixture.snapshot().await;
-    let retention = Duration::from_secs(60);
     let now = DateTime::now().timestamp_millis();
-    assert_eq!(
-        fixture
-            .store
-            .publish_retirement(&target, now, retention)
-            .await
-            .unwrap(),
-        RetirementPublication::Pending
-    );
-    let outbox = fixture.store.outbox_debts();
-    let debts = outbox
-        .due_in(&[sandbox_shard_id(receipt.sandbox_id.as_str())], now, 2)
-        .await
-        .unwrap();
-    let [home] = debts.as_slice() else {
-        panic!("one original native home");
-    };
-    assert_eq!(home.kind, CompensationDebtKind::HomeStorageRelease);
-    let effect = home.effect_key("release", &home.debt_key).unwrap();
-    let before_delete = |state: &api::ApiState| {
-        state
-            .calls
-            .iter()
-            .skip(before)
-            .filter(|(method, _)| method == "DELETE")
-            .map(|(_, path)| path.clone())
-            .collect::<Vec<_>>()
-    };
-    match case {
-        ProviderCase::ReplacedMember | ProviderCase::TerminatingMember => {
-            let observation = match case {
-                ProviderCase::ReplacedMember => NativeRetirementObservation::Replacement,
-                _ => NativeRetirementObservation::OriginalTerminating,
-            };
-            provider.set_observation(observation);
-            assert!(crate::sandbox::home::settle_retiring_native_home(
-                native.adapter.as_ref(),
-                &parent.id,
-                &attachment,
-                &effect
-            )
-            .await
-            .is_err());
-            let state = native.api.state.lock().unwrap();
-            assert!(before_delete(&state).is_empty());
-            assert!(state.rows.contains_key(api::POD));
-            assert!(state.rows.contains_key(api::VOLUME));
-            drop(state);
-            provider.set_observation(NativeRetirementObservation::OriginalPresent);
-        }
-        ProviderCase::ObservedAbsence => {
-            provider.set_observation(NativeRetirementObservation::OriginalAbsent);
-        }
-        ProviderCase::LostDeleteReply => native.api.state.lock().unwrap().lose_member_delete = true,
-    }
-    assert_eq!(
-        fixture
-            .store
-            .publish_retirement(&target, now, retention)
-            .await
-            .unwrap(),
-        RetirementPublication::Pending
-    );
-    assert_eq!(fixture.snapshot().await.parent, sealed.parent);
-    let original = match &home.payload {
-        crate::store::outbox_debts::DebtPayload::Home(home) => {
-            HomeReleaseTarget::Confirmed(home.clone())
-        }
-        _ => panic!("native fixture must persist a confirmed home"),
+    assert_retirement_pending(&fixture, &target, now).await;
+    let home = due_home(&fixture, now).await;
+    let DebtPayload::Home(original) = &home.payload else {
+        panic!("native fixture must persist a confirmed home");
     };
     let authority = Arc::new(FixtureHomeAuthority {
         debt_key: home.debt_key.clone(),
-        original,
+        original: HomeReleaseTarget::Confirmed(original.clone()),
         retained: Mutex::new(None),
     });
-    let routing = DispatchRouting::fixture();
-    let retirement_wake = Arc::new(Notify::new());
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = OutboxWorker::spawn(
-        OutboxDependencies {
-            store: outbox.clone(),
-            routing,
-            wake: Arc::new(Notify::new()),
-            retirement_wake: retirement_wake.clone(),
-            activity: crate::worker_supervision::Workers::new().get("sandboxes"),
-            credentials: None,
-            channels: None,
-            home_release: HomeRelease::new(provider.adapter(), authority.clone()),
-        },
-        shutdown_rx,
+    let release = HomeRelease::new(provider.adapter(), authority.clone());
+    match case {
+        ProviderCase::ReplacedMember => {
+            provider.set_observation(NativeRetirementObservation::Replacement);
+        }
+        ProviderCase::TerminatingMember => {
+            provider.set_observation(NativeRetirementObservation::OriginalTerminating);
+        }
+        ProviderCase::ObservedAbsence | ProviderCase::RetainedPod => {
+            provider.set_observation(NativeRetirementObservation::OriginalAbsent);
+            if matches!(case, ProviderCase::RetainedPod) {
+                let (_, pod) = provider
+                    .original
+                    .iter()
+                    .find(|(path, _)| path == api::POD)
+                    .unwrap();
+                native
+                    .api
+                    .state
+                    .lock()
+                    .unwrap()
+                    .rows
+                    .insert(api::POD.into(), pod.clone());
+            }
+        }
+        ProviderCase::LostDeleteReply => {
+            provider.set_observation(NativeRetirementObservation::OriginalPresent);
+            native.api.state.lock().unwrap().lose_member_delete = true;
+        }
+    }
+    let before_attempt = native.api.state.lock().unwrap().rows.clone();
+    let (first_claim, first_result) = attempt_home(&fixture, &release, &home, now).await;
+    let (claim, result, successful_start, attempts, finished_at) = match case {
+        ProviderCase::ObservedAbsence => (first_claim, first_result, before, 1, now),
+        _ => {
+            let retry_at = now + 1_000;
+            let (failed_result, status) = match first_result {
+                Err(HomeReleaseFailure::Permanent(error))
+                    if matches!(case, ProviderCase::ReplacedMember) =>
+                {
+                    assert_eq!(error, AttemptError::AuthorityMismatch);
+                    (
+                        AttemptResult::DeadLetter { error },
+                        OutboxStatus::DeadLetter,
+                    )
+                }
+                Err(HomeReleaseFailure::Retry(error))
+                    if !matches!(case, ProviderCase::ReplacedMember) =>
+                {
+                    assert_eq!(error, AttemptError::Unavailable);
+                    (
+                        AttemptResult::Retry {
+                            next_attempt_at_ms: retry_at,
+                            error,
+                        },
+                        OutboxStatus::Pending,
+                    )
+                }
+                other => {
+                    panic!("first attempt must record the expected provider refusal: {other:?}")
+                }
+            };
+            let outbox = fixture.store.outbox_debts();
+            assert_eq!(
+                outbox
+                    .finish_claim(&first_claim, failed_result, now)
+                    .await
+                    .unwrap(),
+                WriteDisposition::Applied(status)
+            );
+            assert_retirement_pending(&fixture, &target, now).await;
+            let held = fixture.snapshot().await;
+            assert_eq!(held.parent, sealed.parent);
+            let [pending] = held.debts.as_slice() else {
+                panic!("one original home debt must survive the first attempt");
+            };
+            assert_eq!(pending.get_str("_id").unwrap(), home.debt_key);
+            assert_eq!(pending.get_str("status").unwrap(), status.as_str());
+            assert_eq!(pending.get_i64("attempts").unwrap(), 1);
+            assert!(pending.get_document("settlement").is_err());
+            {
+                let state = native.api.state.lock().unwrap();
+                let deletes: Vec<_> = state.calls[before..]
+                    .iter()
+                    .filter_map(|(method, path)| (method == "DELETE").then_some(path.as_str()))
+                    .collect();
+                if matches!(case, ProviderCase::LostDeleteReply) {
+                    assert_eq!(deletes, [native.claim_path.as_str(), api::MEMBER]);
+                    assert!(!state.lose_member_delete);
+                    assert!(provider
+                        .original
+                        .iter()
+                        .all(|(path, _)| !state.rows.contains_key(path)));
+                } else {
+                    assert!(deletes.is_empty());
+                    assert_eq!(state.rows, before_attempt);
+                    if matches!(case, ProviderCase::RetainedPod) {
+                        let pods = api::POD.rsplit_once('/').unwrap().0;
+                        let volumes = api::VOLUME.rsplit_once('/').unwrap().0;
+                        assert!(state.calls[before..]
+                            .iter()
+                            .any(|(method, path)| method == "GET" && path == pods));
+                        assert!(!state.calls[before..]
+                            .iter()
+                            .any(|(method, path)| method == "GET" && path == volumes));
+                    }
+                }
+            }
+            if matches!(
+                case,
+                ProviderCase::ReplacedMember | ProviderCase::TerminatingMember
+            ) {
+                fixture.database.drop().await.unwrap();
+                return;
+            }
+            if matches!(case, ProviderCase::RetainedPod) {
+                let removed = native.api.state.lock().unwrap().rows.remove(api::POD);
+                assert!(removed.is_some());
+            }
+            let after_failed_attempt = native.api.state.lock().unwrap().calls.len();
+            let retry = due_home(&fixture, retry_at).await;
+            assert_eq!(retry.debt_key, home.debt_key);
+            assert_eq!(retry.payload, home.payload);
+            let (claim, result) = attempt_home(&fixture, &release, &retry, retry_at).await;
+            (claim, result, after_failed_attempt, 2, retry_at)
+        }
+    };
+    let result = result.expect("fresh provider absence must settle the original debt");
+    let AttemptResult::Settled { evidence_id } = &result else {
+        panic!("confirmed native home must return exact finality");
+    };
+    let evidence_id = evidence_id.clone();
+    assert!(!evidence_id.is_empty());
+    assert_eq!(
+        fixture
+            .store
+            .outbox_debts()
+            .finish_claim(&claim, result, finished_at)
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::Settled)
     );
-    let wake = timeout(Duration::from_secs(25), retirement_wake.notified()).await;
-    shutdown.send(true).unwrap();
-    timeout(Duration::from_secs(5), worker)
-        .await
-        .unwrap()
-        .unwrap();
-    wake.expect("physical finality must settle the original debt and wake the parent");
+    assert!(authority.retained.lock().unwrap().is_some());
     let settled = fixture.snapshot().await;
     let [paid] = settled.debts.as_slice() else {
-        panic!("one original home debt must survive retry");
+        panic!("one original home debt must survive settlement");
     };
     assert_eq!(paid.get_str("_id").unwrap(), home.debt_key);
+    assert_eq!(paid.get_i64("attempts").unwrap(), attempts);
     assert_eq!(paid.get_str("status").unwrap(), "settled");
-    assert!(!paid
-        .get_document("settlement")
-        .unwrap()
-        .get_str("evidence_id")
-        .unwrap()
-        .is_empty());
-    if matches!(case, ProviderCase::LostDeleteReply) {
-        assert!(paid.get_i64("attempts").unwrap() > 1);
-    }
-    assert!(authority.retained.lock().unwrap().is_some());
-    {
-        let state = native.api.state.lock().unwrap();
-        let expected_deletes = if matches!(case, ProviderCase::ObservedAbsence) {
-            Vec::new()
-        } else {
-            vec![native.claim_path.clone(), api::MEMBER.into()]
-        };
-        assert_eq!(before_delete(&state), expected_deletes);
-        for path in [
-            native.claim_path.as_str(),
-            api::MEMBER,
-            api::POD,
-            api::VOLUME,
-        ] {
-            assert!(!state.rows.contains_key(path));
-        }
-        let observations = &state.calls[before..];
-        let last_get = |path: &str| {
-            observations
-                .iter()
-                .rposition(|(method, observed)| method == "GET" && observed == path)
-                .unwrap_or_else(|| panic!("missing final provider read for {path}"))
-        };
-        let volumes = api::VOLUME.rsplit_once('/').unwrap().0;
-        let pvc_proof = last_get(volumes);
-        for path in [native.claim_path.as_str(), api::MEMBER, api::POD] {
-            assert!(last_get(path) < pvc_proof, "PVC proof preceded {path}");
-        }
-    }
+    assert_eq!(
+        paid.get_document("settlement")
+            .unwrap()
+            .get_str("evidence_id")
+            .unwrap(),
+        evidence_id,
+    );
+    assert_final_provider_reads(&provider, successful_start);
+
     let published = fixture
         .store
-        .publish_retirement(&target, DateTime::now().timestamp_millis(), retention)
+        .publish_retirement(&target, finished_at, Duration::from_secs(60))
         .await
         .unwrap();
     let RetirementPublication::Retired { purge_after } = published else {
@@ -310,6 +332,87 @@ async fn exercise_provider(case: ProviderCase) {
         before_runtime
     );
     fixture.database.drop().await.unwrap();
+}
+
+async fn assert_retirement_pending(fixture: &SealedFixture, target: &RetireTarget<'_>, now: i64) {
+    assert_eq!(
+        fixture
+            .store
+            .publish_retirement(target, now, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    assert_eq!(
+        fixture
+            .store
+            .get_sandbox(&fixture.parent.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        SandboxStatus::Retiring
+    );
+}
+
+async fn due_home(fixture: &SealedFixture, now: i64) -> DebtCandidate {
+    let due = fixture
+        .store
+        .outbox_debts()
+        .due_in(&[sandbox_shard_id(fixture.parent.id.as_str())], now, 2)
+        .await
+        .unwrap();
+    let [home]: [DebtCandidate; 1] = due.try_into().unwrap();
+    assert_eq!(home.kind, CompensationDebtKind::HomeStorageRelease);
+    home
+}
+
+async fn attempt_home(
+    fixture: &SealedFixture,
+    release: &HomeRelease,
+    home: &DebtCandidate,
+    now: i64,
+) -> (ClaimToken, Result<AttemptResult, HomeReleaseFailure>) {
+    let outbox = fixture.store.outbox_debts();
+    let ClaimOutcome::Claimed(claim) = outbox
+        .claim_in(home, "fixture-home-worker", now, now + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("the fixture must hold the original home claim during dispatch");
+    };
+    let result = settle_claimed_home(release, home, &claim, &|| true).await;
+    (claim, result)
+}
+
+fn assert_final_provider_reads(provider: &RecordingRetirementProvider, start: usize) {
+    let state = provider.native.api.state.lock().unwrap();
+    assert!(provider
+        .original
+        .iter()
+        .all(|(path, _)| !state.rows.contains_key(path)));
+    let calls = &state.calls[start..];
+    assert!(calls.iter().all(|(method, _)| method == "GET"));
+    let members = api::MEMBER.rsplit_once('/').unwrap().0;
+    let pods = api::POD.rsplit_once('/').unwrap().0;
+    let volumes = api::VOLUME.rsplit_once('/').unwrap().0;
+    // This final contiguous sequence starts with the exact allocation lookup.
+    // The earlier planning reads cannot fill in a missing final observation.
+    let final_reads = [
+        provider.native.claim_path.as_str(),
+        api::MEMBER,
+        api::VOLUME,
+        pods,
+        api::POD,
+        members,
+        pods,
+        volumes,
+    ];
+    let observed: Vec<_> = calls.iter().map(|(_, path)| path.as_str()).collect();
+    assert!(
+        observed.ends_with(&final_reads),
+        "incomplete fresh observations before the PVC census: {observed:?}"
+    );
 }
 
 struct FixtureHomeAuthority {
