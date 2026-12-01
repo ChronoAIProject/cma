@@ -184,6 +184,7 @@ async fn restore_exclusion_requires_no_checkpoint_membership_or_runtime_effect_h
     let mut checkpoint_member = creation.agent;
     checkpoint_member.work.resolved_skills = Some(Vec::new());
     assert!(!reviving.restores_agent(&checkpoint_member));
+    checkpoint_member.work.resolved_skills = None;
     checkpoint_member.id = AgentId("agt_a".into());
     assert!(reviving
         .lifecycle

@@ -235,11 +235,7 @@ async fn due_discovery_and_claim_are_bounded_and_fenced() {
     assert_eq!(takeover.lease.op_fence, 2);
     assert_eq!(takeover.lease.op_id, claimed.lease.op_id);
     assert_eq!(takeover.lease.originating_fence(), claimed.lease.op_fence);
-    let mut observed = claimed.agent;
-    if observed.operation_lease().is_some() {
-        observed.hydrate_operation_lease(Some(takeover.lease.clone()));
-    }
-    assert_eq!(takeover.agent, observed);
+    assert_eq!(takeover.agent, claimed.agent);
 }
 
 #[tokio::test]
