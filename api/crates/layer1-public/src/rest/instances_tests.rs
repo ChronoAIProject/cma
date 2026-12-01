@@ -462,6 +462,51 @@ fn stored_agent(parent: &Workspace, tree: &Worktree, id: &str) -> Agent {
     }
 }
 
+fn failed_runtime_update_sandbox(id: &str, status: SandboxStatus) -> Sandbox {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use layer2_core::sandbox::{
+        SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
+    };
+    use runtime_update_tests::{native_runtime_update_sandbox, retained};
+
+    let active = stored_sandbox(id, "owner", SandboxStatus::Active, 4);
+    let mut sandbox = if status == SandboxStatus::Paused {
+        retained::reopen::paused_with_retained_home(active)
+    } else {
+        native_runtime_update_sandbox(active, false)
+    };
+    sandbox.status = status;
+    sandbox.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
+        checked_at: NOW.into(),
+        observed_version: "runtime-v3".into(),
+        request: Some(SandboxRuntimeUpdateRequest {
+            target_version: "runtime-v2".into(),
+            requested_at: NOW.into(),
+            automatic: false,
+            started_at: Some(NOW.into()),
+            completed_at: None,
+            failure: Some(TypedFailure {
+                class: "terminal_validation".into(),
+                detail: "Synthetic provider refusal".into(),
+            }),
+            retained_transition: None,
+        }),
+    });
+    let admitted_ms =
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("{id}-runtime-update"),
+        MajorOpKind::UpdateSandboxImage,
+        "fixture-worker".into(),
+        admitted_ms,
+    )
+    .unwrap();
+    lease.phase = OpExecPhase::FencingRollback;
+    sandbox.hydrate_operation_lease(Some(lease));
+    sandbox
+}
+
 async fn insert_hierarchy(
     store: &InMemorySandboxStore,
     sandbox: &Sandbox,
