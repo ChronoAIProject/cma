@@ -147,7 +147,11 @@ fn verify_fallback_absence(
         .iter()
         .filter_map(|&(pid, started)| {
             let root = table.get(&pid)?;
-            if root.started == started && root.session == pid && root.group == pid {
+            if root.started == started
+                && root.session == pid
+                && root.group == pid
+                && !matches!(root.state, 'Z' | 'X')
+            {
                 Some((pid, started))
             } else {
                 None

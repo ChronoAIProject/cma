@@ -338,6 +338,16 @@ impl Supervisor {
                     sibling.verified_writer_identity()
                 })
                 .collect::<Vec<_>>();
+            #[cfg(target_os = "linux")]
+            let siblings = {
+                let mut siblings = siblings;
+                siblings.extend(
+                    self.desktop_process
+                        .as_ref()
+                        .and_then(|desktop| desktop.live_process_identity()),
+                );
+                siblings
+            };
             process.quiesce(&siblings).await?;
             if let Some(binding) = binding.take() {
                 if let Err(refusal) = self.clear_slot_writer(permit, binding).await? {
