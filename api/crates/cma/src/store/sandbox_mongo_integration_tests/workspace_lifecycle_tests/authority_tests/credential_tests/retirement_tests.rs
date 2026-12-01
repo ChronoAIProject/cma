@@ -1,4 +1,10 @@
 use super::*;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+};
+use crate::sandbox::IssuanceIdentity;
+use crate::store::outbox_debts::{CredentialTarget, DebtPayload};
+use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
 use std::sync::atomic::Ordering;
 
 async fn start_teardown(f: &Fixture) {
@@ -35,47 +41,85 @@ async fn retirement_retains_unresolved_issuance_before_and_after_late_result() {
     let issuing = f.issue(1);
     let mint = f.prepare().await;
     let intent = f.custody.issuance(&f.claim).await.unwrap().unwrap();
-    let (worker, _) = retirement_fixture::begin(&f).await;
-    for _ in 0..2 {
-        assert!(worker
-            .run_one(&f.claim.id, SystemTime::now())
-            .await
-            .unwrap());
-    }
-    let blocked = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(blocked.status, SandboxStatus::Retiring);
-    assert_eq!(
-        blocked.work.step,
-        SandboxWorkStep::RevokeRetirementCredentials
-    );
-    assert!(blocked.purge_after.is_none());
-    assert!(!worker
-        .run_one(&f.claim.id, SystemTime::now())
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = &intent.identity
+    else {
+        panic!("retirement must preserve the dispatched mint identity");
+    };
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retire-unresolved-mint",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
+        .store
+        .seal_retirement_with_wake(&request, |_, _| {})
         .await
-        .unwrap());
-    accepted(mint);
-    assert!(!matches!(issuing.await.unwrap(), Ok(Ok(_))));
-    assert_eq!(f.custody.issuance(&blocked).await.unwrap(), Some(intent));
-    assert!(f.custody.list(&f.claim.id).await.unwrap().is_empty());
-    for step in [
-        SandboxWorkStep::TeardownRuntime,
-        SandboxWorkStep::MarkRetired,
-    ] {
-        let mut row = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-        let revision = row.revision;
-        row.work.step = step;
-        row.work.ready_at = at(-1);
-        row.revision += 1;
-        f.store.save_sandbox(revision, row).await.unwrap();
-        assert!(worker
-            .run_one(&f.claim.id, SystemTime::now())
+        .unwrap()
+    else {
+        panic!("retirement must seal while the mint result is unresolved");
+    };
+    let target = RetireTarget {
+        sandbox_id: request.sandbox_id,
+        owner: request.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    let successor = peer(&f.name).await;
+    let original = successor.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    assert_eq!(original.status, SandboxStatus::Retiring);
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    let key = DeterministicKeyTree::new(f.claim.id.as_str(), request.op_id, receipt.op_fence)
+        .compensation_debt_key(CompensationDebtKind::CredentialRevoke);
+    let expected = DebtPayload::Credentials(vec![CredentialTarget::Mint {
+        mint_op_id: intent.operation_id.clone(),
+        provider_identity: provider_identity.clone(),
+        request_digest: request_digest.clone(),
+    }]);
+    for late_result in [None, Some((mint, issuing))] {
+        if let Some((mint, issuing)) = late_result {
+            accepted(mint);
+            assert!(!matches!(issuing.await.unwrap(), Ok(Ok(_))));
+        }
+        let due = successor
+            .outbox_debts()
+            .due_in(&[shard], now_ms, 10)
             .await
-            .unwrap());
-        let blocked = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-        assert_eq!(blocked.status, SandboxStatus::Retiring);
-        assert_eq!(blocked.work.step, step);
+            .unwrap();
+        assert_eq!(due.len(), 1);
+        let debt = &due[0];
+        assert_eq!(debt.debt_key, key);
+        assert_eq!(debt.owner_id, f.claim.owner);
+        assert_eq!(debt.origin_fence, Some(receipt.op_fence));
+        assert_eq!(debt.payload, expected);
+        assert_eq!(
+            successor
+                .publish_retirement(&target, now_ms, Duration::ZERO)
+                .await
+                .unwrap(),
+            RetirementPublication::Pending
+        );
+        let blocked = successor.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+        assert_eq!(blocked, original);
         assert!(blocked.purge_after.is_none());
+        assert_eq!(
+            f.custody.issuance(&blocked).await.unwrap().as_ref(),
+            Some(&intent)
+        );
+        assert!(f.custody.list(&f.claim.id).await.unwrap().is_empty());
     }
+    assert_eq!(
+        successor
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
     f.cleanup().await;
 }
 
