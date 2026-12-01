@@ -119,7 +119,7 @@ impl HierarchyReadService {
         context: &'a CallerContext,
         credential: Option<&'a str>,
         target: &'a ResourceTarget,
-    ) -> BoxFuture<'a, Result<AuthorizedResource, HierarchyReadError>> {
+    ) -> BoxFuture<'a, Result<Box<AuthorizedResource>, HierarchyReadError>> {
         Box::pin(async move {
             if ![
                 Capability::UseOwnSandboxes,
@@ -139,6 +139,7 @@ impl HierarchyReadService {
             .map_err(|_| {
                 HierarchyReadError::Unavailable("hierarchy authorization timed out".into())
             })?
+            .map(Box::new)
             .map_err(access_error)
         })
     }
