@@ -489,7 +489,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         .lose_next_lifecycle_response(&harness.runtime, key.as_str());
     harness.run(&ready.id, SystemTime::now()).await;
     let pending = harness.stored(&ready.id).await;
-    assert_eq!(pending.work.step, AgentWorkStep::InstallSkill);
+    assert_eq!(install_skill_key(&pending), key);
     assert_eq!(
         pending.work.live_skills[0].status,
         AgentSkillInstallStatus::Pending
@@ -518,9 +518,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
     // A retained runtime can park pending filesystem work while reconnecting.
     // Connection publication must re-schedule it after the process is attached.
     let mut parked = pending.clone();
-    parked
-        .work
-        .schedule(AgentWorkStep::None, layer2_core::now_rfc3339());
+    parked.work.settle(layer2_core::now_rfc3339());
     parked.revision += 1;
     harness
         .store
@@ -535,10 +533,12 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         1
     );
     assert!(worker.run_one(&ready.id, SystemTime::now()).await.unwrap());
+    let resumed = harness.stored(&ready.id).await;
     assert_eq!(
-        harness.stored(&ready.id).await.work.step,
-        AgentWorkStep::InstallSkill
+        resumed.work.live_skills[0].status,
+        AgentSkillInstallStatus::Pending
     );
+    assert_eq!(install_skill_key(&resumed), key);
     assert!(worker
         .run_one(&ready.id, SystemTime::now() + Duration::from_secs(2))
         .await
@@ -550,7 +550,7 @@ async fn live_skill_install_replays_pinned_material_after_lost_response() {
         runtime == &harness.runtime && request.request.rt_op_id == key.as_str()
     }));
     assert_eq!(requests[0].1.request.install, requests[1].1.request.install);
-    assert_eq!(installed.work.step, AgentWorkStep::None);
+    assert!(installed.work.is_settled());
     assert_eq!(
         installed.work.live_skills[0].status,
         AgentSkillInstallStatus::Installed
@@ -620,7 +620,7 @@ async fn live_skill_resolution_failure_does_not_fail_the_agent_or_publish_instal
     harness.run(&ready.id, SystemTime::now()).await;
     let failed = harness.stored(&ready.id).await;
     assert_eq!(failed.status, AgentStatus::Ready);
-    assert_eq!(failed.work.step, AgentWorkStep::None);
+    assert!(failed.work.is_settled());
     assert_eq!(
         failed.work.live_skills[0].status,
         AgentSkillInstallStatus::Failed
