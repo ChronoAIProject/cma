@@ -173,7 +173,8 @@ for (const [width, theme, timezoneId, expected] of [
         }),
       );
       await page.goto(`/agents/${boundary.agent.id}`);
-      await expect(page.getByText('Turn completed.', { exact: true })).toBeAttached();
+      await expect(page.getByText('Synthetic answer', { exact: true })).toBeVisible();
+      await expect(page.getByText('Turn completed.', { exact: true })).toHaveCount(0);
       const more = page.getByRole('button', { name: 'More Agent actions' });
       await more.press('Enter');
       const prompt = page.getByRole('menuitem', { name: /^Update system prompt/ });
@@ -189,6 +190,7 @@ for (const [width, theme, timezoneId, expected] of [
       }
       await insideViewport(page.getByRole('menu', { name: 'More Agent actions' }));
       const resume = page.getByRole('menuitem', { name: /^Open Sandbox to resume/ });
+      await expect(resume).toHaveCount(1);
       await expect(resume).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
       await resume.press('Enter');
       await expect(
