@@ -30,8 +30,8 @@ mod operation_claims {
                 .timestamp_millis())
         }
 
-        /// Reclaim an expired operation after the acquire path confirms
-        /// membership, placement and the receiver epoch.
+        /// Reserve the successor under the exact expired incumbent. The
+        /// caller must confirm this committed epoch before receiver effects.
         pub(crate) async fn claim_expired_operation(
             &self,
             ctx: &OperationContext,

@@ -257,9 +257,8 @@ pub(super) mod fenced_rollback {
         }
     }
 
-    fn routing(fixture: &Fixture) -> (Arc<ShardRouter>, DispatchRouting) {
-        let member = fixture.ctx.lease.owner_member.clone();
-        let (router, routing) = DispatchRouting::standalone(member.clone());
+    fn routing(fixture: &Fixture, member: &str) -> (Arc<ShardRouter>, DispatchRouting) {
+        let (router, routing) = DispatchRouting::standalone(member.to_owned());
         let now = Instant::now();
         router
             .replace_membership(
@@ -269,7 +268,7 @@ pub(super) mod fenced_rollback {
                     membership: Membership {
                         now_ms: fixture.now_ms,
                         members: vec![Member {
-                            instance_id: member,
+                            instance_id: member.to_owned(),
                             protocol: PROTOCOL_VERSION,
                             relay_address: "http://example.invalid".into(),
                             expires_at_ms: fixture.now_ms + 120_000,
@@ -343,7 +342,7 @@ pub(super) mod fenced_rollback {
     pub(in crate::sandbox::worker_tests) async fn assert_restarts_through_scoped_worker(
         fixture: &Fixture,
     ) {
-        let (_, routing) = routing(fixture);
+        let (_, routing) = routing(fixture, &fixture.ctx.lease.owner_member);
         let worker = installed_worker(fixture, ProviderState::PodPresent).await;
         assert_eq!(
             worker
@@ -431,6 +430,7 @@ pub(super) mod fenced_rollback {
     }
 
     struct WaitingReceiver {
+        store: MongoSandboxStore,
         entered: Arc<Notify>,
         release: Arc<Notify>,
     }
@@ -440,19 +440,21 @@ pub(super) mod fenced_rollback {
         async fn confirm_epoch(
             &self,
             scope: &WorkScope<'_>,
-            incumbent: &OperationContext,
+            claim: &OperationContext,
         ) -> Result<Option<u64>, SandboxStoreError> {
-            assert_eq!(scope.member_instance_id, incumbent.lease.owner_member);
+            assert_eq!(scope.member_instance_id, claim.lease.owner_member);
+            assert_eq!(read_operation(&self.store, claim).await, *claim);
             self.entered.notify_one();
             self.release.notified().await;
-            Ok(Some(incumbent.owner_epoch))
+            Ok(Some(claim.owner_epoch))
         }
     }
 
-    pub(in crate::sandbox::worker_tests) async fn assert_withdrawn_placement_cannot_take_over(
+    pub(in crate::sandbox::worker_tests) async fn assert_withdrawn_placement_blocks_receiver_effects(
         fixture: &Fixture,
     ) {
-        let (router, routing) = routing(fixture);
+        let successor_member = "fixture-successor";
+        let (router, routing) = routing(fixture, successor_member);
         let entered = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
         let worker = fixture.worker().await;
@@ -460,21 +462,42 @@ pub(super) mod fenced_rollback {
             .install_scoped_operations(
                 Arc::new(fixture.store.clone()),
                 WaitingReceiver {
+                    store: fixture.store.clone(),
                     entered: entered.clone(),
                     release: release.clone(),
                 },
                 TimedOutRevive::new(fixture, ProviderState::PodPresent),
             )
             .unwrap();
-        let (result, ()) = tokio::join!(worker.run_due_in(SystemTime::now(), &routing), async {
-            tokio::time::timeout(Duration::from_secs(10), entered.notified())
-                .await
-                .unwrap();
-            router.drain();
-            release.notify_one();
-        });
+        let (result, reserved) =
+            tokio::join!(worker.run_due_in(SystemTime::now(), &routing), async {
+                tokio::time::timeout(Duration::from_secs(10), entered.notified())
+                    .await
+                    .unwrap();
+                let reserved = read_operation(&fixture.store, &fixture.ctx).await;
+                assert_eq!(reserved.lease.op_fence, fixture.ctx.lease.op_fence + 1);
+                assert_eq!(reserved.lease.owner_member, successor_member);
+                assert_eq!(reserved.owner_epoch, fixture.ctx.owner_epoch + 1);
+                assert_eq!(reserved.lease.op_id, fixture.ctx.lease.op_id);
+                assert_eq!(
+                    reserved.lease.deadline_at_ms,
+                    fixture.ctx.lease.deadline_at_ms
+                );
+                assert_eq!(reserved.keys(), fixture.ctx.keys());
+                router.drain();
+                release.notify_one();
+                reserved
+            });
         assert_eq!(result.unwrap(), 0);
-        assert_eq!(fixture.read_lease().await, fixture.ctx.lease);
+        assert_eq!(read_operation(&fixture.store, &fixture.ctx).await, reserved);
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &routing)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(fixture.read_lease().await, reserved.lease);
     }
 }
 
