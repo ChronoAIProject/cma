@@ -1,10 +1,13 @@
 use super::catalog::{CreationVariant, COLD_FACTS, FAILURE_EVENTS, WARM_FACTS, WARM_READY_EVENTS};
-use super::settlement::{no_failed_residue, primary_id, record};
+use super::identity::{
+    admission, fact_set, first_conversation, observation, set_value, warm_bundle, witnessed,
+};
+use super::settlement::{exact_settlement, no_failed_residue, obligations, primary_id, record};
 use crate::alv2::evidence::sample_latency;
 use crate::alv2::reconcile::{local_atomic_release, rollback_order, scope_complete};
 use crate::alv2::types::{
     CaseClass, Check, CheckOperator, Clock, Domain, Event, Execution, Fact, FactValue, FaultStatus,
-    Id, Int, OperationResult, Source, Stage, Verdict,
+    Id, Int, OperationResult, Source, Stage, SubjectObservation, Verdict,
 };
 use std::collections::BTreeMap;
 
@@ -260,6 +263,39 @@ impl Checks<'_> {
         self.equal("first_prompt_count", count(1));
         self.equal("slot_delta", count(1));
         self.events(WARM_READY_EVENTS);
+        let result = self.result;
+        let primary = primary_id(result);
+        self.predicate(
+            "original_admission",
+            primary.and_then(|subject| {
+                let attempt = result
+                    .sample
+                    .attempts
+                    .iter()
+                    .find(|attempt| &attempt.subject_ref == subject)?;
+                admission(result, attempt, observation(result, subject)?)
+            }),
+        );
+        self.predicate(
+            "original_warm_bundle",
+            primary.and_then(|subject| warm_bundle(result, subject)),
+        );
+        self.predicate(
+            "first_conversation",
+            primary.and_then(|subject| {
+                let observed = observation(result, subject)?;
+                let started = observed.events.get("first_prompt_started")?;
+                let finished = observed.events.get("first_prompt_completed")?;
+                let admitted = observed.events.get("durable_admitted")?;
+                Some(
+                    first_conversation(result, subject)?
+                        && result.sample.events.get("first_prompt_started")? == started
+                        && result.sample.events.get("durable_admitted")? == admitted
+                        && ordered(admitted, started, self.clocks)?
+                        && ordered(started, finished, self.clocks)?,
+                )
+            }),
+        );
         if variant.desktop() {
             let events = &self.result.sample.events;
             self.predicate(
@@ -359,7 +395,7 @@ impl Checks<'_> {
                 self.equal("slot_delta", count(1));
                 self.equal("failed_create_count", count(10));
                 self.equal("success_create_count", count(1));
-                self.predicate("original_attempts", ordered_group(self.result));
+                self.predicate("original_attempts", ordered_group(self.result, self.clocks));
             }
             _ => {
                 self.equal("final_state", state("Active"));
@@ -427,7 +463,60 @@ impl Checks<'_> {
                     duration.start == *failed && duration.end == *settled
                 }),
         );
-        self.predicate("local_atomic_release", atomic_release(self.result));
+        let result = self.result;
+        let primary = primary_id(result);
+        self.predicate(
+            "original_admission",
+            primary.and_then(|subject| {
+                let observed = observation(result, subject)?;
+                let attempt = result
+                    .sample
+                    .attempts
+                    .iter()
+                    .find(|attempt| &attempt.subject_ref == subject)?;
+                Some(
+                    admission(result, attempt, observed)?
+                        && [
+                            "failed_commit",
+                            "rollback_entered",
+                            "slot_release_commit",
+                            "pod_absence_confirmed",
+                            "external_settled",
+                        ]
+                        .into_iter()
+                        .all(|key| {
+                            observed.events.get(key).is_some()
+                                && observed.events.get(key) == events.get(key)
+                        }),
+                )
+            }),
+        );
+        self.predicate(
+            "local_atomic_release",
+            primary
+                .and_then(|subject| atomic_release(result, subject, observation(result, subject)?)),
+        );
+        self.predicate(
+            "exact_external_settlement",
+            primary.and_then(|subject| {
+                let observed = observation(result, subject)?;
+                Some(
+                    exact_settlement(result, subject, &obligations(result, subject, observed)?)?
+                        && settled_at(
+                            result,
+                            subject,
+                            events.get("external_settled")?,
+                            self.clocks,
+                        )?,
+                )
+            }),
+        );
+        self.predicate(
+            "physical_authority",
+            primary.and_then(|subject| {
+                physical_terminal(result, subject, observation(result, subject)?)
+            }),
+        );
         self.predicate(
             "no_failed_residue",
             primary_id(self.result).and_then(|subject| no_failed_residue(self.result, subject)),
@@ -479,19 +568,24 @@ fn fact_count(facts: &BTreeMap<String, Fact>, key: &str) -> Option<i64> {
     }
 }
 
-fn atomic_release(result: &OperationResult) -> Option<bool> {
-    let failed = result.sample.events.get("failed_commit")?;
-    let primary = primary_id(result)?;
-    let before = record(result, primary, Domain::M, Stage::Before)?;
-    let terminal = record(result, primary, Domain::M, Stage::Terminal)?;
-    let settled = record(result, primary, Domain::M, Stage::Settled)?;
+fn atomic_release(
+    result: &OperationResult,
+    subject: &Id,
+    observed: &SubjectObservation,
+) -> Option<bool> {
+    let failed = observed.events.get("failed_commit")?;
+    let before = record(result, subject, Domain::M, Stage::Before)?;
+    let terminal = record(result, subject, Domain::M, Stage::Terminal)?;
+    let settled = record(result, subject, Domain::M, Stage::Settled)?;
     let slots = fact_count(&before.facts, "owner_slots")?;
     let release = terminal.facts.get("owner_slot_released")?;
-    let debts = terminal.facts.get("expected_debt_ids")?;
     let expected = [
         ("sandbox_state", state("Failed")),
         ("owner_slots", count(slots)),
-        ("expected_debt_ids", debts.value.clone()),
+        (
+            "expected_debt_ids",
+            set_value(&obligations(result, subject, observed)?.ids),
+        ),
     ];
     let atomic = verdict_result(local_atomic_release(
         before,
@@ -507,7 +601,89 @@ fn atomic_release(result: &OperationResult) -> Option<bool> {
     )
 }
 
-fn ordered_group(result: &OperationResult) -> Option<bool> {
+fn strict_order(
+    start: &crate::alv2::types::Stamp,
+    end: &crate::alv2::types::Stamp,
+    clocks: &[Clock],
+) -> Option<bool> {
+    let elapsed = sample_latency(start, end, clocks).ok()?;
+    if elapsed.lower_ns > 0 {
+        Some(true)
+    } else if elapsed.upper_ns <= 0 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn settled_at(
+    result: &OperationResult,
+    subject: &Id,
+    end: &Event,
+    clocks: &[Clock],
+) -> Option<bool> {
+    if !matches!(end.witness.source, Source::Runner | Source::Operator) {
+        return Some(false);
+    }
+    for (domain, stage) in [
+        (Domain::M, Stage::Settled),
+        (Domain::K, Stage::Settled),
+        (Domain::R, Stage::Settled),
+        (Domain::N, Stage::Followup),
+        (Domain::N, Stage::Settled),
+        (Domain::G, Stage::Settled),
+    ] {
+        let observed = record(result, subject, domain, stage)?;
+        if !stamp_order(&observed.witness.at, &end.at, clocks)? {
+            return Some(false);
+        }
+        for fact in observed.facts.values() {
+            if !stamp_order(&fact.witness.at, &end.at, clocks)? {
+                return Some(false);
+            }
+        }
+    }
+    Some(true)
+}
+
+fn stamp_order(
+    start: &crate::alv2::types::Stamp,
+    end: &crate::alv2::types::Stamp,
+    clocks: &[Clock],
+) -> Option<bool> {
+    let elapsed = sample_latency(start, end, clocks).ok()?;
+    if elapsed.lower_ns >= 0 {
+        Some(true)
+    } else if elapsed.upper_ns < 0 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn physical_terminal(
+    result: &OperationResult,
+    subject: &Id,
+    observed: &SubjectObservation,
+) -> Option<bool> {
+    let kube = record(result, subject, Domain::K, Stage::Terminal)?;
+    let runtime = record(result, subject, Domain::R, Stage::Terminal)?;
+    let physical = observed.events.get("pod_absence_confirmed")?;
+    let fencing = observed.events.get("rollback_entered")?;
+    let generation = witnessed(&observed.facts, "rollback_generation", fencing)?;
+    Some(
+        physical.witness.source == Source::K8sOperator
+            && kube.witness == physical.witness
+            && matches!(generation, FactValue::Int(_))
+            && generation == witnessed(&observed.facts, "physical_generation", physical)?
+            && runtime.facts.get("runtime_present")?.value == FactValue::Bool(false)
+            && fact_set(kube, "pod_ids")?.is_empty()
+            && fact_set(kube, "claim_ids")?.is_empty()
+            && fact_set(kube, "sandbox_crd_ids")?.is_empty(),
+    )
+}
+
+fn ordered_group(result: &OperationResult, clocks: &[Clock]) -> Option<bool> {
     use std::collections::BTreeSet;
     let attempts = &result.sample.attempts;
     let keys = attempts
@@ -521,20 +697,67 @@ fn ordered_group(result: &OperationResult) -> Option<bool> {
     if attempts.len() != 11 || keys.len() != 11 || subjects.len() != 11 {
         return Some(false);
     }
+    let mut operation_refs = BTreeSet::new();
+    let mut resource_refs = BTreeSet::new();
     for (index, attempt) in attempts.iter().enumerate() {
-        if attempt.http_status == Some(409) {
-            return Some(false);
-        }
-        let terminal = result.reconciliation.iter().find(|record| {
-            record.subject_ref == attempt.subject_ref
-                && record.authority == Domain::M
-                && record.stage == Stage::Terminal
-        })?;
+        let subject = result
+            .sample
+            .subjects
+            .iter()
+            .find(|subject| subject.subject_ref == attempt.subject_ref)?;
+        let observed = observation(result, &attempt.subject_ref)?;
+        let admitted = observed.events.get("durable_admitted")?;
+        let terminal = record(result, &attempt.subject_ref, Domain::M, Stage::Terminal)?;
         let expected = if index == 10 { "Active" } else { "Failed" };
-        if terminal.facts.get("sandbox_state")?.value != state(expected) {
+        if attempt.ordinal.get() != (index + 1) as u64
+            || attempt.http_status == Some(409)
+            || !operation_refs.insert(subject.operation_ref.as_ref()?)
+            || !resource_refs.insert(&subject.resource_ref)
+            || !admission(result, attempt, observed)?
+            || !stamp_order(&attempt.dispatch, &admitted.at, clocks)?
+            || terminal.facts.get("sandbox_state")?.value != state(expected)
+            || terminal.facts.get("terminal_operation_ref")?.value
+                != FactValue::Id(subject.operation_ref.clone()?)
+            || terminal.facts.get("terminal_resource_ref")?.value
+                != FactValue::Id(subject.resource_ref.clone())
+        {
             return Some(false);
         }
-        if index < 10 && terminal.facts.get("owner_slot_released")?.value != FactValue::Bool(true) {
+        if index == 10 {
+            let settled = record(result, &attempt.subject_ref, Domain::M, Stage::Settled)?;
+            if settled.facts.get("sandbox_state")?.value != state("Active")
+                || !stamp_order(&admitted.at, &terminal.witness.at, clocks)?
+            {
+                return Some(false);
+            }
+            continue;
+        }
+
+        let fencing = observed.events.get("rollback_entered")?;
+        let physical = observed.events.get("pod_absence_confirmed")?;
+        let failed = observed.events.get("failed_commit")?;
+        let external = observed.events.get("external_settled")?;
+        let duration = observed.measurements.get("failed_to_settlement")?;
+        let elapsed = sample_latency(&failed.at, &external.at, clocks).ok()?;
+        if !same_commit(&observed.events)?
+            || !stamp_order(&admitted.at, &fencing.at, clocks)?
+            || !verdict_result(rollback_order(fencing, physical, failed, clocks))?
+            || !physical_terminal(result, &attempt.subject_ref, observed)?
+            || !atomic_release(result, &attempt.subject_ref, observed)?
+            || !no_failed_residue(result, &attempt.subject_ref)?
+            || !exact_settlement(
+                result,
+                &attempt.subject_ref,
+                &obligations(result, &attempt.subject_ref, observed)?,
+            )?
+            || !settled_at(result, &attempt.subject_ref, external, clocks)?
+            || duration.start != *failed
+            || duration.end != *external
+            || elapsed.lower_ns < 0
+            || elapsed.upper_ns > 10_000_000_000
+            || u128::try_from(elapsed.upper_ns).ok()? != duration.value.get()
+            || !strict_order(&external.at, &attempts[index + 1].dispatch, clocks)?
+        {
             return Some(false);
         }
     }

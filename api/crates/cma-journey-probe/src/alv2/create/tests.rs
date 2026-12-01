@@ -34,9 +34,10 @@ fn warm_and_cold_populations_are_distinct() {
 }
 
 use crate::alv2::types::{
-    Artifact, Attempt, AttemptOutcome, Clock, Coverage, Domain, Event, Execution, Fact, FactValue,
-    Id, Int, Measure, MeasureUnit, Ns, OperationResult, Reconcile, ReconcileStatus, Sample,
-    SchemaVersion, Sha, Source, Stage, Stamp, Subject, SubjectRole, UInt, Utc, Verdict, Witness,
+    Artifact, Attempt, AttemptOutcome, Clock, Coverage, Domain, Event, Execution, Fact, FactItem,
+    FactValue, Id, Int, Measure, MeasureUnit, Ns, OperationResult, Reconcile, ReconcileStatus,
+    Sample, SchemaVersion, Sha, Source, Stage, Stamp, Subject, SubjectObservation, SubjectRole,
+    UInt, Utc, Verdict, Witness,
 };
 use std::collections::BTreeMap;
 
@@ -278,59 +279,35 @@ fn cold_failure_requires_exact_slot_and_physical_settlement() {
     assert_eq!(verdict(&result, "slot_release_same_commit"), Verdict::Pass);
     assert_eq!(verdict(&result, "physical_before_failed"), Verdict::Pass);
 
-    for stage in [Stage::Before, Stage::Terminal, Stage::Settled] {
-        let mut record = reconciliation("primary", Domain::M, stage, Source::MongoMajority);
-        record.facts.insert(
-            "owner_slots".into(),
-            fact(integer(1), Source::MongoMajority),
-        );
-        record.facts.insert(
-            "sandbox_state".into(),
-            fact(state("Failed"), Source::MongoMajority),
-        );
-        if stage == Stage::Terminal {
-            for (key, value) in [
-                ("owner_slots", integer(1)),
-                ("sandbox_state", state("Failed")),
-                ("owner_limit", integer(2)),
-                ("retiring_homes", integer(0)),
-                ("expected_debt_ids", FactValue::Array(vec![])),
-            ] {
-                record.facts.insert(
-                    key.into(),
-                    Fact {
-                        value,
-                        witness: failure.witness.clone(),
-                    },
-                );
-            }
-            record.facts.insert(
-                "owner_slot_released".into(),
-                Fact {
-                    value: FactValue::Bool(true),
-                    witness: failure.witness.clone(),
-                },
-            );
-        }
-        result
-            .sample
-            .reconcile_ids
-            .push(record.reconcile_id.clone());
-        result.reconciliation.push(record);
+    let observed = admission_observation(&result.sample.attempts[0], 0);
+    let mut observed = failed_observation(observed, 0);
+    observed
+        .events
+        .insert("failed_commit".into(), failure.clone());
+    result.sample.subject_observations.push(observed.clone());
+    add_failed_records(&mut result, &observed);
+    let terminal_index = result
+        .reconciliation
+        .iter()
+        .position(|r| r.authority == Domain::M && r.stage == Stage::Terminal)
+        .unwrap();
+    // Align the exact transaction receipt with the case's Failed event.
+    for fact in result.reconciliation[terminal_index].facts.values_mut() {
+        fact.witness = failure.witness.clone();
     }
     assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Pass);
-    result.reconciliation[1]
+    result.reconciliation[terminal_index]
         .facts
         .get_mut("owner_slots")
         .unwrap()
         .value = integer(2);
     assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Fail);
-    result.reconciliation[1]
+    result.reconciliation[terminal_index]
         .facts
         .get_mut("owner_slots")
         .unwrap()
         .value = integer(1);
-    result.reconciliation[1]
+    result.reconciliation[terminal_index]
         .facts
         .get_mut("owner_slot_released")
         .unwrap()
@@ -363,22 +340,65 @@ fn ten_failures_then_success_keeps_all_original_attempts() {
                 SubjectRole::AffectedOperation
             },
         ));
-        result.sample.attempts.push(attempt(&name, ordinal));
-        let mut terminal = reconciliation(&name, Domain::M, Stage::Terminal, Source::MongoMajority);
-        terminal.facts.insert(
-            "sandbox_state".into(),
-            fact(
-                state(if ordinal == 11 { "Active" } else { "Failed" }),
-                Source::MongoMajority,
-            ),
-        );
-        terminal.facts.insert(
-            "owner_slot_released".into(),
-            fact(FactValue::Bool(ordinal < 11), Source::MongoMajority),
-        );
-        result.reconciliation.push(terminal);
+        let time = (ordinal as u128 - 1) * 10 * SECOND;
+        let mut initial = attempt(&name, ordinal);
+        initial.dispatch = stamp(time);
+        initial.finished = Some(stamp(time + SECOND));
+        result.sample.attempts.push(initial.clone());
+        let observed = admission_observation(&initial, time);
+        if ordinal < 11 {
+            let observed = failed_observation(observed, time);
+            add_failed_records(&mut result, &observed);
+            result.sample.subject_observations.push(observed);
+        } else {
+            for stage in [Stage::Terminal, Stage::Settled] {
+                let mut terminal = reconciliation(&name, Domain::M, stage, Source::MongoMajority);
+                terminal.witness =
+                    event(time + 4 * SECOND, Source::MongoMajority, "success").witness;
+                let witness = Event {
+                    at: terminal.witness.at.clone(),
+                    witness: terminal.witness.clone(),
+                };
+                insert_facts(
+                    &mut terminal.facts,
+                    &witness,
+                    &[
+                        ("sandbox_state", state("Active")),
+                        ("terminal_operation_ref", state(&name)),
+                        ("terminal_resource_ref", state(&name)),
+                    ],
+                );
+                attach(&mut result, terminal);
+            }
+            result.sample.subject_observations.push(observed);
+        }
     }
     assert_eq!(verdict(&result, "original_attempts"), Verdict::Pass);
+    let prior = result.sample.attempts[10].dispatch.clone();
+    result.sample.attempts[10].dispatch = stamp(1);
+    assert_eq!(verdict(&result, "original_attempts"), Verdict::Fail);
+    result.sample.attempts[10].dispatch = prior;
+    let unsettled = result
+        .reconciliation
+        .iter_mut()
+        .find(|r| {
+            r.subject_ref == id("attempt-4")
+                && r.authority == Domain::M
+                && r.stage == Stage::Settled
+        })
+        .unwrap();
+    unsettled.facts.get_mut("unsettled_debt_ids").unwrap().value = ids(&["debt"]);
+    assert_eq!(verdict(&result, "original_attempts"), Verdict::Fail);
+    let unsettled = result
+        .reconciliation
+        .iter_mut()
+        .find(|r| {
+            r.subject_ref == id("attempt-4")
+                && r.authority == Domain::M
+                && r.stage == Stage::Settled
+        })
+        .unwrap();
+    unsettled.facts.get_mut("unsettled_debt_ids").unwrap().value = ids(&[]);
     let last = result.sample.attempts.pop().unwrap();
     assert_eq!(verdict(&result, "original_attempts"), Verdict::Fail);
     result.sample.attempts.push(last);
@@ -421,4 +441,536 @@ fn orphan_or_missing_authority_prevents_pass() {
         verdict(&result, "independent_authorities"),
         Verdict::Blocked
     );
+}
+
+fn ids(values: &[&str]) -> FactValue {
+    FactValue::Array(values.iter().map(|value| FactItem::Id(id(value))).collect())
+}
+
+fn insert_facts(facts: &mut BTreeMap<String, Fact>, event: &Event, values: &[(&str, FactValue)]) {
+    for (key, value) in values {
+        facts.insert(
+            (*key).into(),
+            Fact {
+                value: value.clone(),
+                witness: event.witness.clone(),
+            },
+        );
+    }
+}
+
+fn admission_observation(attempt: &Attempt, time: u128) -> SubjectObservation {
+    let admitted = event(time + SECOND, Source::MongoMajority, "admitted");
+    let mut facts = BTreeMap::new();
+    insert_facts(
+        &mut facts,
+        &admitted,
+        &[
+            (
+                "admitted_operation_ref",
+                FactValue::Id(attempt.subject_ref.clone()),
+            ),
+            (
+                "admitted_resource_ref",
+                FactValue::Id(attempt.subject_ref.clone()),
+            ),
+            (
+                "admitted_request_sha256",
+                state(attempt.request_sha256.as_ref().unwrap().as_str()),
+            ),
+            (
+                "admission_receipt_sha256",
+                state(attempt.receipt_sha256.as_ref().unwrap().as_str()),
+            ),
+            (
+                "admitted_logical_key_sha256",
+                state(attempt.logical_key_sha256.as_ref().unwrap().as_str()),
+            ),
+            ("originating_fence", integer(1)),
+            ("managed_credential", FactValue::Bool(true)),
+            ("original_issuance_ref", state("original-issuance")),
+        ],
+    );
+    SubjectObservation {
+        subject_ref: attempt.subject_ref.clone(),
+        events: BTreeMap::from([("durable_admitted".into(), admitted)]),
+        measurements: BTreeMap::new(),
+        facts,
+    }
+}
+
+fn failed_observation(mut observed: SubjectObservation, time: u128) -> SubjectObservation {
+    let fencing = event(time + 2 * SECOND, Source::MongoMajority, "fencing");
+    let physical = event(time + 3 * SECOND, Source::K8sOperator, "physical");
+    let failed = event(time + 4 * SECOND, Source::MongoMajority, "failed");
+    let external = event(time + 6 * SECOND, Source::Runner, "external");
+    insert_facts(
+        &mut observed.facts,
+        &fencing,
+        &[
+            (
+                "rollback_operation_ref",
+                FactValue::Id(observed.subject_ref.clone()),
+            ),
+            ("home_release_required", FactValue::Bool(false)),
+            ("rollback_generation", integer(1)),
+        ],
+    );
+    insert_facts(
+        &mut observed.facts,
+        &physical,
+        &[("physical_generation", integer(1))],
+    );
+    observed.events.extend([
+        ("rollback_entered".into(), fencing),
+        ("pod_absence_confirmed".into(), physical),
+        ("failed_commit".into(), failed.clone()),
+        ("slot_release_commit".into(), failed.clone()),
+        ("external_settled".into(), external.clone()),
+    ]);
+    observed.measurements.insert(
+        "failed_to_settlement".into(),
+        measurement(failed, external, 2 * SECOND),
+    );
+    observed
+}
+
+fn attach(result: &mut OperationResult, mut record: Reconcile) {
+    record.row = result.sample.row;
+    result
+        .sample
+        .reconcile_ids
+        .push(record.reconcile_id.clone());
+    result.reconciliation.push(record);
+}
+
+fn add_failed_records(result: &mut OperationResult, observed: &SubjectObservation) {
+    use super::identity::set_value;
+    use super::settlement::obligations;
+    let subject = &observed.subject_ref;
+    let debts = set_value(&obligations(result, subject, observed).unwrap().ids);
+    let failed = &observed.events["failed_commit"];
+    for (domain, source, stages) in [
+        (
+            Domain::M,
+            Source::MongoMajority,
+            &[Stage::Before, Stage::Terminal, Stage::Settled][..],
+        ),
+        (
+            Domain::R,
+            Source::Runtime,
+            &[Stage::Before, Stage::Terminal, Stage::Settled][..],
+        ),
+        (
+            Domain::K,
+            Source::K8sOperator,
+            &[Stage::Before, Stage::Terminal, Stage::Settled][..],
+        ),
+        (
+            Domain::N,
+            Source::NyxidAudit,
+            &[Stage::Before, Stage::Followup, Stage::Settled][..],
+        ),
+        (
+            Domain::G,
+            Source::CmaegAudit,
+            &[Stage::Before, Stage::Settled][..],
+        ),
+    ] {
+        for &stage in stages {
+            let mut record = reconciliation(subject.as_str(), domain, stage, source);
+            let time = observed.events["external_settled"]
+                .at
+                .mono_ns
+                .unwrap()
+                .get()
+                - SECOND;
+            let witness = if domain == Domain::M && stage == Stage::Terminal {
+                failed.clone()
+            } else if domain == Domain::K && stage == Stage::Terminal {
+                observed.events["pod_absence_confirmed"].clone()
+            } else {
+                event(time, source, record.reconcile_id.as_str())
+            };
+            record.witness = witness.witness.clone();
+            let mut fields = match domain {
+                Domain::M => vec![
+                    ("owner_slots", integer(1)),
+                    ("owner_limit", integer(2)),
+                    ("retiring_homes", integer(0)),
+                    ("sandbox_state", state("Failed")),
+                    ("terminal_operation_ref", FactValue::Id(subject.clone())),
+                    ("terminal_resource_ref", FactValue::Id(subject.clone())),
+                    ("owner_slot_released", FactValue::Bool(true)),
+                    ("expected_debt_ids", debts.clone()),
+                    ("settled_debt_ids", debts.clone()),
+                ],
+                Domain::R => vec![
+                    ("runtime_present", FactValue::Bool(false)),
+                    ("live_pid_count", integer(0)),
+                    ("tool_pid_count", integer(0)),
+                ],
+                Domain::K => vec![
+                    ("live_compute_count", integer(0)),
+                    ("settled_debt_ids", ids(&[])),
+                ],
+                Domain::N => vec![
+                    ("settled_debt_ids", debts.clone()),
+                    ("original_issuance_ref", state("original-issuance")),
+                    ("retirement_disposition", state("Revoked")),
+                    ("retirement_receipt_ids", ids(&["retirement-receipt"])),
+                    ("issuance_ids", ids(&["original-issuance"])),
+                    ("issued_key_ref", state("original-key")),
+                    ("retired_key_ref", state("original-key")),
+                    ("active_key_ids", ids(&[])),
+                    ("reservation_ids", ids(&[])),
+                ],
+                Domain::G => vec![],
+            };
+            let empty: &[&str] = match domain {
+                Domain::M => &[
+                    "active_lease_ids",
+                    "unfinished_command_ids",
+                    "unsettled_debt_ids",
+                    "dead_letter_ids",
+                ],
+                Domain::R => &[
+                    "live_workspace_ids",
+                    "live_worktree_ids",
+                    "live_agent_home_ids",
+                    "staging_ids",
+                    "running_slot_ids",
+                ],
+                Domain::K => &["claim_ids", "sandbox_crd_ids", "pod_ids", "pvc_ids"],
+                Domain::N => &[],
+                Domain::G => &["active_binding_ids", "connection_ids", "consumer_ids"],
+            };
+            fields.extend(empty.iter().map(|key| (*key, ids(&[]))));
+            insert_facts(&mut record.facts, &witness, &fields);
+            if domain == Domain::N && stage == Stage::Followup {
+                let issuance = event(time - SECOND, Source::NyxidAudit, "actual-issuance");
+                insert_facts(
+                    &mut record.facts,
+                    &issuance,
+                    &[
+                        ("issuance_ids", ids(&["original-issuance"])),
+                        ("issued_key_ref", state("original-key")),
+                    ],
+                );
+            }
+            attach(result, record);
+        }
+    }
+}
+
+#[test]
+fn warm_requires_original_bundle_and_completed_first_conversation() {
+    let mut result = row(CreationVariant::WarmStandard);
+    let mut observed = admission_observation(&result.sample.attempts[0], 0);
+    let admitted = observed.events["durable_admitted"].clone();
+    insert_facts(
+        &mut observed.facts,
+        &admitted,
+        &[
+            ("admitted_claim_ref", state("claim")),
+            ("admitted_pod_ref", state("pod")),
+            ("admitted_pvc_ref", state("pvc")),
+            ("admitted_member_ref", state("member")),
+        ],
+    );
+    let started = event(2 * SECOND, Source::Runner, "prompt");
+    let finished = event(3 * SECOND, Source::Runner, "completed");
+    insert_facts(
+        &mut observed.facts,
+        &started,
+        &[("first_prompt_turn_ref", state("turn"))],
+    );
+    insert_facts(
+        &mut observed.facts,
+        &finished,
+        &[
+            ("completed_turn_ref", state("turn")),
+            ("first_prompt_outcome", state("completed")),
+            ("first_response_sha256", state(digest().as_str())),
+        ],
+    );
+    observed.events.extend([
+        ("first_prompt_started".into(), started.clone()),
+        ("first_prompt_completed".into(), finished),
+    ]);
+    result.sample.events.extend([
+        ("durable_admitted".into(), admitted),
+        ("first_prompt_started".into(), started),
+    ]);
+    result.sample.subject_observations.push(observed);
+    for stage in [Stage::Before, Stage::Settled] {
+        let mut kube = reconciliation("primary", Domain::K, stage, Source::K8sOperator);
+        insert_facts(
+            &mut kube.facts,
+            &event(0, Source::K8sOperator, "kube"),
+            &[
+                ("claim_ref", state("claim")),
+                ("pod_ref", state("pod")),
+                ("pvc_ref", state("pvc")),
+                ("claim_ids", ids(&["claim"])),
+                ("pod_ids", ids(&["pod"])),
+                ("pvc_ids", ids(&["pvc"])),
+                ("sandbox_crd_ids", ids(&["member"])),
+                ("bound_pvc_ids", ids(&["pvc"])),
+            ],
+        );
+        attach(&mut result, kube);
+    }
+    for (domain, source) in [
+        (Domain::M, Source::MongoMajority),
+        (Domain::R, Source::Runtime),
+    ] {
+        let mut record = reconciliation("primary", domain, Stage::Settled, source);
+        insert_facts(
+            &mut record.facts,
+            &event(4 * SECOND, source, "conversation"),
+            &[
+                ("first_prompt_turn_ref", state("turn")),
+                ("first_prompt_outcome", state("completed")),
+                ("conversation_sha256", state(digest().as_str())),
+                ("agent_state", state("Ready")),
+                ("turn_seq_count", integer(1)),
+            ],
+        );
+        attach(&mut result, record);
+    }
+    assert_eq!(verdict(&result, "original_admission"), Verdict::Pass);
+    assert_eq!(verdict(&result, "original_warm_bundle"), Verdict::Pass);
+    assert_eq!(verdict(&result, "first_conversation"), Verdict::Pass);
+    result.reconciliation[1]
+        .facts
+        .get_mut("pod_ref")
+        .unwrap()
+        .value = state("replacement");
+    result.reconciliation[1]
+        .facts
+        .get_mut("pod_ids")
+        .unwrap()
+        .value = ids(&["replacement"]);
+    assert_eq!(verdict(&result, "original_warm_bundle"), Verdict::Fail);
+    result.sample.subject_observations[0]
+        .facts
+        .get_mut("first_prompt_outcome")
+        .unwrap()
+        .value = state("failed");
+    assert_eq!(verdict(&result, "first_conversation"), Verdict::Fail);
+}
+
+#[test]
+fn failed_creation_rejects_omitted_debt_and_wrong_key_retirement() {
+    let mut result = row(CreationVariant::InstallFailure);
+    let observed = failed_observation(admission_observation(&result.sample.attempts[0], 0), 0);
+    result.sample.events = observed.events.clone();
+    result.sample.measurements = observed.measurements.clone();
+    result.sample.subject_observations.push(observed.clone());
+    add_failed_records(&mut result, &observed);
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Pass);
+    assert_eq!(verdict(&result, "exact_external_settlement"), Verdict::Pass);
+    let terminal = result
+        .reconciliation
+        .iter_mut()
+        .find(|r| r.authority == Domain::M && r.stage == Stage::Terminal)
+        .unwrap();
+    terminal.facts.get_mut("expected_debt_ids").unwrap().value = ids(&[]);
+    assert_eq!(verdict(&result, "local_atomic_release"), Verdict::Fail);
+    let issuer = result
+        .reconciliation
+        .iter_mut()
+        .find(|r| r.authority == Domain::N && r.stage == Stage::Followup)
+        .unwrap();
+    issuer.facts.get_mut("retired_key_ref").unwrap().value = state("other-key");
+    assert_eq!(verdict(&result, "exact_external_settlement"), Verdict::Fail);
+}
+
+fn replay_case(
+    variant: CreationVariant,
+    ordinal: usize,
+    directory: &std::path::Path,
+) -> OperationResult {
+    use crate::alv2::evidence::digest as sha;
+    let name = format!("replay-{}-{ordinal}", variant.label());
+    let mut result = row(variant);
+    result.sample.sample_id = id(&name);
+    result.sample.subjects = vec![subject(&name, SubjectRole::Primary)];
+    let first = attempt(&name, 1);
+    let mut retry = attempt(&name, 2);
+    retry
+        .logical_key_sha256
+        .clone_from(&first.logical_key_sha256);
+    retry.attempt_id = id("retry");
+    retry.witness = event(10 * SECOND, Source::Runner, &format!("{name}-retry")).witness;
+    let mut observed = admission_observation(&first, 0);
+    let admitted = observed.events["durable_admitted"].clone();
+    insert_facts(
+        &mut observed.facts,
+        &admitted,
+        &[("original_deadline_ns", state("30000000000"))],
+    );
+    let terminal_state = if variant.warm() { "Ready" } else { "Active" };
+    let retry_event = Event {
+        at: retry.witness.at.clone(),
+        witness: retry.witness.clone(),
+    };
+    insert_facts(
+        &mut observed.facts,
+        &retry_event,
+        &[
+            ("replay_2_operation_ref", state(&name)),
+            (
+                "replay_2_receipt_ref",
+                state(first.receipt_sha256.as_ref().unwrap().as_str()),
+            ),
+            ("replay_2_deadline_ns", state("30000000000")),
+            ("replay_2_resource_ref", state(&name)),
+            ("replay_2_state", state(terminal_state)),
+        ],
+    );
+    result.sample.attempts = vec![first, retry];
+    result.sample.subject_observations = vec![observed];
+    for (domain, source, stages) in [
+        (
+            Domain::M,
+            Source::MongoMajority,
+            &[Stage::Before, Stage::Terminal, Stage::Settled][..],
+        ),
+        (
+            Domain::R,
+            Source::Runtime,
+            &[Stage::Before, Stage::Settled][..],
+        ),
+        (
+            Domain::K,
+            Source::K8sOperator,
+            &[Stage::Before, Stage::Settled][..],
+        ),
+        (
+            Domain::N,
+            Source::NyxidAudit,
+            &[Stage::Before, Stage::Settled][..],
+        ),
+        (
+            Domain::G,
+            Source::CmaegAudit,
+            &[Stage::Before, Stage::Settled][..],
+        ),
+    ] {
+        for &stage in stages {
+            let mut rec = reconciliation(&name, domain, stage, source);
+            rec.sample_id = result.sample.sample_id.clone();
+            let witness = Event {
+                at: rec.witness.at.clone(),
+                witness: rec.witness.clone(),
+            };
+            if domain == Domain::M && stage == Stage::Terminal {
+                insert_facts(
+                    &mut rec.facts,
+                    &witness,
+                    &[
+                        ("terminal_operation_ref", state(&name)),
+                        ("terminal_resource_ref", state(&name)),
+                        ("terminal_receipt_ref", state(digest().as_str())),
+                        ("terminal_receipt_sha256", state(digest().as_str())),
+                        ("terminal_creation_state", state(terminal_state)),
+                        ("terminal_http_status", state("202")),
+                    ],
+                );
+            }
+            if domain == Domain::R && stage == Stage::Settled {
+                insert_facts(
+                    &mut rec.facts,
+                    &witness,
+                    &[
+                        ("applied_creation_effect_ids", ids(&["one-effect"])),
+                        ("creation_effect_operation_ref", state(&name)),
+                        ("unauthorized_state_changed", FactValue::Bool(false)),
+                    ],
+                );
+            }
+            attach(&mut result, rec);
+        }
+    }
+    let pin = |witness: &mut Witness| {
+        let bytes = witness.artifact.path.as_bytes();
+        let path = directory.join(&witness.artifact.path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        witness.artifact.sha256 = sha(bytes);
+    };
+    for attempt in &mut result.sample.attempts {
+        pin(&mut attempt.witness);
+    }
+    for obs in &mut result.sample.subject_observations {
+        for event in obs.events.values_mut() {
+            pin(&mut event.witness);
+        }
+        for fact in obs.facts.values_mut() {
+            pin(&mut fact.witness);
+        }
+    }
+    for rec in &mut result.reconciliation {
+        pin(&mut rec.witness);
+        for fact in rec.facts.values_mut() {
+            pin(&mut fact.witness);
+        }
+    }
+    for key in [
+        "same_logical_identity",
+        "original_deadline_preserved",
+        "terminal_receipt_identical",
+    ] {
+        result
+            .sample
+            .facts
+            .insert(key.into(), fact(FactValue::Bool(true), Source::Runner));
+    }
+    for key in [
+        "duplicate_effect_count",
+        "receipt_state_regressions",
+        "unauthorized_state_mutation_count",
+    ] {
+        result
+            .sample
+            .facts
+            .insert(key.into(), fact(integer(0), Source::Runtime));
+    }
+    result
+}
+
+#[test]
+fn creation_replay_groups_recompute_deadline_and_terminal_receipt() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut results = Vec::new();
+    for variant in [
+        CreationVariant::ReplayWarmCreate,
+        CreationVariant::ReplayColdCreate,
+    ] {
+        for ordinal in 1..=3 {
+            results.push(replay_case(variant, ordinal, temp.path()));
+        }
+    }
+    let check = |results: &[OperationResult]| {
+        validate_creation_replays(temp.path(), results)
+            .into_iter()
+            .map(|check| check.verdict)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(check(&results), [Verdict::Pass, Verdict::Pass]);
+    results[0].sample.subject_observations[0]
+        .facts
+        .get_mut("replay_2_deadline_ns")
+        .unwrap()
+        .value = state("30000000001");
+    assert_eq!(check(&results), [Verdict::Fail, Verdict::Pass]);
+    results[0].sample.subject_observations[0]
+        .facts
+        .get_mut("replay_2_deadline_ns")
+        .unwrap()
+        .value = state("30000000000");
+    results[3].sample.attempts[1].receipt_sha256 = Some(Sha::new("b".repeat(64)).unwrap());
+    assert_eq!(check(&results), [Verdict::Pass, Verdict::Fail]);
 }
