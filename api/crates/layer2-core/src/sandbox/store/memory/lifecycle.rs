@@ -102,7 +102,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
                 None,
                 format!("create:{}", sandbox.id),
                 MajorOpKind::ProvisionSandbox,
-                "in-memory".into(),
+                numbered::CREATE_ADMISSION_MEMBER.into(),
                 admitted_at_ms,
             )
             .ok_or(SandboxStoreError::Conflict)?;

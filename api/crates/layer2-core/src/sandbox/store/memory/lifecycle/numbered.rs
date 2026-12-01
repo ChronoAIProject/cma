@@ -1,5 +1,9 @@
 use super::*;
 use crate::sandbox::{lifecycle::OpExecPhase, WorkspaceStatus};
+use layer3_adapter::HomeVolumeRequest;
+
+/// The admission transaction reserves the operation before a worker owns it.
+pub(super) const CREATE_ADMISSION_MEMBER: &str = "in-memory";
 
 impl InMemorySandboxStore {
     /// Acquire the current numbered operation against the supplied store clock.
@@ -26,7 +30,14 @@ impl InMemorySandboxStore {
             return Ok(None);
         }
         let local = lease.owner_member == member;
-        if lease.lease_until_ms > now_ms {
+        let unassigned_create = lease.owner_member == CREATE_ADMISSION_MEMBER
+            && lease.op_kind == MajorOpKind::ProvisionSandbox
+            && lease.op_fence == 1
+            && lease.phase == OpExecPhase::Executing
+            && current.revision == 1
+            && current.runtime.is_none()
+            && current.lifecycle.home.is_none();
+        if lease.lease_until_ms > now_ms && (local || !unassigned_create) {
             return Ok(local.then(|| current.clone()));
         }
         let next = if local {
@@ -77,6 +88,119 @@ impl InMemorySandboxStore {
         save_record!(state, sandboxes, id, expected_revision, proposed)
     }
 
+    /// Record possible dispatch before leaving the exact numbered Create lease.
+    pub fn record_numbered_cold_dispatch(
+        &self,
+        id: &SandboxId,
+        lease: &ActiveOpLease,
+        home: Option<&HomeVolumeRequest>,
+        now_ms: i64,
+    ) -> Result<(), SandboxStoreError> {
+        let mut state = self.lock();
+        let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+        if lease.op_kind != MajorOpKind::ProvisionSandbox
+            || !holds_execution(sandbox, lease, now_ms)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if let Some(request) = home {
+            if sandbox.lifecycle.home.as_ref().is_none_or(|stored| {
+                stored.request != *request || stored.released || stored.receipt.is_some()
+            }) {
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        let dispatch = state
+            .sandbox_numbered_cold_dispatch
+            .entry(cold_dispatch_key(id, lease))
+            .or_default();
+        match home {
+            Some(request) if dispatch.1.as_ref().is_none_or(|stored| stored == request) => {
+                dispatch.1 = Some(request.clone());
+            }
+            Some(_) => return Err(SandboxStoreError::Conflict),
+            None => dispatch.0 = true,
+        }
+        Ok(())
+    }
+
+    /// Persist Phase R1 for the exact attempt before any rollback effects.
+    pub fn mark_numbered_sandbox_rollback(
+        &self,
+        id: &SandboxId,
+        lease: &ActiveOpLease,
+        attempt: u32,
+        now_ms: i64,
+    ) -> Result<bool, SandboxStoreError> {
+        let mut state = self.lock();
+        let Some(current) = state.sandboxes.get_mut(id) else {
+            return Ok(false);
+        };
+        if lease.phase != OpExecPhase::Executing
+            || Some(lease) != current.in_flight_operation()
+            || current.work.attempts != attempt
+            || now_ms >= lease.lease_until_ms
+        {
+            return Ok(false);
+        }
+        let mut rollback = lease.clone();
+        rollback.phase = OpExecPhase::FencingRollback;
+        current.hydrate_operation_lease(Some(rollback));
+        Ok(true)
+    }
+
+    /// Read dispatch evidence only for the current, live rollback authority.
+    pub fn numbered_cold_dispatch_for_rollback(
+        &self,
+        id: &SandboxId,
+        lease: &ActiveOpLease,
+        now_ms: i64,
+    ) -> Result<(bool, Option<HomeVolumeRequest>), SandboxStoreError> {
+        let state = self.lock();
+        let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+        if lease.op_kind != MajorOpKind::ProvisionSandbox
+            || lease.phase != OpExecPhase::FencingRollback
+            || Some(lease) != sandbox.in_flight_operation()
+            || now_ms >= lease.lease_until_ms
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(state
+            .sandbox_numbered_cold_dispatch
+            .get(&cold_dispatch_key(id, lease))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// Record the retry from the current executing attempt under the same lease.
+    pub fn schedule_numbered_sandbox_retry(
+        &self,
+        id: &SandboxId,
+        lease: &ActiveOpLease,
+        attempt: u32,
+        now_ms: i64,
+        ready_at_ms: i64,
+    ) -> Result<bool, SandboxStoreError> {
+        let mut state = self.lock();
+        let Some(current) = state.sandboxes.get_mut(id) else {
+            return Ok(false);
+        };
+        if !holds_execution(current, lease, now_ms)
+            || current.work.attempts != attempt
+            || ready_at_ms < now_ms
+            || ready_at_ms > lease.deadline_at_ms
+        {
+            return Ok(false);
+        }
+        let milliseconds = u64::try_from(ready_at_ms).map_err(|_| SandboxStoreError::Conflict)?;
+        let ready_at = std::time::SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_millis(milliseconds))
+            .ok_or(SandboxStoreError::Conflict)?;
+        current.work.attempts = attempt.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+        current.work.ready_at = crate::rfc3339_at(ready_at);
+        Ok(true)
+    }
+
     /// Publish the exact current operation's terminal aggregate and status event together.
     pub fn publish_numbered_sandbox_success(
         &self,
@@ -110,6 +234,7 @@ impl InMemorySandboxStore {
         };
         let at = proposed.updated_at.clone();
         let id = proposed.id.clone();
+        let dispatch = cold_dispatch_key(&id, current_lease);
         let mut candidate = state.clone();
         for workspace in workspaces {
             if !matches!(
@@ -165,9 +290,14 @@ impl InMemorySandboxStore {
         }
         save_record!(candidate, sandboxes, id.clone(), claimed.revision, proposed)?;
         append_sandbox_event(&mut candidate, &id, at, event)?;
+        candidate.sandbox_numbered_cold_dispatch.remove(&dispatch);
         *state = candidate;
         Ok(())
     }
+}
+
+fn cold_dispatch_key(id: &SandboxId, lease: &ActiveOpLease) -> (SandboxId, String, u64) {
+    (id.clone(), lease.op_id.clone(), lease.originating_fence())
 }
 
 fn holds_execution(current: &Sandbox, lease: &ActiveOpLease, now_ms: i64) -> bool {
@@ -242,6 +372,15 @@ mod tests {
             .unwrap()
             .unwrap();
         let successor_lease = successor.in_flight_operation().unwrap();
+        assert_eq!(
+            store.record_numbered_cold_dispatch(
+                &provisioning.id,
+                &lease,
+                None,
+                lease.lease_until_ms
+            ),
+            Err(SandboxStoreError::Conflict)
+        );
         assert_eq!(successor_lease.op_fence, lease.op_fence + 1);
         assert_eq!(successor_lease.op_id, lease.op_id);
         assert_eq!(
