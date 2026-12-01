@@ -1,14 +1,108 @@
 use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::ids::WorkspaceId;
-use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::ids::{AgentId, WorkspaceId, WorktreeId};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus};
 
 use super::{Agent, Sandbox, SandboxStoreError, Workspace};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
 pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
+
+#[derive(Clone)]
+pub(super) struct WorkspaceEffectState {
+    pub(super) lease: ActiveOpLease,
+    pub(super) originating_fence: u64,
+    pub(super) target: Option<WorkspaceEffectTarget>,
+    pub(super) agents: Vec<AgentId>,
+    pub(super) worktrees: Vec<WorktreeId>,
+}
+
+impl WorkspaceEffectState {
+    pub(super) fn admitted(
+        previous: Option<&Self>,
+        workspace: &Workspace,
+        kind: MajorOpKind,
+        at: i64,
+    ) -> Result<Self, SandboxStoreError> {
+        let operation = match kind {
+            MajorOpKind::CreateWorkspace => format!("workspace:{}:create", workspace.id),
+            MajorOpKind::RemoveWorkspace => {
+                format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        let mut lease = ActiveOpLease::successor(
+            previous.map(|state| &state.lease),
+            operation,
+            kind,
+            "workspace-admission".into(),
+            at,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        lease.lease_until_ms = at;
+        Ok(Self {
+            originating_fence: lease.op_fence,
+            lease,
+            target: None,
+            agents: Vec::new(),
+            worktrees: Vec::new(),
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct WorkspaceEffectTarget {
+    runtime: String,
+    generation: u64,
+    boot: String,
+    home: String,
+}
+
+impl WorkspaceEffectTarget {
+    pub(super) fn from_parent(
+        workspace: &Workspace,
+        parent: &Sandbox,
+    ) -> Result<Self, SandboxStoreError> {
+        if workspace.sandbox_id != parent.id
+            || workspace.owner != parent.owner
+            || !parent.credential.delivered
+            || parent.lifecycle.checkpoint_capture.is_some()
+            || parent.retirement_archive_pending()
+            || (parent.status != SandboxStatus::Active
+                && !workspace.profile_bootstrap_is_ready(parent))
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| {
+                *generation > 0 && *generation == parent.lifecycle.runtime_generation_high_water
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let boot = runtime
+            .boot_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let home = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(SandboxStoreError::Conflict)?
+            .identity()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(Self {
+            runtime: runtime.runtime_id.clone(),
+            generation,
+            boot: boot.clone(),
+            home,
+        })
+    }
+}
 
 impl Workspace {
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
