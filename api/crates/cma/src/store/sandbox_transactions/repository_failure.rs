@@ -14,6 +14,8 @@ use super::super::sandbox_mongo::record_bson;
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
+use crate::store::native_retirement_action::REVIEWED_RECEIPT_FIELD;
+use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
 
 pub(super) async fn settle(
     store: &MongoSandboxStore,
@@ -409,9 +411,10 @@ async fn find(
 }
 
 impl MongoSandboxStore {
-    pub(in crate::store) async fn confirm_retirement_seal(
+    pub(crate) async fn confirm_retirement_seal(
         &self,
         outcome: RetirementOutcome,
+        reviewed: Option<&ReviewedRetirementReceipt>,
     ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
         let (receipt, mut filter) = match &outcome {
             RetirementOutcome::Sealed(receipt) | RetirementOutcome::Replayed(receipt) => (
@@ -431,6 +434,12 @@ impl MongoSandboxStore {
             "owner_slot_released": true,
             "retirement_seal.receipt": record_bson(receipt).map_err(SandboxStoreError::Corrupt)?,
         });
+        if let Some(reviewed) = reviewed {
+            filter.insert(
+                REVIEWED_RECEIPT_FIELD,
+                record_bson(reviewed).map_err(SandboxStoreError::Corrupt)?,
+            );
+        }
         let Some(row) = self
             .sandboxes
             .find_one(filter)
@@ -440,6 +449,9 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
+        if reviewed.is_some() {
+            read_sandbox(&row)?;
+        }
         let lease = mongodb::bson::deserialize_from_document(
             row.get_document("op_lease")
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?

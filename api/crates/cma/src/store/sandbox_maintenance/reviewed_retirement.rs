@@ -18,15 +18,15 @@ use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::lifecycle_execution::load_sandbox_agents;
-use crate::store::native_retirement_action::retryable_body_error;
+use crate::store::native_retirement_action::{
+    retryable_body_error, REVIEWED_RECEIPT_FIELD as RECEIPT_FIELD,
+};
 use crate::store::sandbox_mongo::{
     commit_transaction, CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 use crate::store::sandbox_transactions::atomic_retire::{seal_in_transaction, Seal};
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-
-const RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 
 enum Candidate {
     Eligible,
@@ -409,14 +409,15 @@ impl MongoSandboxStore {
                         let ReviewedRetirementOutcome::Accepted(review) = &outcome else {
                             return Err(SandboxStoreError::Conflict);
                         };
-                        let matched = self.sandboxes.find_one(doc! {
-                            "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
-                            "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt).map_err(unavailable)?,
-                            RECEIPT_FIELD: mongodb::bson::serialize_to_document(review).map_err(unavailable)?,
-                            "owner_slot_released": true, "status": { "$in": ["retiring", "retired"] },
-                        }).read_concern(mongodb::options::ReadConcern::majority())
-                            .await.map_err(unavailable)?.ok_or_else(|| unavailable(error))?;
-                        seal = replay_seal(&matched, &read_sandbox(&matched)?, &receipt.op_id)?;
+                        let confirmed = self
+                            .confirm_retirement_seal(
+                                RetirementOutcome::Replayed(receipt.clone()),
+                                Some(review),
+                            )
+                            .await?
+                            .ok_or_else(|| unavailable(error))?;
+                        seal = matches!(confirmed, RetirementOutcome::Replayed(_))
+                            .then_some(confirmed);
                     }
                     CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
                         return Err(unavailable(error))

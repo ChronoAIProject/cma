@@ -26,6 +26,7 @@ use super::sandbox_mongo::{
 };
 
 pub(super) const FIELD: &str = "native_retirement_action_v1";
+pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(crate) mod capture;
 mod child_write;
 mod parent_write;
@@ -444,7 +445,7 @@ impl MongoSandboxStore {
         let outcome = self
             .retirement_transaction(
                 async |tx| seal_in_transaction(self, tx, request).await,
-                async |result| self.confirm_retirement_seal(result).await,
+                async |result| self.confirm_retirement_seal(result, None).await,
             )
             .await?;
         if matches!(

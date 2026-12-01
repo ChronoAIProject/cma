@@ -16,6 +16,7 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
         RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
     };
     use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::reviewed_retirement::ReviewedRetirementReceipt;
     use mongodb::bson::{doc, Document};
     use mongodb::options::ClientOptions;
     use mongodb::Client;
@@ -89,7 +90,42 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                 replayed,
             );
             assert_eq!(wakes.len(), 2);
-            assert_eq!(wakes[1], (sandbox.id.clone(), replayed));
+            assert_eq!(wakes[1], (sandbox.id.clone(), replayed.clone()));
+
+            let reviewed = ReviewedRetirementReceipt {
+                batch_sha256: "a".repeat(64),
+                member_sha256: "b".repeat(64),
+                guard_sha256: "c".repeat(64),
+                sandbox_id: sandbox.id.clone(),
+                accepted_revision: sandbox.revision + 1,
+                event_sequence: 1,
+            };
+            assert_eq!(
+                store
+                    .confirm_retirement_seal(replayed.clone(), Some(&reviewed))
+                    .await
+                    .unwrap(),
+                None,
+            );
+            parents.update_one(parent, doc! { "$set": {
+                "reviewed_retirement_v1": mongodb::bson::serialize_to_document(&reviewed).unwrap(),
+            }}).await.unwrap();
+            assert_eq!(
+                store
+                    .confirm_retirement_seal(replayed.clone(), Some(&reviewed))
+                    .await
+                    .unwrap(),
+                Some(replayed.clone()),
+            );
+            let mut another_batch = reviewed.clone();
+            another_batch.batch_sha256 = "d".repeat(64);
+            assert_eq!(
+                store
+                    .confirm_retirement_seal(replayed.clone(), Some(&another_batch))
+                    .await
+                    .unwrap(),
+                None,
+            );
             let target = RetireTarget {
                 sandbox_id: &sandbox.id,
                 owner: &sandbox.owner,
@@ -109,6 +145,13 @@ pub(super) async fn exercise_retirement_commit_uncertainty() {
                     .await
                     .unwrap(),
                 RetirementOutcome::Retired { .. }
+            ));
+            assert!(matches!(
+                store
+                    .confirm_retirement_seal(replayed, Some(&reviewed))
+                    .await
+                    .unwrap(),
+                Some(RetirementOutcome::Retired { .. })
             ));
         } else {
             assert!(result.is_err());
