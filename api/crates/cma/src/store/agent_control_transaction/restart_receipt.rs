@@ -8,14 +8,85 @@ use layer2_core::sandbox::{
 use layer2_core::OperationClaim;
 use layer3_adapter::{AgentOpenRequest, RuntimeStatusRequest};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, Document};
-use mongodb::Collection;
+use mongodb::{options::ReadConcern, Collection};
 use sha2::{Digest, Sha256};
 
 use crate::store::{
+    agent_worker_transaction::restart_ready::CONNECTION_FIELD,
+    agents::read_agent,
     durability::majority_collection,
     operation::OPERATIONS,
     sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION},
+    sandboxes::read_sandbox,
 };
+
+const HISTORICAL_RUNTIME: &str = "restart_runtime";
+
+pub(in crate::store) async fn load_restart_connection(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+) -> Result<Option<AgentOpenRequest>, SandboxStoreError> {
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    // Read the attachment and its parent at the same point in time so rotation
+    // cannot supply runtime authority from a different Sandbox revision.
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    let row = store
+        .agents
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
+        .await
+        .map_err(unavailable)?
+        .ok_or(SandboxStoreError::NotFound)?;
+    if read_agent(&row)? != *agent {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let Some(value) = row.get(CONNECTION_FIELD) else {
+        return Ok(None);
+    };
+    if !value
+        .as_document()
+        .is_some_and(|open| open.contains_key(HISTORICAL_RUNTIME))
+    {
+        return decode_recorded_open(value, agent, None).map(Some);
+    }
+    let parent = store
+        .sandboxes
+        .find_one(doc! {"_id": agent.sandbox_id.as_str(), "owner": agent.owner.as_str()})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
+        .await
+        .map_err(unavailable)?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let sandbox = read_sandbox(&parent)?;
+    let binding = sandbox
+        .runtime
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::Conflict)?;
+    let retained = AgentRuntimeLineage {
+        sandbox_id: sandbox.id,
+        generation: binding
+            .provision_generation
+            .ok_or(SandboxStoreError::Conflict)?,
+        boot_id: binding.boot_id.clone().ok_or(SandboxStoreError::Conflict)?,
+        home_identity: home
+            .identity()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+    };
+    decode_recorded_open(value, agent, Some(&retained)).map(Some)
+}
 
 pub(super) fn records(store: &MongoSandboxStore) -> Collection<Document> {
     majority_collection(
@@ -143,7 +214,7 @@ pub(super) fn decode_recorded_open(
 ) -> Result<AgentOpenRequest, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("stored Agent restart Open is invalid".into());
     let mut document = value.as_document().ok_or_else(invalid)?.clone();
-    if let Some(authority) = document.remove("restart_runtime") {
+    if let Some(authority) = document.remove(HISTORICAL_RUNTIME) {
         let authority = authority.as_document().ok_or_else(invalid)?;
         let boot = authority.get_str("boot_id").map_err(|_| invalid())?;
         let runtime: RuntimeStatusRequest = mongodb::bson::deserialize_from_document(
@@ -160,13 +231,16 @@ pub(super) fn decode_recorded_open(
             || !boot
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || retained.is_some_and(|retained| {
-                runtime.generation != retained.generation
-                    || runtime.home_identity != retained.home_identity
-                    || boot != retained.boot_id
-            })
         {
             return Err(invalid());
+        }
+        if retained.is_none_or(|retained| {
+            retained.sandbox_id != agent.sandbox_id
+                || runtime.generation != retained.generation
+                || runtime.home_identity != retained.home_identity
+                || boot != retained.boot_id
+        }) {
+            return Err(SandboxStoreError::Conflict);
         }
     }
     let open: AgentOpenRequest =
@@ -251,7 +325,12 @@ mod tests {
             },
             Some("retained-conversation".into()),
         );
-        let mut historical = mongodb::bson::serialize_to_document(&open).unwrap();
+        let current = mongodb::bson::serialize_to_document(&open).unwrap();
+        assert_eq!(
+            decode_recorded_open(&Bson::Document(current.clone()), &agent, None).unwrap(),
+            open
+        );
+        let mut historical = current;
         historical.insert(
             "restart_runtime",
             doc! {
@@ -263,21 +342,41 @@ mod tests {
                 "boot_id": &retained.boot_id,
             },
         );
-        let decoded =
-            decode_recorded_open(&Bson::Document(historical.clone()), &agent, Some(&retained))
-                .unwrap();
+        let historical = Bson::Document(historical);
+        let decoded = decode_recorded_open(&historical, &agent, Some(&retained)).unwrap();
         assert_eq!(decoded, open);
         assert_eq!(
             AgentProcessAction::Open.incarnation(agent.id.as_str(), &decoded.operation_id),
             Some(2)
         );
 
-        historical
-            .get_document_mut("restart_runtime")
-            .unwrap()
-            .insert("boot_id", "c".repeat(32));
-        assert!(
-            decode_recorded_open(&Bson::Document(historical), &agent, Some(&retained)).is_err()
-        );
+        let stale_lineages = [
+            AgentRuntimeLineage {
+                sandbox_id: layer2_core::SandboxId("sbx_other".into()),
+                ..retained.clone()
+            },
+            AgentRuntimeLineage {
+                boot_id: "c".repeat(32),
+                ..retained.clone()
+            },
+            AgentRuntimeLineage {
+                generation: retained.generation + 1,
+                ..retained.clone()
+            },
+            AgentRuntimeLineage {
+                home_identity: "b".repeat(43),
+                ..retained
+            },
+        ];
+        assert!(matches!(
+            decode_recorded_open(&historical, &agent, None),
+            Err(SandboxStoreError::Conflict)
+        ));
+        for stale in &stale_lineages {
+            assert!(matches!(
+                decode_recorded_open(&historical, &agent, Some(stale)),
+                Err(SandboxStoreError::Conflict)
+            ));
+        }
     }
 }
