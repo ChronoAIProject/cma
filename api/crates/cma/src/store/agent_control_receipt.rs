@@ -388,8 +388,7 @@ impl OwnerStopAcknowledgement {
 
     /// Add the receipt to the update that settles this operation under its live fence.
     pub(crate) fn settlement_fields(&self) -> Result<Document, SandboxStoreError> {
-        let acknowledgement =
-            record_bson(self).map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let acknowledgement = record_bson(self).map_err(SandboxStoreError::Corrupt)?;
         Ok(doc! {(OWNER_STOP_ACKNOWLEDGEMENT): acknowledgement})
     }
 }
@@ -526,21 +525,13 @@ fn read_owner_stop_acknowledgement(
     };
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(raw_lease.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let completed_at = layer2_core::seconds_from_rfc3339(&evidence.stop.completed_at);
     if agent
         .requested_stop_reason
         .as_ref()
         .or(agent.stop_reason.as_ref())
         != Some(&AgentStopReason::Owner)
         || (agent.status == AgentStatus::Stopped
-            && completed_at
-                .zip(
-                    agent
-                        .stopped_at
-                        .as_deref()
-                        .and_then(layer2_core::seconds_from_rfc3339),
-                )
-                .is_none_or(|(completed, stopped)| completed > stopped))
+            && agent.stopped_at.as_deref() != Some(evidence.stop.completed_at.as_str()))
         || OwnerStopAcknowledgement::from_effect(
             agent,
             &lease,
