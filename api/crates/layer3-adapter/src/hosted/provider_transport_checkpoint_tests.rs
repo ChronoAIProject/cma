@@ -245,3 +245,167 @@ fn former_archive_tags_are_refused_before_hosted_dispatch() {
         assert!(error.to_string().contains("unknown variant"), "{error}");
     }
 }
+
+#[tokio::test]
+async fn v4_hosted_public_agent_receipts_validate_home_before_attachment_publication() {
+    use super::super::super::super::open::{attachment_settings, open_fixture};
+    use super::super::runtime_fixture::{assert_acknowledged_cursor, serve_response};
+    use crate::hosted::provider_http::serve_retained_attachment;
+    use crate::wire::v4::{
+        ControlResponse, PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt,
+    };
+    use crate::wire::{FencedReceipt, FencedRequest};
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fixture = Fixture::start(
+            Mode::Forward(listener.local_addr().unwrap()),
+            NativeRuntimeTransport::KubernetesPortforward,
+        )
+        .await;
+        let transport = &fixture.transport;
+        let RuntimeDiscovery::AgentSandbox(client) = &transport.client else {
+            panic!("expected native discovery");
+        };
+        let hosted = CodexAdapter::with_backend(
+            AgentSandboxBackend::new(client.as_ref().clone(), transport.clone()),
+            CodexSandboxSpec::default(),
+        );
+        let handle = handle();
+        let (mut open, mut opened) = open_fixture();
+        let mut provenance = open.provenance.clone().unwrap();
+        let spec = SandboxSpec {
+            sandbox_id: provenance.runtime.sandbox_id.clone(),
+            ..SandboxSpec::default()
+        };
+        let digest = hosted
+            .hosted()
+            .bind_bootstrap_fixture(&handle, &spec, provenance.runtime.generation)
+            .await
+            .unwrap();
+        transport
+            .bind_native_runtime(&handle, &provenance.runtime.sandbox_id, &digest)
+            .await
+            .unwrap();
+        let token = fixture.endpoint().await.control_token().unwrap().to_owned();
+        opened.receipt.resources.worktree_path = "/home/cma/workspace/.worktrees/worktree".into();
+        opened.receipt.resources.home = "/home/cma/.cma/agents/agent-1/home".into();
+        let stream = uuid::Uuid::from_u128(1);
+        let prepare = FencedRequest::new_v4(
+            7,
+            PrepareAgentResourcesPayload {
+                rt_op_id: open.request.rt_op_id.clone(),
+                credential: crate::wire::v4::CredentialPlan {
+                    value: crate::RuntimeCredential::new("fixture"),
+                    custody_generation: Some(1),
+                    github_route: None,
+                },
+                resources: open.request.resources.clone(),
+                conversation_id: opened.receipt.conversation_id.clone(),
+                launch: open.request.launch.clone(),
+            },
+            provenance.clone(),
+        );
+        let prepared = FencedReceipt::new(
+            7,
+            PrepareAgentResourcesReceipt {
+                rt_op_id: prepare.request.rt_op_id.clone(),
+                resources: opened.receipt.resources.clone(),
+                conversation_id: opened.receipt.conversation_id.clone(),
+                output_stream_id: stream,
+            },
+        );
+        provenance.originating_fence = 8;
+        open.authority_fence = 8;
+        open.provenance = Some(provenance.clone());
+        open.request.rt_op_id = "d".repeat(64);
+        let mut foreign_home = opened.clone();
+        foreign_home.authority_fence = 8;
+        foreign_home
+            .receipt
+            .rt_op_id
+            .clone_from(&open.request.rt_op_id);
+        foreign_home.receipt.resources.branch = format!("cma/worktree-{}", open.request.rt_op_id);
+        foreign_home.receipt.resources.home.insert_str(0, "/other");
+        let mut next_prepare = prepare.clone();
+        next_prepare.authority_fence = 9;
+        provenance.originating_fence = 9;
+        next_prepare.provenance = Some(provenance);
+        next_prepare.request.rt_op_id = "e".repeat(64);
+        let mut foreign_worktree = prepared.clone();
+        foreign_worktree.authority_fence = 9;
+        foreign_worktree
+            .receipt
+            .rt_op_id
+            .clone_from(&next_prepare.request.rt_op_id);
+        foreign_worktree
+            .receipt
+            .resources
+            .worktree_path
+            .insert_str(0, "/other");
+        let prepare_reply =
+            |reply| serde_json::to_value(ControlResponse::PrepareAgentResources(reply)).unwrap();
+        let original = opened.receipt;
+        let seed = original.clone();
+        let server = tokio::spawn(async move {
+            serve_response(&listener, &prepare_reply(prepared)).await;
+            let socket = serve_retained_attachment(&listener, &token, &seed, stream, true).await;
+            serve_response(&listener, &serde_json::to_value(foreign_home).unwrap()).await;
+            serve_response(&listener, &prepare_reply(foreign_worktree)).await;
+            socket
+        });
+
+        hosted
+            .prepare_agent_resources(&handle, &prepare)
+            .await
+            .unwrap();
+        let key = (handle.clone(), original.resources.agent_id.clone());
+        let conversation = original.conversation_id.0.as_ref();
+        let (updates, mut received) = tokio::sync::mpsc::channel(8);
+        let _attachment = transport
+            .attach_agent(
+                &handle,
+                &key.1,
+                7,
+                conversation,
+                &original.resources.worktree_path,
+                attachment_settings(),
+                updates,
+            )
+            .await
+            .unwrap();
+        for cursor in 1..=3 {
+            assert_acknowledged_cursor(&mut received, stream, cursor).await;
+        }
+        let (identity, pin) = transport
+            .attachment_identity(&key, 7, conversation)
+            .await
+            .unwrap();
+        let original_pin = pin.unwrap();
+        let bridge = transport.state.lock().await.links[&key].bridge.clone();
+        let mut progress = bridge.output_progress().await.unwrap();
+        drop(progress.wait_for(|cursor| *cursor == 3).await.unwrap());
+        assert!(matches!(
+            hosted.open_agent_complete(&handle, &open).await,
+            Err(AdapterError::Rejected(_))
+        ));
+        assert!(matches!(
+            hosted.prepare_agent_resources(&handle, &next_prepare).await,
+            Err(AdapterError::Rejected(_))
+        ));
+        let (after, pin) = transport
+            .attachment_identity(&key, 7, conversation)
+            .await
+            .unwrap();
+        assert_eq!(after, identity);
+        assert!(Arc::ptr_eq(&original_pin, &pin.unwrap()));
+        assert!(Arc::ptr_eq(
+            &bridge,
+            &transport.state.lock().await.links[&key].bridge
+        ));
+        assert_eq!(*progress.borrow(), 3);
+        drop(server.await.unwrap());
+    })
+    .await
+    .unwrap();
+}
