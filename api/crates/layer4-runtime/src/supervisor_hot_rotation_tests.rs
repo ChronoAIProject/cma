@@ -3,18 +3,20 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::{Body, Bytes};
-use axum::http::{header, HeaderMap};
+use axum::body::{to_bytes, Body, Bytes};
+use axum::http::{header, HeaderMap, Request};
 use axum::routing::post;
 use axum::Router;
-use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
-use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential,
-    WorkspaceRequest, WorkspaceSource, WorktreeRequest,
+use layer3_adapter::wire::v4::{
+    ControlRequest, ControlResponse, CredentialPlan, MutationProvenance, RotateCredentialPayload,
+    RuntimeIdentity,
 };
+use layer3_adapter::wire::FencedRequest;
+use layer3_adapter::{AgentLaunch, AgentSlot, RuntimeCredential};
 use tokio::sync::{mpsc, Mutex};
+use tower::ServiceExt as _;
 
-use super::{Phase, RuntimeConfig, Supervisor, SupervisorBoundary};
+use super::{indexed_tests::fixture::retained_config, Phase, Supervisor, SupervisorBoundary};
 use crate::bridge::{Bridge, Outbound};
 
 struct FixtureRoot(std::path::PathBuf);
@@ -33,18 +35,40 @@ impl Drop for Server {
     }
 }
 
-async fn rotate(supervisor: &Supervisor, generation: u64, value: &str) -> ResponseFrame {
-    tokio::time::timeout(
-        Duration::from_secs(2),
-        supervisor.dispatch(RequestFrame::Credential(CredentialFrame {
-            operation_id: format!("hot-rotation-{generation}"),
-            value: RuntimeCredential::new(value),
-            custody_generation: Some(generation),
-            github_route: None,
-        })),
-    )
-    .await
-    .expect("credential delivery must not wait for an upstream stream to finish")
+async fn rotate(
+    router: &Router,
+    runtime: &RuntimeIdentity,
+    fence: u64,
+    generation: u64,
+    value: &str,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    let frame = ControlRequest::RotateCredential(FencedRequest::new_v4(
+        fence,
+        RotateCredentialPayload {
+            rt_op_id: format!("{fence:064x}"),
+            credential: CredentialPlan {
+                value: RuntimeCredential::new(value),
+                custody_generation: Some(generation),
+                github_route: None,
+            },
+        },
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: runtime.clone(),
+            workspace_id: None,
+        },
+    ));
+    let request = Request::post("/runtime/control")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&frame).unwrap()))
+        .unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(2), router.clone().oneshot(request))
+        .await
+        .expect("credential delivery must not wait for an upstream stream to finish")
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 16_384).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
 }
 
 async fn echo(
@@ -62,74 +86,31 @@ async fn echo(
     );
 }
 
-async fn open_echo(supervisor: &Supervisor, config: &RuntimeConfig) -> Arc<Bridge> {
-    let ResponseFrame::PrepareWorkspace(workspace) = supervisor
-        .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-            "workspace:wks_rotation:prepare:v1",
-            "wks_rotation",
-            "project",
-            WorkspaceSource::Init,
-        )))
-        .await
-    else {
-        panic!("fixture Workspace preparation failed")
+async fn open_echo(supervisor: &Supervisor) -> Arc<Bridge> {
+    let config = &supervisor.config;
+    let launch = AgentLaunch {
+        operation_id: "a".repeat(64),
+        request_sha256: "b".repeat(64),
+        agent_id: AgentSlot::new("agent-1"),
+        cwd: config.home.to_str().unwrap().into(),
+        home: config.home.to_str().unwrap().into(),
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            "while IFS= read -r line; do printf '%s\\n' \"$line\"; done".into(),
+        ],
+        env: Default::default(),
     };
-    let ResponseFrame::AddWorktree(worktree) = supervisor
-        .dispatch(RequestFrame::AddWorktree(FencedRequest::new(
-            1,
-            WorktreeRequest::new(
-                "worktree:project:agent-1:add:v1",
-                "project",
-                "agent-1",
-                workspace.resolved_commit,
-            ),
-        )))
-        .await
-    else {
-        panic!("fixture Worktree preparation failed")
-    };
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::MaterializeAgentHome(FencedRequest::new(
-                1,
-                AgentHomePlan {
-                    operation_id: "agent:agent-1:home:create:v1".into(),
-                    request_sha256: "a".repeat(64),
-                    agent_id: AgentSlot::new("agent-1"),
-                    files: Vec::new(),
-                    symlinks: Vec::new(),
-                    skills: Vec::new(),
-                },
-            )))
-            .await,
-        ResponseFrame::MaterializeAgentHome(_)
-    ));
-    let opened = supervisor
-        .dispatch(RequestFrame::OpenAgent(FencedRequest::new(
-            1,
-            AgentLaunch {
-                operation_id: "agent:agent-1:open:v1".into(),
-                request_sha256: "b".repeat(64),
-                agent_id: AgentSlot::new("agent-1"),
-                cwd: worktree.receipt.path,
-                home: config.agent_home("agent-1").to_string_lossy().into_owned(),
-                program: "/bin/sh".into(),
-                args: vec![
-                    "-c".into(),
-                    "while IFS= read -r line; do printf '%s\\n' \"$line\"; done".into(),
-                ],
-                env: Default::default(),
-            },
-        )))
-        .await;
-    assert!(matches!(opened, ResponseFrame::OpenAgent(_)), "{opened:?}");
-    supervisor.bridge("agent-1").await.unwrap()
+    supervisor.start_bridge_for_test(launch).await.unwrap()
 }
 
 #[tokio::test]
 async fn hot_credential_rotation_preserves_open_stream_process_and_conversation() {
     let root = FixtureRoot(
-        std::env::temp_dir().join(format!("cma-hot-rotation-{}", uuid::Uuid::new_v4())),
+        std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-hot-rotation-{}", uuid::Uuid::new_v4())),
     );
     let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let upstream_url = format!("http://{}", upstream.local_addr().unwrap());
@@ -160,24 +141,35 @@ async fn hot_credential_rotation_preserves_open_stream_process_and_conversation(
     }));
     let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let proxy_bind = reserved.local_addr().unwrap();
-    let mut config = RuntimeConfig::for_test(root.0.join("home"));
+    let mut config = retained_config(&root.0);
     config.model_proxy = Some(crate::config::ProxyConfig {
         bind: proxy_bind,
         upstream: upstream_url,
         role: "model",
     });
     drop(reserved);
-    let supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
+    let supervisor = Supervisor::start(config, SupervisorBoundary::default())
+        .await
+        .unwrap();
+    let runtime = RuntimeIdentity {
+        sandbox_id: supervisor.config.sandbox_id.clone(),
+        generation: supervisor.config.generation,
+        home_identity: supervisor.config.home_identity.clone().unwrap(),
+        boot_id: supervisor.boot_id.clone(),
+    };
+    let router = crate::link::router(Arc::clone(&supervisor));
     supervisor
         .prepare_installation_for_test(&InstallIntent::new("rotation-install", Vec::new()))
         .await
         .unwrap();
     let key = |generation| format!("rotation-fixture-value-{generation}");
+    let (status, frame) = rotate(&router, &runtime, 1, 1, &key(1)).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
     assert!(matches!(
-        rotate(&supervisor, 1, &key(1)).await,
-        ResponseFrame::Credential(_)
+        serde_json::from_value::<ControlResponse>(frame).unwrap(),
+        ControlResponse::RotateCredential(receipt) if receipt.authority_fence == 1 && receipt.receipt.installed
     ));
-    let bridge = open_echo(&supervisor, &config).await;
+    let bridge = open_echo(&supervisor).await;
     let pid = bridge
         .writer_session_root()
         .expect("live Agent process has an identity");
@@ -206,9 +198,11 @@ async fn hot_credential_rotation_preserves_open_stream_process_and_conversation(
         .expect("the response is already streaming")
         .to_vec();
     assert!(!received.is_empty());
+    let (status, frame) = rotate(&router, &runtime, 2, 2, &key(2)).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
     assert!(matches!(
-        rotate(&supervisor, 2, &key(2)).await,
-        ResponseFrame::Credential(_)
+        serde_json::from_value::<ControlResponse>(frame).unwrap(),
+        ControlResponse::RotateCredential(receipt) if receipt.authority_fence == 2 && receipt.receipt.installed
     ));
     // This stream is still open: rotation has neither drained it nor synthesized EOF.
     assert!(
@@ -217,14 +211,13 @@ async fn hot_credential_rotation_preserves_open_stream_process_and_conversation(
             .is_err()
     );
 
-    for (generation, value, code) in [
-        (1, key(1), "credential_generation_rollback"),
-        (2, key(3), "credential_generation_conflict"),
+    for (fence, generation, value, code) in [
+        (3, 1, key(1), "credential_generation_rollback"),
+        (4, 2, key(3), "credential_generation_conflict"),
     ] {
-        let ResponseFrame::Failure(failure) = rotate(&supervisor, generation, &value).await else {
-            panic!("stale or conflicting replacement must be refused")
-        };
-        assert_eq!(failure.code, code);
+        let (status, failure) = rotate(&router, &runtime, fence, generation, &value).await;
+        assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(failure["code"], code);
     }
     let next = client.post(&endpoint).body("next").send().await.unwrap();
     assert_eq!(next.text().await.unwrap(), "subsequent request completed");
@@ -261,13 +254,5 @@ async fn hot_credential_rotation_preserves_open_stream_process_and_conversation(
     assert_eq!(history.frames[0].bytes.as_ref(), b"before rotation");
     assert_eq!(history.frames[1].bytes.as_ref(), b"after rotation");
     assert_eq!(supervisor.agents.read().await.len(), 1);
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::CloseAgent(FencedRequest::new(
-                1,
-                AgentCloseRequest::new("agent:agent-1:close:v1", AgentSlot::new("agent-1")),
-            )))
-            .await,
-        ResponseFrame::CloseAgent(_)
-    ));
+    bridge.terminate().await.unwrap();
 }

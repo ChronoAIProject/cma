@@ -234,6 +234,26 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
 }
 
 #[test]
+fn retired_workspace_and_agent_resource_tags_are_unknown_to_legacy_wire() {
+    use crate::wire::{RequestFrame, ResponseFrame, WireOperation};
+
+    for tag in [
+        "workspace_removal_support",
+        "reconcile_workspace_removal",
+        "prepare_agent_resources",
+    ] {
+        let frame = json!({"t": tag});
+        let expected = format!("unknown variant `{tag}`");
+        let request = serde_json::from_value::<RequestFrame>(frame.clone()).unwrap_err();
+        let response = serde_json::from_value::<ResponseFrame>(frame).unwrap_err();
+        let operation = serde_json::from_value::<WireOperation>(json!(tag)).unwrap_err();
+        for error in [request, response, operation] {
+            assert!(error.to_string().starts_with(&expected), "{error}");
+        }
+    }
+}
+
+#[test]
 fn fast_prepare_and_restart_use_the_same_envelope() {
     let prepared = json!({
         "rt_op_id": OP, "credential": credential(), "resources": resources(),
