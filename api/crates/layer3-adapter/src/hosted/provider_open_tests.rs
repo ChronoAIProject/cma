@@ -207,11 +207,10 @@ async fn measure_open(
         "endpoint": format!("{runtime_address}/proxy/3001"),
     });
     let provider_task = serve_endpoint(provider, endpoint, if resume { 1 } else { 2 });
-    let factory: Arc<dyn CheckpointArchiveStoreFactory> = Arc::new(RecordingFactory::default());
-    let transport = ProviderHostedControlTransport::new(
-        SandboxClient::new(format!("http://{provider_address}"), "provider-secret"),
-        factory,
-    )
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{provider_address}"),
+        "provider-secret",
+    ))
     .expect("transport builds")
     .with_shared_runtime_output(shared);
     let (updates, mut received) = tokio::sync::mpsc::channel(4);
