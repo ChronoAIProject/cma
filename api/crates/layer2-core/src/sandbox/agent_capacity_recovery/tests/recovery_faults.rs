@@ -140,7 +140,7 @@ async fn corrupt_work_is_rejected_before_native_reconnect() {
         match variant {
             0 => work.format_version += 1,
             1 => work.next_fence = 0,
-            2 => work.target.original_open.operation_id = "another-open".into(),
+            2 => work.target.original_open.step = AgentWorkStep::DispatchFirstMessage,
             3 => work.target.original_open.completed_at = EXPIRES.into(),
             4 => work.target.runtime.bound_at = "invalid".into(),
             5 => work.target.conversation_id = "x".repeat(513),
@@ -157,18 +157,7 @@ async fn corrupt_work_is_rejected_before_native_reconnect() {
         );
     }
     assert!(runtime.0.lock().unwrap().reconnects.is_empty());
-    let mut value = serde_json::to_value(&original).unwrap();
-    assert_eq!(
-        value["target"]["original_open"]["step"],
-        "open_conversation"
-    );
-    assert_eq!(
-        serde_json::from_value::<RecoveryWork>(value.clone()).unwrap(),
-        original
-    );
-    let mut wrong_step = value.clone();
-    wrong_step["target"]["original_open"]["step"] = serde_json::json!("dispatch_first_message");
-    assert!(serde_json::from_value::<RecoveryWork>(wrong_step).is_err());
+    let mut value = serde_json::to_value(original).unwrap();
     value["unknown_authority"] = serde_json::json!(true);
     assert!(serde_json::from_value::<RecoveryWork>(value).is_err());
 }
@@ -199,8 +188,5 @@ async fn waiting_approval_requires_matching_active_turn_and_original_receipts() 
     let s = store.0.lock().unwrap();
     assert_eq!(s.fixture.agent.status, AgentStatus::WaitingApproval);
     assert_eq!(s.fixture.agent.conversation.active_turn, Some(5));
-    assert_eq!(
-        s.fixture.agent.work.original_open,
-        claim.agent.work.original_open
-    );
+    assert_eq!(s.fixture.agent.work.receipts, claim.agent.work.receipts);
 }

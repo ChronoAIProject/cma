@@ -65,24 +65,21 @@ async fn agent_control_service_authorizes_before_lookup_and_hides_missing_or_for
 }
 
 #[tokio::test]
-async fn agent_control_service_stop_replays_and_does_not_overwrite_reason() {
+async fn agent_control_service_stop_replays_only_until_stopped_and_does_not_overwrite_reason() {
     let (service, store, agent) = create_starting_agent().await;
     let owner = caller("owner", true);
     let scheduled = service
         .stop(&owner, &agent.id, AgentStopReason::Owner)
         .await
         .unwrap();
-    assert_eq!(scheduled.status, AgentStatus::Stopping);
+    assert_eq!(scheduled.status, AgentStatus::Starting);
     assert_eq!(scheduled.stopped_at, None);
     assert_eq!(scheduled.stop_reason, None);
     assert_eq!(
         scheduled.requested_stop_reason,
         Some(AgentStopReason::Owner)
     );
-    assert_eq!(
-        scheduled.operation_lease().unwrap().op_kind,
-        crate::sandbox::lifecycle::MajorOpKind::StopAgent,
-    );
+    assert_eq!(scheduled.work.step, AgentWorkStep::FenceInteraction);
     assert_eq!(
         service
             .stop(&owner, &agent.id, AgentStopReason::Owner)
@@ -97,12 +94,14 @@ async fn agent_control_service_stop_replays_and_does_not_overwrite_reason() {
         Err(AgentServiceError::StopReasonConflict)
     );
     assert_eq!(
-        store.get_agent(&agent.id).await.unwrap(),
-        Some(scheduled.clone())
+        service.delete(&owner, &agent.id).await,
+        Err(AgentServiceError::StatusConflict {
+            status: AgentStatus::Starting
+        })
     );
 
     let mut stopped = scheduled.clone();
-    stopped.work.settle(NOW.into());
+    stopped.work.schedule(AgentWorkStep::None, NOW.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -118,22 +117,15 @@ async fn agent_control_service_stop_replays_and_does_not_overwrite_reason() {
         service
             .stop(&owner, &agent.id, AgentStopReason::Owner)
             .await,
-        Ok(stopped.clone())
-    );
-    assert_eq!(
-        service
-            .stop(&owner, &agent.id, AgentStopReason::Operator)
-            .await,
-        Err(AgentServiceError::StopReasonConflict)
+        Err(AgentServiceError::StatusConflict {
+            status: AgentStatus::Stopped
+        })
     );
 
     let deleting = service.delete(&owner, &stopped.id).await.unwrap();
-    assert_eq!(deleting.status, AgentStatus::Deleting);
+    assert_eq!(deleting.status, AgentStatus::Stopped);
     assert_eq!(deleting.deleted_at, None);
-    assert_eq!(
-        deleting.operation_lease().unwrap().op_kind,
-        crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
-    );
+    assert_eq!(deleting.work.step, AgentWorkStep::EnsureProcessClosed);
     assert_eq!(service.delete(&owner, &stopped.id).await.unwrap(), deleting);
 }
 
@@ -185,29 +177,16 @@ async fn agent_control_service_fences_interaction_before_a_stop_response() {
 }
 
 #[tokio::test]
-async fn agent_control_service_delete_refuses_a_ready_agent_until_stopped() {
+async fn agent_control_service_delete_requires_terminal_status_and_compatible_work() {
     let (service, store, starting) = create_starting_agent().await;
     let owner = caller("owner", true);
-    let mut ready = starting.clone();
-    ready.conversation.conversation_id = Some("ready-conversation".into());
-    ready.conversation.runtime_generation = Some(1);
-    ready.work.settle(NOW.into());
-    ready
-        .transition(AgentStatus::Ready, NOW.into(), None)
-        .unwrap();
-    store
-        .save_agent(starting.revision, ready.clone())
-        .await
-        .unwrap();
     assert_eq!(
-        service.delete(&owner, &ready.id).await,
+        service.delete(&owner, &starting.id).await,
         Err(AgentServiceError::StatusConflict {
-            status: AgentStatus::Ready
+            status: AgentStatus::Starting
         })
     );
-    assert_eq!(store.get_agent(&ready.id).await.unwrap(), Some(ready));
 
-    let (service, store, starting) = create_starting_agent().await;
     let mut failed = starting.clone();
     failed
         .fail(
@@ -218,17 +197,14 @@ async fn agent_control_service_delete_refuses_a_ready_agent_until_stopped() {
             NOW.into(),
         )
         .unwrap();
-    failed.work.settle(NOW.into());
+    failed.work.schedule(AgentWorkStep::None, NOW.into());
     store
         .save_agent(starting.revision, failed.clone())
         .await
         .unwrap();
     let deleting = service.delete(&owner, &failed.id).await.unwrap();
-    assert_eq!(deleting.status, AgentStatus::Deleting);
-    assert_eq!(
-        deleting.operation_lease().unwrap().op_kind,
-        crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
-    );
+    assert_eq!(deleting.status, AgentStatus::Failed);
+    assert_eq!(deleting.work.step, AgentWorkStep::EnsureProcessClosed);
 
     let (service, store, mut conflicted) = create_starting_agent().await;
     conflicted.status = AgentStatus::Stopped;
@@ -242,7 +218,7 @@ async fn agent_control_service_delete_refuses_a_ready_agent_until_stopped() {
     assert_eq!(
         service.delete(&caller("owner", true), &conflicted.id).await,
         Err(AgentServiceError::WorkConflict {
-            op_kind: crate::sandbox::lifecycle::MajorOpKind::StartAgent
+            step: AgentWorkStep::AddWorktree
         })
     );
 }
@@ -258,7 +234,7 @@ fn agent_control_service_error_codes_and_store_errors_are_stable() {
         ),
         (
             AgentServiceError::WorkConflict {
-                op_kind: crate::sandbox::lifecycle::MajorOpKind::DeleteAgent,
+                step: AgentWorkStep::RemoveHome,
             },
             "agent_work_conflict",
         ),

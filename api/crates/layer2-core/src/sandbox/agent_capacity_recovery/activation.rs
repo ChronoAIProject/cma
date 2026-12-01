@@ -1,7 +1,10 @@
 //! Resumable attachment to an already committed completion. This is not a new
 //! admission, lease or publication, and must never cause input replay.
 use super::{ports::RecoveryError, state::*, CapacityRecoveryContext};
-use crate::sandbox::{Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use crate::sandbox::{
+    Agent, AgentStatus, AgentWorkStep, SandboxStatus, SandboxWorkStep, WorkspaceStatus,
+    WorkspaceWorkStep, WorktreeStatus,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecoveryActivation {
@@ -43,7 +46,8 @@ impl RecoveryActivation {
             || !same_native_identity(&target, &work.target)
             || a.work.next_fence < work.next_fence
             || work.next_fence <= 1
-            || !a.work.is_settled()
+            || a.work.step != AgentWorkStep::None
+            || a.work.lease.is_some()
             || a.failure.is_some()
             || a.requested_stop_reason.is_some()
             || a.stop_reason.is_some()
@@ -61,7 +65,12 @@ impl RecoveryActivation {
             || s.status != SandboxStatus::Active
             || s.retired_at.is_some()
             || !s.credential.delivered
-            || s.operation_lease().is_some()
+            || s.work.lease.is_some()
+            || !matches!(
+                s.work.step,
+                SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
+            )
+            || s.lifecycle.operation.is_some()
             || s.lifecycle.checkpoint_capture.is_some()
             || s.lifecycle.runtime_provision.is_some()
             || s.lifecycle.home_recovery.is_some()
@@ -69,7 +78,8 @@ impl RecoveryActivation {
             || s.lifecycle.failed_provision.is_some()
             || w.status != WorkspaceStatus::Ready
             || w.removed_at.is_some()
-            || !w.work.is_settled()
+            || w.work.step != WorkspaceWorkStep::None
+            || w.work.lease.is_some()
             || context.worktree.status != WorktreeStatus::Ready
             || a.validate_prerequisites(context.worktree).is_err()
             || context.worktree.validate_prerequisites(w).is_err()
