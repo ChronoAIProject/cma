@@ -70,7 +70,7 @@ pub struct HostedAdapter {
     native_runtime_images: BTreeMap<String, crate::RuntimeImage>,
     home_volumes: Option<Arc<dyn crate::HomeVolumeStore>>,
     channel_tools: Option<Arc<dyn super::HostedChannelToolSource>>,
-    access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
+    pub(super) access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
     provider_tools: Option<Arc<dyn super::HostedProviderToolSource>>,
     states: Mutex<BTreeMap<RuntimeHandle, RuntimeState>>,
 }

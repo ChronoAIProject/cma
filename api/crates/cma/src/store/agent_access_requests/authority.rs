@@ -168,6 +168,9 @@ pub(super) async fn renew_current_scope(
     next.progress = AgentAccessProgress {
         renewed_from: Some(previous.id),
         grant_generation_floor: Some(scope.credential_generation_floor),
+        sandbox_operation_fence: Some(
+            super::grant::read_sandbox_operation_fence(store, &sandbox.id, session).await?,
+        ),
         hot_update: Some(AgentAccessHotUpdate {
             runtime: next.requester.runtime.clone(),
             lifecycle_next_authority: sandbox.lifecycle.next_authority,
