@@ -114,7 +114,7 @@ pub(crate) fn rules() -> &'static [Rule] {
     use Mark::*;
     use Row::*;
 
-    &[
+    const RULES: &[Rule] = &[
         sla(
             Row812,
             "workspace_create_empty",
@@ -275,5 +275,6 @@ pub(crate) fn rules() -> &'static [Rule] {
         replay(Row815, "operation_replay_agent_delete"),
         replay(Row815, "operation_replay_agent_delete_paused"),
         realism(Row815, "agent_restart"),
-    ]
+    ];
+    RULES
 }
