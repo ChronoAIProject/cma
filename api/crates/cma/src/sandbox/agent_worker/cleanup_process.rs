@@ -1,10 +1,13 @@
-use super::super::{support::cleanup_failure, AgentWorker};
+use super::super::{
+    support::effects::{AgentOperationClaim, ScopedAgentControls},
+    AgentWorker,
+};
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
         &self,
         store: &crate::store::MongoSandboxStore,
-        claim: &super::super::support::effects::AgentOperationClaim,
+        claim: &AgentOperationClaim,
     ) -> Result<
         crate::sandbox::worker::fenced_timeout::Outcome,
         crate::sandbox::worker::fenced_timeout::ExecError,
@@ -16,6 +19,7 @@ impl AgentWorker {
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        use layer2_core::sandbox::AgentStatus;
         use layer3_adapter::wire::v4::{
             MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
         };
@@ -35,6 +39,12 @@ impl AgentWorker {
             || agent.workspace_id != claim.workspace_id
             || agent.worktree_id != claim.worktree_id
             || agent.status != claim.status
+            || !matches!(
+                (agent.status, lease.op_kind),
+                (AgentStatus::Stopping, MajorOpKind::StopAgent)
+                    | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
+                    | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
+            )
         {
             return Ok(Outcome::Superseded);
         }
@@ -74,17 +84,17 @@ impl AgentWorker {
                 .map_err(Into::into);
         }
 
-        let QuiescenceTarget::AgentSlot {
-            runtime_id,
-            boot_id,
-            slot,
+        let &QuiescenceTarget::AgentSlot {
+            ref runtime_id,
+            ref boot_id,
+            ref slot,
             authority_fence,
         } = &operation.quiescence_target
         else {
             return Err(ExecError::MismatchedProof);
         };
         if slot.as_str() != id.as_str()
-            || *authority_fence != lease.op_fence
+            || authority_fence != lease.op_fence
             || lease.phase != OpExecPhase::Executing
         {
             return Err(ExecError::MismatchedProof);
@@ -177,14 +187,14 @@ impl AgentWorker {
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
                         return Ok(Outcome::StaleFence)
                     }
+                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
+                        return Ok(Outcome::Superseded)
+                    }
                     Ok(Err(error)) => {
-                        tracing::debug!(
-                            agent_id = %id,
-                            operation_id = %lease.op_id,
-                            failure_retryable = cleanup_failure(error).is_retryable(),
-                            "Stop acknowledgement is pending"
-                        );
-                        return Ok(Outcome::RetryScheduled);
+                        return self
+                            .retry_control_receiver(store, &agent, lease, error)
+                            .await
+                            .map_err(Into::into);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
@@ -225,14 +235,14 @@ impl AgentWorker {
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
                         return Ok(Outcome::StaleFence)
                     }
+                    Ok(Err(layer3_adapter::AdapterError::AccessRevoked)) => {
+                        return Ok(Outcome::Superseded)
+                    }
                     Ok(Err(error)) => {
-                        tracing::debug!(
-                            agent_id = %id,
-                            operation_id = %lease.op_id,
-                            failure_retryable = cleanup_failure(error).is_retryable(),
-                            "Delete acknowledgement is pending"
-                        );
-                        return Ok(Outcome::RetryScheduled);
+                        return self
+                            .retry_control_receiver(store, &agent, lease, error)
+                            .await
+                            .map_err(Into::into);
                     }
                     Err(_) => return Ok(Outcome::AwaitingQuiescence),
                 };
@@ -254,6 +264,52 @@ impl AgentWorker {
             TransitionOutcome::Superseded => Outcome::Superseded,
         })
     }
+    async fn retry_control_receiver(
+        &self,
+        store: &crate::store::MongoSandboxStore,
+        agent: &layer2_core::sandbox::Agent,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+        error: layer3_adapter::AdapterError,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Outcome,
+        layer2_core::sandbox::store::SandboxStoreError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::Outcome;
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use layer2_core::sandbox::store::AgentLogStore as _;
+
+        let failure = super::super::support::cleanup_failure(error);
+        let base_delay = if failure.is_runtime_hold() {
+            self.config
+                .retry_delay
+                .max(std::time::Duration::from_secs(30))
+        } else {
+            self.config.retry_delay
+        };
+        let tail = store
+            .agent_log_entry(&agent.id, agent.conversation.last_seq)
+            .await?;
+        let result = store
+            .retry_scoped_agent_control(
+                agent,
+                lease,
+                tail.as_ref(),
+                "agent_cleanup_receiver_unavailable",
+                base_delay,
+            )
+            .await?;
+        tracing::debug!(
+            agent_id = %agent.id,
+            operation_id = %lease.op_id,
+            ?result,
+            "Processed Agent control receiver retry"
+        );
+        Ok(match result {
+            TransitionOutcome::Applied => Outcome::RetryScheduled,
+            TransitionOutcome::StaleFence => Outcome::StaleFence,
+            TransitionOutcome::Superseded => Outcome::Superseded,
+        })
+    }
 }
 
 struct MongoAgentControls {
@@ -265,7 +321,7 @@ impl AgentWorker {
     pub(crate) fn mongo_controls(
         self: &std::sync::Arc<Self>,
         store: std::sync::Arc<crate::store::MongoSandboxStore>,
-    ) -> std::sync::Arc<dyn super::super::support::effects::ScopedAgentControls> {
+    ) -> std::sync::Arc<dyn ScopedAgentControls> {
         std::sync::Arc::new(MongoAgentControls {
             store,
             worker: std::sync::Arc::downgrade(self),
@@ -274,7 +330,7 @@ impl AgentWorker {
 }
 
 #[async_trait::async_trait]
-impl super::super::support::effects::ScopedAgentControls for MongoAgentControls {
+impl ScopedAgentControls for MongoAgentControls {
     async fn due_control_in(
         &self,
         scope: &layer2_core::agent_ownership::WorkScope<'_>,
@@ -296,11 +352,7 @@ impl super::super::support::effects::ScopedAgentControls for MongoAgentControls 
         candidate: &layer2_core::agent_ownership::ScopedCandidate<layer2_core::AgentId>,
         now: std::time::SystemTime,
         workspace_wait_revision: Option<u64>,
-    ) -> Result<
-        Option<super::super::support::effects::AgentOperationClaim>,
-        layer2_core::sandbox::store::SandboxStoreError,
-    > {
-        use super::super::support::effects::AgentOperationClaim;
+    ) -> Result<Option<AgentOperationClaim>, layer2_core::sandbox::store::SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::{
             OperationContext, OperationResource, QuiescenceTarget,
         };
@@ -367,7 +419,7 @@ impl super::super::support::effects::ScopedAgentControls for MongoAgentControls 
 
     async fn confirm_claim(
         &self,
-        claim: &super::super::support::effects::AgentOperationClaim,
+        claim: &AgentOperationClaim,
     ) -> Result<
         crate::sandbox::worker::fenced_timeout::Confirmed<()>,
         layer2_core::sandbox::store::SandboxStoreError,
@@ -396,7 +448,7 @@ impl super::super::support::effects::ScopedAgentControls for MongoAgentControls 
 
     async fn run_control(
         &self,
-        claim: &super::super::support::effects::AgentOperationClaim,
+        claim: &AgentOperationClaim,
     ) -> Result<
         crate::sandbox::worker::fenced_timeout::Outcome,
         crate::sandbox::worker::fenced_timeout::ExecError,
