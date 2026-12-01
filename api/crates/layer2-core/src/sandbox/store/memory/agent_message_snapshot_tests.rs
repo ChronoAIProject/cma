@@ -85,3 +85,58 @@ async fn atomic_message_snapshot_matches_persisted_assembly_and_rejects_corrupti
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
+
+#[tokio::test]
+async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
+    let (store, working, recorder) = working_agent().await;
+    recorder
+        .record_update(
+            &working.id,
+            1,
+            &mut AgentMessageAssembly::default(),
+            &message_chunk("reply", "prefix "),
+            NOW.into(),
+        )
+        .await
+        .unwrap();
+    let interleaved = Arc::new(LostCommitReply {
+        store: store.clone(),
+        fail_next: AtomicBool::new(false),
+        publication_error: Default::default(),
+        advance_on_read: AtomicBool::new(true),
+        publish_on_commit: AtomicBool::new(false),
+    });
+    let replacement = DurableAgentUpdateRecorder::new(interleaved);
+    let mut live = replacement.subscribe_live(&working.id).unwrap();
+    let mut fresh = AgentMessageAssembly::default();
+    {
+        let suffix = message_chunk("reply", "suffix");
+        let mut recording = std::pin::pin!(replacement.record_update(
+            &working.id,
+            1,
+            &mut fresh,
+            &suffix,
+            NOW.into(),
+        ));
+        for attempt in 1..=2 {
+            assert!(futures_util::poll!(&mut recording).is_pending());
+            assert_eq!(COMMIT_ATTEMPTS.get(), attempt);
+            assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
+        }
+        recording.await.unwrap();
+    }
+    assert_eq!(live.try_recv().unwrap().delta, "suffix");
+    assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
+    replacement
+        .record_update(&working.id, 1, &mut fresh, &turn_ended(), NOW.into())
+        .await
+        .unwrap();
+    let logs = store.agent_log(&working.id, 0, 200).await.unwrap();
+    assert_eq!(messages(&logs), ["prefix suffix"]);
+    assert_eq!(
+        logs.iter()
+            .filter(|entry| matches!(entry.kind, AgentLogKind::ConversationGap { frames: 1 }))
+            .count(),
+        1
+    );
+}

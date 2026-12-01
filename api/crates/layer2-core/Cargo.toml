@@ -38,6 +38,7 @@ zeroize = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+layer3-adapter = { workspace = true, features = ["test-support"] }
 async-trait = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }

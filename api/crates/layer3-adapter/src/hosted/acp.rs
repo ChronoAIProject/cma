@@ -377,3 +377,11 @@ mod write;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[path = "acp_test_peer.rs"]
+mod test_peer;
+
+#[cfg(feature = "test-support")]
+#[path = "acp_startup_fixture.rs"]
+pub(super) mod startup_fixture;

@@ -1,6 +1,9 @@
 //! Hosted sandbox implementation shared by agent providers.
 
 mod acp;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use acp::startup_fixture::legacy_startup_updates;
 mod acp_context_refresh;
 mod acp_correlation;
 mod acp_credit_diagnostic;

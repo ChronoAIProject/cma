@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 impl DurableAgentUpdateRecorder {
     pub fn with_cached_input(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -10,22 +11,13 @@ impl DurableAgentUpdateRecorder {
 
     pub(super) fn usage_write_policy<'a>(
         &self,
-        update: &'a layer3_adapter::ConversationUpdate,
-    ) -> std::borrow::Cow<'a, layer3_adapter::ConversationUpdate> {
-        use layer3_adapter::ConversationUpdate;
-        use std::borrow::Cow;
-        let ConversationUpdate::Usage(usage) = update else {
-            return Cow::Borrowed(update);
-        };
-        if self.cached_input
-            || (usage.cached_input_tokens.is_none() && usage.last_cached_input_tokens.is_none())
-        {
-            return Cow::Borrowed(update);
+        update: &'a ConversationUpdate,
+    ) -> Cow<'a, ConversationUpdate> {
+        if self.cached_input {
+            Cow::Borrowed(update)
+        } else {
+            without_cached_input(update)
         }
-        let mut usage = usage.clone();
-        usage.cached_input_tokens = None;
-        usage.last_cached_input_tokens = None;
-        Cow::Owned(ConversationUpdate::Usage(usage))
     }
 
     #[cfg(feature = "test-support")]
@@ -65,5 +57,25 @@ impl DurableAgentUpdateRecorder {
         }
         self.live.publish_head(id);
         true
+    }
+}
+
+fn without_cached_input(update: &ConversationUpdate) -> Cow<'_, ConversationUpdate> {
+    // The original delivery still owns its receipt and ingress storage while
+    // the recorder fingerprints and folds this local projection of its effect.
+    match update.effect() {
+        ConversationUpdate::WithoutPromptEvidence(inner) => match without_cached_input(inner) {
+            Cow::Borrowed(_) => Cow::Borrowed(update),
+            Cow::Owned(effect) => Cow::Owned(effect.without_prompt_evidence()),
+        },
+        ConversationUpdate::Usage(usage)
+            if usage.cached_input_tokens.is_some() || usage.last_cached_input_tokens.is_some() =>
+        {
+            let mut usage = usage.clone();
+            usage.cached_input_tokens = None;
+            usage.last_cached_input_tokens = None;
+            Cow::Owned(ConversationUpdate::Usage(usage))
+        }
+        _ => Cow::Borrowed(update),
     }
 }
