@@ -9,11 +9,15 @@ use layer2_core::sandbox::store::{
     SandboxLimitClass, SandboxStoreError,
 };
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxOrigin};
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, DateTime};
 
 use super::outbox_debts::{DebtWriter, WriterError};
 use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use super::sandbox_transactions::{
+    atomic_create::{create_admission_context, insert_create_with_guard},
+    ApplyError as CreateApplyError,
+};
 use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
 
 mod canary;
@@ -265,20 +269,8 @@ where
             ClaimOutcome::Busy if wait_for_prepared_lease => {
                 return Err(AdmissionError::PreparedLeaseBusy);
             }
-            outcome => {
-                super::warm_sandboxes::claim_ready(
-                    store,
-                    &mut sandbox,
-                    &admission.event_at,
-                    session,
-                )
-                .await?;
-                match outcome {
-                    ClaimOutcome::Busy => "miss_health_lease_timeout",
-                    ClaimOutcome::Miss(reason) => reason,
-                    ClaimOutcome::Claimed => unreachable!("claimed above"),
-                }
-            }
+            ClaimOutcome::Busy => "miss_health_lease_timeout",
+            ClaimOutcome::Miss(reason) => reason,
         }
     } else {
         "miss_bound_creation"
@@ -297,20 +289,29 @@ where
         appended_at: admission.event_at.clone(),
         kind: SandboxEventKind::Created,
     };
-    store
-        .sandboxes
-        .insert_one(
-            admitted_sandbox_document(
-                &sandbox,
-                1,
-                &admission.name,
-                &admission.admission_fingerprint,
-            )
-            .map_err(AdmissionError::Domain)?,
-        )
-        .session(&mut *session)
-        .await
-        .map_err(classify_insert)?;
+    let parent = admitted_sandbox_document(
+        &sandbox,
+        1,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .map_err(AdmissionError::Domain)?;
+    let admitted_at = DateTime::now();
+    let ctx = create_admission_context(store, &sandbox, prepared_outcome == "hit", admitted_at)
+        .map_err(AdmissionError::Domain)?;
+    insert_create_with_guard(
+        store,
+        session,
+        &sandbox,
+        &ctx,
+        parent,
+        admitted_at.timestamp_millis(),
+    )
+    .await
+    .map_err(|error| match error {
+        CreateApplyError::Driver(error) => classify_insert(error),
+        CreateApplyError::Domain(error) => AdmissionError::Domain(error),
+    })?;
     store
         .sandbox_events
         .insert_one(event_document(&event).map_err(AdmissionError::Domain)?)
