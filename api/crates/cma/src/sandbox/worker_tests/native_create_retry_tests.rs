@@ -26,7 +26,7 @@ fn cold_worker(h: &Harness, pools: Arc<Pools>, enabled: bool) -> Arc<SandboxWork
         template_name: String::new(),
         template_generation: String::new(),
     };
-    SandboxWorker::new(
+    let worker = SandboxWorker::new(
         SandboxWorkerDependencies {
             store: h.store.clone(),
             adapter,
@@ -41,7 +41,9 @@ fn cold_worker(h: &Harness, pools: Arc<Pools>, enabled: bool) -> Arc<SandboxWork
         SandboxWorkerConfig::new("native-test", "test", runtime_image(), h.policy.clone())
             .with_home_policy(Some(policy))
             .with_native_create_retry(enabled),
-    )
+    );
+    h.install_numbered_fixture(&worker);
+    worker
 }
 
 fn pending_deadline() -> AdapterError {
