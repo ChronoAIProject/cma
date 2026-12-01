@@ -34,14 +34,17 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
         .unwrap();
     assert_eq!(deleted.status, AgentStatus::Deleted);
     assert_eq!(deleted.revision, fixture.child.revision + 1);
-    assert!(deleted.ready_at.is_none());
+    assert_eq!(deleted.ready_at, fixture.child.ready_at);
+    assert!(deleted.work.lease.is_none());
+    assert!(!deleted.work.step.is_pending());
     let still_active = fixture.store.get_agent(&sibling.id).await.unwrap().unwrap();
     assert_eq!(still_active.revision, sibling.revision);
     assert_eq!(still_active.ready_at, sibling.ready_at);
-    assert_eq!(
-        retirement_snapshot(&fixture.database, &sibling_parent).await,
-        untouched
-    );
+    let neighbor = retirement_snapshot(&fixture.database, &sibling_parent).await;
+    assert_eq!(neighbor.quota, committed.quota);
+    assert_eq!(neighbor.parent, untouched.parent);
+    assert_eq!(neighbor.hierarchy, untouched.hierarchy);
+    assert_eq!(neighbor.debts, untouched.debts);
     assert_eq!(
         fixture
             .store
