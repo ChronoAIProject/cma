@@ -479,7 +479,12 @@ async fn attachment_replay_keeps_stream_and_exact_home_through_acknowledged_outp
             // The typed refusal proves these requests never reached admission.
             let refused = HostedMutation::PrepareResources(refused);
             assert!(matches!(
-                exchange(&refused).await,
+                with_mutation_home(
+                    &handle,
+                    configured_home,
+                    transport.exchange_mutation(&handle, &refused),
+                )
+                .await,
                 Err(AdapterError::StaleFence { current_fence: 8 })
             ));
         }
