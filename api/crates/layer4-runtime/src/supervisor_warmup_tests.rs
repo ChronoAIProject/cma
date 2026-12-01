@@ -139,22 +139,26 @@ done
         b"prepared profile"
     );
 
-    let mut stop = fixture.request(
-        &supervisor,
-        6,
-        StopAgentPayload {
-            rt_op_id: format!("{:064x}", 105),
-            slot,
-        },
-    );
-    stop.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
-    let response: ControlResponse =
-        receipt(&supervisor, route, &ControlRequest::StopAgent(stop)).await;
-    let ControlResponse::StopAgent(stopped) = response else {
-        panic!("expected process-zero receipt");
-    };
-    assert_eq!(stopped.receipt.live_processes, 0);
-    assert!(supervisor.bridge("warm-agent").await.is_none());
+    // The strict Stop endpoint requires Linux process evidence.
+    #[cfg(target_os = "linux")]
+    {
+        let mut stop = fixture.request(
+            &supervisor,
+            6,
+            StopAgentPayload {
+                rt_op_id: format!("{:064x}", 105),
+                slot,
+            },
+        );
+        stop.provenance.as_mut().unwrap().workspace_id = Some("workspace-warm".into());
+        let response: ControlResponse =
+            receipt(&supervisor, route, &ControlRequest::StopAgent(stop)).await;
+        let ControlResponse::StopAgent(stopped) = response else {
+            panic!("expected process-zero receipt");
+        };
+        assert_eq!(stopped.receipt.live_processes, 0);
+        assert!(supervisor.bridge("warm-agent").await.is_none());
+    }
 }
 
 #[cfg(target_os = "linux")]
