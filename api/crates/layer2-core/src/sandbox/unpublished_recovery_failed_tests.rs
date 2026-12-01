@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 
 fn failed_revival() -> SandboxUnpublishedRecoverySnapshot {
     fail(stalled_revival())
@@ -32,7 +33,7 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
     );
     assert_eq!(
         Some(&evidence.operation),
-        original.sandbox.lifecycle.operation.as_ref()
+        original.sandbox.operation_lease()
     );
     assert_eq!(
         Some(&evidence.source),
@@ -181,7 +182,8 @@ fn generic_saves_cannot_erase_or_inject_failed_allocation_evidence() {
         .validate_runtime_generation_successor(&held)
         .is_err());
     let mut retired = held.clone();
-    retired.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&retired, MajorOpKind::RetireSandbox);
+    retired.begin_retirement(NOW.into(), retirement).unwrap();
     assert!(retired.lifecycle.failed_provision.is_none());
     held.validate_unpublished_recovery_save(&retired).unwrap();
     held.validate_runtime_generation_successor(&retired)

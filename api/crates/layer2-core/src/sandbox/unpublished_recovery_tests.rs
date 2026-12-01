@@ -52,9 +52,15 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
         sandbox
             .request_runtime_update("image-v2".into(), false, NOW.into())
             .unwrap();
+        let lease = recovery_fixture_lease(MajorOpKind::UpdateSandboxImage);
+        sandbox
+            .begin_image_rotation("image-v2".into(), NOW.into(), lease)
+            .unwrap();
+        // Retained recovery reads the persisted historical lineage.
         let identity = SandboxRotationIdentity::capture(&sandbox, &[held.clone()]).unwrap();
         sandbox
-            .begin_image_rotation("image-v2".into(), identity, NOW.into())
+            .lifecycle
+            .start_image_rotation(&sandbox.id, NOW.into(), "image-v2".into(), identity)
             .unwrap();
         let Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) =
             &mut sandbox.lifecycle.operation
@@ -78,6 +84,10 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
     sandbox.work = SandboxWorkState::settled(NOW.into());
+    if parked_update {
+        // Historical reopen evidence records a prior failed attempt.
+        sandbox.work.attempts = 1;
+    }
     let snapshot = SandboxUnpublishedRecoverySnapshot {
         sandbox,
         agents: vec![held],
