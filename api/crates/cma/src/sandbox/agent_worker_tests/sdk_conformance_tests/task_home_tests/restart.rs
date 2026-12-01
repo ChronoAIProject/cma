@@ -1,9 +1,11 @@
 use super::*;
+use crate::sandbox::live_agent_stopper::DurableAgentControlReceipt;
 use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
 };
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireFailure};
+use layer3_adapter::wire::v4::{RestartAgentRequest, RuntimeIdentity};
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
     AgentSlot, ContentBlock, ConversationChannel, PromptIdentity, RuntimeObservation,
 };
@@ -13,19 +15,95 @@ struct RuntimeBoundary {
     backend: InMemoryHostedBackend,
     prompts: Arc<Mutex<Vec<ConversationInput>>>,
     lose_prompt_response: bool,
-    close_proofs: Option<Arc<AtomicUsize>>,
+    stop_receipts: Arc<Mutex<Vec<ObservedStop>>>,
     restart_supported: Arc<AtomicBool>,
     close_refusal: Arc<Mutex<Option<&'static str>>>,
     replay_restart_history: bool,
     touch_sandbox_on_restart: Option<(Arc<MongoSandboxStore>, layer2_core::SandboxId)>,
-    restarted_session: Mutex<Option<RestartedSession>>,
+    restarted_sessions: Arc<Mutex<Vec<RestartedSession>>>,
+}
+
+struct ObservedStop {
+    runtime: RuntimeHandle,
+    receipt: DurableAgentControlReceipt,
 }
 
 struct RestartedSession {
     runtime: RuntimeHandle,
-    slot: AgentSlot,
-    conversation: String,
-    cwd: String,
+    request: RestartAgentRequest,
+    receipt: DurableAgentControlReceipt,
+    replay_history: bool,
+}
+
+impl RuntimeBoundary {
+    fn assert_stopped(&self, runtime: &RuntimeHandle, sandbox: &Sandbox, agent: &Agent) {
+        let stops = self.stop_receipts.lock().unwrap();
+        let [stop] = stops.as_slice() else {
+            panic!("expected exactly one typed Stop acknowledgement");
+        };
+        let DurableAgentControlReceipt::Stop {
+            provenance,
+            response,
+        } = &stop.receipt
+        else {
+            panic!("expected a durable Stop receipt");
+        };
+        assert_eq!(&stop.runtime, runtime);
+        assert_eq!(response.receipt.slot.0, agent.id.as_str());
+        assert_eq!(response.receipt.live_processes, 0);
+        assert_control_runtime(&provenance.runtime, sandbox);
+        assert_eq!(
+            provenance.workspace_id.as_deref(),
+            Some(agent.workspace_id.as_str())
+        );
+    }
+
+    fn assert_restarted(
+        &self,
+        runtime: &RuntimeHandle,
+        sandbox: &Sandbox,
+        agent: &Agent,
+        worktree_path: &str,
+    ) {
+        let restarts = self.restarted_sessions.lock().unwrap();
+        let [restart] = restarts.as_slice() else {
+            panic!("expected exactly one typed Restart acknowledgement");
+        };
+        let DurableAgentControlReceipt::Restart {
+            provenance,
+            response,
+        } = &restart.receipt
+        else {
+            panic!("expected a durable Restart receipt");
+        };
+        assert_eq!(&restart.runtime, runtime);
+        assert_eq!(response.receipt.reopened.agent_id.0, agent.id.as_str());
+        assert_eq!(
+            response.receipt.reopened.conversation_id.0.as_ref(),
+            agent.conversation.conversation_id.as_deref().unwrap()
+        );
+        assert_eq!(restart.request.request.agent.cwd, worktree_path);
+        assert_control_runtime(&provenance.runtime, sandbox);
+        assert_eq!(
+            provenance.workspace_id.as_deref(),
+            Some(agent.workspace_id.as_str())
+        );
+    }
+}
+
+fn assert_control_runtime(observed: &RuntimeIdentity, sandbox: &Sandbox) {
+    let runtime = sandbox.runtime.as_ref().unwrap();
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    assert_eq!(observed.sandbox_id, sandbox.id.as_str());
+    assert_eq!(observed.boot_id, runtime.boot_id.as_deref().unwrap());
+    assert_eq!(observed.generation, runtime.provision_generation.unwrap());
+    assert_eq!(observed.home_identity, home.identity().unwrap());
 }
 
 #[async_trait::async_trait]
@@ -50,48 +128,7 @@ impl HostedBackend for RuntimeBoundary {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        if let (Some(observations), RequestFrame::ProveAgentProcessClosed(proof)) =
-            (&self.close_proofs, &request)
-        {
-            if let Some(code) = *self.close_refusal.lock().unwrap() {
-                return Ok(ResponseFrame::Failure(WireFailure {
-                    operation: request.operation(),
-                    code: code.into(),
-                    detail: "fixture could not verify the predecessor Close".into(),
-                    retryable: false,
-                }));
-            }
-            let response = self
-                .backend
-                .exchange(
-                    handle,
-                    RequestFrame::RuntimeStatus(proof.runtime.runtime.clone()),
-                )
-                .await?;
-            let ResponseFrame::RuntimeStatus(status) = response else {
-                panic!("expected bound runtime status");
-            };
-            assert!(!status.agent_process_restart);
-            assert_eq!(status.agent_processes, 0);
-            assert_eq!(status.boot_id, proof.runtime.boot_id);
-            let requests = self.backend.requests().await;
-            assert!(requests.iter().any(|(runtime, request)| runtime == handle
-                && matches!(request, RequestFrame::OpenAgent(open)
-                    if open.request.agent_id == proof.close.agent_id
-                    && open.request.request_sha256 == proof.open_request_sha256
-                    && open.request.cwd == proof.worktree_path)));
-            assert!(requests.iter().any(|(runtime, request)| runtime == handle
-                && matches!(request, RequestFrame::CloseAgent(close) if close.request == proof.close)));
-            observations.fetch_add(1, Ordering::SeqCst);
-            return Ok(ResponseFrame::ProveAgentProcessClosed(proof.clone()));
-        }
-        match self.backend.exchange(handle, request).await? {
-            ResponseFrame::RuntimeStatus(mut status) => {
-                status.agent_process_restart = self.restart_supported.load(Ordering::SeqCst);
-                Ok(ResponseFrame::RuntimeStatus(status))
-            }
-            response => Ok(response),
-        }
+        self.backend.exchange(handle, request).await
     }
 
     async fn exchange_mutation(
@@ -99,24 +136,38 @@ impl HostedBackend for RuntimeBoundary {
         handle: &RuntimeHandle,
         request: &HostedMutation,
     ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        if matches!(request, HostedMutation::Restart(_)) {
+            if !self.restart_supported.load(Ordering::SeqCst) {
+                return Err(AdapterError::Unsupported(
+                    "fixture Restart unavailable".into(),
+                ));
+            }
+            if let Some(code) = *self.close_refusal.lock().unwrap() {
+                return Err(AdapterError::Rejected(code.into()));
+            }
+        }
         let response = self.backend.exchange_mutation(handle, request).await?;
-        if let (HostedMutation::Restart(restart), HostedMutationReceipt::Restart(receipt)) =
-            (request, &response)
-        {
-            let agent = &restart.request.agent;
-            assert_eq!(receipt.authority_fence, restart.authority_fence);
-            assert_eq!(receipt.receipt.rt_op_id, restart.request.rt_op_id);
-            assert_eq!(receipt.receipt.reopened.agent_id, agent.agent_id);
-            assert_eq!(
-                receipt.receipt.reopened.conversation_id,
-                agent.conversation_id
-            );
-            *self.restarted_session.lock().unwrap() = Some(RestartedSession {
-                runtime: handle.clone(),
-                slot: agent.agent_id.clone(),
-                conversation: agent.conversation_id.0.to_string(),
-                cwd: agent.cwd.clone(),
-            });
+        match (request, &response) {
+            (HostedMutation::Stop(stop), HostedMutationReceipt::Stop(response)) => {
+                let receipt = DurableAgentControlReceipt::stop(stop, response.clone())?;
+                self.stop_receipts.lock().unwrap().push(ObservedStop {
+                    runtime: handle.clone(),
+                    receipt,
+                });
+            }
+            (HostedMutation::Restart(restart), HostedMutationReceipt::Restart(response)) => {
+                let receipt = DurableAgentControlReceipt::restart(restart, response.clone())?;
+                self.restarted_sessions
+                    .lock()
+                    .unwrap()
+                    .push(RestartedSession {
+                        runtime: handle.clone(),
+                        request: restart.clone(),
+                        receipt,
+                        replay_history: self.replay_restart_history,
+                    });
+            }
+            _ => {}
         }
         Ok(response)
     }
@@ -143,18 +194,19 @@ impl HostedBackend for RuntimeBoundary {
                 updates.clone(),
             )
             .await?;
-        let replay_history = self.replay_restart_history
-            && self
-                .restarted_session
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|session| {
-                    &session.runtime == handle
-                        && &session.slot == slot
-                        && session.conversation == conversation
-                        && session.cwd == cwd
-                });
+        let replay_history = self
+            .restarted_sessions
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|session| {
+                let agent = &session.request.request.agent;
+                &session.runtime == handle
+                    && &agent.agent_id == slot
+                    && agent.conversation_id.0.as_ref() == conversation
+                    && agent.cwd == cwd
+            })
+            .is_some_and(|session| std::mem::take(&mut session.replay_history));
         if replay_history {
             owner_stop::replay_retained_history(
                 channel.conversation_id.as_deref().unwrap(),
@@ -251,12 +303,12 @@ async fn exercise_restart(phase: &str) {
             backend: harness.backend.clone(),
             prompts: prompts.clone(),
             lose_prompt_response: phase == "uncertain",
-            close_proofs: None,
+            stop_receipts: Arc::default(),
             restart_supported: Arc::new(AtomicBool::new(false)),
             close_refusal: Arc::new(Mutex::new(None)),
             replay_restart_history: false,
             touch_sandbox_on_restart: None,
-            restarted_session: Mutex::default(),
+            restarted_sessions: Arc::default(),
         }),
         CodexSandboxSpec::default(),
     ));
