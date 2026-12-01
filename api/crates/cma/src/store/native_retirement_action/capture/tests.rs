@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::outbox_debts::DebtResource;
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{SandboxId, SubjectId};
 
 fn origin() -> Origin {

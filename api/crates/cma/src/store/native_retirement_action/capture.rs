@@ -1,6 +1,6 @@
 //! Inventory captured in the same session as the retirement seal.
 use super::transaction::child_error as invalid;
-use super::{debt_writer_error, MongoSandboxStore, SandboxStoreError};
+use super::{debt_writer_error, MongoSandboxStore};
 use crate::sandbox::{CredentialIssuance, IssuanceIdentity};
 use crate::store::sandbox_transactions::ApplyError as RetirementApplyError;
 use layer2_core::sandbox::Sandbox;
