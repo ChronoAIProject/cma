@@ -134,6 +134,7 @@ impl TransportAuthority for Authority {
         }
         let store = self.store.as_ref().ok_or_else(stale)?;
         let started = tokio::time::Instant::now();
+        let mut lease_returned = false;
         let result = async {
             let membership = bounded(store.membership()).await.inspect_err(|error| {
                 self.receiver_error("receiver_membership", error);
@@ -149,6 +150,7 @@ impl TransportAuthority for Authority {
             .inspect_err(|error| {
                 self.receiver_error("receiver_store_renew", error);
             })?;
+            lease_returned = true;
             if lease.token != self.token {
                 self.receiver_error("receiver_same_token", &OwnershipError::Stale);
                 return Err(OwnershipError::Stale);
@@ -165,6 +167,9 @@ impl TransportAuthority for Authority {
                 .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
         }
         .await;
+        if lease_returned && store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
+        }
         if let Err(error) = &result {
             self.record_failure_and_revoke(OwnershipFailure::new(
                 OwnershipPhase::Renew,

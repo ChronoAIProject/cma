@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
 import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
@@ -37,6 +38,7 @@ const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   docs: { kind: 'docs' },
   operations: { kind: 'operations' },
   usage: { kind: 'usage' },
+  'account-deletion': { kind: 'account_deletion' },
 };
 
 export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>): string {
@@ -50,6 +52,7 @@ export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>
 }
 
 export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: ProfileMenuProps) {
+  const legalTerms = useConsentDocuments(user.legalTerms);
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();
@@ -93,20 +96,20 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const items: MenuEntry[] = [
     { id: 'docs', icon: <IconBrowseOutline16 />, label: 'Docs' },
     { id: 'usage', icon: <IconSettingsOutline16 />, label: 'Usage' },
-    ...(user.legalTerms === undefined
+    ...(legalTerms == null
       ? []
       : [
           {
             id: 'legal-terms',
             icon: <IconBrowseOutline16 />,
             label: 'Terms of Service',
-            href: user.legalTerms.termsUrl,
+            href: legalTerms.termsUrl,
           },
           {
             id: 'legal-privacy',
             icon: <IconBrowseOutline16 />,
             label: 'Privacy Notice',
-            href: user.legalTerms.privacyUrl,
+            href: legalTerms.privacyUrl,
           },
         ]),
     ...(user.serviceAuthorization === true
@@ -120,6 +123,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : []),
     ...(user.privacyExport === true
       ? [{ id: 'privacy-export', icon: <IconBrowseOutline16 />, label: 'Export account data' }]
+      : []),
+    ...(!user.visitor && onNavigate
+      ? [{ id: 'account-deletion', icon: <IconBrowseOutline16 />, label: 'Account deletion' }]
       : []),
     ...(canOperate
       ? [{ id: 'operations', icon: <IconSettingsOutline16 />, label: 'Operations' }]
@@ -170,9 +176,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const choose = (id: string) => {
     const document =
       id === 'legal-terms'
-        ? user.legalTerms?.termsUrl
+        ? legalTerms?.termsUrl
         : id === 'legal-privacy'
-          ? user.legalTerms?.privacyUrl
+          ? legalTerms?.privacyUrl
           : undefined;
     if (document !== undefined) {
       setOpen(false);

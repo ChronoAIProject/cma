@@ -2,8 +2,10 @@ use super::*;
 
 #[derive(Serialize)]
 pub(super) struct GitHubAccount {
-    login: String,
-    observed_scopes: Option<Vec<String>>,
+    pub(super) login: String,
+    pub(super) observed_scopes: Option<Vec<String>>,
+    #[serde(skip)]
+    pub(super) id: u64,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +42,7 @@ impl NyxidServiceConnectionBroker {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
             .then_some(GitHubAccount {
+                id: user.id,
                 login: user.login,
                 observed_scopes,
             })

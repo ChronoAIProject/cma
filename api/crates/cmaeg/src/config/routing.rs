@@ -7,9 +7,10 @@
 //! a `CMAEG_PROVIDERS` entry because those entries are `deny_unknown_fields`:
 //! an older image reading a newer ConfigMap would refuse to start.
 use super::ConfigError;
+use crate::effective_config::{self as capture, registry};
 use crate::providers::ProviderRegistry;
 use cmaeg_core::ids::ProviderSlug;
-use std::{collections::BTreeSet, env};
+use std::{collections::BTreeSet, env::VarError};
 
 pub const CMAEG_NON_HUMAN_PROVIDERS: &str = "CMAEG_NON_HUMAN_PROVIDERS";
 pub const CMAEG_ROUTED_CHANNEL_RECORDS: &str = "CMAEG_ROUTED_CHANNEL_RECORDS";
@@ -29,8 +30,11 @@ const MAX_NON_HUMAN_PROVIDERS: usize = 8;
 pub struct RoutingConfig {
     /// Keep enabled while any durably admitted target still needs recovery.
     pub recovery_enabled: bool,
+    /// Pace historical work in the recovery scanner without partition leases.
+    pub legacy_recovery_pacing_enabled: bool,
     /// Collect bounded first-write observations for routed events.
     pub provider_start_measurement_enabled: bool,
+    pub external_outcome_observation_enabled: bool,
     /// Reader-first writer gate for immutable self-service Custom selection.
     pub custom_durable_execution_enabled: bool,
     /// Keep the generation reader active after any binding migrates.
@@ -55,10 +59,10 @@ pub struct RoutingConfig {
 /// Read every routing setting; the non-human set is checked against the
 /// registry, so this can only run after the registry is loaded.
 pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingConfig, ConfigError> {
-    let value = match env::var(CMAEG_NON_HUMAN_PROVIDERS) {
+    let value = match capture::protected(&registry::CMAEG_NON_HUMAN_PROVIDERS) {
         Ok(value) => Some(value),
-        Err(env::VarError::NotPresent) => None,
-        Err(env::VarError::NotUnicode(_)) => {
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(_)) => {
             return Err(ConfigError::Routing(format!(
                 "{CMAEG_NON_HUMAN_PROVIDERS} must be valid UTF-8"
             )))
@@ -68,10 +72,10 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         custom_durable_execution_enabled: write_flag("CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED")?,
         binding_preparation_enabled: write_flag("CMAEG_BINDING_PREPARATION_ENABLED")?,
         binding_replacement_bindings: binding_replacements(
-            env::var("CMAEG_BINDING_REPLACEMENT_BINDINGS")
+            capture::protected(&registry::CMAEG_BINDING_REPLACEMENT_BINDINGS)
                 .map(Some)
                 .or_else(|error| match error {
-                    env::VarError::NotPresent => Ok(None),
+                    VarError::NotPresent => Ok(None),
                     _ => Err(ConfigError::Routing(
                         "CMAEG_BINDING_REPLACEMENT_BINDINGS must be valid UTF-8".into(),
                     )),
@@ -82,13 +86,17 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         media_continuations_enabled: write_flag("CMAEG_MEDIA_CONTINUATIONS_ENABLED")?,
         accepted_answer_receipts_enabled: write_flag("CMAEG_ACCEPTED_ANSWER_RECEIPTS_ENABLED")?,
         recovery_enabled: write_flag(CMAEG_ROUTED_RECOVERY_ENABLED)?,
+        legacy_recovery_pacing_enabled: write_flag("CMAEG_LEGACY_ROUTED_RECOVERY_PACING_ENABLED")?,
         provider_start_measurement_enabled: write_flag("CMAEG_PROVIDER_START_MEASUREMENT_ENABLED")?,
+        external_outcome_observation_enabled: write_flag(
+            "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
+        )?,
         admission_enabled: write_flag(CMAEG_ROUTED_ADMISSION_ENABLED)?,
         execution_records: execution_records(
-            env::var(CMAEG_ROUTED_CHANNEL_RECORDS)
+            capture::protected(&registry::CMAEG_ROUTED_CHANNEL_RECORDS)
                 .map(Some)
                 .or_else(|error| match error {
-                    env::VarError::NotPresent => Ok(None),
+                    VarError::NotPresent => Ok(None),
                     _ => Err(ConfigError::Routing(format!(
                         "{CMAEG_ROUTED_CHANNEL_RECORDS} must be valid UTF-8"
                     ))),
@@ -115,7 +123,9 @@ impl RoutingConfig {
         if !self.recovery_enabled
             && (self.custom_durable_execution_enabled
                 || self.admission_enabled
+                || self.legacy_recovery_pacing_enabled
                 || self.provider_start_measurement_enabled
+                || self.external_outcome_observation_enabled
                 || self.quoted_context_enabled
                 || self.media_continuations_enabled
                 || self.accepted_answer_receipts_enabled
@@ -246,10 +256,6 @@ fn default_set(registry: &ProviderRegistry) -> BTreeSet<String> {
 pub(super) fn telegram_received_reactions() -> Result<bool, super::ConfigError> {
     write_flag("CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED")
 }
-pub(super) fn discord_received_reactions() -> Result<bool, super::ConfigError> {
-    write_flag("CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED")
-}
-
 /// The GitHub write flag, shared by the server and the offline importer.
 pub(crate) fn github_writes_enabled() -> Result<bool, super::ConfigError> {
     write_flag("CMAEG_GITHUB_ENABLED")
@@ -258,13 +264,27 @@ pub(crate) fn github_writes_enabled() -> Result<bool, super::ConfigError> {
 /// Reader-first authoring gate. Unset is off unless the gate has graduated
 /// (see `super::graduated`); an explicit `false` always turns it off.
 pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {
-    super::graduated::flag(name, &mut |key| std::env::var(key))
+    super::graduated::observe(name)
 }
+
+#[cfg(test)]
+#[path = "routing_external_outcome_tests.rs"]
+mod external_outcome_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_recovery_pacing_is_opt_in_and_requires_recovery() {
+        let mut config = RoutingConfig::default();
+        assert!(!config.legacy_recovery_pacing_enabled);
+        config.legacy_recovery_pacing_enabled = true;
+        assert!(config.validate().is_err());
+        config.recovery_enabled = true;
+        assert!(config.validate().is_ok());
+    }
 
     #[test]
     fn provider_start_measurement_requires_the_durable_reader() {

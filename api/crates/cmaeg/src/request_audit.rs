@@ -34,11 +34,14 @@ impl Writer {
         config: &crate::Config,
         auth: &crate::service_auth::ServiceAuth,
     ) -> Result<Option<Arc<Self>>, Box<dyn std::error::Error + Send + Sync>> {
-        let enabled = match std::env::var("CMAEG_REQUEST_AUDIT_ENABLED").as_deref() {
-            Err(std::env::VarError::NotPresent) | Ok("false") => false,
-            Ok("true") => true,
-            _ => return Err("CMAEG_REQUEST_AUDIT_ENABLED must be true or false".into()),
-        };
+        use crate::effective_config::{parsed_bool, registry};
+        let enabled = parsed_bool(&registry::CMAEG_REQUEST_AUDIT_ENABLED, |input| match input
+            .as_deref()
+        {
+            Err(std::env::VarError::NotPresent) | Ok("false") => Ok(false),
+            Ok("true") => Ok(true),
+            _ => Err("CMAEG_REQUEST_AUDIT_ENABLED must be true or false"),
+        })?;
         if !enabled {
             return Ok(None);
         }

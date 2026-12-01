@@ -3,6 +3,30 @@ import { Button } from '../ui/Button';
 import { IconCopyOutline16, IconRefreshOutline16, IconWarningOutline16 } from '../ui/icons';
 import './DocumentSaveNotice.css';
 
+export function DocumentSaveButton({
+  unavailable,
+  pending,
+  onSave,
+}: {
+  readonly unavailable: boolean;
+  readonly pending: boolean;
+  readonly onSave: () => Promise<void>;
+}) {
+  return (
+    <Button
+      size="sm"
+      variant="primary"
+      disabled={unavailable && !pending}
+      aria-disabled={pending}
+      onClick={() => {
+        if (!unavailable && !pending) void onSave();
+      }}
+    >
+      Save
+    </Button>
+  );
+}
+
 interface DocumentSaveNoticeProps {
   readonly text: string;
   readonly busy: boolean;

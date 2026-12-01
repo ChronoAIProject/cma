@@ -54,7 +54,7 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
                 &id,
                 generation,
                 &mut assembly,
-                chunk("first "),
+                &chunk("first "),
                 layer2_core::now_rfc3339(),
             )
             .await
@@ -97,7 +97,7 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
                 &id,
                 generation,
                 &mut assembly,
-                chunk("second"),
+                &chunk("second"),
                 layer2_core::now_rfc3339(),
             )
             .await
@@ -107,7 +107,7 @@ async fn responses_post_streams_committed_text_and_resumes_after_the_original_de
                 &id,
                 generation,
                 &mut assembly,
-                ConversationUpdate::TurnEndedForPrompt {
+                &ConversationUpdate::TurnEndedForPrompt {
                     prompt_id: PromptIdentity::new(
                         current.conversation.conversation_id.as_deref().unwrap(),
                         generation,

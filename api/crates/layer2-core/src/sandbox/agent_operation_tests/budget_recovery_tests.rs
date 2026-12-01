@@ -68,7 +68,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
             &agent.id,
             3,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                 "Completed output.".into(),
             ))),
             crate::now_rfc3339(),
@@ -89,7 +89,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
         response: PromptResponse::new(TurnStopReason::Cancelled),
     };
     let outcome = recorder
-        .record_update(&agent.id, 3, &mut assembly, terminal, crate::now_rfc3339())
+        .record_update(&agent.id, 3, &mut assembly, &terminal, crate::now_rfc3339())
         .await
         .unwrap();
     assert!(outcome.turn_closed);
@@ -143,7 +143,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
             &agent.id,
             3,
             &mut assembly,
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             crate::now_rfc3339(),
         )
         .await
@@ -237,7 +237,7 @@ async fn terminal_evidence_after_a_platform_stop_fails_the_turn_with_platform_bu
     };
     assert!(
         recorder
-            .record_update(&agent.id, 3, &mut assembly, terminal, crate::now_rfc3339())
+            .record_update(&agent.id, 3, &mut assembly, &terminal, crate::now_rfc3339())
             .await
             .unwrap()
             .turn_closed

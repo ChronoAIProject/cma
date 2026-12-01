@@ -363,6 +363,7 @@ async fn run_transaction(
             TransactionAttempt::Commit(outcome) => outcome,
         };
         let receipt = commit_receipt.expect("publication commit has its receipt");
+        let previous_revision = mutation.expected_agent_revision;
         match outcome {
             CommitOutcome::Committed => {
                 if receipt.pending_adoption() {
@@ -373,6 +374,13 @@ async fn run_transaction(
                 if let Some(observed) = observed {
                     contention::diagnose_prepared_commit(&mutation, observed);
                 }
+                crate::telemetry::work::admission_writer_committed(
+                    &receipt.agent,
+                    previous_revision,
+                    &receipt.logs,
+                    "agent_work",
+                    "committed",
+                );
                 crate::telemetry::work::published(&receipt.logs, "committed");
                 notify_retirement(store, &receipt);
                 return Ok(Completion::Published);
@@ -407,6 +415,13 @@ async fn run_transaction(
                         if receipt.pending_adoption() {
                             cohort(Stage::Completed, Outcome::Replay);
                         }
+                        crate::telemetry::work::admission_writer_committed(
+                            &receipt.agent,
+                            previous_revision,
+                            &receipt.logs,
+                            "agent_work",
+                            "reconciled",
+                        );
                         crate::telemetry::work::published(&receipt.logs, "reconciled");
                         notify_retirement(&store, &receipt);
                         Ok(Completion::Published)

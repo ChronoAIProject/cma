@@ -96,7 +96,7 @@ async fn exercise(client: &Client, name: &str, scenario: Scenario) {
             &agent.id,
             generation,
             &mut assembly,
-            chunk(FIRST),
+            &chunk(FIRST),
             rfc3339_at(SystemTime::now()),
         )
         .await
@@ -156,7 +156,7 @@ async fn exercise(client: &Client, name: &str, scenario: Scenario) {
             &agent.id,
             generation,
             &mut assembly,
-            runtime_update,
+            &runtime_update,
             rfc3339_at(SystemTime::now()),
         )
         .await

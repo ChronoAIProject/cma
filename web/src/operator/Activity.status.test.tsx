@@ -154,8 +154,10 @@ describe('Activity settled-result live announcements (#4918)', () => {
 
     await chooseOptionValue(user, screen.getByLabelText('Activity action'), '');
     await user.click(screen.getByRole('button', { name: 'Apply filters' }));
-    await screen.findByText('No records match these filters.');
-    expect(status).toHaveTextContent('No activity records found. Page 1 · 0 records · Last page.');
+    await screen.findByText('No records to show in the retained history.');
+    expect(status).toHaveTextContent(
+      'No activity records to show in the retained history. Page 1 · 0 records · Last page.',
+    );
 
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
     await screen.findByRole('alert');

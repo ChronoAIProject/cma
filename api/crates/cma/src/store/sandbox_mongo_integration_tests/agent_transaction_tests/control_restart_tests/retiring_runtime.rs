@@ -281,7 +281,7 @@ async fn exercise(segmented: bool, terminating: bool, missing_binding: bool) {
     assert!(settled.work.receipts.is_empty());
 }
 
-async fn run_due(worker: &SandboxWorker, sandbox: &SandboxId) {
+pub(super) async fn run_due(worker: &SandboxWorker, sandbox: &SandboxId) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while !worker.run_one(sandbox, SystemTime::now()).await.unwrap() {
             tokio::time::sleep(Duration::from_millis(100)).await;

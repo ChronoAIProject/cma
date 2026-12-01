@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_ownership::receiver_diagnostics::acquisition_refused;
 
 impl OwnershipCoordinator {
     pub(super) async fn acquire_legacy(
@@ -6,6 +7,7 @@ impl OwnershipCoordinator {
         id: &AgentId,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if !self.is_ready() {
+            acquisition_refused("coordinator_not_ready");
             return Err(OwnershipError::Stale);
         }
         // Serialize local acquisitions per Agent, including uncertain retries,
@@ -14,6 +16,7 @@ impl OwnershipCoordinator {
         let _acquisition = self.acquisition.read().await;
         let _agent_lock = self.agent_acquisitions.lock(id).await;
         if !self.is_ready() {
+            acquisition_refused("coordinator_not_ready_after_lock");
             return Err(OwnershipError::Stale);
         }
         let (old, existing) = self
@@ -26,14 +29,20 @@ impl OwnershipCoordinator {
         let cancelled = match old {
             Some(authority) if authority.is_current() => return Ok(Some(authority)),
             Some(authority) if authority.receiver_cancelled() => Some(authority),
-            Some(_) => return Err(OwnershipError::Stale),
+            Some(_) => {
+                acquisition_refused("retained_authority_stale");
+                return Err(OwnershipError::Stale);
+            }
             None => None,
         };
         let until = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         let mut completion = match &cancelled {
             Some(old) => match old.cleanup.try_lock() {
                 Ok(state) => Some(state),
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    acquisition_refused("receiver_cleanup_busy");
+                    return Ok(None);
+                }
             },
             None => None,
         };
@@ -56,6 +65,7 @@ impl OwnershipCoordinator {
         if self.is_ready() {
             Ok(result)
         } else {
+            acquisition_refused("coordinator_not_ready_after_store");
             Err(OwnershipError::Stale)
         }
     }

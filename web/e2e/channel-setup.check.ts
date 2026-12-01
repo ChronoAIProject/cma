@@ -1,6 +1,11 @@
-import { channelLifecycleCases } from './channel-lifecycle-cases';
+import {
+  channelLifecycleCases,
+  registerChannelUpdateRecoveryCases,
+} from './channel-lifecycle-cases';
 import { test, expect } from '@playwright/test';
 import { setup } from './channel-setup.fixture';
+
+registerChannelUpdateRecoveryCases();
 
 for (const width of [390, 1440]) {
   test(`LOCAL channel setup at ${width}px exposes required fields and preserves the original create request`, async ({

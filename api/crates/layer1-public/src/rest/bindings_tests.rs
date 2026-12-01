@@ -173,18 +173,15 @@ fn route_service(
     }
     let reset_routes = super::binding_conversation_reset_router(service.clone(), true);
     let result = match (endpoint, alias) {
-        (Some(endpoint), Some(alias)) => {
+        (Some(endpoint), alias) => {
+            let mut aliases = vec![alias.unwrap_or(endpoint).into()];
+            if alias.is_some() {
+                aliases.push("https://new-bot.example/event-gateway/mcp".into());
+            }
             super::binding_router_with_native_tools_aliases_and_preparation(
-                service,
-                endpoint,
-                &[
-                    alias.into(),
-                    "https://new-bot.example/event-gateway/mcp".into(),
-                ],
-                false,
+                service, endpoint, &aliases, false, true,
             )
         }
-        (Some(endpoint), None) => super::binding_router_with_native_tools(service, endpoint),
         (None, _) => Ok(binding_router(service)),
     };
     result.map(|routes| routes.merge(reset_routes))

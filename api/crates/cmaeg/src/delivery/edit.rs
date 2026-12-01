@@ -3,7 +3,7 @@ use super::{
     gate::expired,
     intents::{DeliveryOutcome, IntentReceipt},
     relay_client::unknown,
-    render::{LiteralText, RelayText, Renderer},
+    render::{RelayText, Renderer},
     send::{refused, unsupported, SendContext, SendEffects, Sender},
     telegram::replaces_telegram_cards,
 };
@@ -377,11 +377,7 @@ impl Sender {
         let commonmark = self.relay.commonmark_for_platform(destination.platform);
         let capabilities = Capabilities::relay(destination.platform);
         let (part, rendering) =
-            if !commonmark && super::render::literal_platform(destination.platform) {
-                LiteralText.whole(message, &capabilities)
-            } else {
-                RelayText.whole_with_commonmark(message, &capabilities, commonmark)
-            };
+            RelayText.whole_for_platform(message, &capabilities, destination.platform, commonmark);
         if part.text.is_empty()
             || (!commonmark
                 && text_limit(destination.platform)

@@ -51,14 +51,15 @@ impl ImportGate {
         let github_enabled = crate::config::github_writes_enabled().map_err(|_| {
             RecordError::Rejected("CMAEG_GITHUB_ENABLED must be true or false".into())
         })?;
-        let configured = std::env::var_os(crate::config::CMAEG_MASTER_KEYS).is_some()
-            || std::env::var_os(crate::CMAEG_MASTER_KEYS_FILE).is_some();
+        use crate::effective_config::{native, registry};
+        let configured = native(&registry::CMAEG_MASTER_KEYS).is_some()
+            || native(&registry::CMAEG_MASTER_KEYS_FILE).is_some();
         let keys = if github_enabled || !configured {
             None
         } else {
             let spec = crate::config::secrets::read(
-                crate::config::CMAEG_MASTER_KEYS,
-                crate::CMAEG_MASTER_KEYS_FILE,
+                &registry::CMAEG_MASTER_KEYS,
+                &registry::CMAEG_MASTER_KEYS_FILE,
             )
             .map_err(|_| RecordError::Rejected("gateway key ring is unreadable".into()))?;
             Some(

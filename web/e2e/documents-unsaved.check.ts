@@ -1,5 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { LocalDocuments, documentId } from './documents.fixture';
+import {
+  deleteSpareDocument,
+  documentCapacityAppearance,
+  routeDocumentCapacity,
+} from './documents-capacity.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { registerDocumentRedesignCases } from './redesign-document.cases';
 
@@ -55,6 +61,98 @@ const stay = (page: Page) =>
   confirm(page).getByRole('button', { name: 'Stay', exact: true }).click();
 const leave = (page: Page) =>
   confirm(page).getByRole('button', { name: 'Leave without saving', exact: true }).click();
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL retained byte refusal keeps the save draft at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await documentCapacityAppearance(page, width, theme);
+      const { attempts, fixture, holdRefusal } = await routeDocumentCapacity(page, baseURL!, {
+        bytes: 21,
+      });
+      await page.goto(`/artifacts/${documentId}`);
+      const editor = editorOf(page);
+      const save = page.getByRole('button', { name: 'Save', exact: true });
+      const saveStatus = page.locator('.document-workspace__save-status');
+      await editor.fill('First');
+      await save.click();
+      await expect(saveStatus).toHaveText('Saved');
+      expect(attempts[0]?.projected).toBe(21);
+      expect(fixture.writes).toHaveLength(1);
+
+      await titleOf(page).fill('Retained draft');
+      await editor.fill('x');
+      const release = holdRefusal();
+      await save.focus();
+      await page.keyboard.press('Enter');
+      await expect(saveStatus).toHaveText('Saving…');
+      await expect(save).toBeFocused();
+      await expect(save).toBeDisabled();
+      await page.keyboard.press('Enter');
+      release();
+      const notice = page
+        .getByRole('alert')
+        .filter({ hasText: 'document storage or version limit' });
+      await expect(notice).toContainText('Download a copy of your draft');
+      await expect(save).toBeFocused();
+      expect(attempts[1]?.projected).toBe(22);
+      expect(attempts).toHaveLength(2);
+      expect(fixture.writes).toHaveLength(1);
+      await expect(saveStatus).toHaveText('Unsaved changes');
+      await expect(titleOf(page)).toHaveValue('Retained draft');
+      await expect(editor).toHaveText('x');
+      const exported = page.waitForEvent('download');
+      await notice.getByRole('button', { name: 'Download draft' }).click();
+      const file = await exported;
+      expect(file.suggestedFilename()).toBe('Retained draft.md');
+      expect(await readFile((await file.path())!, 'utf8')).toBe('x');
+      await expect
+        .poll(() => notice.evaluate((node) => node.scrollWidth <= node.clientWidth))
+        .toBe(true);
+
+      await page.getByRole('button', { name: 'Back to artifacts' }).click();
+      await leave(page);
+      await deleteSpareDocument(page);
+      await page.getByRole('link', { name: /Product brief/ }).click();
+      await expect(notice).toBeVisible();
+      await expect(titleOf(page)).toHaveValue('Retained draft');
+      await expect(editor).toHaveText('x');
+      await save.click();
+      await expect(saveStatus).toHaveText('Saved');
+      await expect(notice).toHaveCount(0);
+      expect(attempts[2]?.body).toEqual(attempts[1]?.body);
+      expect(attempts[2]?.projected).toBe(14);
+      expect(fixture.writes).toHaveLength(2);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+    });
+  }
+}
+
+test('LOCAL oversized save request keeps the draft and offers a size-specific recovery', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  fixture.markdown = 'Original';
+  await fixture.route(page, baseURL!);
+  await page.route(`**/api/v1/documents/${documentId}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    await route.fulfill({ status: 413, body: 'Request body too large' });
+  });
+  await page.goto(`/artifacts/${documentId}`);
+  const editor = editorOf(page);
+  await expect(editor).toHaveText('Original');
+  await editor.fill('Text to keep');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  const notice = page.getByRole('alert').filter({ hasText: 'The save request is too large' });
+  await expect(notice).toContainText('Shorten the content or remove embedded images');
+  await expect(notice.getByRole('button', { name: 'Download draft' })).toBeEnabled();
+  await expect(editor).toHaveText('Text to keep');
+  expect(fixture.writes).toEqual([]);
+});
 
 for (const change of ['title', 'body', 'both']) {
   test(`LOCAL unsaved ${change} cancels Back and sidebar navigation without replacing the editor`, async ({

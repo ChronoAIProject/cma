@@ -439,6 +439,7 @@ function MetricsDashboardContent({
               history={history}
               reportId={report.report_id}
               sandboxId={detail.sandbox}
+              receiptAtMs={Number(report.effective_range.to) * 1000 - 1}
               measured={measured}
               reportStale={reportStale}
               active={visible}

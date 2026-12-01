@@ -21,7 +21,7 @@ async fn subscription_precedes_admission_and_survives_turns_without_persisting_f
                 &working.id,
                 1,
                 &mut assembly,
-                message_chunk("reply", text),
+                &message_chunk("reply", text),
                 NOW.into(),
             )
             .await
@@ -33,7 +33,7 @@ async fn subscription_precedes_admission_and_survives_turns_without_persisting_f
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+            &ConversationUpdate::Said(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
                 ContentBlock::from("private thought"),
             ))),
             NOW.into(),
@@ -60,7 +60,7 @@ async fn subscription_precedes_admission_and_survives_turns_without_persisting_f
         working.conversation.last_seq
     );
     let ended = recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert!(ended.appended.iter().any(|entry| matches!(&entry.kind,
@@ -74,7 +74,7 @@ async fn subscription_precedes_admission_and_survives_turns_without_persisting_f
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "next turn"),
+            &message_chunk("reply", "next turn"),
             NOW.into(),
         )
         .await
@@ -100,7 +100,7 @@ async fn unseen_message_identity_survives_the_first_evidence_commit() {
                 &working.id,
                 1,
                 &mut assembly,
-                ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                     ContentBlock::from(text),
                 ))),
                 NOW.into(),
@@ -129,7 +129,7 @@ async fn unseen_message_identity_survives_the_first_evidence_commit() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("new-reply", "€"),
+            &message_chunk("new-reply", "€"),
             NOW.into(),
         )
         .await
@@ -150,7 +150,7 @@ async fn stale_and_rejected_updates_never_emit_live_fragments() {
                 &working.id,
                 2,
                 &mut assembly,
-                message_chunk("stale", "stale"),
+                &message_chunk("stale", "stale"),
                 NOW.into()
             )
             .await,
@@ -162,7 +162,7 @@ async fn stale_and_rejected_updates_never_emit_live_fragments() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("accepted", "accepted"),
+            &message_chunk("accepted", "accepted"),
             NOW.into(),
         )
         .await
@@ -186,7 +186,7 @@ async fn stale_and_rejected_updates_never_emit_live_fragments() {
                 &working.id,
                 1,
                 &mut assembly,
-                message_chunk("rejected", "rejected"),
+                &message_chunk("rejected", "rejected"),
                 NOW.into()
             )
             .await,
@@ -207,7 +207,7 @@ async fn multiple_subscribers_receive_identical_utf8_bounded_fragments() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("bounded", &delta),
+            &message_chunk("bounded", &delta),
             NOW.into(),
         )
         .await
@@ -242,7 +242,7 @@ async fn idle_thoughts_emit_nothing_and_per_agent_lag_is_explicit() {
             &ready.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+            &ConversationUpdate::Said(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
                 ContentBlock::from("idle"),
             ))),
             NOW.into(),
@@ -260,7 +260,7 @@ async fn idle_thoughts_emit_nothing_and_per_agent_lag_is_explicit() {
                 &ready.id,
                 1,
                 &mut assembly,
-                message_chunk("reply", "fragment"),
+                &message_chunk("reply", "fragment"),
                 NOW.into(),
             )
             .await
@@ -292,7 +292,7 @@ async fn budgeted_delivery_shares_source_and_preserves_the_durable_terminal() {
                 &working.id,
                 1,
                 &mut assembly,
-                message_chunk("reply", text),
+                &message_chunk("reply", text),
                 NOW.into(),
             )
             .await
@@ -304,7 +304,7 @@ async fn budgeted_delivery_shares_source_and_preserves_the_durable_terminal() {
     assert_eq!(held.delta, "first ");
     drop((first, second));
     let ended = recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert!(ended.appended.iter().any(|entry| matches!(
@@ -327,7 +327,7 @@ async fn head_hints_follow_successful_durable_commits_only() {
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "accepted"),
+            &message_chunk("reply", "accepted"),
             NOW.into(),
         )
         .await
@@ -339,7 +339,7 @@ async fn head_hints_follow_successful_durable_commits_only() {
             .is_err()
     );
     assert!(recorder
-        .record_update(&working.id, 2, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 2, &mut assembly, &turn_ended(), NOW.into())
         .await
         .is_err());
     assert!(
@@ -348,7 +348,7 @@ async fn head_hints_follow_successful_durable_commits_only() {
             .is_err()
     );
     let outcome = recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     assert!(outcome.turn_closed && !outcome.appended.is_empty());

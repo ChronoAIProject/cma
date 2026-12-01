@@ -166,7 +166,7 @@ async fn exercise(segmented: bool, result_first: bool, uncertain: Option<bool>, 
             &agent.id,
             dispatch.runtime_generation,
             &mut assembly,
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: output_receipt.clone(),
                 update: Some(layer3_adapter::RuntimeOutputUpdate::new(
                     ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
@@ -247,7 +247,7 @@ async fn exercise(segmented: bool, result_first: bool, uncertain: Option<bool>, 
                 &agent.id,
                 dispatch.runtime_generation,
                 &mut assembly,
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 now,
             )
             .await

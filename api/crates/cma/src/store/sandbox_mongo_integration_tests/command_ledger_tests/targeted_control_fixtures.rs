@@ -94,7 +94,7 @@ pub(super) async fn finish_and_start(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

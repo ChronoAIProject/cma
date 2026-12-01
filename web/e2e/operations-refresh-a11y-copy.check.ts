@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Page } from '@playwright/test';
 import { heldBindings } from '../src/operator/bindingHolds.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
@@ -121,8 +122,6 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
     await route.fallback();
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=sandboxes');
 
   const bindingsPanel = page.getByRole('region', { name: 'Deferred runtime bindings' });
@@ -137,7 +136,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
   await page.keyboard.press('Enter');
 
   await expect(bindingsPanel.getByRole('status')).toHaveText('Refreshing binding observations…');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain('Refreshing binding observations…');
   }
 
@@ -147,7 +146,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
     /Binding observations updated: 0 held \(0 of 3 reporters, read at .+\)\./,
   );
   await expect(refreshBindings).toBeFocused();
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(
       statuses.some((text) =>
@@ -167,7 +166,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
 
   await expect(usageStatus).toHaveText('Refreshing usage…');
   await expect(refreshUsage).toBeFocused();
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain('Refreshing usage…');
   }
 
@@ -175,7 +174,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
   usageGate = undefined;
   await expect(usageStatus).toHaveText(/Usage updated \(As of .+ SGT\)\./);
   await expect(refreshUsage).toBeFocused();
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(statuses.some((text) => /Usage updated \(As of .+ SGT\)\./.test(text))).toBe(true);
   }
@@ -195,7 +194,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
 
   await expect(retryUsage).toHaveCount(0);
   await expect(usageStatus).toHaveText('Retrying usage…');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain('Retrying usage…');
   }
 
@@ -203,7 +202,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
   usageGate = undefined;
   await expect(usageStatus).toHaveText(/Usage updated \(As of .+ SGT\)\./);
   await expect(refreshUsage).toBeFocused();
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(statuses.some((text) => /Usage updated \(As of .+ SGT\)\./.test(text))).toBe(true);
   }
@@ -221,7 +220,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
 
   await expect(emptyRetry).toHaveCount(0);
   await expect(usageStatus).toContainText('Retrying usage…');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(statuses.some((text) => text.includes('Retrying usage…'))).toBe(true);
   }
@@ -230,7 +229,7 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
   usageGate = undefined;
   await expect(usageStatus).toHaveText(/Usage updated \(As of .+ SGT\)\./);
   await expect(refreshUsage).toBeFocused();
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(statuses.some((text) => /Usage updated \(As of .+ SGT\)\./.test(text))).toBe(true);
   }
@@ -259,8 +258,6 @@ test('LOCAL #4930 Warm pools Refresh pools restores focus and announces counts i
     await route.fulfill({ json: warmPoolList });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=warm_pools');
   await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
 
@@ -271,7 +268,7 @@ test('LOCAL #4930 Warm pools Refresh pools restores focus and announces counts i
   await page.keyboard.press('Enter');
 
   await expect(warmPools.getByRole('status')).toHaveText('Refreshing warm pools…');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain('Refreshing warm pools…');
   }
 
@@ -280,7 +277,7 @@ test('LOCAL #4930 Warm pools Refresh pools restores focus and announces counts i
     'Warm pools updated (3 active, 5 previous).',
   );
   await expect(refreshPools).toBeFocused();
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain(
       'Warm pools updated (3 active, 5 previous).',
     );
@@ -338,8 +335,6 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=settings');
 
   // Verify Platform period and Cloud metering are peer cards showing Not configured.
@@ -359,7 +354,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
   await page.keyboard.press('Enter');
 
   await expect(spendStatusRegion).toHaveText('Checking platform spend…');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain('Checking platform spend…');
   }
 
@@ -375,6 +370,8 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
   await expect(cloudLink).toHaveAttribute('href', '#setting-cloud_metering');
   await expect(page.locator('#setting-platform_period')).toHaveText('Platform period');
   await expect(page.locator('#setting-cloud_metering')).toHaveText('Cloud metering');
+  await spendStatusRegion.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('platform-spend.png') });
 
   // Repeat activation confirms focus retention and re-announcement on identical result.
   spendGate = gate();
@@ -395,7 +392,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
   await page.keyboard.press('Enter');
 
   await expect(idleSection.getByRole('status')).toHaveText('Checking this batch…');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     expect(await politeStatusTextsInAXTree(page)).toContain('Checking this batch…');
   }
 
@@ -418,12 +415,15 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     `sbx_fixture_unknown · ${unknownCopy}`,
   ]);
 
+  await refusalList.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('idle-sandbox-preview.png') });
+
   const mainText = await page.locator('main').innerText();
   expect(mainText).not.toMatch(/in the platform period/i);
   expect(mainText).not.toMatch(/legacy[_ ]log[_ ]expected[_ ]rows/i);
   expect(mainText).not.toMatch(/internal[_ ]unmapped[_ ]reason/i);
 
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(statuses).toContain(expectedSpendCopy);
     expect(statuses).toContain(expectedPreviewAnnouncement);

@@ -276,6 +276,16 @@ printf '%s\n' "$1""#,
     let text = log.wait_for("ACP session/new rejected").await;
     expect_exit(&bridge).await;
 
+    let spawn = text
+        .lines()
+        .find(|line| line.contains("ACP bridge process spawned"))
+        .expect("bridge spawn should be logged at INFO");
+    assert!(spawn.contains("event=\"acp_startup\" phase=\"process_spawned\""));
+    let agent_digest = Sha256::digest(b"startup-fixture");
+    assert!(spawn.contains(&format!("agent_sha256={agent_digest:x}")));
+    assert!(spawn.contains("elapsed_ms="));
+    assert!(!spawn.contains("startup-fixture"));
+
     let expected_id = Sha256::digest(b"string:cma-rpc-fixture-3");
     assert!(
         text.contains(&format!("rpc_id_sha256={expected_id:x}")),

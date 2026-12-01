@@ -151,7 +151,7 @@ pub(crate) fn with_live_frames(f: &Fixture, lagged: bool) -> Router {
                 });
                 updates.record_update(
                     &AgentId("agt_fixture".into()), 1, &mut assembly,
-                    AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                    &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                     "2026-09-16T00:00:00Z".into(),
                 ).await.unwrap();
             }

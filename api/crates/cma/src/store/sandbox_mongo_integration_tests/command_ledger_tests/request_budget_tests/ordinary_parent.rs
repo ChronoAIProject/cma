@@ -65,7 +65,7 @@ async fn ordinary_parent_retains_full_debit_and_refuses_auxiliary_requests_befor
                 &agent.id,
                 generation,
                 &mut assembly,
-                update,
+                &update,
                 layer2_core::now_rfc3339(),
             )
             .await

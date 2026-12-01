@@ -25,7 +25,7 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("prefix "),
+            &chunk("prefix "),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -69,7 +69,7 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            chunk("suffix"),
+            &chunk("suffix"),
             layer2_core::now_rfc3339(),
         )
         .await
@@ -81,7 +81,7 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
             &current.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),

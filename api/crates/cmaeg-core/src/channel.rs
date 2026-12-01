@@ -336,7 +336,7 @@ impl ChannelDefinition {
             require_string(reference, "/connection_ref", 1, 4096)?;
         }
         self.provider.target.validate()?;
-        self.profile.validate().map_err(|error| {
+        self.profile.validate_retained().map_err(|error| {
             ValidationError::new(format!("/profile{}", error.pointer), error.message)
         })?;
         if self.profile_digest != self.profile.digest() {

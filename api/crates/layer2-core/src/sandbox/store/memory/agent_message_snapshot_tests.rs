@@ -21,7 +21,7 @@ async fn recorder_observes_actual_fold_effects_without_changing_failure_results(
             &working.id,
             1,
             &mut assembly,
-            update,
+            &update,
             NOW.into(),
         ))
         .await;
@@ -32,7 +32,7 @@ async fn recorder_observes_actual_fold_effects_without_changing_failure_results(
         &working.id,
         99,
         &mut assembly,
-        message_chunk("reply", "refused"),
+        &message_chunk("reply", "refused"),
         NOW.into(),
     ))
     .await;
@@ -55,7 +55,7 @@ async fn atomic_message_snapshot_matches_persisted_assembly_and_rejects_corrupti
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            message_chunk("reply", "durable prefix"),
+            &message_chunk("reply", "durable prefix"),
             NOW.into(),
         )
         .await

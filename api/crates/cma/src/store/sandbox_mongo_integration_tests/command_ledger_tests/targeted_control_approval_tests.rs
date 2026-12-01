@@ -17,7 +17,7 @@ async fn approval_uses_complete_pending_snapshot_and_replay_survives_resolution(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Asked(PermissionRequest {
+            &ConversationUpdate::Asked(PermissionRequest {
                 id: "permission-exact".into(),
                 locator: Some(PermissionLocator::new("private-runtime-locator")),
                 request: RequestPermissionRequest::new(

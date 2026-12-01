@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { capacityRecoveryDispatch } from './public-contract/capacity-recovery.js';
 import { documentDispatch } from './public-contract/documents.js';
-import { metricsDispatch } from './public-contract/metrics.js';
+import { isReceiptRead, metricsDispatch } from './public-contract/metrics.js';
 import { usageDispatch } from './public-contract/usage.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -42,8 +42,18 @@ import {
 } from './public-contract/expectations.js';
 import { browserOperations, verifyNavigation } from './public-contract/navigation.js';
 import { verifyDesktopUpgrade } from './public-contract/desktop.js';
+import { request } from '../http.js';
 
 const corpus = loadCorpus();
+// Platform Settings routes ship before their typed SDK bindings. Replay the
+// REST contract through the shared HTTP transport in the meantime.
+const restOnlyOperations = new Set([
+  'GET /api/v1/admin/settings/runtime-switches',
+  'PATCH /api/v1/admin/settings/runtime-switches',
+  'GET /api/v1/admin/settings/runtime-switches/changes',
+  'GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}',
+  'GET /api/v1/cmaeg/platform-runtime-switches',
+]);
 const dispatch: Record<string, Dispatch> = {
   'GET /api/v1/account/deletion': ({ client, options }) => client.accountDeletion.status(options),
   'POST /api/v1/account/deletion': ({ client, body, command }) =>
@@ -134,9 +144,9 @@ function protocolFailureCodes(fixture: ContractCase): string[] {
 }
 
 describe('shared public contract', () => {
-  it('requires every loaded fixture to have a typed operation and every local refusal to exist', () => {
+  it('requires every loaded fixture to have a replay path and every local refusal to exist', () => {
     for (const fixture of corpus)
-      if (!browserOperations.has(fixture.operation))
+      if (!browserOperations.has(fixture.operation) && !restOnlyOperations.has(fixture.operation))
         expect(dispatch[fixture.operation], fixture.operation).toBeTypeOf('function');
     for (const [id, code] of localCodes) {
       const fixture = corpus.find((entry) => entry.id === id);
@@ -236,7 +246,16 @@ describe('shared public contract', () => {
         expect(fetch).not.toHaveBeenCalled();
         return;
       }
-      const invoke = async () => dispatch[fixture.operation]!(context(client, fixture));
+      const invoke = async () => {
+        const call = context(client, fixture);
+        if (!restOnlyOperations.has(fixture.operation)) return dispatch[fixture.operation]!(call);
+        return request(client.config, fixture.request.path, {
+          method: fixture.request.method,
+          headers: fixture.request.headers,
+          body: call.body,
+          requireJson: true,
+        });
+      };
       if (fixture.id === 'triggers-entry-intent-cross-origin') {
         // Browser-origin rejection is an empty HTTP refusal, not a domain problem document.
         expect(fixture.response.status).toBe(403);
@@ -271,6 +290,13 @@ describe('shared public contract', () => {
         await expect(invoke()).rejects.toBeInstanceOf(ProtocolError);
         expect(fetch).toHaveBeenCalledTimes(exchange.length);
       } else if (
+        isReceiptRead(fixture) &&
+        fixture.response.status === 501 &&
+        problemBody(fixture).code === 'usage_receipts_disabled'
+      ) {
+        await expect(invoke()).resolves.toBeUndefined();
+        expect(fetch).toHaveBeenCalledTimes(exchange.length);
+      } else if (
         fixture.response.status >= 400 &&
         !(
           fixture.response.status === 409 &&
@@ -291,6 +317,8 @@ describe('shared public contract', () => {
         expect(result).toBeInstanceOf(ApiError);
         expect(result).toMatchObject({ status: fixture.response.status, code: body.code });
         expect((result as ApiError).extensions).toEqual(problemExtensions(fixture));
+        if (isReceiptRead(fixture) && [429, 503].includes(fixture.response.status))
+          expect((result as ApiError).retryAfterMs).toBe(2_000);
         expect(fetch).toHaveBeenCalledTimes(exchange.length);
       } else {
         const result = await invoke();

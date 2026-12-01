@@ -55,6 +55,12 @@ impl ProviderClient {
             Err(ProviderError::Rejected { status: 409, code })
                 if !delete && provider.as_str() == "cma_codex" && code == "binding_not_ready" =>
             {
+                tracing::debug!(
+                    provider = provider.as_str(),
+                    upstream_status = 409,
+                    upstream_code = "binding_not_ready",
+                    "conversation preparation deferred"
+                );
                 Err(ProviderError::Busy { retry_after: None })
             }
             result => result.map(|_| ()),

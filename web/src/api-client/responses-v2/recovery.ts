@@ -10,7 +10,7 @@ import { v2ResponseObject, type V2ResponseReceipt, type V2ResponseObject } from 
 
 const MAX_CONSECUTIVE_REPLAY_STALLS = 4;
 const MAX_REPLAY_REQUESTS = 32;
-const RECOVERY_DEADLINE_MS = 120_000;
+const RECOVERY_IDLE_TIMEOUT_MS = 120_000;
 const OBSERVATION_UNAVAILABLE = 'response_observation_unavailable';
 
 export interface V2RecoveryNotice {
@@ -73,6 +73,7 @@ export async function submitResponseStream(
     requestId: string | undefined,
     signal?: AbortSignal,
     admitted?: V2ResponseReceipt,
+    onProgress?: () => void,
   ) => {
     interruptedRequestId = requestId;
     const startingAfter = cursor;
@@ -132,6 +133,7 @@ export async function submitResponseStream(
       if (signal) throwIfSignalAborted(signal);
       if (!durable) continue;
       cursor = acknowledgedSequence;
+      onProgress?.();
       if (response && terminal(response)) outcome = response;
     }
     return cursor !== startingAfter;
@@ -155,8 +157,8 @@ export async function submitResponseStream(
   const initiatingRequestId = interruptedRequestId;
   return withOperationDeadline(
     config,
-    { signal: options.signal, timeoutMs: RECOVERY_DEADLINE_MS },
-    async (signal) => {
+    { signal: options.signal, timeoutMs: RECOVERY_IDLE_TIMEOUT_MS },
+    async (signal, renewDeadline) => {
       let consecutiveStalls = 0;
       for (let attempt = 1; attempt <= MAX_REPLAY_REQUESTS; attempt++) {
         const entryCursor = cursor;
@@ -182,7 +184,7 @@ export async function submitResponseStream(
           await delay(Math.max(retryAfter, 250 * 2 ** consecutiveStalls), signal);
         }
         try {
-          const progressed = await consume(replayRequestId, signal, admitted);
+          const progressed = await consume(replayRequestId, signal, admitted, renewDeadline);
           if (outcome !== undefined) return outcome;
           if (!progressed) {
             const retained = await read(

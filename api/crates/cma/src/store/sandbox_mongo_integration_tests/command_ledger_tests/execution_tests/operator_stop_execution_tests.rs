@@ -63,7 +63,7 @@ async fn operator_stop_allows_queued_dispatch_and_final_settlement_once() {
             &agent.id,
             generation,
             &mut assembly,
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),
@@ -250,9 +250,9 @@ async fn review_round_one_unreadable_control_refuses_fresh_work_but_preserves_tu
                 &agent.id,
                 generation,
                 &mut assembly,
-                layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
-                    layer3_adapter::TurnStopReason::EndTurn,
-                )),
+                &layer3_adapter::ConversationUpdate::TurnEnded(
+                    layer3_adapter::PromptResponse::new(layer3_adapter::TurnStopReason::EndTurn),
+                ),
                 layer2_core::now_rfc3339(),
             )
             .await

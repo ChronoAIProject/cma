@@ -50,8 +50,8 @@ export function client(overrides: Partial<DocumentsClient> = {}): DocumentsClien
     ...overrides,
   } as unknown as DocumentsClient;
 }
-export const page = (api: DocumentsClient) =>
-  render(<DocumentPage client={api} id={id} viewer="owner" onNavigate={vi.fn()} />);
+export const page = (api: DocumentsClient, onNavigate = vi.fn()) =>
+  render(<DocumentPage client={api} id={id} viewer="owner" onNavigate={onNavigate} />);
 beforeEach(() => {
   vi.stubEnv('VITE_SAVED_DOCUMENT_EXPORT_ENABLED', undefined);
   retainDocumentDraft('owner', id);

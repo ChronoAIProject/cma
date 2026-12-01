@@ -22,6 +22,7 @@ type Error = Box<dyn std::error::Error>;
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn backfill_cli_honors_authority_and_preserves_legacy_and_foreign_state() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();

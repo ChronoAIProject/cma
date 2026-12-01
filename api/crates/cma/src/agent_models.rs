@@ -6,12 +6,14 @@ use std::{
 };
 
 use futures_util::StreamExt as _;
-use layer1_public::rest::{AgentModelCatalog, AgentModelCatalogError, AgentModelView};
+use layer1_public::rest::{
+    AgentModelCatalog, AgentModelCatalogError, AgentModelView, CatalogueSnapshot,
+};
 use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
 use layer2_core::{sandbox::Sandbox, seconds_from_rfc3339};
 use serde::Deserialize;
 
-use crate::sandbox::SandboxCredentialController;
+use crate::sandbox::{CredentialMaterial, SandboxCredentialController};
 
 mod cache;
 pub(crate) use cache::CachedModelSupport;
@@ -27,7 +29,6 @@ pub(crate) struct ChronoAgentModels {
     http: reqwest::Client,
     origin: reqwest::Url,
     credentials: Arc<dyn SandboxCredentialController>,
-    cache: Option<cache::CatalogCache>,
 }
 
 impl ChronoAgentModels {
@@ -44,20 +45,7 @@ impl ChronoAgentModels {
                 .map_err(|_| "model catalogue HTTP client is unavailable")?,
             origin: reqwest::Url::parse(origin).map_err(|_| "model catalogue origin is invalid")?,
             credentials,
-            cache: None,
         }))
-    }
-
-    pub(crate) fn with_cache(self: Arc<Self>, enabled: bool) -> Arc<Self> {
-        if !enabled {
-            return self;
-        }
-        Arc::new(Self {
-            http: self.http.clone(),
-            origin: self.origin.clone(),
-            credentials: self.credentials.clone(),
-            cache: Some(cache::CatalogCache::new()),
-        })
     }
 
     async fn fetch(
@@ -81,6 +69,7 @@ impl ChronoAgentModels {
             let reason = match response.status().as_u16() {
                 502 => Reason::BadGateway,
                 503 => Reason::UpstreamUnavailable,
+                504 => Reason::Timeout,
                 429 => Reason::RateLimited,
                 _ => Reason::UnexpectedStatus,
             };
@@ -113,14 +102,11 @@ impl ChronoAgentModels {
         }
         parse(&body)
     }
-}
 
-#[async_trait::async_trait]
-impl AgentModelCatalog for ChronoAgentModels {
-    async fn models(
+    async fn catalogue_authority(
         &self,
         sandbox: &Sandbox,
-    ) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
+    ) -> Result<(&'static str, CredentialMaterial), AgentModelCatalogError> {
         if sandbox.validate().is_err() {
             return Err(unavailable(Dependency::Storage, Reason::Corrupt));
         }
@@ -143,6 +129,12 @@ impl AgentModelCatalog for ChronoAgentModels {
                 Reason::CredentialMissing,
             )
         })?;
+        if current.generation < sandbox.credential.service_access_generation_floor() {
+            return Err(unavailable(
+                Dependency::AuthenticationAuthority,
+                Reason::CredentialMismatch,
+            ));
+        }
         validate_expiry(sandbox)?;
         let material = self
             .credentials
@@ -170,39 +162,57 @@ impl AgentModelCatalog for ChronoAgentModels {
                 Reason::CredentialMismatch,
             ));
         }
-        let fetch = || async {
-            validate_expiry(sandbox)?;
-            self.fetch(service, material.value.expose()).await
-        };
-        let result = match &self.cache {
-            Some(cache) => cache.get(sandbox, service, fetch).await,
-            None => fetch().await,
-        };
-        // A custody read or a shared in-flight fetch may outlive the admitted
-        // credential. A cache hit cannot extend its original validity.
-        validate_expiry(sandbox)?;
-        result
+        Ok((service, material))
     }
 }
 
-fn validate_expiry(sandbox: &Sandbox) -> Result<(), AgentModelCatalogError> {
-    if sandbox.credential.source.is_managed() {
-        let expiry = sandbox
-            .credential
-            .current
-            .as_ref()
-            .and_then(|current| seconds_from_rfc3339(&current.expires_at))
-            .ok_or_else(|| {
-                unavailable(Dependency::AuthenticationAuthority, Reason::InvalidEvidence)
-            })?;
-        if SystemTime::now() >= SystemTime::UNIX_EPOCH + Duration::from_secs(expiry) {
-            return Err(unavailable(
-                Dependency::AuthenticationAuthority,
-                Reason::CredentialExpired,
-            ));
-        }
+#[async_trait::async_trait]
+impl AgentModelCatalog for ChronoAgentModels {
+    async fn models(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Vec<AgentModelView>, AgentModelCatalogError> {
+        Ok(self.discover(sandbox).await?.models)
     }
-    Ok(())
+
+    async fn discover(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<CatalogueSnapshot, AgentModelCatalogError> {
+        let (service, material) = self.catalogue_authority(sandbox).await?;
+        // The live catalogue GET is the only composed evidence for the exact
+        // key's current model-service access. A local custody hit cannot
+        // authorize release of a stored response.
+        validate_expiry(sandbox)?;
+        let models = self.fetch(service, material.value.expose()).await?;
+        let expires_at = validate_expiry(sandbox)?;
+        Ok(CatalogueSnapshot::fresh(models).with_expiry(expires_at))
+    }
+    async fn revalidate(&self, sandbox: &Sandbox) -> Result<(), AgentModelCatalogError> {
+        self.catalogue_authority(sandbox).await?;
+        validate_expiry(sandbox)?;
+        Ok(())
+    }
+}
+
+fn validate_expiry(sandbox: &Sandbox) -> Result<Option<SystemTime>, AgentModelCatalogError> {
+    if !sandbox.credential.source.is_managed() {
+        return Ok(None);
+    }
+    let expiry = sandbox
+        .credential
+        .current
+        .as_ref()
+        .and_then(|current| seconds_from_rfc3339(&current.expires_at))
+        .and_then(|expiry| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(expiry)))
+        .ok_or_else(|| unavailable(Dependency::AuthenticationAuthority, Reason::InvalidEvidence))?;
+    if SystemTime::now() >= expiry {
+        return Err(unavailable(
+            Dependency::AuthenticationAuthority,
+            Reason::CredentialExpired,
+        ));
+    }
+    Ok(Some(expiry))
 }
 
 #[derive(Deserialize)]
@@ -289,7 +299,18 @@ fn unavailable_with_status(
         upstream_status,
         "model catalogue unavailable"
     );
-    AgentModelCatalogError::Unavailable
+    use AgentModelCatalogError::*;
+    match (dependency, reason, upstream_status) {
+        (Dependency::AuthenticationAuthority, _, _) | (_, _, Some(401 | 403)) => AuthorityDenied,
+        (Dependency::Storage, Reason::CredentialMissing, _) => AuthorityDenied,
+        (Dependency::Storage, _, _) => AuthorityUnknown,
+        (Dependency::ModelGateway, Reason::Timeout | Reason::BodyTimeout, _)
+        | (_, _, Some(502..=504)) => Transient,
+        (Dependency::ModelGateway, Reason::InvalidEvidence | Reason::ResponseTooLarge, _) => {
+            InvalidResponse
+        }
+        _ => Unavailable,
+    }
 }
 
 fn transport_reason(error: &reqwest::Error) -> Reason {

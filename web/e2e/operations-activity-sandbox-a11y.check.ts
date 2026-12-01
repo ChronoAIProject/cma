@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -40,11 +41,13 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
     return route.fulfill({ json: { items: activityPageOne, next: 'page-2' } });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=activity');
 
   const activity = page.getByRole('region', { name: 'Operator activity' });
+  for (const label of ['Entry channel', 'Request result']) {
+    await expect(activity.locator('form').getByText(label, { exact: true })).toBeVisible();
+    await expect(activity.getByRole('button', { name: label, exact: true })).toBeVisible();
+  }
   const liveStatus = activity.locator(
     'p.sr-only[role="status"][aria-live="polite"][aria-atomic="true"]',
   );
@@ -81,7 +84,7 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
       }),
     };
     await apply.focus();
-    await apply.click();
+    await apply.press('Enter');
     await expect(apply).toBeFocused();
     // Stale count clears while the filtered query is in flight.
     await expect(liveStatus).toHaveText('');
@@ -132,7 +135,7 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
     }),
   };
   await apply.focus();
-  await apply.click();
+  await apply.press('Enter');
   await expect(apply).toBeFocused();
   await expect(liveStatus).toHaveText('');
   gate = undefined;
@@ -222,9 +225,6 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
       },
     });
   });
-
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
 
   const verifyUniqueRowControls = async (expectedIdentities: readonly string[]) => {
     const table = page.getByRole('table', { name: 'Sandboxes and allocated usage' });
@@ -339,7 +339,12 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   // Sorting preserves unique row-control names.
-  await page.getByRole('button', { name: 'Sort by Sandbox ascending' }).click();
+  if (page.viewportSize()!.width === 390) {
+    await page.getByRole('button', { name: 'Sort usage inventory' }).click();
+    await page.getByRole('menuitemradio', { name: 'Sandbox name', exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: 'Sort by Sandbox ascending' }).click();
+  }
   await expect(page.getByRole('columnheader', { name: 'Sandbox' })).toHaveAttribute(
     'aria-sort',
     'ascending',

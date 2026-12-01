@@ -9,6 +9,7 @@ use tower::ServiceExt;
 
 use crate::store::MongoSandboxStore;
 
+mod interrupt_recovery;
 mod proof;
 mod streaming_cancel;
 

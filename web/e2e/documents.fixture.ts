@@ -36,6 +36,8 @@ export class LocalDocuments {
   links: { id: string; permission: string; created_at: string }[] = [];
   exists = true;
   saveFailures = 0;
+  deleteFailures = 0;
+  revokeFailures = 0;
   saveGate?: Promise<void>;
   registryDocuments?: readonly LocalDocuments['document'][];
   registryPageSize = 50;
@@ -67,7 +69,7 @@ export class LocalDocuments {
           this.exists = true;
           this.markdown = String(body.markdown);
           this.document.title = String(body.title);
-          return reply(this.document);
+          return reply(this.document, 201);
         }
         const scope = url.searchParams.get('scope');
         const query = url.searchParams.get('q') ?? '';
@@ -90,6 +92,7 @@ export class LocalDocuments {
           next: end < matches.length ? String(end) : null,
         });
       }
+      if (!this.exists) return reply({ code: 'document_not_found' }, 404);
       if (url.pathname.endsWith('/source'))
         return reply({
           id: this.document.id,
@@ -120,6 +123,21 @@ export class LocalDocuments {
       }
       if (url.pathname.endsWith('/shares')) return reply(this.shares);
       if (url.pathname.includes('/shares/')) {
+        if (method === 'DELETE') {
+          if (this.revokeFailures > 0) {
+            this.revokeFailures--;
+            return reply({ code: 'document_unavailable' }, 503);
+          }
+          if (body.expected_revision !== this.document.revision)
+            return reply({ code: 'document_revision_conflict' }, 409);
+          const subject = decodeURIComponent(url.pathname.split('/').pop()!);
+          const remaining = this.shares.filter((share) => share.subject !== subject);
+          if (remaining.length === this.shares.length)
+            return reply({ code: 'document_not_found' }, 404);
+          this.shares = remaining;
+          this.document.revision++;
+          return reply(this.document);
+        }
         this.shares.push({
           subject: decodeURIComponent(url.pathname.split('/').pop()!),
           permission: String(body.permission),
@@ -140,7 +158,33 @@ export class LocalDocuments {
         }
         return reply(this.links);
       }
+      if (url.pathname.includes('/share-links/') && method === 'DELETE') {
+        if (body.expected_revision !== this.document.revision)
+          return reply({ code: 'document_revision_conflict' }, 409);
+        const id = decodeURIComponent(url.pathname.split('/').pop()!);
+        const remaining = this.links.filter((link) => link.id !== id);
+        if (remaining.length === this.links.length)
+          return reply({ code: 'document_not_found' }, 404);
+        this.links = remaining;
+        this.document.revision++;
+        return reply(this.document);
+      }
       if (url.pathname === `/api/v1/documents/${this.document.id}`) {
+        if (method === 'DELETE') {
+          if (this.deleteFailures > 0) {
+            this.deleteFailures--;
+            return reply({ code: 'document_unavailable' }, 503);
+          }
+          if (body.expected_revision !== this.document.revision)
+            return reply({ code: 'document_revision_conflict' }, 409);
+          this.exists = false;
+          this.document.revision++;
+          return reply({
+            id: this.document.id,
+            revision: this.document.revision,
+            deleted_at: this.document.updated_at,
+          });
+        }
         if (method === 'PATCH') {
           await this.saveGate;
           if (this.saveFailures > 0) {

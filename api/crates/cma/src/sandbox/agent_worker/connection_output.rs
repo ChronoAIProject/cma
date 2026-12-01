@@ -47,6 +47,31 @@ impl AgentWorker {
     }
 }
 
+#[cfg(test)]
+pub(crate) async fn drain_for_test<T>(
+    operation: impl Future<Output = Result<T, String>>,
+    receiver: &mut mpsc::Receiver<ConversationUpdate>,
+    recorder: &dyn AgentUpdateRecorder,
+    agent_id: &AgentId,
+    generation: u64,
+    conversation: &str,
+) -> Result<T, String> {
+    drain(
+        async move {
+            operation
+                .await
+                .map_err(|detail| WorkerFailure::retryable("test_failure", detail))
+        },
+        receiver,
+        recorder,
+        agent_id,
+        generation,
+        conversation,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 async fn drain<T>(
     operation: impl Future<Output = Result<T, WorkerFailure>>,
     receiver: &mut mpsc::Receiver<ConversationUpdate>,
@@ -72,11 +97,17 @@ async fn drain<T>(
                 let Some(update) = update else {
                     return prefer_failure(operation.as_mut(), unavailable());
                 };
-                let receipt = match &update {
-                    ConversationUpdate::RuntimeOutput { receipt, .. }
-                        if receipt.source.native_conversation_id == conversation => Some(receipt),
-                    ConversationUpdate::RuntimeOutput { .. } | ConversationUpdate::Lost { .. } => return Err(unavailable()),
-                    _ => None,
+                let delivery = update.delivery();
+                let receipt = match (delivery.receipt, delivery.effect) {
+                    (Some(receipt), _)
+                        if receipt.source.native_conversation_id == conversation =>
+                    {
+                        Some(receipt)
+                    }
+                    (Some(_), _) | (None, Some(ConversationUpdate::Lost { .. })) => {
+                        return Err(unavailable());
+                    }
+                    (None, _) => None,
                 };
                 let mut completed = None;
                 loop {
@@ -84,7 +115,7 @@ async fn drain<T>(
                     // Keep driving the opener while this receipt waits for its
                     // transaction, then finish the receipt before handing off.
                     let recorded = {
-                        let recording = recorder.record_update(agent_id, generation, &mut assembly, update.clone(), now_rfc3339());
+                        let recording = recorder.record_update(agent_id, generation, &mut assembly, &update, now_rfc3339());
                         tokio::pin!(recording);
                         loop {
                             tokio::select! {

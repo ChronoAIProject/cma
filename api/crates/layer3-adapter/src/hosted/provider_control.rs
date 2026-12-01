@@ -1,6 +1,9 @@
 use super::*;
 use crate::{RetirementPod, RetirementReceiverProbe};
 
+#[path = "provider_control/guarded_close_telemetry.rs"]
+mod guarded_close_telemetry;
+
 impl ProviderHostedControlTransport {
     pub(super) async fn probe_owned_retirement_receiver(
         &self,
@@ -410,19 +413,31 @@ impl ProviderHostedControlTransport {
         request: &RequestFrame,
         reply: native_transport::NativeHttpResponse,
     ) -> crate::Result<ResponseFrame> {
-        let mut response =
-            super::super::provider_http::decode_control_bytes(reply.status, &reply.bytes)?;
         let (_, token) = self.auth_header(endpoint);
-        if let ResponseFrame::Failure(failure) = &mut response {
-            if !token.is_empty() {
-                failure.code = failure.code.replace(token, "[redacted]");
-                failure.detail = failure.detail.replace(token, "[redacted]");
-            }
-        }
-        control_correlation::validate(request, &response)?;
+        let response =
+            decode_native_control_reply(endpoint, request, reply.status, &reply.bytes, token)?;
         reply.recycle().await?;
         Ok(response)
     }
+}
+
+fn decode_native_control_reply(
+    endpoint: &RuntimeEndpoint,
+    request: &RequestFrame,
+    status: http::StatusCode,
+    bytes: &[u8],
+    token: &str,
+) -> crate::Result<ResponseFrame> {
+    let mut response = super::super::provider_http::decode_control_bytes(status, bytes)?;
+    if let ResponseFrame::Failure(failure) = &mut response {
+        if !token.is_empty() {
+            failure.code = failure.code.replace(token, "[redacted]");
+            failure.detail = failure.detail.replace(token, "[redacted]");
+        }
+    }
+    control_correlation::validate(request, &response)?;
+    guarded_close_telemetry::record(endpoint, request, &response);
+    Ok(response)
 }
 
 // Exhaustive classification prevents a new operation from silently borrowing reserve.

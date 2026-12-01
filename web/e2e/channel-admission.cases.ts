@@ -8,10 +8,23 @@ import {
   teamChannel,
 } from '../build/fixtures/eventGateway';
 import type { Channel } from '../src/services/ChannelEditor';
+import type { AdmissionPolicy } from '../src/api-client/cmaeg/types/channels';
 
 const selectedAdmission = { type: 'allowlist', sender_ids: ['10001'] };
+const scopedAdmission = {
+  type: 'scoped',
+  senders: { type: 'allowlist', ids: ['saved-sender-1001'] },
+  chats: { type: 'allowlist', ids: ['saved-conversation-2002'] },
+  groups: 'mention',
+  bot_messages: 'deny',
+} satisfies AdmissionPolicy;
 
-async function savedChannel(page: Page, baseURL: string, rejectUpdate = false) {
+async function savedChannel(
+  page: Page,
+  baseURL: string,
+  options: { rejectUpdate?: boolean; admission?: AdmissionPolicy; width?: number } = {},
+) {
+  const { rejectUpdate = false, admission, width = 1440 } = options;
   const boundary = new LocalStartup();
   await boundary.route(page, baseURL);
   const channel: Channel = structuredClone({
@@ -21,7 +34,7 @@ async function savedChannel(page: Page, baseURL: string, rejectUpdate = false) {
       sources: [
         {
           ...teamChannel.definition.sources[0],
-          admission: rejectUpdate ? selectedAdmission : { type: 'all' },
+          admission: admission ?? (rejectUpdate ? selectedAdmission : { type: 'all' }),
         },
         {
           ...teamChannel.definition.sources[2],
@@ -90,14 +103,16 @@ async function savedChannel(page: Page, baseURL: string, rejectUpdate = false) {
     boundary.unexpected.push(`${request.method()} ${url.pathname}`);
     return route.fulfill({ status: 404, json: { detail: 'Unexpected local request' } });
   });
-  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.setViewportSize({ width, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/event-gateway');
   const open = async () => {
-    await page
+    const row = page
       .getByRole('region', { name: 'Channels', exact: true })
-      .getByRole('treeitem', { name: /^Team workspace/ })
-      .click();
+      .getByRole('treeitem', { name: /^Team workspace/ });
+    if (width <= 720 && !(await row.isVisible()))
+      await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+    await row.click();
     await page
       .getByRole('region', { name: 'Delivery map' })
       .getByRole('button', { name: 'Producer: Telegram (NyxID relay)', exact: true })
@@ -153,6 +168,61 @@ function checkWrite(
 }
 
 export function registerChannelAdmissionCases() {
+  for (const width of [390, 1600]) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`LOCAL ${width}px ${theme} saved trigger scope and scoped update`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        if (!baseURL) throw new Error('Expected the local preview origin');
+        await page.addInitScript(
+          (appearance) => localStorage.setItem('cma:appearance', appearance),
+          theme,
+        );
+        const fixture = await savedChannel(page, baseURL, { admission: scopedAdmission, width });
+        const dialog = page.getByRole('dialog');
+        const summary = dialog.getByRole('region', { name: 'Who can trigger' });
+        await expect(summary).toBeVisible();
+        await expect(summary).toContainText(
+          /quoted messages, threads, and authorized history can still include messages from senders outside the allowlist/i,
+        );
+        await expect(summary).toContainText('Both the sender and the conversation must match.');
+        await expect(summary).toContainText(`Saved channel version ${fixture.original.version}.`);
+        await expect(summary).toContainText('Live enforcement has not been verified');
+        expect(
+          await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
+        ).toBe(theme);
+        await expect(summary).not.toContainText(scopedAdmission.senders.ids[0]!);
+        const reveal = summary.getByRole('button', { name: 'Show full IDs' });
+        await reveal.focus();
+        await expect(reveal).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(summary).toContainText(scopedAdmission.senders.ids[0]!);
+        await expect(summary).toContainText(scopedAdmission.chats.ids[0]!);
+        expect(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await dialog.screenshot({
+          path: info.outputPath(`trigger-scope-${width}-${theme}.png`),
+          animations: 'disabled',
+        });
+
+        const edit = dialog.getByLabel('Senders IDs 1', { exact: true });
+        await edit.fill('updated-sender-3003');
+        await expect(summary).toContainText(scopedAdmission.senders.ids[0]!);
+        await expect(summary).not.toContainText('updated-sender-3003');
+        await dialog.getByRole('button', { name: 'Save producer', exact: true }).click();
+        await expect(
+          dialog.getByRole('status').filter({ hasText: 'Producer settings saved' }),
+        ).toContainText(`channel version ${fixture.original.version + 1}`);
+        await expect(summary).toContainText('updated-sender-3003');
+        await expect(summary).toContainText(scopedAdmission.chats.ids[0]!);
+        checkWrite(fixture, {
+          ...scopedAdmission,
+          senders: { type: 'allowlist', ids: ['updated-sender-3003'] },
+        });
+        checkBoundary(fixture.boundary);
+      });
+    }
+  }
   test('LOCAL selected source admission stays visible after save, reopen and reload', async ({
     page,
     baseURL,
@@ -193,7 +263,7 @@ export function registerChannelAdmissionCases() {
     page,
     baseURL,
   }, info) => {
-    const fixture = await savedChannel(page, baseURL!, true);
+    const fixture = await savedChannel(page, baseURL!, { rejectUpdate: true });
     const dialog = page.getByRole('dialog');
     const readBack = [await readAdmission(page, info, 'before-rejection')];
     await dialog.getByRole('button', { name: 'Admission policy', exact: true }).click();

@@ -409,3 +409,6 @@ async fn owner_authentication_precedes_a_fresh_session() {
 
 #[path = "acp_provider_refresh_tests.rs"]
 mod provider_refresh_tests;
+
+#[path = "acp_bounded_dispatch_tests.rs"]
+mod bounded_dispatch_tests;

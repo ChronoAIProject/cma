@@ -602,7 +602,7 @@ for (const { access, unavailable } of [
         if (access !== 'owner') {
           accessUnavailable = true;
           await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-          const retry = page.getByRole('button', { name: 'Check access again', exact: true });
+          const retry = page.getByRole('button', { name: 'Try again', exact: true });
           await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
           accessUnavailable = false;
           await retry.click();
@@ -715,7 +715,7 @@ for (const { access, unavailable } of [
             await expect(notice.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
             expect(downloadEvents).toEqual([]);
             accessUnavailable = false;
-            await page.getByRole('button', { name: 'Check access again', exact: true }).click();
+            await page.getByRole('button', { name: 'Try again', exact: true }).click();
             await expect(filesTab).toBeVisible();
             await expect(filesTab).toHaveAttribute('aria-selected', 'true');
             await expect(notice).toBeVisible();

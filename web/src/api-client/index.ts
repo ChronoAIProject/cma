@@ -184,3 +184,10 @@ export * from './account-deletion.js';
 export * from './legal-consent.js';
 export { ResourceRevocations, pendingRevocation } from './resource-revocations.js';
 export type { ResourceRevocationStatus, RevocationRequest } from './resource-revocations.js';
+
+export {
+  githubConnectionFacts,
+  repositoryAccessProjection,
+  type GitHubConnectionFacts,
+  type RepositoryAccessProjection,
+} from './repository-connection-facts.js';

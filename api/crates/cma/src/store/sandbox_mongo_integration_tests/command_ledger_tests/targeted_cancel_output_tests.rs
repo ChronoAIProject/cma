@@ -211,7 +211,7 @@ async fn append(
             &agent.id,
             agent.conversation.runtime_generation.unwrap(),
             assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from("x")).message_id(MessageId::new(message_id)),
             )),
             layer2_core::now_rfc3339(),

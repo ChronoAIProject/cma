@@ -7,6 +7,7 @@ pub struct Controls {
     pub enabled: Arc<AtomicBool>,
     pub lose_once: Arc<AtomicBool>,
     pub response: Arc<Mutex<Option<(u16, Value)>>>,
+    pub advice: Arc<Mutex<Option<Value>>>,
     pub gate: Option<Arc<Semaphore>>,
 }
 #[derive(Clone)]
@@ -52,7 +53,8 @@ pub(super) async fn reset(
     if !authorized {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut body: Value = serde_json::from_slice(&bytes).unwrap();
+    let receipt_only = body.as_object_mut().unwrap().remove("receipt_only") == Some(json!(true));
     if let Some((status, body)) = state.config.reset.response.lock().unwrap().clone() {
         return (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
     }
@@ -71,6 +73,9 @@ pub(super) async fn reset(
             }
             receipt.result.clone()
         } else {
+            if receipt_only {
+                return StatusCode::NO_CONTENT.into_response();
+            }
             if !state.config.reset.enabled.load(Ordering::SeqCst) {
                 return refusal("partition_reset_disabled");
             }
@@ -95,6 +100,9 @@ pub(super) async fn reset(
             result
         }
     };
+    if receipt_only {
+        return Json(result).into_response();
+    }
     if let Some(gate) = &state.config.reset.gate {
         gate.acquire().await.unwrap().forget();
     }
@@ -112,4 +120,10 @@ pub(super) fn inspection(state: &StateData, binding: &str, conversation: &str) -
         .max_by_key(|r| r.result["incarnation"].as_u64().unwrap())
         .map(|r| json!({"binding_id":binding,"generation":1,"conversation_id":conversation,
             "incarnation":r.result["incarnation"],"agent_id":r.result["successor_agent_id"],"state":"reserved","agent_status":null}))
+        .or_else(|| {
+            let (agent, status) = state.config.inspection_agent.as_ref()?;
+            let advice = state.config.reset.advice.lock().unwrap().clone()?;
+            Some(json!({"binding_id":binding,"generation":1,"conversation_id":conversation,
+                "agent_id":agent,"agent_status":status,"state":"ready","reset_advice":advice}))
+        })
 }

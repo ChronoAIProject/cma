@@ -1,32 +1,27 @@
 import type { AuthorizedRead } from '../resources/useAuthorizedRead';
-import { Button } from '../ui/Button';
+import type { AppRoute } from '../routing/routes';
 import { SkeletonRows } from '../ui/Skeleton';
-import { RetryNotice } from './RetryNotice';
+import { AgentDetailFailure } from './AgentDetailFailure';
 
 export function AgentAccessPending({
-  state,
-  onRetry,
+  access: { state, reload },
+  onNavigate,
 }: {
-  readonly state: AuthorizedRead<unknown>;
-  readonly onRetry: () => void;
+  readonly access: { readonly state: AuthorizedRead<unknown>; readonly reload: () => void };
+  readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const error = state.status === 'error' ? state : undefined;
+  if (state.status === 'error')
+    return (
+      <AgentDetailFailure
+        onRetry={reload}
+        onBack={() => onNavigate({ kind: 'inventory' })}
+        retryAt={state.retryAt}
+      />
+    );
   return (
-    <section
-      className="console__empty"
-      role={error?.retryAt ? 'status' : error ? 'alert' : undefined}
-    >
-      <h1>{error && !error.retryAt ? 'Agent unavailable' : 'Opening Agent'}</h1>
-      {error ? (
-        <>
-          {error.retryAt ? <RetryNotice at={error.retryAt} /> : <p>{error.message}</p>}
-          <Button onClick={onRetry} disabled={error.retryAt !== undefined}>
-            Check access again
-          </Button>
-        </>
-      ) : (
-        <SkeletonRows rows={3} label="Opening Agent" />
-      )}
+    <section className="console__empty">
+      <h1>Opening Agent</h1>
+      <SkeletonRows rows={3} label="Opening Agent" />
     </section>
   );
 }

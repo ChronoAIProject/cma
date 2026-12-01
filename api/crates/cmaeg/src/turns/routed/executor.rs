@@ -1,6 +1,7 @@
 //! Concrete opt-in scheduler executor. Accepted/uncertain starts are never reposted.
 use super::{
     replay_projection::ReplayProjection,
+    retained_recovery::RetainedRecovery,
     scheduler::{Disposition, TargetExecutor, WorkItem},
     DispatchOutcome, ExecutionError, FrameDelivery, FrozenTurn, HttpExecutionPort, Journal, Lease,
     ReattachError, RoutedDelivery, ToolReplyStatus,
@@ -30,6 +31,7 @@ pub struct RoutedTargetExecutor {
     worker: String,
     failure_text: String,
     acknowledgement_text: String,
+    retained_recovery: Option<RetainedRecovery>,
     pub(super) frame_limit: usize,
     pub(super) renew_interval: Duration,
     pub(super) invocation_bound: Duration,
@@ -53,12 +55,22 @@ impl RoutedTargetExecutor {
             worker: format!("routed-{}", uuid::Uuid::new_v4()),
             failure_text: config.failure_text.clone(),
             acknowledgement_text: config.ack_text.clone(),
+            retained_recovery: None,
             frame_limit: MAX_FRAMES,
             renew_interval,
             invocation_bound: INVOCATION_BOUND,
         }
     }
+    pub(crate) fn with_legacy_recovery_pacing(mut self) -> Self {
+        self.retained_recovery = Some(RetainedRecovery::new());
+        self
+    }
+
     async fn run(&self, work: &WorkItem) -> Result<Disposition, ExecutionError> {
+        let recovery = self.retained_recovery.as_ref();
+        if recovery.is_some_and(|recovery| recovery.is_deferred(&work.target_id)) {
+            return Ok(Disposition::Settled);
+        }
         let dispatcher = self
             .port
             .clone()
@@ -69,7 +81,7 @@ impl RoutedTargetExecutor {
             );
         let journal = dispatcher.journal();
         let outcome = dispatcher
-            .dispatch(&work.identity, &work.target_id, &self.worker)
+            .dispatch_with_recovery(&work.identity, &work.target_id, &self.worker, recovery)
             .await?;
         let DispatchOutcome::Replay {
             mut lease,
@@ -80,12 +92,16 @@ impl RoutedTargetExecutor {
         else {
             return Ok(match outcome {
                 DispatchOutcome::Retry => Disposition::Retry(RETRY),
-                DispatchOutcome::Terminal(super::Phase::Refused { code })
-                    if code == super::expiry::EXPIRED_BEFORE_START =>
-                {
-                    self.delivery
-                        .report_expired_before_start(&work.identity, &work.target_id)
-                        .await?;
+                DispatchOutcome::Terminal(phase) => {
+                    if matches!(phase, super::Phase::Refused { ref code } if code == super::expiry::EXPIRED_BEFORE_START)
+                    {
+                        self.delivery
+                            .report_expired_before_start(&work.identity, &work.target_id)
+                            .await?;
+                    }
+                    if let Some(recovery) = recovery {
+                        recovery.defer(&work.target_id);
+                    }
                     Disposition::Settled
                 }
                 _ => Disposition::Settled,
@@ -101,6 +117,15 @@ impl RoutedTargetExecutor {
                 durable_cursor,
             )
             .await;
+        if let Some(recovery) = recovery {
+            if matches!(
+                result,
+                Err(ExecutionError::AuthorityChanged | ExecutionError::Expired)
+            ) && lease.state.event_expires_at <= (journal.clock)()
+            {
+                recovery.defer(&work.target_id);
+            }
+        }
         // A failed release leaves the bounded lease as the recovery authority.
         // In particular, never attempt to overwrite a newer owner's record.
         if journal.partitions.is_some() {

@@ -27,10 +27,14 @@ export const ConversationInspectionSchema = object({
 });
 export type ConversationInspection = Output<typeof ConversationInspectionSchema>;
 
+export const ResetAdviceSchema = object({ eligible: boolean, reason: nullable(text) });
+export type ResetAdvice = Output<typeof ResetAdviceSchema>;
+
 export const PartitionInspectionSchema = object({
   consumer_id: text,
   transport_conversation_id: text,
   mapping: ConversationInspectionSchema,
+  reset_advice: ResetAdviceSchema,
   assigned_profile_digest: optional(nullable(text)),
   desired_profile_drift: optional(nullable(DesiredProfileDriftSchema)),
 });

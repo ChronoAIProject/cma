@@ -47,6 +47,7 @@ impl BindingComposition {
                     .map(|base| format!("{}/mcp", base.trim_end_matches('/')))
                     .collect::<Vec<_>>(),
                 gateway.binding_preparation_enabled,
+                gateway.conversation_reset_enabled,
             )?,
             None => rest::binding_router(self.service.clone()),
         };

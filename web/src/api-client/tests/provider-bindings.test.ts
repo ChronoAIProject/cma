@@ -30,7 +30,39 @@ const inspection = {
   agent_id: body.expected_agent_id,
   state: 'ready',
   agent_status: null,
+  reset_advice: { eligible: false, reason: 'partition_reset_agent_missing' },
 };
+
+it.each([
+  { eligible: true, reason: null },
+  { eligible: false, reason: 'partition_reset_cleanup_pending' },
+])('preserves conversation reset advice %j', async (resetAdvice) => {
+  const t = transport();
+  const response = { ...inspection, agent_status: 'deleted', reset_advice: resetAdvice };
+  t.answer(response);
+  expect(await t.client.providerBindings.inspectConversation(...target)).toEqual(response);
+});
+
+it('reports unknown reset eligibility when an older response has no advice', async () => {
+  const t = transport();
+  t.answer({ ...inspection, agent_status: 'deleted', reset_advice: undefined });
+  expect(await t.client.providerBindings.inspectConversation(...target)).toMatchObject({
+    reset_advice: { eligible: false, reason: 'partition_reset_eligibility_unknown' },
+  });
+});
+
+it.each([
+  null,
+  { eligible: 'true', reason: null },
+  { eligible: false, reason: 42 },
+  { eligible: true },
+])('rejects malformed conversation reset advice %j', async (resetAdvice) => {
+  const t = transport();
+  t.answer({ ...inspection, reset_advice: resetAdvice });
+  await expect(t.client.providerBindings.inspectConversation(...target)).rejects.toBeInstanceOf(
+    ProtocolError,
+  );
+});
 
 it.each([0, 1, Number.MAX_SAFE_INTEGER])(
   'preserves inspection incarnation %s',

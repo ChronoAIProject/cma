@@ -1,5 +1,8 @@
 import { DocsLink } from '../services/DocsLink';
 import { CreationRequestHelp } from './CreationRequestHelp';
+import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { documentLimit } from './documentLimits';
+import { downloadDocumentFile } from './documentDownload';
 import { creationRefused, readCreationRecovery, writeCreationRecovery } from './creationRecovery';
 import { useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
@@ -162,13 +165,17 @@ export function DocumentRegistry({
           request: retained,
           uncertain: !!recovery?.uncertain || !creationRefused(status) || status === 409,
           status,
+          limit: documentLimit(cause),
         };
         const storageError = writeCreationRecovery(viewer, failed);
         setSaved({
           recovery: storageError ? pending : failed,
           error: storageError,
         });
-        setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
+        if (failed.limit)
+          console.warn('Document creation refused by a limit.', { limit: failed.limit });
+        else
+          setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
       }
     } finally {
       if (!request.signal.aborted) setBusy(false);
@@ -318,8 +325,8 @@ export function DocumentRegistry({
             </Button>
             <Button
               variant="primary"
+              aria-disabled={busy}
               disabled={
-                busy ||
                 !canCreate ||
                 !!recoveryError ||
                 !title.trim() ||
@@ -357,22 +364,39 @@ export function DocumentRegistry({
           ) : null}
           {intent && !busy ? (
             <>
-              <Alert
-                tone="error"
-                title={refused ? 'Creation request refused' : 'Creation not confirmed'}
-              >
-                {createError ? <p>{createError}</p> : null}
-                {refused ? (
-                  <p>
-                    This attempt was refused (HTTP {recovery?.status}). Retry uses the same request.
-                  </p>
-                ) : (
-                  <p>Creation has not been confirmed. Retry uses the same request.</p>
-                )}
-                {refused && recovery?.uncertain ? (
-                  <p>The original creation is still unconfirmed.</p>
-                ) : null}
-              </Alert>
+              {recovery?.limit ? (
+                <DocumentLimitNotice
+                  creating
+                  limit={recovery.limit}
+                  onDownload={() =>
+                    downloadDocumentFile({
+                      blob: new Blob([intent.title], { type: 'text/plain;charset=utf-8' }),
+                      filename: 'document-title.txt',
+                    })
+                  }
+                >
+                  <p>Retry uses the same creation request.</p>
+                  {recovery.uncertain ? <p>The original creation is still unconfirmed.</p> : null}
+                </DocumentLimitNotice>
+              ) : (
+                <Alert
+                  tone="error"
+                  title={refused ? 'Creation request refused' : 'Creation not confirmed'}
+                >
+                  {createError ? <p>{createError}</p> : null}
+                  {refused ? (
+                    <p>
+                      This attempt was refused (HTTP {recovery?.status}). Retry uses the same
+                      request.
+                    </p>
+                  ) : (
+                    <p>Creation has not been confirmed. Retry uses the same request.</p>
+                  )}
+                  {refused && recovery?.uncertain ? (
+                    <p>The original creation is still unconfirmed.</p>
+                  ) : null}
+                </Alert>
+              )}
               <p>You can return to Artifacts in this browser tab to resume this request.</p>
               {refused && !recovery?.uncertain && !recoveryError ? (
                 <Button

@@ -89,7 +89,7 @@ async fn completion_outcomes_keep_recorded_time_and_success_distinct_on_both_pub
                 &agent.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                AgentRuntimeUpdate::TurnEnded(native_result),
+                &AgentRuntimeUpdate::TurnEnded(native_result),
                 "2026-09-05T00:04:00Z".into(),
             )
             .await

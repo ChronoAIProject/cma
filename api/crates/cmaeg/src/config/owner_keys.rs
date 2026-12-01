@@ -1,3 +1,4 @@
+use crate::effective_config::{origins::Origins, registry};
 use crate::records::RecordError;
 
 pub const TRACKING: &str = "CMAEG_WORKER_CREDENTIAL_TRACKING_ENABLED";
@@ -27,14 +28,31 @@ impl std::fmt::Debug for Settings {
 
 impl Settings {
     pub fn from_env() -> Result<Self, RecordError> {
-        Self::parse(|name| {
-            std::env::var(name).map(Some).or_else(|error| match error {
+        let origins = Origins::default();
+        let config = Self::parse(|name| {
+            let input = match name {
+                TRACKING => origins.read(&registry::CMAEG_WORKER_CREDENTIAL_TRACKING_ENABLED),
+                OWNER_KEYS => origins.read(&registry::CMAEG_OWNER_KEYS_ENABLED),
+                SERVICE_ID => origins.read(&registry::CMAEG_OWNER_KEY_SERVICE_ID),
+                CUTOVER_ID => origins.read(&registry::CMAEG_OWNER_KEY_CUTOVER_ID),
+
+                _ => unreachable!("unregistered worker credential input"),
+            };
+            input.map(Some).or_else(|error| match error {
                 std::env::VarError::NotPresent => Ok(None),
                 _ => Err(RecordError::Rejected(
                     "owner key configuration must be UTF-8".into(),
                 )),
             })
-        })
+        })?;
+        origins.resolve(
+            &registry::CMAEG_WORKER_CREDENTIAL_TRACKING_ENABLED,
+            config.tracking,
+        );
+        origins.resolve(&registry::CMAEG_OWNER_KEYS_ENABLED, config.owner_keys);
+        origins.masked(&registry::CMAEG_OWNER_KEY_SERVICE_ID);
+        origins.masked(&registry::CMAEG_OWNER_KEY_CUTOVER_ID);
+        Ok(config)
     }
 
     pub(crate) fn parse(

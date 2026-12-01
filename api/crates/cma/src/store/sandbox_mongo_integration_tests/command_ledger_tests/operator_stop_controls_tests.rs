@@ -19,7 +19,7 @@ pub(super) async fn prepare_approval(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Asked(PermissionRequest {
+            &ConversationUpdate::Asked(PermissionRequest {
                 id: "pending-approval".into(),
                 locator: Some(PermissionLocator::new("private-control-locator")),
                 request: RequestPermissionRequest::new(

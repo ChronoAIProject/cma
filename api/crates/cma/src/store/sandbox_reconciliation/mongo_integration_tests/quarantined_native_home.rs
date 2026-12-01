@@ -241,3 +241,184 @@ async fn retained_sandbox_quarantine_preserves_native_claim_and_home_through_sta
     assert_eq!(*homes.removed.lock().await, [orphan.attachment().unwrap()]);
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires the disposable MongoDB replica contract runner"]
+async fn startup_event_gap_quarantines_only_the_damaged_binding() {
+    use layer2_core::sandbox::store::{ReconciliationSandbox, SandboxEventStore};
+    use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
+
+    for missing_seq in [1, 2] {
+        let (client, name, mut store) = database().await;
+        let db = client.database(&name);
+        let mut broken = active_sandbox("sbx_a_event_gap");
+        let retained = native_home(&broken.id);
+        let attachment = retained.attachment().unwrap();
+        let claim = retained
+            .native_pool
+            .as_ref()
+            .unwrap()
+            .claim
+            .clone()
+            .unwrap();
+        let runtime = broken.runtime.as_mut().unwrap();
+        runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+        runtime.runtime_version = claim.request.pool.spec.image.uri.clone();
+        broken.lifecycle.home = Some(Box::new(retained));
+        let raw = sandbox_document(&broken, 3).unwrap();
+        assert_eq!(read_sandbox(&raw).unwrap(), broken);
+        store.sandboxes.insert_one(raw.clone()).await.unwrap();
+        for seq in [1, 2, 3].into_iter().filter(|seq| *seq != missing_seq) {
+            let event = SandboxEvent {
+                sandbox_id: broken.id.clone(),
+                seq,
+                appended_at: BEFORE.into(),
+                kind: if seq == 1 {
+                    SandboxEventKind::Created
+                } else {
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Provisioning,
+                        to: SandboxStatus::Installing,
+                    }
+                },
+            };
+            store
+                .sandbox_events
+                .insert_one(crate::store::sandbox_events::event_document(&event).unwrap())
+                .await
+                .unwrap();
+        }
+        let homes = Arc::new(Homes::default());
+        homes
+            .stored
+            .lock()
+            .await
+            .insert(attachment.request.volume_id.clone(), attachment.clone());
+        let retained_runtime = RuntimeObservation {
+            sandbox_id: broken.id.to_string(),
+            generation: 1,
+            handle: RuntimeHandle(broken.runtime.as_ref().unwrap().runtime_id.clone()),
+            image_sha256: "a".repeat(43),
+            spec_fingerprint: "b".repeat(43),
+            runtime_contract: "3".into(),
+            lifecycle: layer3_adapter::RuntimeLifecycle {
+                state: "stopped".into(),
+                reason: None,
+            },
+        };
+        let provider = Arc::new(Provider {
+            claims: Mutex::new(vec![claim.clone()]),
+            runtimes: Mutex::new(vec![retained_runtime.clone()]),
+        });
+        let adapter = Arc::new(
+            CodexAdapter::new(provider.clone(), CodexSandboxSpec::default())
+                .with_home_volumes(homes.clone()),
+        );
+
+        let startup = |store: &MongoSandboxStore| {
+            SandboxReconciler::new(
+                Arc::new(store.clone()),
+                adapter.clone(),
+                Arc::new(SandboxPolicy::default()),
+                "fixture-quarantine".into(),
+            )
+        };
+        let key = doc! {"_id": broken.id.as_str()};
+        assert_eq!(
+            startup(&store)
+                .initialize_before_workers(SystemTime::now())
+                .await,
+            Err(SandboxStoreError::SequenceConflict),
+            "startup containment defaults off"
+        );
+        assert_eq!(
+            store.sandboxes.find_one(key.clone()).await.unwrap(),
+            Some(raw.clone())
+        );
+        store.startup_document_containment = true;
+
+        let cleanup = doc! {"fixture": true};
+        store
+            .sandboxes
+            .update_one(
+                key.clone(),
+                doc! {"$set": {"channel_reuse_cleanup_execution": &cleanup}},
+            )
+            .await
+            .unwrap();
+        let reconciler = startup(&store);
+        reconciler
+            .initialize_before_workers(SystemTime::now())
+            .await
+            .unwrap();
+        assert!(reconciler.binding_is_held(&broken.id));
+        let mut protected = store
+            .sandboxes
+            .find_one(key.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            protected.remove("channel_reuse_cleanup_execution"),
+            Some(cleanup.into())
+        );
+        assert_eq!(protected, raw, "the cleanup owner keeps its row intact");
+        store
+            .sandboxes
+            .update_one(
+                key.clone(),
+                doc! {"$unset": {"channel_reuse_cleanup_execution": ""}},
+            )
+            .await
+            .unwrap();
+
+        let healthy = active_sandbox("sbx_z_healthy");
+        store.create_sandbox(healthy.clone()).await.unwrap();
+
+        startup(&store)
+            .initialize_before_workers(SystemTime::now())
+            .await
+            .unwrap();
+        let mut stored = store.sandboxes.find_one(key).await.unwrap().unwrap();
+        let marker = stored.remove(FIELD).unwrap();
+        assert_eq!(
+            marker.as_document().unwrap().get_str("reason").unwrap(),
+            "sandbox_event_sequence_gap"
+        );
+        assert_eq!(
+            stored, raw,
+            "the marker preserves the aggregate and its ownership"
+        );
+        assert!(matches!(
+            store.reconciliation_sandbox(&broken.id).await.unwrap(),
+            ReconciliationSandbox::Quarantined
+        ));
+        assert_eq!(provider.inventory_claims().await.unwrap(), [claim]);
+        assert_eq!(
+            HostedBackend::inventory(provider.as_ref()).await.unwrap(),
+            [retained_runtime]
+        );
+        assert_eq!(homes.inventory().await.unwrap(), [attachment]);
+        assert!(homes.removed.lock().await.is_empty());
+        let recovered = store.get_sandbox(&healthy.id).await.unwrap().unwrap();
+        assert_eq!(recovered.status, SandboxStatus::Failed);
+        assert!(recovered.runtime.is_none());
+        let events = store.sandbox_events(&healthy.id, 0, 10).await.unwrap();
+        assert!(events.iter().any(|event| matches!(
+            event.kind,
+            SandboxEventKind::StatusChanged {
+                to: SandboxStatus::Failed,
+                ..
+            }
+        )));
+        assert_eq!(
+            store
+                .sandboxes
+                .count_documents(doc! {FIELD: {"$exists": true}})
+                .await
+                .unwrap(),
+            1
+        );
+        db.drop().await.unwrap();
+    }
+}

@@ -110,6 +110,9 @@
   line-height: 22px;
   overflow-wrap: anywhere;
 }
+.channel-inspector__ids {
+  list-style-position: inside;
+}
 .channel-inspector__test,
 .channel-inspector__danger {
   margin-top: 24px;

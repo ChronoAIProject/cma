@@ -39,7 +39,7 @@ async fn reported_exit_codes_cross_the_durable_replay_boundary() {
                     &AgentId("agt_fixture".into()),
                     1,
                     &mut assembly,
-                    AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                    &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                     layer2_core::now_rfc3339(),
                 )
                 .await
@@ -51,7 +51,7 @@ async fn reported_exit_codes_cross_the_durable_replay_boundary() {
             &AgentId("agt_fixture".into()),
             1,
             &mut assembly,
-            AgentRuntimeUpdate::Said(
+            &AgentRuntimeUpdate::Said(
                 serde_json::from_value(json!({
                     "sessionUpdate":"tool_call_update", "toolCallId":"unknown",
                     "rawOutput":{"exit_code":0}
@@ -130,7 +130,7 @@ async fn reported_output_crosses_durable_snapshot_tail_and_response_boundaries_w
                 &AgentId("agt_fixture".into()),
                 1,
                 &mut assembly,
-                AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
+                &AgentRuntimeUpdate::Said(serde_json::from_value(update).unwrap()),
                 layer2_core::now_rfc3339(),
             )
             .await

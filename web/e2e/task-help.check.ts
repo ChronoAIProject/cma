@@ -182,8 +182,20 @@ test('LOCAL Artifacts links to output guidance without changing documents', asyn
   await expect(page.getByRole('article')).toContainText(
     'Registration alone does not guarantee a successful download',
   );
-  await expect(page.getByRole('article')).toContainText(
-    'unconfirmed save is not evidence of a saved revision',
+  const savedDocument = page
+    .getByRole('article')
+    .locator('section')
+    .filter({
+      has: page.getByRole('heading', { name: 'Find a saved document', exact: true }),
+    });
+  await expect(savedDocument).toContainText(
+    'After editing, select Save and check that the document is saved.',
+  );
+  await expect(savedDocument).toContainText(
+    'For a document you own, use Export saved document (JSON) when available.',
+  );
+  await expect(savedDocument).toContainText(
+    'The JSON contains the latest saved Markdown and a SHA-256 checksum.',
   );
   await page.goBack();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();

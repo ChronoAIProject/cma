@@ -21,7 +21,7 @@ use layer3_adapter::{
     RuntimeProvisionRequest, SandboxAdapter,
 };
 
-struct NonNativeHomes;
+pub(super) struct NonNativeHomes;
 
 #[async_trait::async_trait]
 impl HomeVolumeStore for NonNativeHomes {

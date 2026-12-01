@@ -1,12 +1,16 @@
 //! Read-only rollback evidence from a snapshot ordered after revocation.
 use futures_util::TryStreamExt;
 use layer2_core::StoreError;
-use layer3_adapter::{agent_sandbox::ColdPoolOperation, HomeVolumeScope};
+use layer3_adapter::{
+    agent_sandbox::{ColdPoolAuditEvidence, ColdPoolAuditProof, ColdPoolOperation},
+    HomeVolumeScope,
+};
 use mongodb::{
     bson::{doc, DateTime, Timestamp},
     options::{ReadPreference, SelectionCriteria},
 };
 use serde::Serialize;
+use std::{fs::File, io::Read};
 
 use super::{
     journal::attempts,
@@ -36,6 +40,8 @@ struct AttemptReceipt {
     initial_observation_sha256: Option<String>,
     response_sha256: Option<String>,
     absence_confirmed_at: Option<DateTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit_proof: Option<ColdPoolAuditProof>,
 }
 
 impl Receipt {
@@ -56,9 +62,13 @@ impl MongoColdPoolRetirements {
         epoch: i64,
         revocation_time: Timestamp,
         snapshot_time: Timestamp,
+        audit: Option<&ColdPoolAuditEvidence>,
     ) -> Result<Receipt, StoreError> {
         if epoch <= 0 || revocation_time.time == 0 || snapshot_time < revocation_time {
             return Err(malformed());
+        }
+        if audit.is_some_and(|evidence| !evidence.matches_scope(scope)) {
+            return Err(unavailable("verify scoped cold pool audit evidence"));
         }
         let select = SelectionCriteria::ReadPreference(ReadPreference::Primary);
         let concern = doc! {"level":"snapshot","atClusterTime":snapshot_time};
@@ -139,7 +149,32 @@ impl MongoColdPoolRetirements {
                 if entry.authorization_epoch >= epoch {
                     return Err(malformed());
                 }
-                let resolution = if !entry.settled {
+                let audit_proof = if entry.settled {
+                    None
+                } else {
+                    audit
+                        .and_then(|evidence| {
+                            evidence.verify_attempt(
+                                scope,
+                                &self.deployment,
+                                &entry.principal,
+                                &retirement.binding,
+                                &entry.request,
+                            )
+                        })
+                        .filter(|proof| {
+                            entry.response.as_ref().is_none_or(|response| {
+                                proof.agrees_with_acknowledgement(response, entry.request.operation)
+                            })
+                        })
+                };
+                let resolution = if let Some(proof) = &audit_proof {
+                    if proof.applied {
+                        "audit_applied"
+                    } else {
+                        "audit_rejected"
+                    }
+                } else if !entry.settled {
                     "pending"
                 } else if entry.accepted(entry.request.operation) {
                     "applied"
@@ -161,6 +196,7 @@ impl MongoColdPoolRetirements {
                         .map(|response| response.body_sha256),
                     response_sha256: entry.response.map(|response| response.body_sha256),
                     absence_confirmed_at: entry.absence_confirmed_at,
+                    audit_proof,
                 });
             }
         }
@@ -202,9 +238,15 @@ pub(crate) async fn command(args: &[String]) -> bool {
 }
 
 async fn run(args: &[String]) -> Result<Receipt, StoreError> {
-    let [deploy, scope, epoch, floor_seconds, floor_inc, snapshot_seconds, snapshot_inc] = args
+    let [deploy, scope, epoch, floor_seconds, floor_inc, snapshot_seconds, snapshot_inc, extra @ ..] =
+        args
     else {
-        return Err(unavailable("usage: --verify-cold-pool-rollback DEPLOYMENT SCOPE EPOCH REVOCATION_SECONDS REVOCATION_INCREMENT SNAPSHOT_SECONDS SNAPSHOT_INCREMENT"));
+        return Err(usage());
+    };
+    let audit = match extra {
+        [] => None,
+        [flag, path] if flag == "--audit-evidence" => Some(read_audit(path)?),
+        _ => return Err(usage()),
     };
     let time = |seconds: &str, increment: &str| -> Result<Timestamp, StoreError> {
         Ok(Timestamp {
@@ -227,6 +269,25 @@ async fn run(args: &[String]) -> Result<Receipt, StoreError> {
             epoch.parse().map_err(|_| malformed())?,
             time(floor_seconds, floor_inc)?,
             time(snapshot_seconds, snapshot_inc)?,
+            audit.as_ref(),
         )
         .await
+}
+
+fn usage() -> StoreError {
+    unavailable("usage: --verify-cold-pool-rollback DEPLOYMENT SCOPE EPOCH REVOCATION_SECONDS REVOCATION_INCREMENT SNAPSHOT_SECONDS SNAPSHOT_INCREMENT [--audit-evidence PRIVATE_INPUT]")
+}
+
+fn read_audit(path: &str) -> Result<ColdPoolAuditEvidence, StoreError> {
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| unavailable("read cold pool audit evidence"))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(unavailable(
+            "cold pool audit evidence exceeds the size limit",
+        ));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| malformed())
 }

@@ -88,7 +88,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "Preserved answer",
                 )),
@@ -102,7 +102,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            &ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                 "recorded-tool",
                 ToolCallUpdateFields::new().title("Recorded calculation"),
             ))),
@@ -128,7 +128,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new(layer3_adapter::ContentBlock::from(
                     "Visible partial reply before settlement",
                 )),
@@ -166,7 +166,7 @@ async fn public_case(bytes: bool, refused: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: RuntimeOutputReceipt::new(source, acks),
                 update: Some(Box::new(update).into()),
             },

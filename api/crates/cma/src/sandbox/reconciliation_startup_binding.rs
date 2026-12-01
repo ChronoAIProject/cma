@@ -57,7 +57,7 @@ impl SandboxReconciler {
                     // not move any provider-observation boundary forward.
                     (&fresh, SystemTime::now().max(floor))
                 };
-                self.reconcile_binding(current, inventory, now).await
+                self.reconcile_binding(current, inventory, now, true).await
             })
             .await;
             match result {

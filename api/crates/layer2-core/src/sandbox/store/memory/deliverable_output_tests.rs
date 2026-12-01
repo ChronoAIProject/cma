@@ -32,7 +32,7 @@ async fn deliverable_failure_summary_obeys_output_writer_policy_and_survives_rep
                 &working.id,
                 1,
                 &mut assembly,
-                ConversationUpdate::Said(started),
+                &ConversationUpdate::Said(started),
                 NOW.into(),
             )
             .await
@@ -48,7 +48,7 @@ async fn deliverable_failure_summary_obeys_output_writer_policy_and_survives_rep
                     &working.id,
                     1,
                     &mut assembly,
-                    ConversationUpdate::Said(completion),
+                    &ConversationUpdate::Said(completion),
                     NOW.into(),
                 )
                 .await
@@ -82,7 +82,7 @@ async fn deliverable_failure_summary_obeys_output_writer_policy_and_survives_rep
             &working.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(started),
+            &ConversationUpdate::Said(started),
             NOW.into(),
         )
         .await

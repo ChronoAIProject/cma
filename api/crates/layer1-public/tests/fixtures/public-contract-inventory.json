@@ -1,7 +1,16 @@
 {
   "version": 1,
-  "openapi_operations": 343,
+  "openapi_operations": 352,
   "operations": {
+    "GET /api/v2/agents/{agent_id}/command-reviews": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/responses/v2/command_review.rs # Read authorized command review rows from the Agent ledger.",
+      "required_problems": [
+        "authentication_required",
+        "invalid_command_review_page",
+        "response_not_found"
+      ]
+    },
     "POST /auth/logout": {
       "classification": "supplemental_auth",
       "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
@@ -4314,6 +4323,32 @@
         "report_view_disabled"
       ]
     },
+    "GET /api/v1/usage/metrics/receipts/sandboxes/{sandbox}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Receipt reads authorize the requested Sandbox and honor the reporting budget and rollout gate.",
+      "required_problems": [
+        "not_authenticated",
+        "forbidden",
+        "not_found",
+        "invalid_query",
+        "reporting_budget_exceeded",
+        "usage_unavailable",
+        "usage_receipts_disabled"
+      ]
+    },
+    "GET /api/v1/admin/usage/metrics/receipts/sandboxes/{sandbox}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/sandbox_metrics/mod.rs# Receipt reads authorize the requested Sandbox and honor the reporting budget and rollout gate.",
+      "required_problems": [
+        "not_authenticated",
+        "forbidden",
+        "not_found",
+        "invalid_query",
+        "reporting_budget_exceeded",
+        "usage_unavailable",
+        "usage_receipts_disabled"
+      ]
+    },
     "GET /api/v1/agents/{id}/retained-output": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/agent_retained_output.rs# async fn read(",
@@ -4600,6 +4635,69 @@
         "command_subject_condition_invalid",
         "command_subject_mismatch"
       ]
+    },
+    "GET /api/v1/admin/settings/runtime-switches": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible",
+        "runtime_switch_uninitialized"
+      ]
+    },
+    "PATCH /api/v1/admin/settings/runtime-switches": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "runtime_switch_version_conflict",
+        "runtime_switch_operation_conflict",
+        "runtime_switch_writes_disabled",
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_invalid_change",
+        "runtime_switch_request_too_large",
+        "runtime_switch_outcome_unknown",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible",
+        "runtime_switch_uninitialized"
+      ]
+    },
+    "GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_invalid_change",
+        "runtime_switch_receipt_unconfirmed",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible"
+      ]
+    },
+    "GET /api/v1/admin/settings/runtime-switches/changes": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "not_authenticated",
+        "runtime_switch_forbidden",
+        "runtime_switch_invalid_change",
+        "runtime_switch_unavailable",
+        "runtime_switch_incompatible"
+      ]
+    },
+    "GET /api/v1/cmaeg/platform-runtime-switches": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/runtime_switches/mod.rs # Capability-gated runtime settings and authority metadata.",
+      "required_problems": [
+        "runtime_switch_auth_required",
+        "runtime_switch_uninitialized"
+      ],
+      "unreachable_problems": {
+        "runtime_switch_forbidden": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # The service authentication middleware refuses unbound authority before the handler.",
+        "runtime_switch_unavailable": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # Verification failure is emitted by the outer service authentication middleware."
+      }
     }
   },
   "shared_capacity_problems": [

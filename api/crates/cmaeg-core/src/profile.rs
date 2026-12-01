@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use url::{Host, Url};
 use utoipa::ToSchema;
 
 use crate::{ids::ProviderSlug, require_string, require_trimmed_string, ValidationError};
@@ -22,6 +23,7 @@ pub const MAX_SKILL_VERSION_BYTES: usize = 128;
 pub const MAX_SYSTEM_PROMPT_BYTES: usize = 32 * 1_024;
 pub const MAX_MCP_SERVERS: usize = 8;
 pub const MAX_ENVIRONMENT_BYTES: usize = 64 * 1_024;
+const MAX_MCP_URL_BYTES: usize = 4_096;
 
 /// Whether `value` satisfies the runtime-safe Skill ID grammar
 /// (`^[A-Za-z0-9_-]{1,64}$`), matching the sandbox resolver's `safe_skill_id`.
@@ -190,8 +192,23 @@ pub struct ProfileMetadata {
 }
 
 impl EventWorkerProfile {
-    /// Validate the snapshot before it is bound to a channel.
+    /// Validate a profile submitted for channel creation, update, or publication.
     pub fn validate(&self) -> Result<(), ValidationError> {
+        self.validate_retained()?;
+        for (index, server) in self.context.mcp_servers.iter().enumerate() {
+            if !is_absolute_https_mcp_url(&server.url) {
+                return Err(ValidationError::new(
+                    format!("/context/mcp_servers/{index}/url"),
+                    "must be an absolute HTTPS URL with a valid host",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check snapshots already admitted under the original profile contract.
+    /// They must remain readable so owners can replace an invalid endpoint.
+    pub(crate) fn validate_retained(&self) -> Result<(), ValidationError> {
         if self
             .queue_lifetime_seconds
             .is_some_and(|seconds| !(1..=86400).contains(&seconds))
@@ -276,7 +293,7 @@ impl EventWorkerProfile {
                 &server.url,
                 &format!("/context/mcp_servers/{index}/url"),
                 1,
-                4_096,
+                MAX_MCP_URL_BYTES,
             )?;
             if !server.url.starts_with("https://") {
                 return Err(ValidationError::new(
@@ -305,6 +322,44 @@ impl EventWorkerProfile {
         let bytes = digest(&SHA256, canonical_json(value).as_bytes());
         format!("sha256:{}", hex(bytes.as_ref()))
     }
+}
+
+fn is_absolute_https_mcp_url(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("https://") else {
+        return false;
+    };
+    // The URL parser can repair missing authorities and strip whitespace.
+    // Check the supplied form before relying on its normalized host.
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.starts_with('@')
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '\\' | '\u{feff}'))
+    {
+        return false;
+    }
+    let Ok(url) = Url::parse(value) else {
+        return false;
+    };
+    match url.host() {
+        Some(Host::Ipv4(_) | Host::Ipv6(_)) => true,
+        Some(Host::Domain(domain)) => {
+            let domain = domain.strip_suffix('.').unwrap_or(domain);
+            domain.len() <= 253 && domain.split('.').all(is_mcp_domain_label)
+        }
+        None => false,
+    }
+}
+
+fn is_mcp_domain_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    bytes.len() <= 63
+        && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 /// Serialize JSON with recursively sorted object keys and stable array order.

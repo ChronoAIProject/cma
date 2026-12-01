@@ -43,7 +43,7 @@ async fn publish(recorder: &DurableAgentUpdateRecorder, agent: &Agent, text: &st
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            AgentRuntimeUpdate::Said(
+            &AgentRuntimeUpdate::Said(
                 serde_json::from_value(serde_json::json!({
                     "sessionUpdate":"agent_message_chunk", "messageId":"live-pages",
                     "content":{"type":"text","text":text}

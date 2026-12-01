@@ -281,7 +281,7 @@ async fn task_audit_keeps_a_replayed_admission_in_its_original_window_after_late
             &agent.id,
             working.conversation.runtime_generation.unwrap(),
             &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             terminal_at,
         )
         .await
@@ -343,7 +343,7 @@ async fn task_audit_reuses_one_legacy_scan_for_commands_from_the_same_agent() {
                 &agent.id,
                 working.conversation.runtime_generation.unwrap(),
                 &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 layer2_core::now_rfc3339(),
             )
             .await

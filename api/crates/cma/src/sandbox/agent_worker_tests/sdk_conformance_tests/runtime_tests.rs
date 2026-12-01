@@ -174,7 +174,7 @@ async fn emit_approval(recorder: Arc<DurableAgentUpdateRecorder>, target: AgentR
             &target.agent_id,
             target.runtime_generation,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Asked(PermissionRequest {
+            &ConversationUpdate::Asked(PermissionRequest {
                 id: APPROVAL_ID.into(),
                 locator: Some(PermissionLocator::new(APPROVAL_LOCATOR)),
                 request: RequestPermissionRequest::new(
@@ -233,7 +233,7 @@ async fn emit_reply(
                 &target.agent_id,
                 target.runtime_generation,
                 &mut assembly,
-                update,
+                &update,
                 now_rfc3339(),
             )
             .await
@@ -257,7 +257,7 @@ async fn emit_reply(
             &target.agent_id,
             target.runtime_generation,
             &mut assembly,
-            terminal,
+            &terminal,
             now_rfc3339(),
         )
         .await

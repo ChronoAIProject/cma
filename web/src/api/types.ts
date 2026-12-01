@@ -132,6 +132,7 @@ export interface SandboxRuntimeUpdate {
   readonly canUpdate: boolean;
   readonly blockedReason?: string;
   readonly targetVersion?: string;
+  readonly retryTargetVersion?: string;
   readonly requestedAt?: string;
   readonly startedAt?: string;
   readonly completedAt?: string;

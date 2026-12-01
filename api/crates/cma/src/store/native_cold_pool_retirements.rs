@@ -15,7 +15,7 @@ mod dependencies;
 mod journal;
 mod mutation_mode;
 pub(crate) mod rollback;
-pub(crate) use dependencies::{same_image, Hold};
+pub(crate) use dependencies::{same_image, Hold, ReleaseUnsettled};
 pub(crate) use mutation_mode::MutationMode;
 
 pub(super) const COLLECTION: &str = "native_cold_pool_retirements";

@@ -10,14 +10,16 @@ import { ChannelToolsets } from './ChannelToolsets';
 import type { Channel } from './ChannelEditor';
 import { ChannelEndpoints } from './ChannelEndpoints';
 import { Modal } from '../ui/Modal';
+import { AdmissionSummary } from './channelForm/AdmissionSummary';
+import { isMessageSource } from './channelForm/SourceAdmissionFields';
 import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
 import {
-  admissionSummary,
   channelNodes,
   consumerConfig,
   list,
   object,
   platformName,
+  producerScope,
   routing,
   selectionKey,
   text,
@@ -63,13 +65,8 @@ function ProducerFacts({ channel, index }: { readonly channel: Channel; readonly
           : source.type === 'whatsapp'
             ? { whatsapp_webhook_url: channel.endpoints.whatsapp_webhook_url }
             : { nyxid_callback_url: channel.endpoints.nyxid_callback_url };
-  const admission = object(source.admission);
-  const facts: Fact[] = [
-    [
-      'Access policy',
-      source.type === 'custom' ? words(object(source.auth).type) : admissionSummary(admission),
-    ],
-  ];
+  const facts: Fact[] = [];
+  if (source.type === 'custom') facts.push(['Access policy', words(object(source.auth).type)]);
   if (source.type === 'discord') {
     facts.push(['Connection', 'Direct Discord bot']);
     if (channel.native_discord_activation)
@@ -106,17 +103,17 @@ function ProducerFacts({ channel, index }: { readonly channel: Channel; readonly
     );
   if (source.bot_username) facts.push(['Bot username', text(source.bot_username)]);
   if (source.bot_id) facts.push(['Bot identity', text(source.bot_id)]);
-  if (admission.type === 'allowlist')
-    facts.push(['Allowed senders', readableList(admission.sender_ids)]);
-  if (admission.type === 'scoped')
-    facts.push(
-      ['Sender rule', words(object(admission.senders).type)],
-      ['Chat rule', words(object(admission.chats).type)],
-      ['Group rule', words(admission.groups)],
-    );
   return (
     <>
-      <Facts facts={facts} />
+      {isMessageSource(source.type) ? (
+        <AdmissionSummary
+          key={producerScope(channel, index)}
+          admission={source.admission}
+          version={channel.version}
+          connected={source.type === 'telegram' && Boolean(channel.definition.connection_ref)}
+        />
+      ) : null}
+      {facts.length ? <Facts facts={facts} /> : null}
       {source.type !== 'discord' ? <ChannelEndpoints endpoints={endpoints} /> : null}
     </>
   );

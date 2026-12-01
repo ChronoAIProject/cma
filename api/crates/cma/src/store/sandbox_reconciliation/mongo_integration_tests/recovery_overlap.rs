@@ -77,7 +77,7 @@ async fn runtime_loss_rebuilds_two_agent_publication_after_peer_log_advances() {
                 &first.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                update,
+                &update,
                 OBSERVED.into(),
             )
             .await

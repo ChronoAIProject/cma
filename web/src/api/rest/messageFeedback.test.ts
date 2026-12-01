@@ -48,6 +48,17 @@ it.each([
   );
 });
 
+it.each([403, 503])(
+  'preserves the HTTP status of an unsuccessful feedback read (%i)',
+  async (status) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status }));
+    await expect(messageFeedbackClient().readMessageFeedback!('agent')).rejects.toMatchObject({
+      status,
+      isRetryable: status === 503,
+    });
+  },
+);
+
 it('rejects a successful-looking write to a different message or with a different vote', async () => {
   const fetch = vi
     .spyOn(globalThis, 'fetch')

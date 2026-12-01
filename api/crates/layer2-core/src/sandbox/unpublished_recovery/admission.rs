@@ -13,20 +13,10 @@ pub fn apply_unpublished_runtime_recovery(
         return Err(SandboxStoreError::Conflict);
     }
     request.proof.validate_for(current)?;
-    let advances_managed_release = current.sandbox.can_advance_unpublished_reopen()
-        && current
-            .sandbox
-            .managed_runtime_lane()
-            .zip(request.released_runtime.as_ref())
-            .and_then(|(lane, release)| lane.version_in(release))
-            == Some(request.target_runtime_version.as_str());
     if request.automatic
         && (current.sandbox.legacy_unpublished_allocation()
-            || current.sandbox.lifecycle.unpublished_recovery_attempted
-            || current.sandbox.lifecycle.unpublished_recovery.is_some()
-            || (!advances_managed_release
-                && current.sandbox.automatic_unpublished_recovery_target()
-                    != Some(request.target_runtime_version.as_str())))
+            || current.sandbox.automatic_unpublished_recovery_target()
+                != Some(request.target_runtime_version.as_str()))
     {
         return Err(refused());
     }

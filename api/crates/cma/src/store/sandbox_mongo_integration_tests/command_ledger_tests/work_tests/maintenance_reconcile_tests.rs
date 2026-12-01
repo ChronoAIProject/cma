@@ -31,7 +31,7 @@ async fn held_sandbox_preserves_unprojected_command_completion() {
             &agent.id,
             1,
             &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await

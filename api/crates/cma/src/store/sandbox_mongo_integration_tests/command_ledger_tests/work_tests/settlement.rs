@@ -301,7 +301,7 @@ async fn replicas_recover_one_completion_from_runtime_log_after_reopening() {
             &agent.id,
             1,
             &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await

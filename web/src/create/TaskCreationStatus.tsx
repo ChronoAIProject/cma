@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { AgentLifecycleOperationView } from '../api/client';
 import type { Intent } from './lifecycleIntentStorage';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { DocsLink } from '../services/DocsLink';
 import { DiscardWaitingCreation } from './DiscardWaitingCreation';
 import { PreparationView, type PreparationMotionContext } from '../preparation/PreparationView';
@@ -18,6 +19,25 @@ export function TaskQuotaNotice({
       {quotaUsage
         ? ` Active: ${quotaUsage.active}. Deletions using slots: ${quotaUsage.retiring_charged}. Deletions that released slots: ${quotaUsage.retiring_released}.`
         : null}
+    </p>
+  );
+}
+
+export function TaskCreationFailure({
+  message,
+  restoreFocus,
+}: {
+  readonly message: string;
+  readonly restoreFocus: boolean;
+}) {
+  return (
+    <p
+      className="task-home__alert"
+      role="alert"
+      tabIndex={restoreFocus ? -1 : undefined}
+      ref={restoreFocus ? focusWhenUnclaimed : undefined}
+    >
+      {message}
     </p>
   );
 }

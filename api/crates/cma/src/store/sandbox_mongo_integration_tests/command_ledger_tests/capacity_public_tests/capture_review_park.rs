@@ -85,7 +85,7 @@ async fn exercise_park(indexed: bool, paged: bool) {
             &agent.id,
             1,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from(REPLY)).message_id(MessageId::new("reply")),
             )),
             layer2_core::now_rfc3339(),

@@ -351,9 +351,9 @@ pub(super) fn accepted_fragment<'a>(
 ) -> Option<PendingLiveFragment<'a>> {
     let generation = current.conversation.runtime_generation?;
     let turn = current.conversation.active_turn?;
-    let mut update = update;
+    let mut update = update.effect();
     while let ConversationUpdate::WithoutPromptEvidence(inner) = update {
-        update = inner;
+        update = inner.effect();
     }
     let (kind, chunk) = match update {
         ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(chunk)) => {

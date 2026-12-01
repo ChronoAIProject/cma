@@ -7,6 +7,8 @@ mod tests;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RefreshDecision {
     Retry,
+    RetrySetup,
+    ReloadSetup,
     RecoverTerminal,
     Conflict,
 }
@@ -23,29 +25,68 @@ pub(super) fn can_recover_terminal(
 }
 
 impl AgentCommandService {
-    pub(super) fn prepare_refresh(
+    pub(super) async fn prepare_refresh(
+        &self,
         expected: &CommandReservation,
         refresh: RevisionRefresh,
         previous: &AuthorizedResource,
-        fresh_authorized: &AuthorizedResource,
-        fresh: &mut CommandReservation,
+        fresh: (&AuthorizedResource, &mut CommandReservation),
         retry_deadline: tokio::time::Instant,
+        allow_setup: bool,
     ) -> Result<RefreshDecision, CommandAdmissionError> {
+        let (fresh_authorized, fresh) = fresh;
         let same_scope =
             fresh.scope() == expected.scope() && fresh.envelope.owner == expected.envelope.owner;
+        let mut target_mismatches = Vec::new();
         let refusal = if !same_scope {
             Some("scope")
         } else if fresh.envelope.authorization != expected.envelope.authorization {
             Some("authorization")
         } else if fresh.policy != expected.policy {
             Some("policy")
-        } else if !refresh.matches(previous, fresh_authorized, fresh) {
-            Some("target")
         } else {
-            None
+            target_mismatches = refresh.target_mismatches(previous, fresh_authorized, fresh);
+            (!target_mismatches.is_empty()).then_some("target")
+        };
+        let mut setup_confirmation_advanced = false;
+        let setup_retry = if allow_setup
+            && refusal == Some("target")
+            && matches!(refresh, RevisionRefresh::Retained)
+            && fresh.binding.is_none()
+        {
+            if let Some((agent, binding, operation)) =
+                super::refresh::onboarding_setup_transition(previous, fresh_authorized)
+            {
+                let command = tokio::time::timeout_at(
+                    retry_deadline,
+                    self.store
+                        .get_operation_command(&agent.id, operation.sequence),
+                )
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)??;
+                command.as_ref().is_some_and(|command| {
+                    let matches = super::refresh::onboarding_setup_command_matches(
+                        binding, operation, agent, command,
+                    );
+                    setup_confirmation_advanced = matches
+                        && operation.state
+                            == crate::sandbox::AgentOperationDelivery::DispatchFenced
+                        && command.work.observation.as_ref().is_some_and(|observed| {
+                            observed.delivery
+                                == crate::sandbox::AgentOperationDelivery::WriteConfirmed
+                        });
+                    matches
+                })
+            } else {
+                false
+            }
+        } else {
+            false
         };
         let decision = match refusal {
             None => RefreshDecision::Retry,
+            Some("target") if setup_confirmation_advanced => RefreshDecision::ReloadSetup,
+            Some("target") if setup_retry => RefreshDecision::RetrySetup,
             Some(_) if same_scope && fresh.binding.is_none() => RefreshDecision::RecoverTerminal,
             Some(_) => RefreshDecision::Conflict,
         };
@@ -53,18 +94,24 @@ impl AgentCommandService {
             agent_hash = %expected.admission_agent_hash(),
             reason = refresh.code(),
             ?refusal,
+            ?target_mismatches,
             expected_agent_revision = expected.expected_agent_revision,
             observed_agent_revision = fresh.expected_agent_revision,
             expected_sandbox_revision = expected.parent.expected_revision,
             observed_sandbox_revision = fresh.parent.expected_revision,
             refresh = match decision {
                 RefreshDecision::Retry => "retry",
+                RefreshDecision::RetrySetup => "retry_onboarding_setup",
+                RefreshDecision::ReloadSetup => "reload_confirmed_setup",
                 RefreshDecision::RecoverTerminal => "lookup",
                 RefreshDecision::Conflict => "refused",
             },
             "Command admission refresh evaluated"
         );
-        if decision != RefreshDecision::Retry {
+        if !matches!(
+            decision,
+            RefreshDecision::Retry | RefreshDecision::RetrySetup
+        ) {
             return Ok(decision);
         }
         fresh.envelope.clone_from(&expected.envelope);
@@ -79,7 +126,7 @@ impl AgentCommandService {
                 .map_or(retry_deadline, |deadline| deadline.min(retry_deadline)),
         );
         fresh.validate()?;
-        Ok(RefreshDecision::Retry)
+        Ok(decision)
     }
 
     /// A reservation conflict may precede the key check. A lost commit reply

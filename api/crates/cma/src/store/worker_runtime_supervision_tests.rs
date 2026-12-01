@@ -100,7 +100,7 @@ async fn recover(stall: bool) {
                     &recorded_agent,
                     1,
                     &mut assembly,
-                    update,
+                    &update,
                     layer2_core::now_rfc3339(),
                 )
                 .await

@@ -9,7 +9,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
-    PendingAgentApprovals,
+    FirstMessagePurpose, PendingAgentApprovals,
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
@@ -98,6 +98,24 @@ async fn commit_conversation_inner(
     store: &MongoSandboxStore,
     mutation: AgentConversationMutation,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+    let previous_revision = mutation.expected_agent_revision;
+    let conversation = &mutation.agent.conversation;
+    let writer = if mutation
+        .trigger_execution_fence
+        .as_ref()
+        .is_some_and(|fence| fence.binding().is_onboarding())
+        && conversation.first_message.as_ref().is_some_and(|first| {
+            first.purpose == Some(FirstMessagePurpose::Setup)
+                && first.turn_sequence == conversation.active_turn
+        })
+        && mutation.agent_logs.iter().any(|kind| {
+            matches!(kind, AgentLogKind::TurnStarted { turn_sequence, .. }
+                if Some(*turn_sequence) == conversation.active_turn)
+        }) {
+        "onboarding_setup"
+    } else {
+        "conversation"
+    };
     ensure_append_batch_size(mutation.agent_logs.len())?;
     store.prepare_fleet_log(&mutation.agent.id).await;
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
@@ -184,6 +202,13 @@ async fn commit_conversation_inner(
         admission::require_current(&mutation, &mut session).await?;
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
+                crate::telemetry::work::admission_writer_committed(
+                    &receipt.agent,
+                    previous_revision,
+                    &receipt.logs,
+                    writer,
+                    "committed",
+                );
                 publish_work(store, &receipt.logs, "committed");
                 return Ok(receipt.logs);
             }
@@ -205,6 +230,13 @@ async fn commit_conversation_inner(
                     ))
                     .await?
                     {
+                        crate::telemetry::work::admission_writer_committed(
+                            &receipt.agent,
+                            previous_revision,
+                            &receipt.logs,
+                            writer,
+                            "reconciled",
+                        );
                         publish_work(&store, &receipt.logs, "reconciled");
                         Ok(receipt.logs)
                     } else {

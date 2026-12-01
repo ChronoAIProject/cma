@@ -235,6 +235,7 @@ it('leaves the existing unavailable state after deleting the current Workspace',
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete Workspace' })));
   expect(removeWorkspace).toHaveBeenCalledOnce();
   expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
-  expect(screen.getByText(/Agent was deleted with its Workspace/)).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('This Agent is no longer available.');
+  expect(screen.getByRole('button', { name: 'Back to Agents' })).toBeVisible();
   view.unmount();
 });

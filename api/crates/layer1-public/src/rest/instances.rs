@@ -13,6 +13,7 @@ use super::BodyProblem;
 #[derive(Clone)]
 pub struct HierarchyState {
     pub(super) concurrent_detail_enrichment: bool,
+    runtime_policy: Option<Arc<cma_runtime_policy::SnapshotCell>>,
     pub(super) colors: Option<Arc<layer2_core::sandbox::colors::SandboxColorService>>,
     pub(super) runtime_updates: Option<Arc<layer2_core::sandbox::SandboxRuntimeUpdateService>>,
     pub(super) retained_recovery: Option<Arc<layer2_core::sandbox::RetainedRecoveryService>>,
@@ -33,6 +34,7 @@ impl HierarchyState {
     ) -> Self {
         Self {
             concurrent_detail_enrichment: false,
+            runtime_policy: None,
             colors: None,
             users: None,
             runtime_updates: None,
@@ -47,6 +49,22 @@ impl HierarchyState {
 
     pub fn with_concurrent_detail_enrichment(mut self, enabled: bool) -> Self {
         self.concurrent_detail_enrichment = enabled;
+        self
+    }
+
+    pub fn with_runtime_policy(mut self, policy: Arc<cma_runtime_policy::SnapshotCell>) -> Self {
+        self.runtime_policy = Some(policy);
+        self
+    }
+
+    pub(super) fn capture_detail_policy(mut self) -> Self {
+        use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey};
+        if let Some(reader) = self.runtime_policy.take() {
+            let policy = reader.for_operation(std::time::Instant::now());
+            self.concurrent_detail_enrichment =
+                policy.enabled(RuntimeSwitchKey::SandboxDetailEnrichmentConcurrent) == Some(true);
+            self.hierarchy = self.hierarchy.with_detail_policy(&policy);
+        }
         self
     }
 

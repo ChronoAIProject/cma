@@ -188,7 +188,7 @@ async fn run(capacity: Capacity, visible: bool) -> Vec<AgentLogEntry> {
             &full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            refused,
+            &refused,
             MINUTE.into()
         )
         .await

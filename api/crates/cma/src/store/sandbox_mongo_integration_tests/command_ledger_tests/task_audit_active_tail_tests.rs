@@ -151,7 +151,7 @@ async fn finish(store: &Arc<MongoSandboxStore>, agent: &AgentId, id: &AgentComma
             agent,
             working.conversation.runtime_generation.unwrap(),
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
             layer2_core::now_rfc3339(),
         )
         .await

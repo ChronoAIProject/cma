@@ -18,6 +18,7 @@ mod owners;
 mod progress;
 pub(crate) use progress::Progress;
 mod reads;
+mod receipt;
 mod retirement;
 mod schema;
 mod submission;

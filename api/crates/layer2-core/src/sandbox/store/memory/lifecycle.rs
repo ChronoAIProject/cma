@@ -124,6 +124,29 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .cloned())
     }
 
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        let state = self.lock();
+        if !crate::sandbox::store::sandbox_content_matches(
+            state.sandboxes.get(&sandbox.id),
+            sandbox,
+        ) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let operation = sandbox
+            .lifecycle
+            .operation
+            .as_ref()
+            .map(|operation| &operation.authority().operation_id);
+        Ok(state
+            .runtime_loss_images
+            .get(&sandbox.id)
+            .filter(|(key, _)| operation == Some(key))
+            .map(|(_, image)| image.clone()))
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
@@ -263,6 +286,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .map(|agent| agent.id.clone())
             .collect();
         state.sandboxes.remove(id);
+        state.runtime_loss_images.remove(id);
         state
             .sandbox_admissions
             .retain(|_, (sandbox_id, _, _)| sandbox_id != id);

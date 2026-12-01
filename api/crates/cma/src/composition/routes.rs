@@ -91,7 +91,8 @@ pub(super) fn compose(
             crate::rate_limit::enforce,
         ))
         .layer(axum::middleware::from_fn_with_state(
-            crate::expensive_reads::ReadBudget::new(config.features.retain_read_frames),
+            crate::expensive_reads::ReadBudget::new(config.features.retain_read_frames)
+                .with_policy(config.runtime_policy()),
             crate::expensive_reads::enforce,
         ));
     // Public Stop/Delete charge directly after authentication. Runtime-effect
@@ -169,8 +170,7 @@ pub(super) fn models(
         crate::agent_models::ChronoAgentModels::new(
             &config.runtime.platform_base_url,
             credentials,
-        )?
-        .with_cache(config.features.agent_model_discovery_cache),
+        )?,
         crate::agent_models::CachedModelSupport::wrap(
             adapter,
             config.features.agent_model_discovery_cache,
@@ -203,8 +203,8 @@ pub(super) fn agent_files(
             config.agent_manager_replicas.is_some(),
         )
         .with_background_environment(config.features.agent_environment_async)
-        .with_read_timings(config.features.agent_file_read_timings)
-        .with_file_rename(config.features.agent_file_rename),
+        .with_file_rename(config.features.agent_file_rename)
+        .with_runtime_policy(config.runtime_policy()),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(
         layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(store, access),

@@ -30,7 +30,7 @@ impl ColdPoolOperation {
         }
     }
 
-    fn kind(self) -> &'static str {
+    pub(super) fn kind(self) -> &'static str {
         match self {
             Self::MarkerPatch | Self::PoolDelete => "SandboxWarmPool",
             Self::TemplateDelete => "SandboxTemplate",
@@ -193,6 +193,27 @@ pub(super) async fn send(
         .map_err(super::super::api_error)?;
     let body: Value = serde_json::from_slice(&body)
         .map_err(|_| rejected("cold pool response cannot be decoded"))?;
+    let receipt = classify_response(binding, &mutation, status, audit_id_matched, &body)?;
+    let accepted = guard.observe(binding, &mutation, receipt).await?;
+    if !(200..300).contains(&status) {
+        let error = serde_json::from_value(body)
+            .map(kube::Error::Api)
+            .map_err(|_| rejected("cold pool received an invalid Kubernetes error response"))?;
+        return Err(super::super::api_error(error));
+    }
+    Ok(accepted)
+}
+
+pub(super) fn classify_response(
+    binding: &NativePoolBinding,
+    mutation: &ColdPoolMutation,
+    status: u16,
+    audit_id_matched: bool,
+    body: &Value,
+) -> Result<ColdPoolResponse> {
+    let operation = mutation.operation;
+    let (name, uid) = operation.name_uid(binding);
+    let namespace = mutation.namespace.as_str();
     let confirmed_rejection = audit_id_matched
         && body["kind"] == "Status"
         && body["status"] == "Failure"
@@ -223,27 +244,18 @@ pub(super) async fn send(
         && body["metadata"]["annotations"][super::cold_retirement::RETIRING] == "true")
         .then_some(&body["metadata"]["resourceVersion"])
         .and_then(Value::as_str)
-        .filter(|version| !version.is_empty() && *version != "0" && *version != resource_version)
+        .filter(|version| {
+            !version.is_empty() && *version != "0" && *version != mutation.resource_version
+        })
         .map(str::to_owned);
-    let accepted = guard
-        .observe(
-            binding,
-            &mutation,
-            ColdPoolResponse {
-                status,
-                audit_id_matched,
-                confirmed_rejection,
-                delete_acknowledged,
-                marker_resource_version,
-                body_sha256: crate::provider_request_digest(&body)?,
-            },
-        )
-        .await?;
-    if !(200..300).contains(&status) {
-        let error = serde_json::from_value(body)
-            .map(kube::Error::Api)
-            .map_err(|_| rejected("cold pool received an invalid Kubernetes error response"))?;
-        return Err(super::super::api_error(error));
-    }
-    Ok(accepted)
+    let mut canonical_body = body.clone();
+    canonical_body.sort_all_objects();
+    Ok(ColdPoolResponse {
+        status,
+        audit_id_matched,
+        confirmed_rejection,
+        delete_acknowledged,
+        marker_resource_version,
+        body_sha256: crate::provider_request_digest(&canonical_body)?,
+    })
 }

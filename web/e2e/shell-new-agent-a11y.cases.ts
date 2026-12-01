@@ -21,7 +21,7 @@ interface AXNode {
   readonly childIds?: readonly string[];
 }
 
-async function assertNewAgentCommandSemantics(page: Page) {
+export async function assertNewAgentCommandSemantics(page: Page, chromium = true) {
   const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
   const newAgent = sidebar.getByRole('button', { name: 'New agent', exact: true });
   await expect(newAgent).toBeVisible();
@@ -43,6 +43,7 @@ async function assertNewAgentCommandSemantics(page: Page) {
   expect(domState.hasAriaCurrent).toBe(false);
   expect(domState.background).not.toBe('rgba(0, 0, 0, 0)');
 
+  if (!chromium) return;
   const cdp = await page.context().newCDPSession(page);
   try {
     const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {

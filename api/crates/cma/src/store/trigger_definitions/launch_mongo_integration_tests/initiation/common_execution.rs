@@ -91,7 +91,7 @@ async fn trigger_common_first_command_replays_exact_binding_and_dispatches_one_s
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+            &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
             layer2_core::now_rfc3339(),
@@ -179,7 +179,7 @@ async fn trigger_common_prewrite_is_terminal_and_ambiguous_write_never_uses_lega
                     &accepted.agent.id,
                     1,
                     &mut AgentMessageAssembly::default(),
-                    layer3_adapter::ConversationUpdate::TurnEnded(
+                    &layer3_adapter::ConversationUpdate::TurnEnded(
                         layer3_adapter::PromptResponse::new(
                             layer3_adapter::TurnStopReason::EndTurn,
                         ),

@@ -143,24 +143,20 @@ impl Readiness {
     pub(crate) fn start_probes(
         &self,
         records: Arc<RecordClient>,
-        replicas_enabled: bool,
     ) -> (ReachabilityProbe, Option<ReachabilityProbe>) {
-        // Replica membership already owns the storage readiness gate in that mode.
-        let store = if replicas_enabled {
-            None
-        } else {
-            records.database().map(|database| {
-                self.inner.persistent_store.require();
-                let readiness = self.clone();
-                ReachabilityProbe(tokio::spawn(async move {
-                    readiness
-                        .inner
-                        .persistent_store
-                        .monitor(|| crate::records::mongo::check_readiness(&database))
-                        .await;
-                }))
-            })
-        };
+        // Membership renewals use separate collections and cannot establish
+        // that the Gateway can read its channel records.
+        let store = records.database().map(|database| {
+            self.inner.persistent_store.require();
+            let readiness = self.clone();
+            ReachabilityProbe(tokio::spawn(async move {
+                readiness
+                    .inner
+                    .persistent_store
+                    .monitor(|| crate::records::mongo::check_readiness(&database))
+                    .await;
+            }))
+        });
         (self.start_probe(records), store)
     }
 }
@@ -202,6 +198,9 @@ impl ReleaseBuild {
     }
 }
 
+pub(crate) const BUILD_SHA: Option<&str> = option_env!("CHRONO_BUILD_SHA");
+const BUILD_VERSION: Option<&str> = option_env!("CHRONO_BUILD");
+
 pub async fn readyz(State(readiness): State<Readiness>) -> Response {
     let report = readiness.report();
     let status = if report.ready {
@@ -212,10 +211,7 @@ pub async fn readyz(State(readiness): State<Readiness>) -> Response {
     };
     let body = ReadinessResponse {
         readiness: &report,
-        build: ReleaseBuild::from_stamp(
-            option_env!("CHRONO_BUILD_SHA"),
-            option_env!("CHRONO_BUILD"),
-        ),
+        build: ReleaseBuild::from_stamp(BUILD_SHA, BUILD_VERSION),
     };
     let mut response = (status, Json(body)).into_response();
     // Readiness has a typed diagnostic body even when local startup is incomplete.

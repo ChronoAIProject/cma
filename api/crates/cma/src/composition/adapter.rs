@@ -2,6 +2,11 @@ use crate::config::Config;
 use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use std::sync::Arc;
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static LEGACY_KUBE_FIXTURE: kube::Client;
+}
+
 pub(super) struct ProductionAdapters {
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
     pub runtime_capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
@@ -36,7 +41,7 @@ pub(super) async fn production_adapter(
     use layer3_adapter::hosted::{
         HostedDeployment, ProviderHostedBackend, ProviderHostedControlTransport,
     };
-    use layer3_adapter::provider::{BatchSandboxReclaimer, SandboxClient};
+    use layer3_adapter::provider::SandboxClient;
 
     let mut owner_controls = Vec::new();
     let subscriptions = crate::connections::RuntimeSubscriptions::new(store.clone(), subscriptions)
@@ -71,11 +76,10 @@ pub(super) async fn production_adapter(
         home_routes: None,
     };
     if !config.runtime.allocate_agent_sandbox || config.runtime.retain_opensandbox {
-        let reclaimer =
-            BatchSandboxReclaimer::infer_namespaced(config.runtime.sandbox_namespace.clone())
-                .await
-                .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
-                .for_creator(config.deployment_id.clone());
+        let reclaimer = legacy_reclaimer(config)
+            .await
+            .map_err(|e| format!("legacy runtime cleanup authority is unavailable: {e}"))?
+            .for_creator(config.deployment_id.clone());
         reclaimer
             .preflight_cleanup_authority()
             .await
@@ -307,4 +311,17 @@ fn register_owner_control(
         Arc::new(transport.with_owner_router(route.clone()));
     routes.push((route, transport.clone()));
     transport
+}
+
+async fn legacy_reclaimer(
+    config: &Config,
+) -> Result<layer3_adapter::provider::BatchSandboxReclaimer, layer3_adapter::provider::ProviderError>
+{
+    use layer3_adapter::provider::BatchSandboxReclaimer;
+    let namespace = config.runtime.sandbox_namespace.clone();
+    #[cfg(test)]
+    if let Ok(client) = LEGACY_KUBE_FIXTURE.try_with(Clone::clone) {
+        return Ok(BatchSandboxReclaimer::namespaced(client, namespace));
+    }
+    BatchSandboxReclaimer::infer_namespaced(namespace).await
 }

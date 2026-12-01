@@ -21,7 +21,7 @@ impl AgentUpdateRecorder for Recorder {
         _: &AgentId,
         generation: u64,
         _: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         _: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         assert_eq!(generation, 7);
@@ -36,7 +36,7 @@ impl AgentUpdateRecorder for Recorder {
         if self.refuse {
             return Err(AgentConversationError::StaleGeneration);
         }
-        let ConversationUpdate::RuntimeOutput { receipt, .. } = update else {
+        let Some(receipt) = update.delivery_receipt() else {
             panic!("expected reliable output")
         };
         self.committed.lock().unwrap().push(receipt.source.cursor);
@@ -209,4 +209,79 @@ async fn quiet_replay_rejects_another_conversation_and_output_gaps_without_ack()
     }
     assert!(acknowledged.try_recv().is_err());
     assert!(recorder.committed.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn admitted_retained_effect_commits_and_acks_and_rejects_foreign_or_lost() {
+    use layer3_adapter::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+    use layer3_adapter::RuntimeOutputUpdate;
+
+    let root = IngressBudget::new(64 * 1024);
+    let plan = |n| AllocationPlan::new("connection output admitted", &[n]).unwrap();
+    let policy = IngressOwnershipPolicy::new(
+        root,
+        ClassBounds::new(64 * 1024, plan(8192), plan(8192)).unwrap(),
+    )
+    .unwrap();
+    let wrap = |inner| {
+        ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::from_admitted(
+            policy
+                .reserve(IngressClass::Data, plan(4096))
+                .unwrap()
+                .initialize(|| inner),
+        ))
+    };
+
+    let recorder = Recorder::default();
+    let (send, mut receiver) = mpsc::channel(2);
+    let (ack, mut acknowledged) = mpsc::channel(2);
+    let (finish, finished) = tokio::sync::oneshot::channel();
+    send.send(wrap(output(1, "original", ack.clone())))
+        .await
+        .unwrap();
+    let opening = async {
+        finished.await.unwrap();
+        Ok("ok")
+    };
+    let task = tokio::spawn(async move {
+        let _ = acknowledged.recv().await.expect("admitted receipt ACKed");
+        finish.send(()).unwrap();
+    });
+    let result = drain(
+        opening,
+        &mut receiver,
+        &recorder,
+        &AgentId("agt_replay".into()),
+        7,
+        "original",
+    )
+    .await
+    .unwrap();
+    task.await.unwrap();
+    assert_eq!(result, "ok");
+    assert_eq!(*recorder.committed.lock().unwrap(), [1]);
+
+    // Foreign RetainedEffect(RuntimeOutput) and RetainedEffect(Lost) are refused without ACK.
+    let (bad_ack, mut bad_acknowledged) = mpsc::channel(2);
+    for bad in [
+        wrap(output(2, "other", bad_ack)),
+        wrap(ConversationUpdate::Lost { frames: 1 }),
+    ] {
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.send(bad).await.unwrap();
+        assert!(drain(
+            std::future::pending::<Result<(), WorkerFailure>>(),
+            &mut rx,
+            &recorder,
+            &AgentId("agt_replay".into()),
+            7,
+            "original",
+        )
+        .await
+        .is_err());
+    }
+    assert!(bad_acknowledged.try_recv().is_err());
+    assert_eq!(*recorder.committed.lock().unwrap(), [1]);
 }

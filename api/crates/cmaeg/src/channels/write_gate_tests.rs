@@ -315,50 +315,6 @@ fn native_bot_mentions_require_writes_flag_and_can_be_carried_or_removed() {
 }
 
 #[test]
-fn native_threads_require_writes_flag_but_retained_contracts_and_removal_keep_working() {
-    let mut value = serde_json::to_value(legacy()).unwrap();
-    value["secrets"]["agent_key_hash"] =
-        crate::channels::definition::hash_secret("thread-policy-fixture").into();
-    value["sources"][0]["bot_id"] = json!("ou_receiver");
-    let base: ChannelDefinition = serde_json::from_value(value.clone()).unwrap();
-    value["reply"]["thread_contract"] = json!({"version":1,"follow_chat_ids":["oc_follow"]});
-    let opted: ChannelDefinition = serde_json::from_value(value).unwrap();
-    opted.validate().unwrap();
-    let refused = Err(ValidationError::new(
-        "/reply/thread_contract",
-        "thread_contract_writes_disabled",
-    ));
-    assert_eq!(check(None, &opted, WriteFlags::default()), refused);
-    assert_eq!(check(Some(&base), &opted, WriteFlags::default()), refused);
-    check(
-        None,
-        &opted,
-        WriteFlags {
-            thread_contract: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let mut renamed = opted.clone();
-    renamed.name = "renamed".into();
-    check(Some(&opted), &renamed, WriteFlags::default()).unwrap();
-    check(Some(&opted), &base, WriteFlags::default()).unwrap();
-    let mut changed = opted.clone();
-    changed
-        .reply
-        .thread_contract
-        .as_mut()
-        .unwrap()
-        .follow_chat_ids
-        .push("oc_new".into());
-    assert_eq!(
-        check(Some(&opted), &changed, WriteFlags::default()),
-        refused
-    );
-    assert!(!Extensions::of(&opted).legacy_compatible());
-}
-
-#[test]
 fn verified_relay_mode_requires_its_own_writes_and_retains_exact_existing_sources() {
     for platform in ["discord", "whatsapp"] {
         let mut raw = relay(platform, "retained-route");
@@ -425,39 +381,15 @@ fn verified_relay_mode_requires_its_own_writes_and_retains_exact_existing_source
 }
 
 #[test]
-fn lark_resources_require_own_gate_and_carry_or_remove_without_reauthoring() {
+fn lark_resources_admit_valid_bindings_and_allow_changes_or_removal() {
     let base = legacy();
     let mut raw = base.to_blob_json();
     raw["sources"][0]["bot_id"] = json!("ou_receiver");
     raw["sources"][0]["lark_resources"] = json!({"user_service_id":"connection-one","catalog_service_id":"catalog-one","app_id":"cli_source"});
     let opted: ChannelDefinition = serde_json::from_value(raw).unwrap();
     opted.validate().unwrap();
-    let disabled = Err(ValidationError::new(
-        "/sources/0/lark_resources",
-        "lark_resource_writes_disabled",
-    ));
-    assert_eq!(check(None, &opted, WriteFlags::default()), disabled);
-    assert_eq!(
-        check(
-            Some(&base),
-            &opted,
-            WriteFlags {
-                dynamic_sources: true,
-                multi_consumer: true,
-                ..Default::default()
-            }
-        ),
-        disabled
-    );
-    check(
-        None,
-        &opted,
-        WriteFlags {
-            lark_resources: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    check(None, &opted, WriteFlags::default()).unwrap();
+    check(Some(&base), &opted, WriteFlags::default()).unwrap();
     let mut renamed = opted.clone();
     renamed.name = "Unrelated edit".into();
     check(Some(&opted), &renamed, WriteFlags::default()).unwrap();
@@ -470,10 +402,8 @@ fn lark_resources_require_own_gate_and_carry_or_remove_without_reauthoring() {
     {
         binding.user_service_id = "connection-two".into();
     }
-    assert_eq!(
-        check(Some(&opted), &changed, WriteFlags::default()),
-        disabled
-    );
+    changed.validate().unwrap();
+    check(Some(&opted), &changed, WriteFlags::default()).unwrap();
     assert!(!Extensions::of(&opted).legacy_compatible());
 }
 
@@ -513,156 +443,11 @@ fn lark_binding_requires_independent_bot_pin_regional_raw_source_and_credential(
         .is_none());
 }
 
-#[test]
-fn native_thread_history_requires_its_gate_but_retention_and_removal_are_allowed() {
-    let mut next = definition(
-        json!([{"type":"discord","bot_id":"77","intents":37377,"admission":{"type":"all"},"thread_history":true}]),
-    );
-    next.secrets.discord_bot_token = Some(Secret::new("history-gate-fixture"));
-    let flags = WriteFlags {
-        native_discord: true,
-        ..Default::default()
-    };
-    let error = check(None, &next, flags).unwrap_err();
-    assert_eq!(
-        error,
-        ValidationError::new(
-            "/sources/0/thread_history",
-            "discord_thread_history_disabled"
-        )
-    );
-    check(
-        None,
-        &next,
-        WriteFlags {
-            discord_thread_history: true,
-            ..flags
-        },
-    )
-    .unwrap();
-    let mut renamed = next.clone();
-    renamed.name = "rename".into();
-    check(Some(&next), &renamed, flags).unwrap();
-    let cmaeg_core::channel::Source::Discord { thread_history, .. } = &mut renamed.sources[0]
-    else {
-        panic!()
-    };
-    *thread_history = false;
-    check(Some(&next), &renamed, flags).unwrap();
-    assert!(serde_json::to_value(&renamed.sources[0])
-        .unwrap()
-        .get("thread_history")
-        .is_none());
-}
-
 #[path = "write_gate_whatsapp_groups_tests.rs"]
 mod whatsapp_groups;
-
-#[test]
-fn native_thread_lifecycle_is_independent_consent_and_retained_settings_can_be_removed() {
-    let mut next = definition(
-        json!([{"type":"discord","bot_id":"77","intents":37377,"admission":{"type":"all"},"thread_lifecycle":true}]),
-    );
-    next.secrets.discord_bot_token = Some(Secret::new("lifecycle-gate-fixture"));
-    let flags = WriteFlags {
-        native_discord: true,
-        discord_thread_history: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        check(None, &next, flags).unwrap_err(),
-        ValidationError::new(
-            "/sources/0/thread_lifecycle",
-            "discord_thread_lifecycle_disabled"
-        )
-    );
-    check(
-        None,
-        &next,
-        WriteFlags {
-            discord_thread_lifecycle: true,
-            ..flags
-        },
-    )
-    .unwrap();
-    check(Some(&next), &next, flags).unwrap();
-    let mut removed = next.clone();
-    let cmaeg_core::channel::Source::Discord {
-        thread_lifecycle, ..
-    } = &mut removed.sources[0]
-    else {
-        panic!()
-    };
-    *thread_lifecycle = false;
-    check(Some(&next), &removed, flags).unwrap();
-    assert!(serde_json::to_value(&removed.sources[0])
-        .unwrap()
-        .get("thread_lifecycle")
-        .is_none());
-}
 
 #[path = "write_gate_history_tests.rs"]
 mod conversation_history;
 
-#[test]
-fn telegram_topic_lifecycle_consent_is_independent_and_removable() {
-    let mut next = definition(
-        json!([{"type":"telegram","bot_id":"77","admission":{"type":"all"},"topic_lifecycle":true}]),
-    );
-    next.secrets.telegram_bot_token = Some(cmaeg_core::channel::Secret::new("77:fixture"));
-    next.secrets.telegram_webhook_secret =
-        Some(cmaeg_core::channel::Secret::new("fixture-webhook"));
-    let flags = WriteFlags {
-        telegram_message_events: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        check(None, &next, flags).unwrap_err(),
-        ValidationError::new(
-            "/sources/0/topic_lifecycle",
-            "native_telegram_topic_lifecycle_disabled"
-        )
-    );
-    check(
-        None,
-        &next,
-        WriteFlags {
-            telegram_topic_lifecycle: true,
-            ..flags
-        },
-    )
-    .unwrap();
-    check(Some(&next), &next, flags).unwrap();
-    let prior = next.clone();
-    let cmaeg_core::channel::Source::Telegram {
-        topic_lifecycle, ..
-    } = &mut next.sources[0]
-    else {
-        panic!()
-    };
-    *topic_lifecycle = false;
-    check(Some(&prior), &next, flags).unwrap();
-    assert!(serde_json::to_value(&next.sources[0])
-        .unwrap()
-        .get("topic_lifecycle")
-        .is_none());
-    let prior = next.clone();
-    let cmaeg_core::channel::Source::Telegram {
-        topic_lifecycle,
-        message_events,
-        ..
-    } = &mut next.sources[0]
-    else {
-        panic!()
-    };
-    *topic_lifecycle = true;
-    *message_events = true;
-    let flags = WriteFlags {
-        telegram_topic_lifecycle: true,
-        ..Default::default()
-    };
-    assert_eq!(
-        check(Some(&prior), &next, flags).unwrap_err().pointer,
-        "/sources/0/message_events"
-    );
-}
+#[path = "write_gate_thread_tests.rs"]
+mod threads;

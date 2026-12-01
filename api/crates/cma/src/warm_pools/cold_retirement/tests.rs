@@ -205,6 +205,99 @@ async fn authorize(database: &Database, scope: &HomeVolumeScope, authorization: 
 
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
+async fn cold_retirement_sweep_counts_both_missing_lanes_without_double_counting_candidates() {
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+    use std::sync::Mutex;
+    use tracing::instrument::WithSubscriber as _;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    for fixed_release in [
+        None,
+        Some(ReleasedRuntime {
+            revision: 0,
+            agent: binding().spec.image.uri,
+            machine: None,
+            lane_revisions: None,
+        }),
+    ] {
+        let db = client.database(&format!(
+            "cma_cold_diagnostics_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let worker = Worker {
+            store: MongoColdPoolRetirements::open(&db, "test"),
+            canaries: Catalog::default(),
+            mutation_scope: None,
+            fixed_release,
+        };
+        let mut provider = Provider {
+            discovery_only: true,
+            ..Provider::new(db.clone())
+        };
+        for name in ["pool-first", "pool-second"] {
+            let mut binding = binding();
+            binding.name = name.into();
+            binding.uid = format!("{name}-uid");
+            provider.inventory.push(NativePoolStatus {
+                binding,
+                desired_replicas: 0,
+                ready_replicas: 0,
+                observed: true,
+            });
+        }
+        let adapter = CodexAdapter::with_backend(
+            crate::warm_pools::tests::PoolBackend(provider),
+            CodexSandboxSpec::default(),
+        );
+        let output = Output::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .without_time()
+            .with_writer(move || writer.clone())
+            .finish();
+        worker
+            .sweep(&adapter)
+            .with_subscriber(subscriber)
+            .await
+            .unwrap();
+        {
+            let bytes = output.0.lock().unwrap();
+            let log = serde_json::Deserializer::from_slice(&bytes)
+                .into_iter::<serde_json::Value>()
+                .map(Result::unwrap)
+                .find(|line| line["fields"]["message"] == "classified native cold pool definitions")
+                .unwrap();
+            let fields = &log["fields"];
+            assert_eq!(fields["counts"], r#"{"ReleaseUnsettled": 2}"#);
+            assert_eq!(
+                fields["release_unsettled_counts"],
+                r#"{"agent": {"missing_record": 2}, "machine": {"missing_record": 2}}"#
+            );
+            assert_eq!(fields["discovery_only"], true);
+        }
+        db.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
 async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_authorized() {
     use crate::store::{native_pool_admission::MongoNativePoolAdmission, RetiredCheckpointStorage};
     use layer2_core::sandbox::SandboxPolicy;

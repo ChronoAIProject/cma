@@ -261,7 +261,7 @@ async fn repeated_real_messages_keep_trust_after_revision_writes_and_restart() {
                     &agent.id,
                     1,
                     &mut assembly,
-                    update,
+                    &update,
                     layer2_core::now_rfc3339(),
                 )
                 .await

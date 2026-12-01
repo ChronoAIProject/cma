@@ -112,7 +112,9 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
   await screen.findByRole('dialog', { name: 'Agent key access' });
   expect(screen.getByText(request.reason)).toBeVisible();
   expect(
-    screen.getByText('GitHub connection selection is separate from service approval.'),
+    screen.getByText(
+      'Approving GitHub service access does not change the selected connection or add GitHub permissions.',
+    ),
   ).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
   for (const scope of ['chrono-llm-public', 'ornn-api']) {
@@ -177,15 +179,14 @@ it('opens owner-scoped GitHub connection management without submitting an approv
     }),
   );
   expect(
-    await screen.findByRole('link', { name: 'Repository access (repository-access)' }),
+    await screen.findByRole('link', { name: /Manage permissions in NyxID.*Repository access/ }),
   ).toHaveAttribute('href', `${manageUrl}/repository-access`);
-  expect(screen.getByRole('link', { name: 'Profile access (profile-only)' })).toHaveAttribute(
-    'href',
-    `${manageUrl}/profile-only`,
-  );
+  expect(
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*Profile access/ }),
+  ).toHaveAttribute('href', `${manageUrl}/profile-only`);
   expect(screen.getByText('Reported scopes: repo')).toBeVisible();
   expect(screen.getByText('Reported scopes: read:user')).toBeVisible();
-  expect(screen.getByText(/CMA has not verified the Agent/)).toBeVisible();
+  expect(screen.getByText(/The current GitHub connection could not be confirmed/)).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: 'Hide GitHub connections' }));
   expect(screen.queryByRole('link', { name: /Repository access/ })).not.toBeInTheDocument();

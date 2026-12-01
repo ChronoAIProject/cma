@@ -4,7 +4,10 @@ use super::{
     native_lark::{outcome, rejected, unknown, Action, NativeLarkEffectsClient},
     native_lark_authority as authority, ToolsState,
 };
-use crate::{auth::AgentCaller, delivery::intents::DeliveryOutcome};
+use crate::{
+    auth::AgentCaller,
+    delivery::{intents::DeliveryOutcome, render::lark::TextKind},
+};
 use cmaeg_core::{
     channel::Secret,
     ids::MessageRef,
@@ -18,7 +21,7 @@ impl ToolsState {
         reference: &MessageRef,
         client: &NativeLarkEffectsClient,
         editing: bool,
-    ) -> Result<(MessageRefPayload, Secret), DeliveryOutcome> {
+    ) -> Result<(MessageRefPayload, Secret, Option<TextKind>), DeliveryOutcome> {
         let denied = |_| rejected("native_lark_message_authority_unavailable");
         let (channel, message) = self
             .current_message(caller, reference)
@@ -38,7 +41,7 @@ impl ToolsState {
             .verified_token(&a.reply.identity, credentials)
             .await
             .map_err(|_| rejected("native_lark_bot_custody_unverified"))?;
-        client
+        let kind = client
             .client
             .effect_message(&token, a, editing)
             .await
@@ -50,7 +53,7 @@ impl ToolsState {
             .await
             .map_err(denied)?;
         authority::check(&current, &fresh, caller).map_err(denied)?;
-        Ok((current, token))
+        Ok((current, token, kind))
     }
     pub(super) async fn native_lark_execute(
         &self,
@@ -61,7 +64,7 @@ impl ToolsState {
         serial: &lark_ledger::Store,
         held: &mut lark_ledger::Lock,
     ) -> DeliveryOutcome {
-        let (message, token) = match self
+        let (message, token, kind) = match self
             .native_lark_before_write(
                 caller,
                 reference,
@@ -90,7 +93,10 @@ impl ToolsState {
                 }
             }
             Action::Edit { text } => {
-                if let Err(error) = client.client.effect_edit(&token, a, text).await {
+                let Some(kind) = kind else {
+                    return rejected("native_lark_message_unverified");
+                };
+                if let Err(error) = client.client.effect_edit(&token, a, text, kind).await {
                     return outcome(error);
                 }
             }
@@ -116,7 +122,7 @@ impl ToolsState {
                         .native_lark_before_write(caller, reference, client, false)
                         .await
                     {
-                        Ok((_, token)) => token,
+                        Ok((_, token, _)) => token,
                         Err(_) => return unknown().delivery,
                     }
                 } else {

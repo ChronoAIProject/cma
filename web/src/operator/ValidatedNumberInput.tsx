@@ -6,11 +6,13 @@ export function ValidatedNumberInput({
   error,
   invalid = false,
   describedBy,
+  announceErrors = false,
   ...props
 }: Omit<ComponentProps<typeof Input>, 'type' | 'ref' | 'aria-invalid' | 'aria-describedby'> & {
   readonly error?: string;
   readonly invalid?: boolean;
   readonly describedBy?: string;
+  readonly announceErrors?: boolean;
 }) {
   const id = useId();
   const [nativeError, setNativeError] = useState<string>();
@@ -30,11 +32,17 @@ export function ValidatedNumberInput({
         aria-invalid={invalid || message !== undefined}
         aria-describedby={ariaDescribedBy || undefined}
       />
-      {message === undefined ? null : (
-        <span id={id} className="operator-failure">
+      {announceErrors || message !== undefined ? (
+        <span
+          id={id}
+          role={announceErrors ? 'status' : undefined}
+          aria-live={announceErrors ? 'polite' : undefined}
+          aria-atomic={announceErrors ? true : undefined}
+          className={message === undefined ? 'sr-only' : 'operator-failure'}
+        >
           {message}
         </span>
-      )}
+      ) : null}
     </>
   );
 }

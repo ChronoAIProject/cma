@@ -18,3 +18,18 @@ pub(super) fn mount(
         None => router,
     }
 }
+
+pub(super) fn ingress_callbacks(
+    ingress: crate::ingress::IngressState,
+    waiters: Arc<crate::delivery::sync::SyncRegistry>,
+) -> Router {
+    use crate::http;
+    http::events::router(http::events::CustomIngressState {
+        ingress: ingress.clone(),
+        waiters,
+    })
+    .merge(http::native_lark::router(ingress.clone()))
+    .merge(http::whatsapp::router(ingress.clone()))
+    .merge(http::telegram::router(ingress.clone()))
+    .merge(http::callbacks::router(ingress))
+}

@@ -51,7 +51,7 @@ impl AgentUpdateRecorder for Recorder {
         _: &AgentId,
         _: u64,
         _: &mut AgentMessageAssembly,
-        _: ConversationUpdate,
+        _: &ConversationUpdate,
         _: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         unreachable!("the consumer takes the explicit commit receipt")
@@ -62,7 +62,7 @@ impl AgentUpdateRecorder for Recorder {
         id: &AgentId,
         _: u64,
         _: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         appended_at: String,
     ) -> Result<AgentOutputCommit, AgentConversationError> {
         assert!(self

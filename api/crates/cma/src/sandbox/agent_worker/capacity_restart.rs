@@ -1,4 +1,5 @@
-//! Shared restart/loss routing has no ordinary-reconnect fallback for v2.
+//! Shared restart/loss routing binds ordinary reconnect to a snapshot-checked
+//! revision with no capacity-recovery carrier or surviving publication.
 use super::{recovery::RestrictedRecoveryRuntime, AgentWorker};
 use crate::store::agent_capacity_recovery::{RecoveryService, RestartDecision};
 use layer2_core::{
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReconnectAction {
-    Ordinary,
+    Ordinary { expected_revision: u64 },
     Recovered,
     Deferred,
 }
@@ -42,7 +43,9 @@ impl<R: CapacityRecoveryRuntime> RecoveryReconnect<R> {
 impl<R: CapacityRecoveryRuntime> CapacityRecoveryReconnect for RecoveryReconnect<R> {
     async fn route(&self, id: &AgentId) -> Result<ReconnectAction, RecoveryError> {
         match self.service.restart_decision(id).await? {
-            RestartDecision::Legacy => Ok(ReconnectAction::Ordinary),
+            RestartDecision::Ordinary { expected_revision } => {
+                Ok(ReconnectAction::Ordinary { expected_revision })
+            }
             RestartDecision::Deferred => Ok(ReconnectAction::Deferred),
             RestartDecision::Completed(request) => {
                 // The route decision grants no authority. This entry obtains

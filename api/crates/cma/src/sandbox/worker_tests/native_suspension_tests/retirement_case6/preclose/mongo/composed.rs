@@ -301,6 +301,16 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) fn parent_worker(
     holder: &str,
     admission: Option<&CaptureDelivery>,
 ) -> Arc<SandboxWorker> {
+    parent_worker_with_probe(f, store, holder, admission, false)
+}
+
+pub(super) fn parent_worker_with_probe(
+    f: &super::super::super::Fixture,
+    store: Arc<MongoSandboxStore>,
+    holder: &str,
+    admission: Option<&CaptureDelivery>,
+    probe: bool,
+) -> Arc<SandboxWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
     let adapter = f.harness.adapter.clone();
     let mut config =
@@ -318,7 +328,8 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) fn parent_worker(
         .with_capture(
             store.clone(),
             admission.map(|delivery| delivery.tasks.clone()),
-        ),
+        )
+        .with_unreachable_probe(probe),
     ));
     SandboxWorker::new(
         SandboxWorkerDependencies {
@@ -353,11 +364,11 @@ pub(super) fn child_worker(
 pub(super) fn configured_child_worker(
     f: &super::super::super::Fixture,
     store: Arc<MongoSandboxStore>,
-    delivery: CaptureDelivery,
+    delivery: impl Into<Option<CaptureDelivery>>,
     mut config: AgentWorkerConfig,
 ) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
-    config.capture_delivery = Some(delivery);
+    config.capture_delivery = delivery.into();
     AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),

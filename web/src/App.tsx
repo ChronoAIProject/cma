@@ -4,8 +4,9 @@ import { useAuth } from './auth/context';
 import { BrandLoading } from './landing/LandingCharacter';
 import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
-import { legalTermsOf } from './auth/types';
+import { legalTermsOf, type LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
+import { ConsentDocuments } from './auth/ConsentDocuments';
 import { parseRoute, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
 import './styles/design-platform.css';
@@ -15,7 +16,7 @@ import './styles/shiki.css';
 import './styles/base.css';
 import './styles/components.css';
 import './AppError.css';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from './ui/Presence';
 import { IdentityNotice, IdentityError } from './auth/IdentityNotice';
 import { useCmaClient, useCreationClient, usePublicClient } from './api/context';
@@ -39,6 +40,7 @@ import { isBotRoute } from './BotManagement';
 import { ServiceBody } from './services/ServiceBody';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { PortalFrame } from './shell/PortalFrame';
+import { AccountDeletionPage } from './profile/AccountDeletionPage';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 
@@ -80,6 +82,26 @@ export function App() {
       </Suspense>
     ) : null;
   const legalTerms = identity.status === 'authenticated' ? identity.user.legalTerms : undefined;
+  const consentScope =
+    identity.status === 'authenticated' && legalTerms && client.legalConsent
+      ? JSON.stringify([identity.user.id, legalTerms.version])
+      : undefined;
+  const [resolvedDocuments, setResolvedDocuments] = useState<{
+    scope: string | undefined;
+    terms: LegalTerms | undefined;
+  }>();
+  if (resolvedDocuments && resolvedDocuments.scope !== consentScope)
+    setResolvedDocuments(undefined);
+  const resolveDocuments = useCallback(
+    (terms: LegalTerms | undefined) => setResolvedDocuments({ scope: consentScope, terms }),
+    [consentScope],
+  );
+  const consentDocuments =
+    consentScope === undefined
+      ? undefined
+      : resolvedDocuments?.scope === consentScope
+        ? resolvedDocuments.terms
+        : null;
   const accountDialog =
     identity.status === 'authenticated' &&
     legalTerms !== undefined &&
@@ -87,7 +109,9 @@ export function App() {
       <LegalConsentDialog
         key={`${identity.user.id}:${legalTerms.version}`}
         terms={legalTerms}
+        owner={identity.user.id}
         client={client.legalConsent}
+        onTermsResolved={resolveDocuments}
         onSignOut={() => void signOut()}
       >
         {usageDialog}
@@ -145,7 +169,17 @@ export function App() {
     sidebarCollapsed: sidebarState.collapsed,
     onSidebarCollapsedChange: (collapsed: boolean) => setSidebarState({ home, collapsed }),
   };
-  const agentVisible = service === undefined && !home;
+  const deletionVisible = router.route.kind === 'account_deletion';
+  const agentVisible = service === undefined && !home && !deletionVisible;
+  const agentBody = useRef<HTMLDivElement>(null);
+  const returnFocusToAgent = useRef(false);
+  useLayoutEffect(() => {
+    if (!agentVisible || !returnFocusToAgent.current) return;
+    returnFocusToAgent.current = false;
+    const body = agentBody.current;
+    // The signed-out and loading views do not have the Agent Manager landmark.
+    (body?.querySelector<HTMLElement>('#agent-manager-main') ?? body)?.focus();
+  }, [agentVisible]);
   const [lastAgentRoute, setLastAgentRoute] = useState<AppRoute>(
     agentVisible ? router.route : { kind: 'agent_manager' },
   );
@@ -165,7 +199,7 @@ export function App() {
     );
   const navigateService = (next: AppRoute) =>
     router.navigate(next.kind === 'agent_manager' ? lastAgentRoute : next);
-  return (
+  const shell = (
     <div className="service-shell">
       <IdentityNotice />
       {accountDialog}
@@ -176,8 +210,18 @@ export function App() {
           </PortalFrame>
         </ServiceBody>
       ) : null}
+      {deletionVisible ? (
+        <ServiceBody>
+          <AccountDeletionPage
+            onBack={() => {
+              returnFocusToAgent.current = true;
+              navigateService(AUTHENTICATED_HOME_ROUTE);
+            }}
+          />
+        </ServiceBody>
+      ) : null}
       {agentVisible || visitedAgent ? (
-        <ServiceBody visible={agentVisible}>
+        <ServiceBody visible={agentVisible} focusRef={agentBody}>
           <AgentApp
             router={{ ...router, route: agentVisible ? router.route : lastAgentRoute }}
             authEpoch={authEpoch}
@@ -206,6 +250,7 @@ export function App() {
       ) : null}
     </div>
   );
+  return <ConsentDocuments value={consentDocuments}>{shell}</ConsentDocuments>;
 }
 function HomeLanding({ router }: { readonly router: AppRouter }) {
   const { state, signIn } = useAuth();
