@@ -3,20 +3,18 @@ use super::*;
 #[tokio::test]
 async fn a_checked_file_read_proves_the_live_home_and_preserves_byte_bounds() {
     let fixture = Fixture::new();
-    let supervisor = fixture.supervisor();
+    let supervisor = fixture.start().await;
+    bootstrap_home(&supervisor, Vec::new()).await;
+    let rotated: layer3_adapter::wire::v4::ControlResponse =
+        super::receipt(rotate(&supervisor, 2).await);
     assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "file-read-install",
-                vec![]
-            )))
-            .await,
-        ResponseFrame::Install(_)
+        rotated,
+        layer3_adapter::wire::v4::ControlResponse::RotateCredential(reply)
+            if reply.receipt.installed
     ));
-    assert!(matches!(
-        supervisor.dispatch(credential()).await,
-        ResponseFrame::Credential(_)
-    ));
+    let initialized: layer3_adapter::wire::v4::InitializeWorkspaceResponse =
+        super::receipt(initialize(&supervisor, 2).await);
+    assert_eq!(initialized.receipt.workspace.workspace_id, "workspace");
     let ready = status(supervisor.dispatch(fixture.status()).await);
     let mut request = layer3_adapter::AgentFileReadRequest {
         owner_access: true,
