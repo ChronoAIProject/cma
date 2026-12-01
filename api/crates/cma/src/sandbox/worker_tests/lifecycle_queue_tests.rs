@@ -731,6 +731,121 @@ mod b3_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn old_tombstone_cannot_remove_recreated_directory() {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
+        use mongodb::bson::{doc, Bson, Document};
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = format!("b3_recreated_directory_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let reader = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let rows = reader
+            .database(&database)
+            .collection::<Document>("sandboxes");
+        let at = layer2_core::now_rfc3339();
+        let (reviving, lease, agent, _) = store.admit_reopen_fixture(&at).await;
+        let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
+        let ctx = store
+            .read_admitted_sandbox_operation(&reviving.id, shard)
+            .await
+            .unwrap()
+            .unwrap();
+        let source = reviving.retained_runtime_binding().unwrap();
+        let handle = RuntimeHandle::new(source.runtime_id.clone());
+        let home_identity = reviving
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone();
+        let old = RetainedDirectoryTombstone {
+            home_identity: home_identity.clone(),
+            incarnation_id: "wks_original_incarnation".into(),
+            path: "/home/test/customer-project".into(),
+        };
+        let replacement = RetainedDirectoryTombstone {
+            incarnation_id: "wks_new_incarnation".into(),
+            ..old.clone()
+        };
+        let old_row = mongodb::bson::serialize_to_document(&old).unwrap();
+        let replacement_row = mongodb::bson::serialize_to_document(&replacement).unwrap();
+        let row_id = doc! {"_id": reviving.id.as_str()};
+        let seeded = rows
+            .update_one(
+                row_id.clone(),
+                doc! {"$set": {"pending_dir_tombstones": [&old_row]}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(seeded.modified_count, 1);
+
+        let runtime = RuntimeIdentity {
+            sandbox_id: reviving.id.to_string(),
+            generation: ctx.runtime_generation,
+            home_identity,
+            boot_id: "b".repeat(32),
+        };
+        let now_ms = store
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .unwrap();
+        let batch = SandboxWorker::retained_reopen_fixture_batch(
+            &lease,
+            runtime.clone(),
+            &agent,
+            vec![old],
+            now_ms,
+        );
+        let adapter = Arc::new(SandboxWorker::retained_reopen_fixture_runtime(
+            runtime, false,
+        ));
+        let worker = retained_worker(store.clone(), adapter.clone()).await;
+        let observed = adapter.status().unwrap();
+        let (batch, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(
+                worker.dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch),
+                adapter.before_releasing_reply(async {
+                    let row = rows.find_one(row_id.clone()).await.unwrap().unwrap();
+                    let dispatch = row.get_document("op_revive_dispatch").unwrap();
+                    assert_eq!(
+                        dispatch.get_array("tombstones").unwrap(),
+                        &[Bson::Document(old_row)]
+                    );
+                    let updated = rows
+                        .update_one(
+                            row_id.clone(),
+                            doc! {"$push": {"pending_dir_tombstones": &replacement_row}},
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(updated.modified_count, 1);
+                })
+            )
+        })
+        .await
+        .expect("the original acknowledgement must arrive after the new incarnation is recorded");
+        assert_eq!(
+            batch
+                .unwrap()
+                .publish(&store, &ctx, now_ms, &at)
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        );
+        let row = rows.find_one(row_id).await.unwrap().unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "active");
+        assert_eq!(
+            row.get_array("pending_dir_tombstones").unwrap(),
+            &[Bson::Document(replacement_row)],
+        );
+        client.database(&database).drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn one_bad_conversation_two_ready_same_history() {
         use crate::sandbox::worker::fenced_timeout::Confirmed;
         use crate::sandbox::worker::lifecycle::reopen_owned::{
