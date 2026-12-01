@@ -102,6 +102,7 @@ impl Fixture {
             },
         );
         kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
+        kinds.push(retained_failure("close_process", "runtime_unavailable"));
         for (batch, kinds) in kinds.chunks(200).enumerate() {
             let rows = kinds.iter().enumerate().map(|(offset, kind)| {
                 log_document(&AgentLogEntry {
@@ -114,11 +115,11 @@ impl Fixture {
             });
             store.agent_log.insert_many(rows).await.unwrap();
         }
-        agent.conversation.last_seq = history - 1;
-        agent.work.schedule(AgentWorkStep::None, NOW.into());
+        agent.conversation.last_seq = history;
+        agent.work.settle(NOW.into());
         agent.revision += 1;
         let mut fields = agent_replacement_fields(&agent).unwrap();
-        fields.insert("last_seq", (history - 1) as i64);
+        fields.insert("last_seq", history as i64);
         store
             .agents
             .update_one(
@@ -213,7 +214,6 @@ pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
         .unwrap();
     next.updated_at = MINUTE.into();
     next.revision += 1;
-    next.conversation.last_seq += 1;
     AgentWorkMutation {
         expected_agent_revision: agent.revision,
         holder: "worker".into(),
@@ -222,14 +222,32 @@ pub(super) fn retry(agent: &Agent) -> AgentWorkMutation {
         worktree: None,
         appended_at: MINUTE.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: "runtime_unavailable".into(),
-                detail: "retry".into(),
-            },
-        }],
+        agent_logs: Vec::new(),
     }
+}
+
+/// Seed a validated historical marker for readback and metadata-only retries.
+pub(super) fn retained_failure(step: &str, class: &str) -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_failed",
+            "step": step,
+            "failure": {"class": class, "detail": "retry"},
+        }),
+        preparation_failure: None,
+    }
+}
+
+pub(super) async fn repeated_retry(
+    store: &MongoSandboxStore,
+    mutation: AgentWorkMutation,
+) -> layer2_core::sandbox::store::AgentRepeatedFailure {
+    let marker = store
+        .agent_log_entry(&mutation.agent.id, mutation.agent.conversation.last_seq)
+        .await
+        .unwrap()
+        .expect("retry fixture must retain the exact history tail");
+    layer2_core::sandbox::store::AgentRepeatedFailure { mutation, marker }
 }
 
 fn advance(agent: &Agent) -> AgentWorkMutation {
@@ -247,9 +265,6 @@ fn advance(agent: &Agent) -> AgentWorkMutation {
         .unwrap();
     mutation.agent.revision += 1;
     mutation.agent.updated_at = MINUTE.into();
-    mutation.agent.conversation.last_seq += 1;
-    mutation.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: agent.work.step,
-    }];
+    mutation.agent_logs.clear();
     mutation
 }
