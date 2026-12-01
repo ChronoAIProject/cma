@@ -338,3 +338,49 @@ for (const width of [390, 1440]) {
     expect(requests).toBe(1);
   });
 }
+
+async function exerciseListDeletion(page: Page, label: string) {
+  const add = page.getByRole('button', { name: `Add ${label}`, exact: true });
+  const value = (n: number) => page.getByLabel(`${label} ${n}`, { exact: true });
+  const remove = (n: number) =>
+    page.getByRole('button', { name: `Remove ${label} ${n}`, exact: true });
+
+  for (const [index, entry] of ['alpha', 'beta', 'gamma', 'delta'].entries()) {
+    const field = value(index + 1);
+    if (!(await field.count())) await add.click();
+    await field.fill(entry);
+  }
+
+  for (const [row, focus, remaining] of [
+    [1, 1, ['beta', 'gamma', 'delta']],
+    [2, 2, ['beta', 'delta']],
+    [2, 1, ['beta']],
+    [1, 0, []],
+  ] as const) {
+    await remove(row).focus();
+    await page.keyboard.press('Enter');
+    await expect(focus === 0 ? add : remove(focus)).toBeFocused();
+    for (const [index, entry] of remaining.entries()) {
+      await expect(value(index + 1)).toHaveValue(entry);
+    }
+    await expect(value(remaining.length + 1)).toHaveCount(0);
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL channel draft row removal retains focus at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const writes = await setup(page, baseURL!);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await exerciseListDeletion(page, 'Route IDs');
+      await exerciseListDeletion(page, 'Service scope');
+      expect(writes).toEqual([]);
+    });
+  }
+}

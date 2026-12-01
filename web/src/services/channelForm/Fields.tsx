@@ -1,5 +1,5 @@
 import { useFieldValidity } from './useFieldValidity';
-import { useId, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
@@ -303,6 +303,17 @@ export function StringList({
   itemMaxLength?: number;
 }) {
   const errorId = useId();
+  const removeButtons = useRef(new Map<number, HTMLButtonElement>());
+  const addButton = useRef<HTMLButtonElement>(null);
+  const removedIndex = useRef<number>(undefined);
+  const atLimit = value.length >= max;
+  useLayoutEffect(() => {
+    if (removedIndex.current === undefined) return;
+    // The next row takes over the removed row’s index once the draft is rendered.
+    const neighbor = Math.min(removedIndex.current, value.length - 1);
+    removedIndex.current = undefined;
+    (removeButtons.current.get(neighbor) ?? addButton.current)?.focus();
+  }, [value.length]);
   const serverError = useServerFieldError(useValidationPath(path));
   const error = validationMessage ?? serverError;
   return (
@@ -324,7 +335,14 @@ export function StringList({
             onChange={(next) => onChange(value.map((v, i) => (i === index ? next : v)))}
           />
           <Button
-            onClick={() => onChange(value.filter((_, i) => i !== index))}
+            ref={(element) => {
+              if (element) removeButtons.current.set(index, element);
+              else removeButtons.current.delete(index);
+            }}
+            onClick={() => {
+              removedIndex.current = index;
+              onChange(value.filter((_, i) => i !== index));
+            }}
             aria-label={`Remove ${label} ${index + 1}`}
           >
             Remove
@@ -333,8 +351,11 @@ export function StringList({
       ))}
       <Button
         aria-describedby={error ? errorId : undefined}
-        disabled={value.length >= max}
-        onClick={() => onChange([...value, ''])}
+        ref={addButton}
+        aria-disabled={atLimit}
+        onClick={() => {
+          if (!atLimit) onChange([...value, '']);
+        }}
       >
         Add {label}
       </Button>
