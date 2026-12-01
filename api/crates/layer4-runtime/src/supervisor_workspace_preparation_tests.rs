@@ -251,8 +251,10 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     use layer3_adapter::wire::v4::*;
     use serde_json::json;
     use std::fs;
-    let root =
-        std::env::temp_dir().join(format!("cma-workspace-finality-{}", uuid::Uuid::new_v4()));
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("cma-workspace-finality-{}", uuid::Uuid::new_v4()));
     let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
     let transfer = root.join("transfer");
     config.home_identity = Some("a".repeat(43));
@@ -375,14 +377,23 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
         envelope(4, false, serde_json::to_value(&interrupted).unwrap()),
     )
     .await;
-    assert!(!retry.status().is_success());
+    let status = retry.status();
+    assert!(!status.is_success());
     let failure: serde_json::Value = retry.json().await.unwrap();
+    assert_eq!(failure["code"], "workspace_initialize_discarded");
     assert!(
         failure
             .to_string()
             .contains("workspace_setup_indeterminate"),
         "{failure}"
     );
+    let replay = post(
+        INITIALIZE_WORKSPACE_PATH,
+        envelope(4, false, serde_json::to_value(&interrupted).unwrap()),
+    )
+    .await;
+    assert_eq!(replay.status(), status);
+    assert_eq!(replay.json::<serde_json::Value>().await.unwrap(), failure);
     assert_eq!(fs::read(executions).unwrap(), b"once\n");
     assert_ne!(unsafe { libc::kill(setup_pid, 0) }, 0);
     assert_ne!(unsafe { libc::kill(child_pid, 0) }, 0);

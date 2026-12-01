@@ -376,7 +376,9 @@ pub(crate) struct RecoveryFixture {
 
 impl RecoveryFixture {
     pub async fn new() -> Self {
-        let root = root(&format!("recovery-{}", uuid::Uuid::new_v4()));
+        let root = root(&format!("recovery-{}", uuid::Uuid::new_v4()))
+            .canonicalize()
+            .unwrap();
         let mut config = crate::config::RuntimeConfig::for_test(root.join("home"));
         config.home_identity = Some("a".repeat(43));
         let transfer = root.join("transfer");

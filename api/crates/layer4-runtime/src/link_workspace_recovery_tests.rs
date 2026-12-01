@@ -22,6 +22,27 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
     let original_inode = checkout.metadata().unwrap().ino();
     drop(stage);
     let old_request = fixture.envelope(1, 1, &request);
+    let held = fixture.supervisor().removal_writer_guard().unwrap();
+    let overlap = crate::supervisor::Supervisor::start(
+        fixture.config.clone(),
+        crate::writer_fence::SupervisorBoundary::default(),
+    )
+    .await;
+    assert!(
+        overlap.is_err(),
+        "overlapping supervisor acquired the retained home"
+    );
+    let original_listener = fixture.post(INITIALIZE_WORKSPACE_PATH, &old_request).await;
+    assert_eq!(
+        original_listener.status(),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        original_listener.json::<serde_json::Value>().await.unwrap()["code"],
+        "workspace_removal_writer_busy"
+    );
+    assert_eq!(checkout.metadata().unwrap().ino(), original_inode);
+    drop(held);
     fixture.restart().await;
     let stale = fixture.post(INITIALIZE_WORKSPACE_PATH, &old_request).await;
     assert_eq!(stale.status(), reqwest::StatusCode::BAD_REQUEST);

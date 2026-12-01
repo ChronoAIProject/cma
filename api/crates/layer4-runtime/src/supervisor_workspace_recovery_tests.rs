@@ -172,3 +172,60 @@ async fn v4_workspace_failed_initialize_cannot_certify_published_original() {
     assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 0);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[tokio::test]
+async fn v4_workspace_discard_replay_preserves_exact_successor() {
+    use std::os::unix::fs::MetadataExt;
+    let home = std::env::temp_dir().join(format!("cma-v4-discard-replay-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&home).unwrap();
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut original = stage_request();
+    original.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
+    assert!(staging::prepare(&config, &original).await.is_err());
+    staging::discard(&config, &original).unwrap();
+    assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 1);
+    let discard = home
+        .join(".cma/staging")
+        .join(&original.rt_op_id)
+        .join("discarded.json");
+    let evidence = std::fs::read(&discard).unwrap();
+    let mut successor = stage_request();
+    successor.rt_op_id = "b".repeat(64);
+    successor.workspace.workspace_id = "workspace-successor".into();
+    staging::prepare(&config, &successor)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    let live = home.join(&successor.workspace.name);
+    std::fs::write(live.join("successor-content"), b"retained successor").unwrap();
+    let inode = live.metadata().unwrap().ino();
+    staging::discard(&config, &original).unwrap();
+    assert_eq!(std::fs::read(&discard).unwrap(), evidence);
+    assert_eq!(live.metadata().unwrap().ino(), inode);
+    assert_eq!(
+        std::fs::read(live.join("successor-content")).unwrap(),
+        b"retained successor"
+    );
+    assert_eq!(
+        std::fs::read_to_string(live.join(".git/info/cma-workspace-id")).unwrap(),
+        successor.workspace.workspace_id
+    );
+    std::fs::write(
+        &discard,
+        std::fs::read(
+            home.join(".cma/staging")
+                .join(&successor.rt_op_id)
+                .join("intent.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(staging::discard(&config, &original).is_err());
+    assert_eq!(live.metadata().unwrap().ino(), inode);
+    assert_eq!(
+        std::fs::read(live.join("successor-content")).unwrap(),
+        b"retained successor"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
