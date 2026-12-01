@@ -1,3 +1,4 @@
+import { ProtocolError } from '../errors.js';
 import {
   array,
   boolean,
@@ -5,60 +6,31 @@ import {
   object,
   optional,
   positiveInteger,
-  tagged,
   text,
   type Output,
 } from '../schema.js';
 
-const pausePhase = enumeration(
-  'capture_and_publish_checkpoint',
-  'pause_agents',
-  'teardown_runtime',
-  'publish_paused',
-  'resume_writers',
-);
-const revivePhases = [
-  'checkpoint_verification',
-  'runtime_provisioning',
-  'credential_delivery',
-  'home_restore',
-  'conversation_reopen',
-  'queued_message_delivery',
-  'publish_active',
-] as const;
-const revivePhase = enumeration(...revivePhases);
-const rotationPhase = enumeration(
-  'capture_and_publish_checkpoint',
-  'pause_agents',
-  'teardown_runtime',
-  ...revivePhases,
-);
-
 const eligibility = object({
   allowed: boolean,
-  reason: optional(
-    enumeration('not_active', 'not_paused', 'checkpoint_in_progress', 'work_in_progress'),
-  ),
+  reason: optional(enumeration('not_active', 'not_paused', 'work_in_progress')),
 });
 export type SandboxLifecycleEligibility = Output<typeof eligibility>;
-const checkpoint = object({
-  phase: enumeration('capture', 'resume_writers'),
-  started_at: text,
-  epoch: positiveInteger,
-});
-export type SandboxCheckpoint = Output<typeof checkpoint>;
-const operation = tagged(
-  {
-    pause: object({ purpose: enumeration('pause'), phase: pausePhase, started_at: text }),
-    revive: object({ purpose: enumeration('revive'), phase: revivePhase, started_at: text }),
-    image_rotation: object({
-      purpose: enumeration('image_rotation'),
-      phase: rotationPhase,
-      started_at: text,
-    }),
+const operation = object({
+  op_id: (value) => {
+    const id = text(value);
+    if (id.length === 0) throw new ProtocolError('expected a nonempty operation ID');
+    return id;
   },
-  'purpose',
-);
+  op_kind: enumeration(
+    'claim_prepared_sandbox',
+    'provision_sandbox',
+    'pause_sandbox',
+    'revive_sandbox',
+    'update_sandbox_image',
+    'retire_sandbox',
+  ),
+  phase: enumeration('executing', 'fencing_rollback'),
+});
 export type SandboxLifecycleOperation = Output<typeof operation>;
 const interruption = object({
   cause: enumeration('out_of_memory', 'runtime_restarted', 'runtime_unavailable'),
@@ -74,7 +46,6 @@ export const sandboxLifecycleResult = object({
   result_due_at: optional(text),
   continuing: boolean,
   owner_slot_released: optional(boolean),
-  blocked_retirement_step: optional(text),
   actions: array(enumeration('observe', 'retire')),
   retry_after_seconds: optional(positiveInteger),
 });
@@ -82,23 +53,6 @@ export const sandboxLifecycle = object({
   result: optional(sandboxLifecycleResult),
   pause: eligibility,
   revive: eligibility,
-  checkpoint: optional(checkpoint),
-  background_save: optional(
-    object({
-      phase: enumeration(
-        'capturing',
-        'preparing_export',
-        'exporting',
-        'uploading',
-        'finishing',
-        'saved',
-        'cancelled',
-      ),
-      started_at: text,
-      captured_at: optional(text),
-      epoch: positiveInteger,
-    }),
-  ),
   operation: optional(operation),
   interruption: optional(interruption),
 });
