@@ -416,9 +416,13 @@ mod retained_fixture_entry {
             if stopping() {
                 return Ok(());
             }
+            let custody = binding_holds::BindingResources::from_global_authority(
+                authority.values(),
+                &inventory,
+            );
             observe(
                 "home_reconciliation",
-                self.finish_fixture_home_inventory(stopping),
+                self.finish_fixture_home_inventory(custody, stopping),
                 |counts| Some(counts.0 + counts.1),
             )
             .await
@@ -427,16 +431,20 @@ mod retained_fixture_entry {
 
         async fn finish_fixture_home_inventory(
             &self,
+            custody: binding_holds::BindingResources,
             stopping: &impl Fn() -> bool,
         ) -> Result<(usize, usize), SandboxStoreError> {
             use crate::sandbox::reconciliation::homes::{
                 HomeInventory, HomeInventoryStep, OrphanLease,
             };
-            let mut inventory = HomeInventory::new(OrphanLease {
-                member_instance_id: "fixture-member".into(),
-                placement_revision: 0,
-                fence: 0,
-            });
+            let mut inventory = HomeInventory::new(
+                OrphanLease {
+                    member_instance_id: "fixture-member".into(),
+                    placement_revision: 0,
+                    fence: 0,
+                },
+                custody,
+            );
             while !stopping() {
                 match inventory.advance(self, self).await? {
                     HomeInventoryStep::Yielded => {}

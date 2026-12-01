@@ -334,7 +334,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
     use mongodb::bson::{doc, Document};
     use tokio::time::Instant;
 
-    let (db, store, _) = traced_mongo().await;
+    let (db, store, queries) = traced_mongo().await;
     let persisted = Arc::new(
         MongoAgentOwnership::open(db.client(), db.name())
             .await
@@ -390,8 +390,16 @@ pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
     .unwrap();
     let store = Arc::new(store);
     let (candidate, orphan) = reconciler(store.clone(), routing, true).await;
+    queries.lock().unwrap().clear();
     assert!(candidate.run_due(SystemTime::now()).await.is_err());
     assert!(contains_runtime(&candidate, &orphan).await);
+    assert!(queries.lock().unwrap().iter().all(|query| {
+        !query.contains_key("sort")
+            || query
+                .get_document("filter")
+                .unwrap()
+                .contains_key("shard_id")
+    }));
     rows.update_one(identity, doc! {"$set": {"record.id": damaged.as_str()}})
         .await
         .unwrap();
@@ -414,8 +422,16 @@ pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
         "test".into(),
     )
     .with_dispatch_routing(routing, store, true);
+    queries.lock().unwrap().clear();
     finish(&control).await;
     assert!(!contains_runtime(&control, &orphan).await);
+    assert!(queries.lock().unwrap().iter().any(|query| {
+        query.contains_key("sort")
+            && !query
+                .get_document("filter")
+                .unwrap()
+                .contains_key("shard_id")
+    }));
     db.drop().await.unwrap();
 }
 

@@ -1,6 +1,7 @@
 //! Failed bindings advance under a protective hold; other checkpoints require success.
 use super::{
     authority::Authority,
+    binding_holds::BindingResources,
     corrupt,
     homes::{HomeInventory, HomeInventoryStep, OrphanLease},
     provider_error,
@@ -49,6 +50,7 @@ struct Sweep {
     pending_binding: Option<SandboxId>,
     runtime_index: usize,
     home_inventory: Option<HomeInventory>,
+    orphan_custody: Option<BindingResources>,
     scoped_binding_cursor: Option<ScopedCursor<String>>,
     candidates: VecDeque<SandboxId>,
     candidate_page: PageRequest,
@@ -67,6 +69,7 @@ impl Default for Sweep {
             pending_binding: None,
             runtime_index: 0,
             home_inventory: None,
+            orphan_custody: None,
             scoped_binding_cursor: None,
             candidates: VecDeque::new(),
             candidate_page: PageRequest::default(),
@@ -93,6 +96,8 @@ impl Sweep {
             self.inventory.clear();
             self.runtime_index = 0;
             self.home_inventory = None;
+            self.orphan_custody = None;
+            self.authority = Authority::default();
         }
     }
 
@@ -186,6 +191,10 @@ impl Sweep {
                     .await?;
                 let items = page.items.len() as u64;
                 if self.authority.accept(page)? {
+                    self.orphan_custody = Some(BindingResources::from_global_authority(
+                        self.authority.items.values(),
+                        &self.inventory,
+                    ));
                     reconciler
                         .binding_holds
                         .retain_authority(&self.authority.items);
@@ -254,8 +263,27 @@ impl Sweep {
                     .runtime_inventory()
                     .await
                     .map_err(provider_error)?;
-                self.phase = Phase::Runtimes;
+                self.phase = Phase::OrphanAuthority;
                 return Ok(self.inventory.len() as u64);
+            }
+            Phase::OrphanAuthority => {
+                let page = reconciler
+                    .store
+                    .sandbox_runtime_authority(&self.authority.request)
+                    .await?;
+                // Keep the last validated cursor on timeout. A lost claim
+                // invalidates the complete record and provider evidence.
+                reconciler.check_orphan_claim().await?;
+                let visited = page.items.len() as u64;
+                if self.authority.accept(page)? {
+                    self.orphan_custody = Some(BindingResources::from_global_authority(
+                        self.authority.items.values(),
+                        &self.inventory,
+                    ));
+                    self.authority = Authority::default();
+                    self.phase = Phase::Runtimes;
+                }
+                return Ok(visited);
             }
             Phase::Runtimes => {
                 if let Some(observed) = self.inventory.get(self.runtime_index) {
@@ -283,13 +311,19 @@ impl Sweep {
                             fence: 0,
                         },
                     };
-                    self.home_inventory = Some(HomeInventory::new(lease));
+                    let custody = self.orphan_custody.take().ok_or_else(|| {
+                        corrupt("orphan home scan requires complete durable custody")
+                    })?;
+                    self.home_inventory = Some(HomeInventory::new(lease, custody));
                 }
                 let inventory = self.home_inventory.as_mut().expect("inventory initialized");
                 match inventory.advance(reconciler, reconciler).await? {
                     HomeInventoryStep::Yielded => {}
                     HomeInventoryStep::Complete => self.phase = Phase::PlatformSpend,
-                    HomeInventoryStep::AuthorityLost => return Err(SandboxStoreError::Conflict),
+                    HomeInventoryStep::AuthorityLost => {
+                        self.reset_orphan_inventory(true);
+                        return Err(SandboxStoreError::Conflict);
+                    }
                 }
                 return Ok(0);
             }
@@ -325,111 +359,10 @@ mod tests;
 
 #[cfg(test)]
 mod b6_mongo_contracts {
-    use super::tests::fixtures::mongo::*;
-    use super::*;
-    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
-    use layer2_core::sandbox::store::SandboxReconciliationStore;
-    use layer2_core::sandbox_shard_id;
-    use mongodb::bson::doc;
-
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn b6_mongo_scope_filters_owned_buckets_before_page_and_resume() {
-        let (db, store, queries) = traced_mongo().await;
-        let mut ids = Vec::new();
-        for index in 0..6 {
-            ids.push(insert(&db, &store, index).await);
-        }
-        let mut buckets: Vec<_> = [1, 3, 5].map(|i| sandbox_shard_id(ids[i].as_str())).into();
-        buckets.sort_unstable();
-        for index in [0, 2, 4] {
-            assert!(buckets
-                .binary_search(&sandbox_shard_id(ids[index].as_str()))
-                .is_err());
-        }
-        let initial = WorkScope {
-            member_instance_id: "fixture-member",
-            protocol: PROTOCOL_VERSION,
-            placement_revision: 7,
-            buckets: &buckets,
-        };
-        let first = ScopedCursor {
-            placement_revision: 7,
-            after: PageRequest::new(2, None).unwrap(),
-        };
-        queries.lock().unwrap().clear();
-        let page = store
-            .sandbox_runtime_authority_in(&initial, &first)
-            .await
-            .unwrap();
-        assert_eq!(
-            page.items.iter().map(|row| &row.id).collect::<Vec<_>>(),
-            [&ids[1], &ids[3]]
-        );
-        assert_eq!(page.next.as_deref(), Some(ids[3].as_str()));
-        let onward = ScopedCursor {
-            placement_revision: 7,
-            after: PageRequest::new(2, page.next).unwrap(),
-        };
-        let tail = store
-            .sandbox_runtime_authority_in(&initial, &onward)
-            .await
-            .unwrap();
-        assert_eq!(
-            tail.items.into_iter().map(|row| row.id).collect::<Vec<_>>(),
-            [ids[5].clone()]
-        );
-        assert!(tail.next.is_none());
-        {
-            let trace = queries.lock().unwrap();
-            assert_eq!(trace.len(), 2);
-            for query in trace.iter() {
-                let filter = query.get_document("filter").unwrap();
-                assert_eq!(filter.keys().next().unwrap(), "shard_id");
-                let expected: Vec<_> = buckets.iter().copied().map(i32::from).collect();
-                assert_eq!(
-                    filter.get_document("shard_id").unwrap(),
-                    &doc! {"$in": expected}
-                );
-                assert_eq!(query.get_document("sort").unwrap(), &doc! {"_id": 1});
-            }
-            assert_eq!(
-                trace[1]
-                    .get_document("filter")
-                    .unwrap()
-                    .get_document("_id")
-                    .unwrap(),
-                &doc! {"$gt": ids[3].as_str()}
-            );
-        }
-        let new_buckets = [sandbox_shard_id(ids[0].as_str())];
-        let next = WorkScope {
-            placement_revision: 8,
-            buckets: &new_buckets,
-            ..initial
-        };
-        assert_eq!(
-            store.sandbox_runtime_authority_in(&next, &onward).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        let restart = ScopedCursor {
-            placement_revision: 8,
-            ..first
-        };
-        let fresh = store
-            .sandbox_runtime_authority_in(&next, &restart)
-            .await
-            .unwrap();
-        assert_eq!(
-            fresh
-                .items
-                .into_iter()
-                .map(|row| row.id)
-                .collect::<Vec<_>>(),
-            [ids[0].clone()]
-        );
-        assert!(fresh.next.is_none());
-        db.drop().await.unwrap();
+        super::tests::cadence_tests::mongo_owned_pages().await;
     }
 
     #[tokio::test]

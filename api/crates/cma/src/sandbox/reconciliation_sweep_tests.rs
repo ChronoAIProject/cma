@@ -393,4 +393,4 @@ mod recovery_tests;
 mod supervision_tests;
 
 #[path = "reconciliation_cadence_tests.rs"]
-mod cadence_tests;
+pub(super) mod cadence_tests;

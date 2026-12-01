@@ -8,6 +8,7 @@ pub(super) enum Phase {
     Authority,
     Bindings,
     OrphanInventory,
+    OrphanAuthority,
     Runtimes,
     HomeInventory,
     PlatformSpend,
@@ -26,6 +27,7 @@ impl Phase {
             Self::Authority => "authority",
             Self::Bindings => "bindings",
             Self::OrphanInventory => "orphan_inventory",
+            Self::OrphanAuthority => "orphan_authority",
             Self::Runtimes => "runtime_cleanup",
             Self::HomeInventory => "home_inventory",
             Self::PlatformSpend => "platform_spend",
@@ -41,7 +43,7 @@ impl Phase {
     pub(super) fn is_orphan_scan(self) -> bool {
         matches!(
             self,
-            Self::OrphanInventory | Self::Runtimes | Self::HomeInventory
+            Self::OrphanInventory | Self::OrphanAuthority | Self::Runtimes | Self::HomeInventory
         )
     }
 }
@@ -127,6 +129,7 @@ impl Drop for Attempt<'_> {
                 "global",
                 &[
                     Phase::OrphanInventory,
+                    Phase::OrphanAuthority,
                     Phase::Runtimes,
                     Phase::HomeInventory,
                 ][..],
@@ -155,6 +158,7 @@ impl Drop for Attempt<'_> {
             Phase::Authority,
             Phase::Bindings,
             Phase::OrphanInventory,
+            Phase::OrphanAuthority,
             Phase::Runtimes,
             Phase::HomeInventory,
             Phase::Policy,
