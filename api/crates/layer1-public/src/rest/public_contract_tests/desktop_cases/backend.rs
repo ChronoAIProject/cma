@@ -1,11 +1,10 @@
 use super::ownership::Ownership;
 use layer3_adapter::desktop_ownership::DesktopOwnedRuntime;
 use layer3_adapter::{
-    hosted::{HostedAgentOpenSettings, HostedBackend},
+    hosted::{HostedBackend, HostedMutation, HostedMutationReceipt},
     provider::ProviderSandboxRequest,
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
-    AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, DesktopConnection,
-    DesktopConnectionHandle, DesktopFrame, Result, RuntimeHandle,
+    wire::{RequestFrame, ResponseFrame},
+    AdapterError, DesktopConnection, DesktopConnectionHandle, DesktopFrame, Result, RuntimeHandle,
 };
 use layer3_adapter::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 use std::sync::Arc;
@@ -31,15 +30,12 @@ impl HostedBackend for DesktopBackend {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("desktop access must not issue runtime commands")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("desktop access must not open an Agent")
+        _: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        panic!("desktop access must not mutate a runtime")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("desktop access must not delete a runtime")

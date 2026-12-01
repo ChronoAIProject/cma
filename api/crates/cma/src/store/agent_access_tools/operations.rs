@@ -1,4 +1,11 @@
 use super::*;
+use crate::store::{
+    agent_control_transaction::restart::plan::{
+        PinnedRestartDispatch, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
+    },
+    agent_tool_open::{self, OpenIdentity, OpenPublication},
+};
+use layer2_core::resource_access::ResourceLineage;
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
 
 impl MongoAgentAccessToolSource {
@@ -31,14 +38,20 @@ impl MongoAgentAccessToolSource {
             return Err(Error::Refused);
         }
         if record.conversation.is_none() {
-            validation::request(&snapshot, &record.request, record.fence)?;
+            self.verify_open_in(&snapshot, &record.request, record.fence, session)
+                .await?;
         } else {
             require_conversation(&snapshot, record.conversation.as_deref(), false)?;
-            if record.request.restart_runtime.is_some()
-                && !crate::store::agent_tool_open::matches(
+            if Self::is_restart_attachment(&record.request)
+                && Self::restart_attachment_in(
+                    &self.store,
+                    session,
                     &snapshot.resource.lineage,
                     &record.request,
+                    record.fence,
                 )
+                .await?
+                .is_none()
             {
                 return Err(Error::Refused);
             }
@@ -118,7 +131,8 @@ impl MongoAgentAccessToolSource {
                 .read(&previous.expect("existing enrollment was checked"))?;
         }
         let scope = validation::scope(&snapshot, runtime)?;
-        validation::request(&snapshot, request, fence)?;
+        self.verify_open_in(&snapshot, request, fence, session)
+            .await?;
         let previous = self.current_record(&scope, session).await?;
         let authority = previous.as_ref().map_or(0, |record| record.authority);
         let capability = self.capability_at(&scope, authority)?;
@@ -191,7 +205,8 @@ impl MongoAgentAccessToolSource {
             .ok_or(Error::Refused)?;
         let capability = self.capability_at(&scope, record.authority)?;
         let origin = self.transport_origin(&record)?;
-        validation::request(&snapshot, &record.request, fence)?;
+        self.verify_open_in(&snapshot, &record.request, fence, session)
+            .await?;
         let mut expected = HostedAccessToolBinding::new(
             origin,
             capability.clone().into(),
@@ -280,7 +295,21 @@ impl MongoAgentAccessToolSource {
         }
         let conversation = record.conversation.ok_or(Error::Refused)?;
         require_conversation(&snapshot, Some(&conversation), true)?;
-        if !crate::store::agent_tool_open::published(&snapshot.resource.lineage, &record.request) {
+        let lineage = &snapshot.resource.lineage;
+        let published = if Self::is_restart_attachment(&record.request) {
+            Self::restart_attachment_in(
+                &self.store,
+                session,
+                lineage,
+                &record.request,
+                record.fence,
+            )
+            .await?
+                == Some(OpenPublication::Published)
+        } else {
+            agent_tool_open::published(lineage, &record.request)
+        };
+        if !published {
             return Err(Error::Refused);
         }
         super::super::resource_access::fence_lineage(&self.store, &snapshot.resource, session)
@@ -293,6 +322,81 @@ impl MongoAgentAccessToolSource {
             runtime: scope.runtime,
             creation: scope.creation,
         })
+    }
+
+    pub(in crate::store) fn is_restart_attachment(request: &AgentOpenRequest) -> bool {
+        request.resume_conversation.is_some()
+            && layer3_adapter::AgentProcessAction::Open
+                .incarnation(request.options.slot.as_str(), &request.operation_id)
+                != Some(1)
+    }
+
+    async fn verify_open_in(
+        &self,
+        snapshot: &AgentProvenanceSnapshot,
+        request: &AgentOpenRequest,
+        fence: u64,
+        session: &mut ClientSession,
+    ) -> Result<()> {
+        if !Self::is_restart_attachment(request) {
+            return validation::request(snapshot, request, fence);
+        }
+        Self::restart_attachment_in(
+            &self.store,
+            session,
+            &snapshot.resource.lineage,
+            request,
+            fence,
+        )
+        .await?
+        .map(|_| ())
+        .ok_or(Error::Refused)
+    }
+
+    async fn restart_attachment_in(
+        store: &MongoSandboxStore,
+        session: &mut ClientSession,
+        lineage: &ResourceLineage,
+        request: &AgentOpenRequest,
+        fence: u64,
+    ) -> Result<Option<OpenPublication>> {
+        let Some(agent) = lineage.agent.as_ref() else {
+            return Ok(None);
+        };
+        let Some(row) = store
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .projection(doc! {PINNED_RESTART_DISPATCH: 1, SETTLED_RESTART_DISPATCH: 1})
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        for field in [PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH] {
+            let Some(value) = row.get(field) else {
+                continue;
+            };
+            let dispatch: PinnedRestartDispatch =
+                mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| Error::Refused)?;
+            if dispatch.attachment != *request || dispatch.write_fence != fence {
+                continue;
+            }
+            return agent_tool_open::read_verified(
+                store,
+                session,
+                lineage,
+                &OpenIdentity {
+                    effect_id: &dispatch.payload.rt_op_id,
+                    request_sha256: &dispatch.payload_sha256,
+                    provenance: &dispatch.provenance,
+                    conversation_id: request.resume_conversation.as_deref(),
+                    write_fence: fence,
+                },
+            )
+            .await
+            .map_err(|_| Error::Unavailable);
+        }
+        Ok(None)
     }
 }
 
