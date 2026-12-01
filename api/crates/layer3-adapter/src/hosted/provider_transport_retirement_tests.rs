@@ -133,3 +133,71 @@ async fn retained_opensandbox_refuses_an_uncorrelated_reopen_acknowledgement() {
         );
     }
 }
+
+#[tokio::test]
+async fn local_attachment_refusals_release_history_for_fresh_origin() {
+    use super::super::binding::ATTACHMENT_OPERATION_HISTORY;
+    use crate::wire::v4::{PurgeAgentSlotPayload, PurgeAgentSlotReceipt};
+
+    let provider = listener().await;
+    let runtime = listener().await;
+    let endpoint = format!("{}/proxy/3001", runtime.local_addr().unwrap());
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{}", provider.local_addr().unwrap()),
+        "fixture",
+    ))
+    .unwrap();
+    let handle = RuntimeHandle::new("runtime-one");
+    let (open, _) = super::super::open::open_fixture();
+    let mut provenance = open.provenance.unwrap();
+    let slot = open.request.resources.agent_id;
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
+    let mut foreign = provenance.clone();
+    foreign.runtime.sandbox_id = "elsewhere".into();
+    for attempt in 0..=ATTACHMENT_OPERATION_HISTORY {
+        let request = HostedMutation::PurgeSlot(FencedRequest::new_v4(
+            7,
+            PurgeAgentSlotPayload {
+                rt_op_id: format!("{attempt:064x}"),
+                slot: slot.clone(),
+                worktree: None,
+            },
+            foreign.clone(),
+        ));
+        assert!(
+            matches!(transport.exchange_mutation(&handle, &request).await,
+            Err(AdapterError::Rejected(message)) if message.contains("differs from the bound sandbox"))
+        );
+    }
+    assert!(transport.state.lock().await.attachment_order.is_empty());
+    let provider_task = spawn_http(
+        provider,
+        json_response(&serde_json::json!({"endpoint": endpoint})),
+    );
+    provenance.originating_fence = 8;
+    let rt_op_id = "d".repeat(64);
+    let request = HostedMutation::PurgeSlot(FencedRequest::new_v4(
+        8,
+        PurgeAgentSlotPayload {
+            rt_op_id: rt_op_id.clone(),
+            slot: slot.clone(),
+            worktree: None,
+        },
+        provenance,
+    ));
+    let reply = FencedReceipt::new(8, PurgeAgentSlotReceipt { rt_op_id, slot });
+    let runtime_task = spawn_http(runtime, json_response(&reply));
+    assert_eq!(
+        transport
+            .exchange_mutation(&handle, &request)
+            .await
+            .unwrap(),
+        HostedMutationReceipt::PurgeSlot(reply)
+    );
+    provider_task.await.unwrap();
+    let bytes = runtime_task.await.unwrap();
+    assert!(request_text(bytes).starts_with("POST /proxy/3001/runtime/agents/agent-1/purge "));
+}
