@@ -160,7 +160,9 @@ pub(in crate::store) async fn seal_in_transaction(
         }
     };
 
-    let lease = advance_past_migrated_debt(store, tx, request, lease).await?;
+    let first_fence = lease.op_fence;
+    let lease =
+        advance_past_migrated_debt(store, tx, request, lease, parent.lease.is_some()).await?;
     let now = retirement_time(request.now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let receipt = RetirementReceipt {
         sandbox_id: request.sandbox_id.clone(),
@@ -201,6 +203,18 @@ pub(in crate::store) async fn seal_in_transaction(
         SLOT_RELEASE_ORIGIN,
         slot_release_origin(&parent.row, &receipt)?,
     );
+    if let Some(predecessor) = parent
+        .lease
+        .as_ref()
+        .filter(|_| lease.op_fence != first_fence)
+    {
+        fields.extend(doc! {
+            "retirement_preemption.predecessor_op_id": &predecessor.op_id,
+            "retirement_preemption.predecessor_write_fence": i64::try_from(predecessor.op_fence).map_err(corrupt)?,
+            "retirement_preemption.retire_op_id": &receipt.op_id,
+            "retirement_preemption.retire_fence": i64::try_from(receipt.op_fence).map_err(corrupt)?,
+        });
+    }
     let mutation = doc! {
         "$set": fields,
         "$unset": {
@@ -209,6 +223,7 @@ pub(in crate::store) async fn seal_in_transaction(
             "record.lifecycle.pending_followup_update": "",
             "record.lifecycle.rollback_image": "",
             "record.lifecycle.operation": "",
+            "record.lifecycle.runtime_provision": "",
             "record.work.lease": "",
             "record.work.retirement_credential_recovery": "",
             "record.failure": "",
@@ -478,20 +493,5 @@ pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
         GuardedWriteError::Invalid(error) => corrupt(error),
-    }
-}
-
-impl MongoSandboxStore {
-    pub(in crate::store) async fn retirement_readback(
-        &self,
-        filter: Document,
-    ) -> Result<bool, SandboxStoreError> {
-        self.sandboxes
-            .find_one(filter)
-            .projection(doc! { "_id": 1 })
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map(|row| row.is_some())
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }
 }

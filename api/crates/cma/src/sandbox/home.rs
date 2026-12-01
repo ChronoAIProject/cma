@@ -1,5 +1,6 @@
 //! Each returned home change must commit before another external storage effect.
 
+use crate::store::outbox_debts::{HomeTarget, PendingIntent};
 use layer2_core::sandbox::SandboxHome;
 use layer2_core::{DerivedOpKey, SandboxId};
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
@@ -170,4 +171,45 @@ pub(crate) fn mark_home_released(
     }
     home.released = true;
     home.validate(sandbox_id).map_err(invalid)
+}
+
+pub(crate) fn original_home_intent(
+    home: &SandboxHome,
+) -> Result<Option<PendingIntent>, AdapterError> {
+    if let Some(receipt) = &home.receipt {
+        let (id, uid) = if let Some(native) = &receipt.native_authority {
+            let name = native.claim.sandbox_name.as_ref().ok_or_else(|| {
+                AdapterError::Rejected("native allocation has no admitted member name".into())
+            })?;
+            (name, &native.sandbox_uid)
+        } else {
+            (&receipt.storage_reference, &receipt.storage_generation)
+        };
+        return Ok(Some(PendingIntent::HomeStorageRelease(Box::new(
+            HomeTarget {
+                allocation_id: id.clone(),
+                allocation_uid: uid.clone(),
+                home: home.request.clone(),
+                receipt: Some(receipt.clone()),
+            },
+        ))));
+    }
+    let Some(native) = &home.native_pool else {
+        return Ok(None);
+    };
+    let cleanup = native.cleanup.clone().unwrap_or_else(|| NativePoolCleanup {
+        request: native.request.clone(),
+        claim: native.claim.clone(),
+        members: Vec::new(),
+    });
+    cleanup.validate()?;
+    Ok(Some(PendingIntent::HomeReservationRelease(Box::new(
+        cleanup,
+    ))))
+}
+
+pub(crate) fn original_native_runtime_id(home: &SandboxHome) -> Option<String> {
+    let authority = home.receipt.as_ref()?.native_authority.as_ref()?;
+    let name = authority.claim.sandbox_name.as_ref()?;
+    Some(format!("agent-sandbox:{name}:{}", authority.sandbox_uid))
 }

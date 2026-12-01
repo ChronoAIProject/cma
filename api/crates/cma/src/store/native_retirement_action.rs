@@ -35,14 +35,14 @@ mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
 pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use transaction::slot_release_origin;
-
-/// U4 and native debts use the same key space. Reserve past an occupied legacy
-/// fence using the guarded preemption primitive in the seal transaction.
+use transaction::unavailable;
+/// Reserve past occupied U4 identities and retain each reservation in the seal.
 pub(in crate::store) async fn advance_past_migrated_debt(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
     request: &RetireRequest<'_>,
     mut lease: ActiveOpLease,
+    has_predecessor: bool,
 ) -> Result<ActiveOpLease, ApplyError> {
     use layer2_core::CompensationDebtKind::{ChannelUnbind, CredentialRevoke, HomeStorageRelease};
     let database = store.client.database(&store.sandboxes.namespace().db);
@@ -53,18 +53,23 @@ pub(in crate::store) async fn advance_past_migrated_debt(
             request.op_id,
             lease.op_fence,
         );
+        let candidate_keys = [CredentialRevoke, ChannelUnbind, HomeStorageRelease]
+            .map(|kind| keys.compensation_debt_key(kind));
         let occupied = debts.find_one(doc! {
-            "_id": { "$in": [CredentialRevoke, ChannelUnbind, HomeStorageRelease]
-                .map(|kind| keys.compensation_debt_key(kind)).to_vec() },
+            "_id": { "$in": candidate_keys.to_vec() },
             "sandbox_id": request.sandbox_id.as_str(), "owner_id": request.owner.as_str(),
             "op_fence": signed(lease.op_fence, "retirement fence").map_err(transaction::child_error)?,
             "op_id": { "$exists": false },
             "resource_id": { "$exists": false },
             "resource_kind": { "$exists": false },
-        }).session(&mut *tx).await.map_err(ApplyError::Driver)?;
-        if occupied.is_none() {
+        }).projection(doc! { "_id": 0, "key": "$_id", "kind": 1, "origin_fence": "$op_fence" })
+            .session(&mut *tx).await.map_err(ApplyError::Driver)?;
+        let Some(occupied) = occupied else {
             return Ok(lease);
-        }
+        };
+        let proof = has_predecessor
+            .then(|| doc! { "$push": { "retirement_preemption.reserved_debts": occupied } })
+            .unwrap_or_default();
         let encoded =
             mongodb::bson::serialize_to_document(&lease).map_err(transaction::child_error)?;
         let reserved = transaction::preempt_resource(
@@ -72,7 +77,7 @@ pub(in crate::store) async fn advance_past_migrated_debt(
             tx,
             request.sandbox_id.as_str(),
             &encoded,
-            Document::new(),
+            proof,
         )
         .await?;
         if reserved != lease.op_fence {
@@ -218,10 +223,6 @@ pub(super) fn action_from(row: &Document) -> Result<Option<RetirementAction>, Sa
             })
         })
         .transpose()
-}
-
-fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
 
 pub(super) fn retryable_body_error(error: &mongodb::error::Error) -> bool {
