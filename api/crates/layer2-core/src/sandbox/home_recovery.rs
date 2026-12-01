@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Sandbox, SandboxLifecycleState, SandboxModelError};
+use super::{
+    lifecycle::{MajorOpKind, OpExecPhase},
+    Sandbox, SandboxLifecycleState, SandboxModelError,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,20 +107,35 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
+        self.validate()?;
         self.require_unpublished_runtime_quiescence()?;
-        if self.retained_home_recovery() != Some(verified) {
+        let now_ms = crate::seconds_from_rfc3339(&at)
+            .and_then(|seconds| i64::try_from(seconds).ok())
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .ok_or_else(invalid)?;
+        let lease = self.in_flight_operation().ok_or_else(invalid)?;
+        if !matches!(
+            lease.op_kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        ) || lease.phase != OpExecPhase::Executing
+            || lease.owner_member != holder
+            || lease.op_fence != fence
+            || now_ms >= lease.lease_until_ms
+            || now_ms >= lease.deadline_at_ms
+            || self.runtime.is_some()
+            || self.lifecycle.runtime_provision.is_some()
+            || self.retained_home_recovery() != Some(verified)
+            || crate::seconds_from_rfc3339(&at) < crate::seconds_from_rfc3339(&self.updated_at)
+        {
             return Err(invalid());
         }
         verified.validate_for(self)?;
-        self.advance_recovery_phase(
-            super::SandboxRevivePhase::CheckpointVerification,
-            super::SandboxRevivePhase::RuntimeProvisioning,
-            super::SandboxImageRotationPhase::CheckpointVerification,
-            super::SandboxImageRotationPhase::RuntimeProvisioning,
-            holder,
-            fence,
-            at,
-        )
+        let mut next = self.clone();
+        next.revision = self.revision.checked_add(1).ok_or_else(invalid)?;
+        next.updated_at = at;
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
 }
 
