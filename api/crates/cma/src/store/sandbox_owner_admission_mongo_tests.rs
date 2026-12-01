@@ -3,6 +3,30 @@ use super::*;
 use mongodb::bson::Bson;
 
 async fn routed_store(client: &Client, name: &str) -> MongoSandboxStore {
+    use crate::store::default_profiles::DefaultProfileSpec;
+    use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
+
+    let mut profiles = crate::store::MongoProfileStore::open(client, name)
+        .await
+        .unwrap();
+    profiles
+        .seed_default_profiles(
+            &DefaultProfileSpec {
+                cpu_millis: 1_000,
+                memory_mib: 1_024,
+                agent_model: "fixture-model".into(),
+                agent_effort: ThinkingEffort::High,
+            },
+            ProfileCapacityBounds {
+                min_cpu_millis: 100,
+                max_cpu_millis: 8_000,
+                min_memory_mib: 128,
+                max_memory_mib: 16_384,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
     let store = MongoSandboxStore::open(client, name).await.unwrap();
     store.install_sandbox_admission_routing_fixture().unwrap();
     store

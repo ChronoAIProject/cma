@@ -6,7 +6,7 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxHome, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxHome, SandboxStatus};
 use layer2_core::{sandbox_shard_id, CompensationDebtKind};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
@@ -18,11 +18,10 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::outbox_debts::{
     DebtResource, DebtWriter, GuardOutcome, GuardRef, HomeTarget, Op1RollbackAuthority,
-    Op1SuccessAuthority, Origin, OwnerSlotReleaseOrigin, PendingIntent, PreparedMintIdentity,
-    WriterError,
+    Op1SuccessAuthority, Origin, OwnerSlotReleaseOrigin, PendingIntent, WriterError,
 };
 use crate::store::work_schema::sandbox_phase_filter;
-use crate::store::MongoSandboxStore;
+use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
 
@@ -197,10 +196,14 @@ pub(in crate::store) fn create_slot_release(
 pub(in crate::store) async fn settle_create_guard(
     store: &MongoSandboxStore,
     tx: &mut ClientSession,
+    custody: &MongoSandboxCredentialStore,
     sandbox: &Sandbox,
     ctx: &OperationContext,
-    prepared: PreparedMintIdentity,
+    credential: &SandboxCredentialAuthority,
 ) -> Result<GuardOutcome, ApplyError> {
+    let prepared = custody
+        .accepted_create_mint_in_session(tx, sandbox, ctx, credential)
+        .await?;
     store
         .outbox_debts()
         .settle_guard(

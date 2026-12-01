@@ -122,7 +122,14 @@ impl SandboxWorker {
         ctx: &OperationContext,
         workspace: WorkspacePlan,
         material: CredentialMaterial,
-    ) -> Result<(BootstrapRuntimeResponse, SandboxCredentialAuthority), PhaseBError> {
+    ) -> Result<
+        (
+            Sandbox,
+            SandboxCredentialAuthority,
+            BootstrapRuntimeResponse,
+        ),
+        PhaseBError,
+    > {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
             || ctx.lease.phase != OpExecPhase::Executing
         {
@@ -151,7 +158,7 @@ impl SandboxWorker {
                     }
                 }
             })?;
-        Ok((response, authority))
+        Ok((current, authority, response))
     }
 
     /// Dispatch the owned Bootstrap only after admission, receiver binding and

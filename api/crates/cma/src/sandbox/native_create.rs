@@ -4,17 +4,77 @@ use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{RuntimeBinding, Sandbox};
+use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
+use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{BootstrapRuntimeResponse, WorkspacePlan};
-use layer3_adapter::{AdapterError, RuntimeProvisionRequest};
+use layer3_adapter::{AdapterError, RuntimeProvisionRequest, WorkspaceSource};
 
-use super::super::fenced_timeout::{OperationContext, PhaseBError};
-use super::super::support::{adapter_failure, credential_failure, funding_failure};
+use super::fenced_timeout::{OperationContext, PhaseBError};
+use super::support::{adapter_failure, credential_failure, funding_failure};
 use super::SandboxWorker;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+
+pub(in crate::sandbox) struct ColdCreateReceipt {
+    pub(in crate::sandbox) parent: Sandbox,
+    pub(in crate::sandbox) credential: SandboxCredentialAuthority,
+    pub(in crate::sandbox) bootstrap: BootstrapRuntimeResponse,
+    pub(in crate::sandbox) workspace: ColdWorkspaceSeed,
+}
+
+/// The Workspace identity and configuration captured during Sandbox admission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::sandbox) struct ColdWorkspaceSeed {
+    pub(in crate::sandbox) id: WorkspaceId,
+    pub(in crate::sandbox) profile: WorkspaceProfileContent,
+}
+
+impl ColdWorkspaceSeed {
+    fn plan(&self, clone_depth: u32) -> Result<WorkspacePlan, PhaseBError> {
+        self.profile.validate().map_err(|_| PhaseBError::Fatal)?;
+        let (source, connection) = match &self.profile.location {
+            WorkspaceLocation::Directory { .. } => (WorkspaceSource::Init, None),
+            WorkspaceLocation::GitRepository { url, reference } => (
+                WorkspaceSource::Clone {
+                    url: url.clone(),
+                    reference: reference.clone(),
+                },
+                None,
+            ),
+            WorkspaceLocation::RepositorySnapshot {
+                url,
+                reference,
+                connection_id,
+            } => (
+                WorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: reference.clone(),
+                },
+                connection_id.clone(),
+            ),
+            WorkspaceLocation::PublicRepositorySnapshot { url, commit, .. } => (
+                WorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: commit.clone(),
+                },
+                None,
+            ),
+        };
+        Ok(WorkspacePlan {
+            workspace_id: self.id.to_string(),
+            name: self
+                .profile
+                .workspace_name()
+                .map_err(|_| PhaseBError::Fatal)?,
+            source,
+            clone_depth,
+            repository_connection_id: connection,
+        })
+    }
+}
 
 impl SandboxWorker {
     pub(in crate::sandbox) async fn execute_cold_create(
@@ -23,24 +83,20 @@ impl SandboxWorker {
         credentials: Option<&ManagedSandboxCredentials>,
         custody: &MongoSandboxCredentialStore,
         ctx: &OperationContext,
-        workspace: WorkspacePlan,
-    ) -> Result<
-        (
-            BootstrapRuntimeResponse,
-            layer2_core::sandbox::SandboxCredentialAuthority,
-        ),
-        PhaseBError,
-    > {
+    ) -> Result<ColdCreateReceipt, PhaseBError> {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
             || ctx.lease.phase != OpExecPhase::Executing
         {
             return Err(PhaseBError::CustodyLost);
         }
-        let parent = store
-            .read_executing_create(ctx)
+        let (parent, id, profile) = store
+            .read_cold_create_workspace(ctx)
             .await
             .map_err(|_| retry(ctx))?
             .ok_or(PhaseBError::CustodyLost)?;
+        let workspace = ColdWorkspaceSeed { id, profile };
+        let execution = parent.work.execution.unwrap_or(self.config.execution);
+        let plan = workspace.plan(execution.clone_depth)?;
         let mint = async {
             if parent.credential.source.is_managed() {
                 let credentials = credentials.ok_or(PhaseBError::Fatal)?;
@@ -66,8 +122,15 @@ impl SandboxWorker {
         let (bound, material) =
             tokio::join!(self.bind_cold_runtime(store, ctx, parent.clone()), mint);
         bound?;
-        self.execute_cold_bootstrap(store, ctx, workspace, material?)
-            .await
+        let (parent, credential, bootstrap) = self
+            .execute_cold_bootstrap(store, ctx, plan, material?)
+            .await?;
+        Ok(ColdCreateReceipt {
+            parent,
+            credential,
+            bootstrap,
+            workspace,
+        })
     }
 
     async fn bind_cold_runtime(
@@ -169,7 +232,7 @@ impl SandboxWorker {
             .admitted_runtime_release(parent)
             .await
             .map_err(|_| retry(ctx))?;
-        let released = super::super::initial_runtime::managed_desktop_creation_release(parent)
+        let released = super::initial_runtime::managed_desktop_creation_release(parent)
             .or(admitted)
             .or_else(|| self.config.release());
         if parent.lifecycle.home.is_some() && spec.runtime_image.is_none() {
@@ -233,5 +296,48 @@ fn provider_failure(ctx: &OperationContext, error: AdapterError) -> PhaseBError 
         retry(ctx)
     } else {
         PhaseBError::Fatal
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cold_workspace_seed_uses_the_reserved_binding_workspace() {
+        let workspace_id = WorkspaceId("wks_binding_reserved".into());
+        let repository = "https://github.com/fixture-owner/fixture-repository";
+        let reference = "a".repeat(40);
+        let seed = ColdWorkspaceSeed {
+            id: workspace_id.clone(),
+            profile: WorkspaceProfileContent {
+                location: WorkspaceLocation::RepositorySnapshot {
+                    url: repository.into(),
+                    reference: Some(reference.clone()),
+                    connection_id: Some("fixture-connection".into()),
+                },
+                name: "bound-workspace".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        };
+        let plan = seed.plan(12).unwrap();
+        assert_eq!(plan.workspace_id, workspace_id.as_str());
+        assert_eq!(plan.name, "bound-workspace");
+        assert_eq!(plan.clone_depth, 12);
+        assert_eq!(
+            plan.repository_connection_id.as_deref(),
+            Some("fixture-connection")
+        );
+        assert_eq!(
+            plan.source,
+            WorkspaceSource::RepositorySnapshot {
+                url: repository.into(),
+                reference: Some(reference),
+            }
+        );
+        let mut invalid = seed;
+        invalid.profile.name.clear();
+        assert!(matches!(invalid.plan(12), Err(PhaseBError::Fatal)));
     }
 }
