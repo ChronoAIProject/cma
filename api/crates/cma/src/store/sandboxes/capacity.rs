@@ -55,6 +55,12 @@ pub(in crate::store) async fn enforce_owner_physical_limit(
         .session(session)
         .await
         .map_err(AdmissionError::Driver)?;
+    tracing::debug!(
+        live_limit,
+        physical_limit,
+        physical,
+        "Checked owner physical capacity under the admission fence"
+    );
     if physical >= physical_limit {
         return Err(AdmissionError::Domain(
             SandboxStoreError::GlobalCapacityReached,

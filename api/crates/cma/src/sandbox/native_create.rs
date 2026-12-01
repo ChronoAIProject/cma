@@ -19,6 +19,7 @@ use layer3_adapter::{
 };
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
+use super::provision_timing::ProvisionTiming;
 use super::support::{adapter_failure, credential_failure, funding_failure};
 use super::SandboxWorker;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
@@ -123,6 +124,7 @@ impl SandboxWorker {
         {
             return Err(PhaseBError::CustodyLost);
         }
+        let mut timing = ProvisionTiming::new();
         let parent = store
             .read_executing_create(ctx)
             .await
@@ -158,6 +160,7 @@ impl SandboxWorker {
         {
             return Err(PhaseBError::Fatal);
         }
+        timing.completed("prepared_runtime_ready");
         let material = credentials
             .issue_for_create(custody, &parent, ctx, SystemTime::now())
             .await
@@ -202,6 +205,7 @@ impl SandboxWorker {
             &request, &resources, &branch,
         )
         .map_err(|_| PhaseBError::Fatal)?;
+        timing.completed("prepared_resources_confirmed");
         Ok(PreparedCreateReceipt {
             parent: current,
             lineage,
@@ -222,6 +226,7 @@ impl SandboxWorker {
         {
             return Err(PhaseBError::CustodyLost);
         }
+        let mut timing = ProvisionTiming::new();
         let (parent, id, profile) = store
             .read_cold_create_workspace(ctx)
             .await
@@ -258,9 +263,12 @@ impl SandboxWorker {
         );
         let (bound, material) = tokio::join!(allocate, mint);
         bound?;
+        let material = material?;
+        timing.completed("cold_runtime_and_credential_ready");
         let (parent, credential, bootstrap) = self
-            .execute_cold_bootstrap(store, ctx, plan, material?)
+            .execute_cold_bootstrap(store, ctx, plan, material)
             .await?;
+        timing.completed("cold_bootstrap_confirmed");
         Ok(ColdCreateReceipt {
             parent,
             credential,
