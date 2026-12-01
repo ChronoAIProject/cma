@@ -101,8 +101,6 @@ async fn exercise_owner_stop_restart(
         .await
         .unwrap()
         .unwrap();
-    // The production access-tool source runs before the native successor Open.
-    // A synthetic runtime alone cannot catch a refusal at that boundary.
     use base64::Engine as _;
     let encoded = base64::engine::general_purpose::STANDARD.encode([9_u8; 32]);
     let encryption = crate::store::AuthEncryptionKey::from_base64(&encoded).unwrap();
@@ -298,9 +296,14 @@ async fn exercise_owner_stop_restart(
         .unwrap()
         .insert("operation_id", "unrelated-stop");
     restart_supported.store(true, Ordering::SeqCst);
-    for (refusal, next_acknowledgement) in [
-        (missing, unrelated),
-        (AgentServiceError::ControlConflict, acknowledgement.clone()),
+    let conflict = AgentServiceError::ControlConflict;
+    for (refusal, next_fields) in [
+        (missing, doc! {"owner_stop_acknowledgement": unrelated}),
+        (
+            conflict.clone(),
+            doc! {"owner_stop_acknowledgement": acknowledgement.clone(), "op_lease.phase": "fencing_rollback"},
+        ),
+        (conflict, doc! {"op_lease.phase": "executing"}),
     ] {
         assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
         runtime_boundary.assert_restart_not_dispatched();
@@ -309,10 +312,7 @@ async fn exercise_owner_stop_restart(
             budget.assert_held(&store).await;
         }
         let updated = agents
-            .update_one(
-                target.clone(),
-                doc! {"$set": {"owner_stop_acknowledgement": next_acknowledgement}},
-            )
+            .update_one(target.clone(), doc! {"$set": next_fields})
             .await
             .unwrap();
         assert_eq!(updated.modified_count, 1);

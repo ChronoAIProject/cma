@@ -463,3 +463,35 @@ async fn initial_task_public_uncertain_runtime_write_requires_recovery_without_r
 
 mod owner_stop;
 mod workspace_removal;
+
+fn synthetic_stop_acknowledgement(
+    current: &Agent,
+    claim: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> DurableAgentControlReceipt {
+    use layer3_adapter::wire::v4::{MutationProvenance, StopAgentReceipt};
+    use layer3_adapter::wire::FencedReceipt;
+
+    DurableAgentControlReceipt::Stop {
+        provenance: MutationProvenance {
+            originating_fence: claim.originating_fence(),
+            runtime: RuntimeIdentity {
+                sandbox_id: current.sandbox_id.to_string(),
+                generation: 1,
+                boot_id: "test-boot".into(),
+                home_identity: "test-home".into(),
+            },
+            workspace_id: Some(current.workspace_id.to_string()),
+        },
+        response: FencedReceipt::new(
+            claim.op_fence,
+            StopAgentReceipt {
+                rt_op_id: claim
+                    .effect_keys(current.id.as_str())
+                    .supervisor_operation_key("stop_agent")
+                    .to_string(),
+                slot: AgentSlot::new(current.id.as_str()),
+                live_processes: 0,
+            },
+        ),
+    }
+}

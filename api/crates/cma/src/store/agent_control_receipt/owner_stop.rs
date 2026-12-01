@@ -4,7 +4,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
 };
@@ -58,6 +58,7 @@ impl OwnerStopAcknowledgement {
             .effect_keys(agent.id.as_str())
             .supervisor_operation_key("stop_agent");
         if lease.op_kind != MajorOpKind::StopAgent
+            || lease.phase != OpExecPhase::Executing
             || lease.originating_fence() == 0
             || lease.originating_fence() > lease.op_fence
             || response.authority_fence != lease.op_fence
@@ -173,36 +174,13 @@ impl MongoSandboxStore {
                 .settlement_fields()
                 .map_err(|error| GuardedWriteError::Invalid(error.to_string()))?,
         );
-        let revision =
-            signed(agent.revision, "owner Stop revision").map_err(GuardedWriteError::Invalid)?;
-        let originating_fence = (lease.originating_fence() != lease.op_fence)
-            .then(|| signed(lease.originating_fence(), "originating Stop fence"))
-            .transpose()
-            .map_err(GuardedWriteError::Invalid)?;
         transition_with_fence_where(
             &self.agents,
             session,
             id,
             lease.op_fence,
             "stopping",
-            doc! {
-                "owner": agent.owner.as_str(),
-                "workspace_id": agent.workspace_id.as_str(),
-                "sandbox_id": agent.sandbox_id.as_str(),
-                "worktree_id": agent.worktree_id.as_str(),
-                "revision": revision,
-                "op_lease.op_id": &lease.op_id,
-                "op_lease.op_kind": "stop_agent",
-                "op_lease.phase": "executing",
-                "op_lease.owner_member": &lease.owner_member,
-                "op_lease.admitted_fence": originating_fence,
-                "$expr": {
-                    "$and": [
-                        {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-                    ],
-                },
-            },
+            settlement_predicate(agent, lease)?,
             doc! {"$set": fields},
         )
         .await
@@ -223,6 +201,50 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         read_owner_stop_acknowledgement(&row, agent)
     }
+}
+
+fn settlement_predicate(
+    agent: &Agent,
+    lease: &ActiveOpLease,
+) -> Result<Document, GuardedWriteError> {
+    let revision =
+        signed(agent.revision, "owner Stop revision").map_err(GuardedWriteError::Invalid)?;
+    let originating_fence = (lease.originating_fence() != lease.op_fence)
+        .then(|| signed(lease.originating_fence(), "originating Stop fence"))
+        .transpose()
+        .map_err(GuardedWriteError::Invalid)?;
+    Ok(doc! {
+        "owner": agent.owner.as_str(),
+        "workspace_id": agent.workspace_id.as_str(),
+        "sandbox_id": agent.sandbox_id.as_str(),
+        "worktree_id": agent.worktree_id.as_str(),
+        "revision": revision,
+        "op_lease.op_id": &lease.op_id,
+        "op_lease.op_kind": "stop_agent",
+        "op_lease.phase": "executing",
+        "op_lease.owner_member": &lease.owner_member,
+        "op_lease.admitted_fence": originating_fence,
+        "op_lease.deadline_at_ms": lease.deadline_at_ms,
+        "$expr": {"$and": [
+            {"$eq": [{"$type": "$_id"}, "string"]},
+            {"$eq": [{"$type": "$status"}, "string"]},
+            {"$eq": [{"$type": "$owner"}, "string"]},
+            {"$eq": [{"$type": "$workspace_id"}, "string"]},
+            {"$eq": [{"$type": "$sandbox_id"}, "string"]},
+            {"$eq": [{"$type": "$worktree_id"}, "string"]},
+            {"$in": [{"$type": "$revision"}, ["int", "long"]]},
+            {"$eq": [{"$type": "$op_lease"}, "object"]},
+            {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
+            {"$eq": [{"$type": "$op_lease.op_kind"}, "string"]},
+            {"$eq": [{"$type": "$op_lease.phase"}, "string"]},
+            {"$eq": [{"$type": "$op_lease.owner_member"}, "string"]},
+            {"$in": [{"$type": "$op_lease.admitted_fence"}, ["missing", "null", "int", "long"]]},
+            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
+            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
+            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+            {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+        ]},
+    })
 }
 
 /// Qualify the Stop acknowledgement from the snapshot used for Restart admission.
