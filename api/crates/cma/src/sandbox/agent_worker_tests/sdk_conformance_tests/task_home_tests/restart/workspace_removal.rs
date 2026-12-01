@@ -76,10 +76,8 @@ async fn owner_stop_publication_requires_exact_live_custody() {
     let successor = renewed
         .take_over("next-member".into(), now_ms + 62_000)
         .unwrap();
-    let expired = ActiveOpLease {
-        deadline_at_ms: now_ms - 1,
-        ..lease.clone()
-    };
+    let mut expired = lease.clone();
+    expired.deadline_at_ms = now_ms - 1;
     let takeover_fence = i64::try_from(successor.originating_fence()).unwrap();
     let agents = database.collection::<Document>("agents");
     let key = doc! {"_id": current.id.as_str()};
