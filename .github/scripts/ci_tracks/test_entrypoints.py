@@ -44,6 +44,7 @@ class EntrypointTests(unittest.TestCase):
         self.assertEqual(outputs['head'], 'b' * 40)
         self.assertEqual(outputs['web'], 'true')
         self.assertEqual(outputs['approval_contract'], 'true')
+        self.assertEqual(outputs['pr_image_candidate'], 'none')
         self.output.unlink()
         with patch.dict(os.environ, self.environment), patch('sys.argv', ['selection', '--ci']), redirect_stdout(io.StringIO()), patch.object(selection, 'determine', side_effect=ValueError('unsafe input')):
             self.assertEqual(selection.main(), 1)
