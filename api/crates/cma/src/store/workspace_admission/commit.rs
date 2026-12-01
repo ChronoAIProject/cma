@@ -23,6 +23,13 @@ pub(in crate::store) async fn settle_paused_workspace_removal(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    if layer2_core::profiles::validate_workspace_name(&workspace.name).is_err()
+        || workspace.path != format!("/home/cma/{}", workspace.name)
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+            "Workspace directory does not match its admitted name".into(),
+        )));
+    }
     store
         .append_dir_tombstones(
             tx,

@@ -303,6 +303,32 @@ async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
 
     let original = workspace(&parent);
     store.create_workspace(original.clone()).await.unwrap();
+    store
+        .workspaces
+        .update_one(
+            doc! {"_id": original.id.as_str()},
+            doc! {"$set": {"record.path": "/home/cma/unrelated"}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        store
+            .begin_workspace_removal(&original.id, &original.owner, NOW.into())
+            .await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    store
+        .workspaces
+        .update_one(
+            doc! {"_id": original.id.as_str()},
+            doc! {"$set": {"record.path": &original.path}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_workspace(&original.id).await.unwrap(),
+        Some(original.clone())
+    );
     let removed = store
         .begin_workspace_removal(&original.id, &original.owner, NOW.into())
         .await
