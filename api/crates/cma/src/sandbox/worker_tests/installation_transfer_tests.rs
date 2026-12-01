@@ -1,6 +1,10 @@
-//! Exercise the production adoption/publication path with a prepared hierarchy.
-//! The Mongo tests separately prove that only the exact owner obtains its digest.
+//! Exercise prepared installation proof across worker restart and runtime takeover.
 use super::*;
+use crate::sandbox::native_prepared::installation_digest;
+use layer3_adapter::wire::v4::{
+    CommandPlan, CredentialPlan, MutationProvenance, RotateCredentialPayload,
+    RotateCredentialRequest, RuntimeIdentity,
+};
 
 async fn owned(harness: &Harness) -> (Arc<Pools>, Sandbox, String, SystemTime) {
     let pools = pools(harness, &[]);
@@ -41,9 +45,46 @@ async fn claim(harness: &Harness, sandbox: &Sandbox, holder: &str, now: SystemTi
         .unwrap()
 }
 
+fn rotate_request(sandbox: &Sandbox, action: &str) -> RotateCredentialRequest {
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    let fence = 1;
+    let rt_op_id = layer2_core::DeterministicKeyTree::new(sandbox.id.as_str(), action, fence)
+        .supervisor_operation_key("rotate_credential")
+        .to_string();
+    RotateCredentialRequest::new_v4(
+        fence,
+        RotateCredentialPayload {
+            rt_op_id,
+            credential: CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+        },
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: RuntimeIdentity {
+                sandbox_id: sandbox.id.to_string(),
+                generation: binding.provision_generation.unwrap(),
+                home_identity: home.identity().unwrap(),
+                boot_id: binding.boot_id.clone().unwrap(),
+            },
+            workspace_id: None,
+        },
+    )
+}
+
 #[tokio::test]
 async fn installation_transfer_survives_worker_restart_and_checks_again_before_delivery() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let (pools, sandbox, digest, now) = owned(&harness).await;
     let original = sandbox.runtime.clone();
     let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools.clone()));
@@ -67,93 +108,68 @@ async fn installation_transfer_survives_worker_restart_and_checks_again_before_d
             .count(),
         1
     );
-    assert!(!requests[before..]
-        .iter()
-        .any(|(_, r)| matches!(r, RequestFrame::Install(_) | RequestFrame::Credential(_))));
-    // Only the existing owned schema and work step survive this replica change.
+    assert!(harness.backend.bootstrap_requests().is_empty());
+    assert!(harness.backend.rotate_credential_requests().is_empty());
     let persisted: Sandbox =
         serde_json::from_slice(&serde_json::to_vec(&installed).unwrap()).unwrap();
     assert_eq!(persisted, installed);
     drop(worker);
-    let restarted = harness.worker_with_adapter("restarted", adapter(&harness, pools));
-    assert!(restarted.run_one(&sandbox.id, now).await.unwrap());
-    assert_eq!(
-        harness.stored(&sandbox.id).await.work.step,
-        SandboxWorkStep::DeliverInitialCredential
+
+    let restarted = adapter(&harness, pools);
+    let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+        restarted.as_ref(),
+        &persisted,
+        "test",
+    )
+    .await
+    .unwrap();
+    let request = rotate_request(&persisted, "fixture-adoption");
+    let receipt = restarted
+        .rotate_credential(&handle, &request)
+        .await
+        .unwrap();
+    assert_eq!(receipt.authority_fence, request.authority_fence);
+    assert_eq!(receipt.receipt.rt_op_id, request.request.rt_op_id);
+    assert!(receipt.receipt.installed);
+    assert!(
+        harness
+            .backend
+            .snapshot(&handle)
+            .await
+            .unwrap()
+            .credential_delivered
     );
-    assert_eq!(harness.actions.snapshot(), ["mint:1"]);
-    let before_delivery = harness.backend.requests().await.len();
-    assert!(restarted.run_one(&sandbox.id, now).await.unwrap());
-    assert!(harness.stored(&sandbox.id).await.credential.delivered);
-    let requests = harness.backend.requests().await;
-    assert_eq!(
-        requests[before_delivery..]
-            .iter()
-            .filter(|(_, r)| matches!(r, RequestFrame::RuntimeStatus(_)))
-            .count(),
-        1
-    );
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, r)| matches!(r, RequestFrame::Install(_)))
-            .count(),
-        1,
-        "only the original preparation installs"
-    );
+    assert!(harness.backend.bootstrap_requests().is_empty());
+    assert_eq!(harness.backend.rotate_credential_requests().len(), 1);
 }
 
 #[tokio::test]
-async fn installation_transfer_mismatched_digest_or_execution_replays_installation() {
-    for mismatch in 0..3 {
-        let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
-        let (pools, sandbox, mut digest, now) = owned(&harness).await;
-        if mismatch == 1 {
-            let execution = sandbox.work.execution.unwrap();
-            digest = layer3_adapter::InstallRequest::with_timeouts(
-                format!("sandbox-install-v1:{}", sandbox.id),
-                sandbox.profile.content.software_install_commands.clone(),
-                execution.command_timeout_seconds + 1,
-                execution.total_timeout_seconds,
-                layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-            )
-            .request_sha256;
-        }
-        let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools));
-        let claimed = claim(&harness, &sandbox, "transfer", now).await;
-        let bad = "a".repeat(64);
-        let proof = match mismatch {
-            0 => Some(bad.as_str()),
-            1 => Some(digest.as_str()),
-            _ => None,
-        };
-        worker
-            .adopt_initial_runtime(claimed, proof, now)
-            .await
-            .unwrap();
-        assert_eq!(
-            harness.stored(&sandbox.id).await.work.step,
-            SandboxWorkStep::RunInstall
-        );
-        assert!(harness.actions.snapshot().is_empty());
-        if mismatch != 1 {
-            assert!(worker.run_one(&sandbox.id, now).await.unwrap());
-            assert_eq!(
-                harness.stored(&sandbox.id).await.work.step,
-                SandboxWorkStep::MintInitialCredential
-            );
-            assert_eq!(
-                harness
-                    .backend
-                    .requests()
-                    .await
-                    .iter()
-                    .filter(|(_, r)| matches!(r, RequestFrame::Install(_)))
-                    .count(),
-                2
-            );
-        }
+async fn installation_transfer_refuses_a_mismatched_or_missing_digest() {
+    let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+    let (pools, sandbox, digest, now) = owned(&harness).await;
+    let execution = sandbox.work.execution.unwrap();
+    let different_limits = installation_digest(&CommandPlan {
+        commands: sandbox.profile.content.software_install_commands.clone(),
+        timeout_seconds: execution.command_timeout_seconds + 1,
+        total_timeout_seconds: execution.total_timeout_seconds,
+        output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    });
+    assert_ne!(different_limits, digest);
+    let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools));
+    let claimed = claim(&harness, &sandbox, "transfer", now).await;
+    let forged = "a".repeat(64);
+    let before = harness.backend.requests().await;
+    for proof in [Some(forged.as_str()), Some(different_limits.as_str()), None] {
+        assert!(matches!(
+            worker
+                .adopt_initial_runtime(claimed.clone(), proof, now)
+                .await,
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert_eq!(harness.stored(&sandbox.id).await, claimed);
     }
+    assert_eq!(harness.backend.requests().await, before);
+    assert!(harness.actions.snapshot().is_empty());
 }
 
 #[tokio::test]
@@ -266,23 +282,26 @@ async fn installation_transfer_stale_worker_cannot_publish_after_takeover() {
 async fn installation_transfer_does_not_bypass_delivery_boot_check() {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let (pools, sandbox, digest, now) = owned(&harness).await;
-    let worker = harness.worker_with_adapter("transfer", adapter(&harness, pools));
+    let runtime_adapter = adapter(&harness, pools);
+    let worker = harness.worker_with_adapter("transfer", runtime_adapter.clone());
     let claimed = claim(&harness, &sandbox, "transfer", now).await;
     worker
         .adopt_initial_runtime(claimed, Some(&digest), now)
         .await
         .unwrap();
-    assert!(worker.run_one(&sandbox.id, now).await.unwrap());
+    let installed = harness.stored(&sandbox.id).await;
     let handle = RuntimeHandle::new(&sandbox.runtime.as_ref().unwrap().runtime_id);
     harness
         .backend
         .restart_persistent_process(&handle)
         .await
         .unwrap();
-    assert!(worker.run_one(&sandbox.id, now).await.unwrap());
-    let retry = harness.stored(&sandbox.id).await;
-    assert_eq!(retry.work.step, SandboxWorkStep::DeliverInitialCredential);
-    assert!(!retry.credential.delivered);
+    assert!(runtime_adapter
+        .rotate_credential(&handle, &rotate_request(&installed, "stale-boot"))
+        .await
+        .is_err());
+    assert_eq!(harness.stored(&sandbox.id).await, installed);
+    assert!(!installed.credential.delivered);
     assert!(
         !harness
             .backend
@@ -291,6 +310,7 @@ async fn installation_transfer_does_not_bypass_delivery_boot_check() {
             .unwrap()
             .credential_delivered
     );
+    assert!(harness.actions.snapshot().is_empty());
 }
 
 #[tokio::test]
@@ -309,15 +329,7 @@ async fn installation_transfer_refuses_unexpected_runtime_credential() {
     .await
     .unwrap();
     runtime_adapter
-        .deliver_credential(
-            &handle,
-            layer3_adapter::CredentialFrame {
-                operation_id: "fixture-contamination".into(),
-                value: layer3_adapter::RuntimeCredential::new("opaque-native-fixture"),
-                custody_generation: Some(1),
-                github_route: None,
-            },
-        )
+        .rotate_credential(&handle, &rotate_request(&sandbox, "fixture-contamination"))
         .await
         .unwrap();
     let claimed = claim(&harness, &sandbox, "transfer", now).await;

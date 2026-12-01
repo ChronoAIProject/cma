@@ -1,23 +1,32 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
+#[cfg(test)]
 use std::time::SystemTime;
 
-use layer2_core::sandbox::{Sandbox, SandboxStoreError, SandboxWorkStep};
-use layer3_adapter::{AdapterError, InstallRequest, RuntimeAdoptionRequest, RuntimeHandle};
+use layer2_core::sandbox::Sandbox;
+#[cfg(test)]
+use layer2_core::sandbox::{SandboxStoreError, SandboxWorkStep};
+#[cfg(test)]
+use layer3_adapter::wire::v4::CommandPlan;
+#[cfg(test)]
+use layer3_adapter::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle};
 
+#[cfg(test)]
 use super::{support::adapter_failure, SandboxWorker};
+#[cfg(test)]
 use crate::sandbox::{
-    runtime_attachment::validate_bound_inspection, runtime_mapping::sandbox_spec,
+    native_prepared::installation_digest, runtime_attachment::validate_bound_inspection,
+    runtime_mapping::sandbox_spec,
 };
 
-pub(super) fn installation_request(sandbox: &Sandbox) -> Option<InstallRequest> {
+#[cfg(test)]
+fn initial_install_plan(sandbox: &Sandbox) -> Option<CommandPlan> {
     let execution = sandbox.work.execution?;
-    Some(InstallRequest::with_timeouts(
-        format!("sandbox-install-v1:{}", sandbox.id),
-        sandbox.profile.content.software_install_commands.clone(),
-        execution.command_timeout_seconds,
-        execution.total_timeout_seconds,
-        layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-    ))
+    Some(CommandPlan {
+        commands: sandbox.profile.content.software_install_commands.clone(),
+        timeout_seconds: execution.command_timeout_seconds,
+        total_timeout_seconds: execution.total_timeout_seconds,
+        output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+    })
 }
 
 /// The immutable profile keeps the qualified image selected by this creation
@@ -41,6 +50,7 @@ pub(super) fn managed_desktop_creation_release(
     })
 }
 
+#[cfg(test)]
 impl SandboxWorker {
     pub(super) async fn initial_runtime_release(
         &self,
@@ -96,8 +106,8 @@ impl SandboxWorker {
         Ok((released, runtime_version))
     }
 
-    /// None means publication/failure was handled. Some reserves a replacement
-    /// generation durably, preserving the ordinary lost-warm-runtime path.
+    /// Exercise historical prepared rows during the receiver cutover. Only the
+    /// exact install plan can transfer, and an absent receiver needs a new generation.
     pub(in crate::sandbox) async fn adopt_initial_runtime(
         &self,
         mut sandbox: Sandbox,
@@ -116,24 +126,18 @@ impl SandboxWorker {
         )
         .with_expected_image(&binding.runtime_version);
         let transfer = completed_digest.is_some_and(|digest| {
-            installation_request(&sandbox).is_some_and(|request| request.request_sha256 == digest)
+            initial_install_plan(&sandbox).is_some_and(|plan| installation_digest(&plan) == digest)
         });
+        if !transfer {
+            return Err(SandboxStoreError::Conflict);
+        }
         let inspection_started = std::time::Instant::now();
-        let next = if transfer {
-            self.inspect_initial_installation(&sandbox, &adoption).await
-        } else {
-            self.dependencies
-                .adapter
-                .adopt_runtime(&adoption)
-                .await
-                .map(|runtime| runtime.map(|_| SandboxWorkStep::RunInstall))
-        };
+        let next = self.inspect_initial_installation(&sandbox, &adoption).await;
         tracing::info!(
             sandbox_id = %sandbox.id,
             step = ?SandboxWorkStep::ProvisionRuntime,
             elapsed_ms = inspection_started.elapsed().as_millis() as u64,
             succeeded = next.is_ok(),
-            installation_proof_matched = transfer,
             "Sandbox runtime inspection completed"
         );
         match next {
