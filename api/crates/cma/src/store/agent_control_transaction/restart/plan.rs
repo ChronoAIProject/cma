@@ -18,15 +18,6 @@ pub(in crate::store) const ACTIVE_RESTART_STREAM: &str = "control_restart_stream
 pub(in crate::store) const ACTIVE_RESTART_RELAY_PREDECESSOR: &str =
     "control_restart_relay_predecessor";
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RestartRelayPredecessor {
-    pub(crate) effect_id: String,
-    pub(crate) request_sha256: String,
-    pub(crate) conversation_id: String,
-    pub(crate) boot_id: String,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PinnedRestartDispatch {
@@ -49,7 +40,7 @@ impl PinnedRestartDispatch {
         )
     }
 
-    fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
+    pub(super) fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
         let conversation_id: &str = self.payload.agent.conversation_id.0.as_ref();
         self.operation_id == lease.op_id
             && self.write_fence >= lease.originating_fence()
@@ -74,78 +65,6 @@ impl PinnedRestartDispatch {
 }
 
 impl MongoSandboxStore {
-    /// Read the original relay identity only for the successor dispatch admitted
-    /// by the live Restart. The caller keeps the same transaction for relay writes.
-    #[allow(dead_code, reason = "consumed by the provider relay cutover")]
-    pub(crate) async fn restart_relay_predecessor(
-        &self,
-        session: &mut mongodb::ClientSession,
-        agent: &Agent,
-        successor: &AgentOpenRequest,
-        fence: u64,
-    ) -> Result<Option<RestartRelayPredecessor>, SandboxStoreError> {
-        use layer2_core::sandbox::lifecycle::OpExecPhase;
-
-        let revision =
-            signed(agent.revision, "Restart Agent revision").map_err(SandboxStoreError::Corrupt)?;
-        let fence = signed(fence, "Restart custody fence").map_err(SandboxStoreError::Corrupt)?;
-        let Some(row) = self.agents.find_one(doc! {
-            "_id": agent.id.as_str(), "owner": agent.owner.as_str(),
-            "sandbox_id": agent.sandbox_id.as_str(), "workspace_id": agent.workspace_id.as_str(),
-            "worktree_id": agent.worktree_id.as_str(), "revision": revision, "status": "restarting",
-            "op_lease.op_fence": fence,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "channel_history_seal": {"$exists": false},
-            "$expr": {"$and": [
-                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-            ]},
-        }).session(session).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
-            return Ok(None);
-        };
-        let lease: ActiveOpLease =
-            receipts::decode_field(&row, "op_lease")?.ok_or(SandboxStoreError::Conflict)?;
-        let Some(dispatch): Option<PinnedRestartDispatch> =
-            receipts::decode_field(&row, PINNED_RESTART_DISPATCH)?
-        else {
-            return Ok(None);
-        };
-        let accepted: AgentRestartAcceptance = receipts::decode_field(&row, ACTIVE_RESTART_FIELD)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let source = accepted
-            .source
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let runtime = &dispatch.provenance.runtime;
-        if lease.op_kind != MajorOpKind::RestartAgent
-            || lease.phase != OpExecPhase::Executing
-            || accepted.operation_id != lease.op_id
-            || accepted.agent_id != agent.id
-            || accepted.worktree_id != agent.worktree_id
-            || Some(accepted.next_incarnation) != agent.conversation.runtime_generation
-            || crate::store::agents::read_agent(&row)? != *agent
-            || dispatch.write_fence != lease.op_fence
-            || !dispatch.matches(agent, &lease)
-            || dispatch.attachment != *successor
-            || runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
-            || runtime.generation != source.stop.runtime.generation
-            || runtime.home_identity != source.stop.runtime.home_identity
-            || runtime.boot_id != source.stop.runtime.boot_id
-        {
-            return Ok(None);
-        }
-        Ok(receipts::decode_field::<RestartRelayPredecessor>(
-            &row,
-            ACTIVE_RESTART_RELAY_PREDECESSOR,
-        )?
-        .filter(|predecessor| {
-            predecessor.effect_id != successor.operation_id
-                && predecessor.conversation_id == source.conversation_id
-                && predecessor.boot_id == runtime.boot_id
-        }))
-    }
-
     pub(crate) async fn pin_scoped_restart_dispatch(
         &self,
         agent: &Agent,

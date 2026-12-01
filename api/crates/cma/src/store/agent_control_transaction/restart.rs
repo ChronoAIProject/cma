@@ -26,6 +26,7 @@ use mongodb::{
 };
 
 pub(in crate::store) mod plan;
+mod relay;
 use plan::plan;
 
 pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_v1";
@@ -242,7 +243,7 @@ async fn apply(
     let source = acceptance.source.as_ref().ok_or(ApplyError::Domain(
         AgentControlStoreError::RestartEvidenceRequired,
     ))?;
-    let predecessor = receipts::relay_predecessor(row, &current.agent, &current.worktree, source)
+    let predecessor = relay::relay_predecessor(row, &current.agent, &current.worktree, source)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
     fields.insert(
