@@ -141,7 +141,7 @@ impl SandboxWorker {
         now: SystemTime,
         retry_delay: Duration,
     ) -> Result<(), SandboxStoreError> {
-        if failure.typed().class == "stale_fence" {
+        if failure.is_stale_fence() {
             return Err(SandboxStoreError::Conflict);
         }
         let stamp = rfc3339_at(now);
