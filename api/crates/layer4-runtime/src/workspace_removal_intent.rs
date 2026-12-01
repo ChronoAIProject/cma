@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::paths::path_is_directory;
-use crate::workspace_removal_paths::{inspect_live, Presence};
+use crate::workspace_removal_paths::{inspect_live, sync_move_parents, Presence};
 use crate::workspace_source::staging::{ensure_directory, exists, Checkpoint};
 use crate::workspace_source::{
     discard_unconfirmed, read_staging_json, require_unpublished_workspace, staging_digest, trash,
@@ -164,18 +164,18 @@ pub(crate) fn isolate_removed_workspace(
             save_cleanup(&marker, &saved)?;
             saved
         }
-        None => return trash::sync_move_parents(home, home),
+        None => return sync_move_parents(home, home),
     };
     let target = trash::OwnedPath::expected(home, &source, saved.identity)?;
     if !saved.isolated {
-        trash::hold_in_trash(home, &target, &request.rt_op_id)?;
+        trash::hold_in_trash(home, &target, &request.rt_op_id, &request.workspace_id)?;
         saved.isolated = true;
         save_cleanup(&marker, &saved)?;
     }
     if inspect_live(home, &request.workspace_id, &request.name)? == Presence::Original {
         return Err(discard_unconfirmed("workspace reappeared during removal"));
     }
-    trash::release_held_trash(home, &target, &request.rt_op_id)?;
+    trash::release_held_trash(home, &target, &request.rt_op_id, &request.workspace_id)?;
     crate::fs_durability::remove_file(&marker)
         .map_err(|error| discard_unconfirmed(error.to_string()))
 }
@@ -183,7 +183,7 @@ pub(crate) fn isolate_removed_workspace(
 /// Held entries cannot be swept until the durable record authorizes release.
 pub(crate) fn settle_discard(
     home: &Path,
-    checkout: &Path,
+    payload: &InitializeWorkspacePayload,
     marker: &Path,
     intent: &StagingIntent,
     record: Option<&DiscardRecord>,
@@ -191,6 +191,13 @@ pub(crate) fn settle_discard(
     checkpoint: Option<(u64, u64)>,
 ) -> Result<()> {
     let operation = &intent.rt_op_id;
+    let checkout = marker
+        .parent()
+        .expect("discard directory")
+        .join("checkout")
+        .join(&payload.workspace.name);
+    let checkout = checkout.as_path();
+    let workspace_id = &payload.workspace.workspace_id;
     if let Some(record) = record {
         if record.finished() {
             if source.is_some() {
@@ -198,19 +205,19 @@ pub(crate) fn settle_discard(
             }
             if let Some(identity) = record.identity() {
                 let target = trash::OwnedPath::expected(home, checkout, identity)?;
-                return trash::release_held_trash(home, &target, operation);
+                return trash::release_held_trash(home, &target, operation, workspace_id);
             }
             return Ok(());
         }
         if let Some(identity) = record.identity() {
             let target = trash::OwnedPath::expected(home, checkout, identity)?;
-            return finish_discard(home, checkout, marker, intent, &target);
+            return finish_discard(home, checkout, marker, intent, &target, workspace_id);
         }
         let identity = checkpoint
             .ok_or_else(|| discard_unconfirmed("legacy discard has no checkout identity"))?;
         if source.is_none() {
             let target = trash::OwnedPath::expected(home, checkout, identity)?;
-            if !trash::has_trash_entry(home, &target, operation, false)? {
+            if !trash::has_trash_entry(home, &target, operation, false, workspace_id)? {
                 return Err(discard_unconfirmed("legacy isolation cannot be verified"));
             }
             return save_discard(marker, intent, DiscardCheckout::Isolated { identity });
@@ -226,7 +233,7 @@ pub(crate) fn settle_discard(
     };
     let identity = target.identity();
     save_discard(marker, intent, DiscardCheckout::Pending { identity })?;
-    finish_discard(home, checkout, marker, intent, &target)
+    finish_discard(home, checkout, marker, intent, &target, workspace_id)
 }
 
 fn finish_discard(
@@ -235,15 +242,16 @@ fn finish_discard(
     marker: &Path,
     intent: &StagingIntent,
     target: &trash::OwnedPath,
+    workspace_id: &str,
 ) -> Result<()> {
     let operation = &intent.rt_op_id;
     let identity = target.identity();
-    trash::hold_in_trash(home, target, operation)?;
+    trash::hold_in_trash(home, target, operation, workspace_id)?;
     if exists(checkout)? {
         return Err(discard_unconfirmed("checkout reappeared during discard"));
     }
     save_discard(marker, intent, DiscardCheckout::Isolated { identity })?;
-    trash::release_held_trash(home, target, operation)
+    trash::release_held_trash(home, target, operation, workspace_id)
 }
 
 /// Call with the matching admitted request while holding the workspace guard.
@@ -302,7 +310,8 @@ fn verify_discard_evidence(
                 &config.home,
                 &target,
                 &payload.rt_op_id,
-                record.tracked(),
+                false,
+                &payload.workspace.workspace_id,
             );
         }
         return Ok(false);
@@ -410,7 +419,7 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
         .transpose()?;
     settle_discard(
         &config.home,
-        &checkout,
+        payload,
         &marker,
         &intent,
         discarded.as_ref(),

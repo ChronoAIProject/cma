@@ -69,8 +69,17 @@ async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
     };
 
     for failure in [ErrorKind::Interrupted, ErrorKind::Other] {
-        for (wrong_entry, namesake) in [(false, false), (false, true), (true, false), (true, true)]
-        {
+        for scenario in [
+            "held",
+            "successor",
+            "wrong",
+            "wrong-with-successor",
+            "new-id",
+            "new-inode",
+            "missing",
+        ] {
+            let wrong_entry = scenario.starts_with("wrong");
+            let namesake = scenario.ends_with("successor");
             let mut fixture = RecoveryFixture::new().await;
             fixture.bootstrap().await;
             let mut prepared = stage_request();
@@ -116,26 +125,52 @@ async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
                 .unwrap()
                 .path();
             assert!(held.file_name().unwrap().to_str().unwrap().starts_with('.'));
-            if namesake {
-                fs::create_dir_all(live.join(".git/info")).unwrap();
+            if scenario == "new-id" {
+                fs::rename(&held, &live).unwrap();
                 fs::write(live.join(".git/info/cma-workspace-id"), "successor").unwrap();
-                fs::write(live.join("retained"), b"successor").unwrap();
+                assert_eq!(live.metadata().unwrap().ino(), original);
+            } else if matches!(scenario, "new-inode" | "missing") {
+                fs::rename(&held, &stashed).unwrap();
+            }
+            if namesake || scenario == "new-inode" {
+                fs::create_dir_all(live.join(".git/info")).unwrap();
+                let identity = if namesake {
+                    "successor"
+                } else {
+                    &request.workspace_id
+                };
+                fs::write(live.join(".git/info/cma-workspace-id"), identity).unwrap();
+                fs::write(live.join("retained"), b"replacement").unwrap();
+                assert_ne!(live.metadata().unwrap().ino(), original);
             }
 
             fixture.restart().await;
             fixture.restore_credentials().await;
             let replay = fixture.envelope(3, 2, &request);
             let result = fixture.post(REMOVE_WORKSPACE_PATH, &replay).await;
-            if wrong_entry {
-                assert_eq!(result.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
-                assert!(marker.is_file());
-                assert_eq!(stashed.metadata().unwrap().ino(), original);
-                assert_eq!(fs::read(stashed.join("retained")).unwrap(), b"original");
-                let retained_foreign = if namesake { &held } else { &live };
+            if !matches!(scenario, "held" | "successor") {
                 assert_eq!(
-                    fs::read(retained_foreign.join("retained")).unwrap(),
-                    b"foreign"
+                    result.status(),
+                    reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                    "{scenario}"
                 );
+                assert!(marker.is_file());
+                let original_path = if scenario == "new-id" {
+                    &live
+                } else {
+                    &stashed
+                };
+                assert_eq!(original_path.metadata().unwrap().ino(), original);
+                assert_eq!(
+                    fs::read(original_path.join("retained")).unwrap(),
+                    b"original"
+                );
+                if wrong_entry {
+                    assert_eq!(fs::read(held.join("retained")).unwrap(), b"foreign");
+                }
+                if matches!(scenario, "wrong" | "missing") {
+                    assert!(!live.exists());
+                }
             } else {
                 let settled = result
                     .error_for_status()
@@ -148,8 +183,8 @@ async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
                 assert!(!marker.exists());
                 assert!(!held.exists());
             }
-            if namesake {
-                assert_eq!(fs::read(live.join("retained")).unwrap(), b"successor");
+            if namesake || scenario == "new-inode" {
+                assert_eq!(fs::read(live.join("retained")).unwrap(), b"replacement");
             }
         }
     }

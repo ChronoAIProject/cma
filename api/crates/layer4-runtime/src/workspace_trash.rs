@@ -7,12 +7,11 @@ use std::time::{Duration, Instant};
 
 use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt};
 use layer3_adapter::AgentSlot;
-use sha2::{Digest, Sha256};
 
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_removal_paths::{
-    checked_directory, trash_identity_error as unsafe_path, trash_io_error as io_error, trash_root,
-    validate_tree,
+    checked_directory, trash_destination, trash_identity_error as unsafe_path,
+    trash_io_error as io_error, trash_root, validate_tree,
 };
 use crate::{fs_durability, paths};
 
@@ -114,6 +113,11 @@ impl OwnedPath {
     pub(super) fn matches(&self, metadata: &fs::Metadata) -> bool {
         metadata.is_dir() && metadata.dev() == self.device && metadata.ino() == self.inode
     }
+
+    fn matches_workspace(&self, path: &Path, metadata: &fs::Metadata, id: &str) -> bool {
+        self.matches(metadata)
+            && super::checked_checkout(path, id).is_ok_and(|checked| self.matches(&checked))
+    }
 }
 
 /// Publish removal after fencing child admissions and joining their processes.
@@ -139,21 +143,21 @@ pub(crate) fn remove_workspace(
     })
 }
 
-pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
-    fs_durability::sync_directory(source_parent).map_err(io_error)?;
-    fs_durability::sync_directory(&trash_root(home)?).map_err(io_error)
-}
-
 pub(crate) fn atomic_move_to_trash(
     home: &Path,
     target: &OwnedPath,
     operation_id: &str,
 ) -> Result<TrashMove> {
-    move_to_trash(home, target, operation_id, false)
+    move_to_trash(home, target, operation_id, None)
 }
 
-pub(crate) fn hold_in_trash(home: &Path, target: &OwnedPath, operation: &str) -> Result<()> {
-    move_to_trash(home, target, operation, true).map(|_| ())
+pub(crate) fn hold_in_trash(
+    home: &Path,
+    target: &OwnedPath,
+    operation: &str,
+    workspace_id: &str,
+) -> Result<()> {
+    move_to_trash(home, target, operation, Some(workspace_id)).map(|_| ())
 }
 
 pub(crate) fn has_trash_entry(
@@ -161,11 +165,12 @@ pub(crate) fn has_trash_entry(
     target: &OwnedPath,
     operation: &str,
     held: bool,
+    workspace_id: &str,
 ) -> Result<bool> {
     let root = trash_root(home)?;
-    let path = destination(&root, target, operation, held)?;
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if target.matches(&metadata) => Ok(true),
+    let path = trash_destination(&root, &target.relative, target.identity(), operation, held)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if target.matches_workspace(&path, &metadata, workspace_id) => Ok(true),
         Ok(_) => Err(unsafe_path()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(io_error(error)),
@@ -173,47 +178,47 @@ pub(crate) fn has_trash_entry(
 }
 
 /// The caller has already persisted completion and can tolerate a prior sweep.
-pub(crate) fn release_held_trash(home: &Path, target: &OwnedPath, operation: &str) -> Result<()> {
+pub(crate) fn release_held_trash(
+    home: &Path,
+    target: &OwnedPath,
+    operation: &str,
+    workspace_id: &str,
+) -> Result<()> {
     let root = trash_root(home)?;
-    let held = destination(&root, target, operation, true)?;
-    if has_trash_entry(home, target, operation, true)? {
-        let ready = destination(&root, target, operation, false)?;
+    let held = trash_destination(&root, &target.relative, target.identity(), operation, true)?;
+    if has_trash_entry(home, target, operation, true, workspace_id)? {
+        let ready =
+            trash_destination(&root, &target.relative, target.identity(), operation, false)?;
         fs_durability::rename_noreplace(&held, &ready).map_err(io_error)?;
     }
-    has_trash_entry(home, target, operation, false)?;
+    has_trash_entry(home, target, operation, false, workspace_id)?;
     fs_durability::sync_directory(&root).map_err(io_error)
-}
-
-fn destination(root: &Path, target: &OwnedPath, operation_id: &str, held: bool) -> Result<PathBuf> {
-    paths::safe_component(operation_id, "trash operation ID")?;
-    let digest = Sha256::digest(target.relative.as_os_str().as_encoded_bytes());
-    let prefix = if held { "." } else { "" };
-    Ok(root.join(format!(
-        "{prefix}{operation_id}-{digest:x}-{:x}-{:x}",
-        target.device, target.inode
-    )))
 }
 
 fn move_to_trash(
     home: &Path,
     target: &OwnedPath,
     operation_id: &str,
-    held: bool,
+    workspace_id: Option<&str>,
 ) -> Result<TrashMove> {
+    let held = workspace_id.is_some();
     let start = Instant::now();
     let root = trash_root(home)?;
     let source = home.join(&target.relative);
-    let destination = destination(&root, target, operation_id, held)?;
+    let destination = trash_destination(
+        &root,
+        &target.relative,
+        target.identity(),
+        operation_id,
+        held,
+    )?;
+    let matches_workspace = |path: &Path, metadata: &fs::Metadata| match workspace_id {
+        Some(id) => target.matches_workspace(path, metadata, id),
+        None => target.matches(metadata),
+    };
     match fs::symlink_metadata(&destination) {
         Ok(metadata) => {
-            if !target.matches(&metadata) {
-                if held {
-                    match fs_durability::rename_noreplace(&destination, &source) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                        Err(error) => return Err(io_error(error)),
-                    }
-                }
+            if !matches_workspace(&destination, &metadata) {
                 return Err(unsafe_path());
             }
             if fs::symlink_metadata(&source).is_ok_and(|metadata| target.matches(&metadata)) {
@@ -224,15 +229,17 @@ fn move_to_trash(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let actual = checked_directory(home, &target.relative)?;
-            if !target.matches(&actual) {
+            if !matches_workspace(&source, &actual) {
                 return Err(unsafe_path());
             }
             #[cfg(all(test, target_os = "linux"))]
             crate::supervisor::Supervisor::run_workspace_discard_hook(&source);
             fs_durability::rename_noreplace(&source, &destination).map_err(io_error)?;
             let isolated = fs::symlink_metadata(&destination).map_err(io_error)?;
-            if !target.matches(&isolated) {
-                fs_durability::rename_noreplace(&destination, &source).map_err(io_error)?;
+            if !matches_workspace(&destination, &isolated) {
+                if target.matches(&isolated) {
+                    fs_durability::rename_noreplace(&destination, &source).map_err(io_error)?;
+                }
                 return Err(unsafe_path());
             }
         }
@@ -253,8 +260,7 @@ fn move_to_trash(
     })
 }
 
-/// Keep the cursor between bounded passes so a suspect entry cannot starve
-/// valid isolated directories later in the traversal.
+/// Keep the cursor between bounded passes so later entries can be reclaimed.
 #[derive(Default)]
 pub(crate) struct SweepCursor {
     entries: Option<fs::ReadDir>,

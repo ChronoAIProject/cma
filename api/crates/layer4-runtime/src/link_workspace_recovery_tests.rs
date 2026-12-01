@@ -124,16 +124,19 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
         .unwrap();
     assert_eq!(replay, response);
     assert_eq!(published.metadata().unwrap().ino(), original_inode);
-    assert_eq!(
-        std::fs::read(directory.join("intent.json")).unwrap(),
-        intent
-    );
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
-    for window in ["pending", "held", "wrong-held", "moved", "swept"] {
+    for window in [
+        "pending",
+        "held",
+        "wrong-held",
+        "file-held",
+        "moved",
+        "swept",
+    ] {
         let (mut fixture, _paused_sweeper) = recovery_with_paused_sweep().await;
 
         let mut request = stage_request();
@@ -205,13 +208,16 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
                 fs::remove_file(directory.join("stage.json")).unwrap();
                 fs::write(&marker, &pending).unwrap();
             }
-            "held" | "wrong-held" => {
+            "held" | "wrong-held" | "file-held" => {
                 let name = isolated.file_name().unwrap().to_str().unwrap();
                 let held = trash.join(format!(".{name}"));
                 if window == "wrong-held" {
                     fs::rename(&isolated, &saved).unwrap();
                     fs::create_dir(&held).unwrap();
                     fs::write(held.join("partial.log"), b"foreign").unwrap();
+                } else if window == "file-held" {
+                    fs::rename(&isolated, &saved).unwrap();
+                    fs::write(&held, b"foreign").unwrap();
                 } else {
                     fs::rename(&isolated, held).unwrap();
                 }
@@ -256,11 +262,23 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
             );
             fs::rename(&checkout, directory.join("retained-replacement")).unwrap();
             fs::rename(&saved, &checkout).unwrap();
-        } else if window == "wrong-held" {
+        } else if matches!(window, "wrong-held" | "file-held") {
             assert_retryable_cleanup(&fixture, &current).await;
             assert_eq!(fs::read(&marker).unwrap(), pending);
-            assert_eq!(fs::read(checkout.join("partial.log")).unwrap(), b"foreign");
-            fs::rename(&checkout, directory.join("retained-foreign")).unwrap();
+            assert!(!checkout.exists());
+            let held = fs::read_dir(&trash)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let retained = if held.is_dir() {
+                held.join("partial.log")
+            } else {
+                held.clone()
+            };
+            assert_eq!(fs::read(retained).unwrap(), b"foreign");
+            fs::rename(held, directory.join("retained-foreign")).unwrap();
             fs::rename(&saved, &checkout).unwrap();
         } else if window == "swept" {
             for (path, bad_record) in [
@@ -452,16 +470,19 @@ async fn workspace_discard_over_http_requires_exact_staged_checkout() {
         } else {
             assert!(!discard.exists(), "{case:?}");
         }
-        assert!(
-            !trash.exists() || fs::read_dir(trash).unwrap().next().is_none(),
-            "{case:?}"
-        );
         if matches!(case, ReplacedAfterVerification) {
             assert_eq!(saved.metadata().unwrap().ino(), inode);
-            assert_ne!(checkout.metadata().unwrap().ino(), inode);
+            assert!(!checkout.exists());
             assert_eq!(fs::read(saved.join("retained-file")).unwrap(), b"retained");
+            let held = fs::read_dir(&trash)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_ne!(held.metadata().unwrap().ino(), inode);
             assert_eq!(
-                fs::read(checkout.join("retained-file")).unwrap(),
+                fs::read(held.join("retained-file")).unwrap(),
                 b"replacement"
             );
             assert!(checkpoint.is_file());
@@ -472,6 +493,7 @@ async fn workspace_discard_over_http_requires_exact_staged_checkout() {
                 b"retained"
             );
             assert!(!checkpoint.exists());
+            assert!(!trash.exists() || fs::read_dir(trash).unwrap().next().is_none());
         }
     }
 }

@@ -1,4 +1,5 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -183,4 +184,24 @@ pub(crate) fn trash_identity_error() -> RuntimeError {
 
 pub(crate) fn trash_io_error(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_trash_unavailable", error.to_string())
+}
+
+pub(crate) fn trash_destination(
+    root: &Path,
+    relative: &Path,
+    (device, inode): (u64, u64),
+    operation: &str,
+    held: bool,
+) -> Result<PathBuf> {
+    safe_component(operation, "trash operation ID")?;
+    let digest = Sha256::digest(relative.as_os_str().as_encoded_bytes());
+    let prefix = if held { "." } else { "" };
+    Ok(root.join(format!(
+        "{prefix}{operation}-{digest:x}-{device:x}-{inode:x}"
+    )))
+}
+
+pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
+    fs_durability::sync_directory(source_parent).map_err(trash_io_error)?;
+    fs_durability::sync_directory(&trash_root(home)?).map_err(trash_io_error)
 }
