@@ -3206,7 +3206,7 @@
           "identity_verification": "platform_verified",
           "management": {
             "authority": "unknown",
-            "can_edit": false,
+            "can_edit": true,
             "reason_code": "upstream_authority_unconfirmed"
           },
           "sync": { "status": "unknown" },

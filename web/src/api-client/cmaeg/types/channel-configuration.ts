@@ -1,7 +1,6 @@
 import {
   array,
   boolean,
-  enumeration,
   integer,
   nullable,
   object,
@@ -11,51 +10,37 @@ import {
 } from '../../schema.js';
 import { AdmissionPolicySchema } from './channels.js';
 
-const ConfigurationReasonCodeSchema = enumeration(
-  'channel_admission',
-  'upstream_authority_unconfirmed',
-  'admission_not_applicable',
-  'channel_creation_incomplete',
-  'channel_mutation_pending',
-  'profile_revision_writes_disabled',
-  'profile_revision_unsupported',
-  'profile_revision_custody_unavailable',
-  'profile_revision_baseline_required',
-  'profile_revision_capacity_reached',
-  'profile_revision_ready',
-);
-export type ConfigurationReasonCode = Output<typeof ConfigurationReasonCodeSchema>;
+// Only view states can fall back. The other fields still require their wire types.
+function stateValue(fallback: string, ...known: string[]) {
+  return (value: unknown): string => {
+    const state = optional(text)(value);
+    return state !== undefined && known.includes(state) ? state : fallback;
+  };
+}
 
-const SourceIdentityVerificationSchema = enumeration(
-  'platform_verified',
-  'trusted_normalized',
-  'unavailable',
-);
-export type SourceIdentityVerification = Output<typeof SourceIdentityVerificationSchema>;
+const reasonCode = (value: unknown): string => optional(text)(value) ?? 'unknown';
 
-const SourceAdmissionAuthoritySchema = enumeration('channel', 'unknown');
-export type SourceAdmissionAuthority = Output<typeof SourceAdmissionAuthoritySchema>;
-
-const SourceAdmissionManagementSchema = object({
-  authority: SourceAdmissionAuthoritySchema,
+const sourceManagement = object({
+  authority: optional(text),
   can_edit: boolean,
-  reason_code: ConfigurationReasonCodeSchema,
+  reason_code: reasonCode,
 });
+
+function SourceAdmissionManagementSchema(value: unknown) {
+  const management = sourceManagement(value);
+  const known = management.authority === 'channel' || management.authority === 'unknown';
+  const authority = known ? (management.authority ?? 'unknown') : 'unknown';
+  return { ...management, authority, can_edit: known && management.can_edit };
+}
 export type SourceAdmissionManagement = Output<typeof SourceAdmissionManagementSchema>;
 
-const SourceConfigurationSyncStatusSchema = enumeration('not_required', 'unknown');
-export type SourceConfigurationSyncStatus = Output<typeof SourceConfigurationSyncStatusSchema>;
-
-const SourceConfigurationSyncSchema = object({ status: SourceConfigurationSyncStatusSchema });
+const SourceConfigurationSyncSchema = object({
+  status: stateValue('unknown', 'not_required'),
+});
 export type SourceConfigurationSync = Output<typeof SourceConfigurationSyncSchema>;
 
-const SourceConfigurationEffectivityStatusSchema = enumeration('unconfirmed');
-export type SourceConfigurationEffectivityStatus = Output<
-  typeof SourceConfigurationEffectivityStatusSchema
->;
-
 const SourceConfigurationEffectivitySchema = object({
-  status: SourceConfigurationEffectivityStatusSchema,
+  status: stateValue('unconfirmed'),
 });
 export type SourceConfigurationEffectivity = Output<typeof SourceConfigurationEffectivitySchema>;
 
@@ -63,38 +48,47 @@ const SourceConfigurationViewSchema = object({
   source_id: text,
   identity_scope: text,
   saved_admission: optional(nullable(AdmissionPolicySchema)),
-  identity_verification: SourceIdentityVerificationSchema,
+  identity_verification: stateValue(
+    'unknown',
+    'platform_verified',
+    'trusted_normalized',
+    'unavailable',
+  ),
   management: SourceAdmissionManagementSchema,
   sync: SourceConfigurationSyncSchema,
   effectivity: SourceConfigurationEffectivitySchema,
 });
 export type SourceConfigurationView = Output<typeof SourceConfigurationViewSchema>;
 
-const ProfileRevisionScopeSchema = enumeration('future_partition_assignments');
-export type ProfileRevisionScope = Output<typeof ProfileRevisionScopeSchema>;
-
-const ProfileRevisionAvailabilitySchema = enumeration(
-  'ready',
-  'disabled',
-  'baseline_required',
-  'unsupported',
-  'restricted',
-  'unknown',
-);
-export type ProfileRevisionAvailability = Output<typeof ProfileRevisionAvailabilitySchema>;
-
-const ProfileRevisionConfigurationViewSchema = object({
+const futureAssignments = 'future_partition_assignments';
+const profileRevision = object({
   consumer_id: text,
-  scope: ProfileRevisionScopeSchema,
-  availability: ProfileRevisionAvailabilitySchema,
-  reason_code: ConfigurationReasonCodeSchema,
+  scope: stateValue('unknown', futureAssignments),
+  availability: stateValue(
+    'unknown',
+    'ready',
+    'disabled',
+    'baseline_required',
+    'unsupported',
+    'restricted',
+  ),
+  reason_code: reasonCode,
   current_revision: optional(nullable(integer)),
   profile_digest: text,
   baseline_complete: optional(nullable(boolean)),
   editable_fields: array(text),
   requires_new_agent_key: boolean,
-  restrictions: array(ConfigurationReasonCodeSchema),
+  restrictions: array(text),
 });
+function ProfileRevisionConfigurationViewSchema(value: unknown) {
+  const revision = profileRevision(value);
+  const availability = revision.scope === futureAssignments ? revision.availability : 'unknown';
+  return {
+    ...revision,
+    availability,
+    editable_fields: availability === 'ready' ? revision.editable_fields : [],
+  };
+}
 export type ProfileRevisionConfigurationView = Output<
   typeof ProfileRevisionConfigurationViewSchema
 >;

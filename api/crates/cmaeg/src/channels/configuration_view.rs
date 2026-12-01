@@ -31,13 +31,14 @@ struct SourceConfigurationView {
     identity_scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_admission: Option<AdmissionPolicy>,
+    #[schema(value_type = String)]
     identity_verification: SourceIdentityVerification,
     management: SourceAdmissionManagement,
     sync: SourceConfigurationSync,
     effectivity: SourceConfigurationEffectivity,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceIdentityVerification {
     PlatformVerified,
@@ -47,12 +48,15 @@ enum SourceIdentityVerification {
 
 #[derive(Serialize, ToSchema)]
 struct SourceAdmissionManagement {
+    #[schema(value_type = String)]
     authority: SourceAdmissionAuthority,
+    /// Whether the owner can edit the admission policy saved in this channel.
     can_edit: bool,
+    #[schema(value_type = String)]
     reason_code: ConfigurationReasonCode,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceAdmissionAuthority {
     Channel,
@@ -61,10 +65,11 @@ enum SourceAdmissionAuthority {
 
 #[derive(Serialize, ToSchema)]
 struct SourceConfigurationSync {
+    #[schema(value_type = String)]
     status: SourceConfigurationSyncStatus,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceConfigurationSyncStatus {
     NotRequired,
@@ -73,10 +78,11 @@ enum SourceConfigurationSyncStatus {
 
 #[derive(Serialize, ToSchema)]
 struct SourceConfigurationEffectivity {
+    #[schema(value_type = String)]
     status: SourceConfigurationEffectivityStatus,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SourceConfigurationEffectivityStatus {
     Unconfirmed,
@@ -85,8 +91,11 @@ enum SourceConfigurationEffectivityStatus {
 #[derive(Serialize, ToSchema)]
 struct ProfileRevisionConfigurationView {
     consumer_id: String,
+    #[schema(value_type = String)]
     scope: ProfileRevisionScope,
+    #[schema(value_type = String)]
     availability: ProfileRevisionAvailability,
+    #[schema(value_type = String)]
     reason_code: ConfigurationReasonCode,
     #[serde(skip_serializing_if = "Option::is_none")]
     current_revision: Option<u64>,
@@ -95,16 +104,17 @@ struct ProfileRevisionConfigurationView {
     baseline_complete: Option<bool>,
     editable_fields: Vec<&'static str>,
     requires_new_agent_key: bool,
+    #[schema(value_type = Vec<String>)]
     restrictions: Vec<ConfigurationReasonCode>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ProfileRevisionScope {
     FuturePartitionAssignments,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ProfileRevisionAvailability {
     Ready,
@@ -115,7 +125,7 @@ enum ProfileRevisionAvailability {
     Unknown,
 }
 
-#[derive(Clone, Copy, Serialize, ToSchema)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ConfigurationReasonCode {
     ChannelAdmission,
@@ -219,8 +229,9 @@ fn source_view(
         },
         (true, true) => SourceAdmissionManagement {
             authority: SourceAdmissionAuthority::Unknown,
-            can_edit: false,
-            reason_code: ConfigurationReasonCode::UpstreamAuthorityUnconfirmed,
+            can_edit: restriction.is_none(),
+            reason_code: restriction
+                .unwrap_or(ConfigurationReasonCode::UpstreamAuthorityUnconfirmed),
         },
         (false, _) => SourceAdmissionManagement {
             authority: SourceAdmissionAuthority::Unknown,

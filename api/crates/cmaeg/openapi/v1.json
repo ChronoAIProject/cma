@@ -3073,22 +3073,6 @@
         ],
         "type": "object"
       },
-      "ConfigurationReasonCode": {
-        "enum": [
-          "channel_admission",
-          "upstream_authority_unconfirmed",
-          "admission_not_applicable",
-          "channel_creation_incomplete",
-          "channel_mutation_pending",
-          "profile_revision_writes_disabled",
-          "profile_revision_unsupported",
-          "profile_revision_custody_unavailable",
-          "profile_revision_baseline_required",
-          "profile_revision_capacity_reached",
-          "profile_revision_ready"
-        ],
-        "type": "string"
-      },
       "ConfirmedMessagePart": {
         "additionalProperties": false,
         "properties": {
@@ -7155,21 +7139,10 @@
         ],
         "type": "object"
       },
-      "ProfileRevisionAvailability": {
-        "enum": [
-          "ready",
-          "disabled",
-          "baseline_required",
-          "unsupported",
-          "restricted",
-          "unknown"
-        ],
-        "type": "string"
-      },
       "ProfileRevisionConfigurationView": {
         "properties": {
           "availability": {
-            "$ref": "#/components/schemas/ProfileRevisionAvailability"
+            "type": "string"
           },
           "baseline_complete": {
             "type": [
@@ -7198,19 +7171,19 @@
             "type": "string"
           },
           "reason_code": {
-            "$ref": "#/components/schemas/ConfigurationReasonCode"
+            "type": "string"
           },
           "requires_new_agent_key": {
             "type": "boolean"
           },
           "restrictions": {
             "items": {
-              "$ref": "#/components/schemas/ConfigurationReasonCode"
+              "type": "string"
             },
             "type": "array"
           },
           "scope": {
-            "$ref": "#/components/schemas/ProfileRevisionScope"
+            "type": "string"
           }
         },
         "required": [
@@ -7224,12 +7197,6 @@
           "restrictions"
         ],
         "type": "object"
-      },
-      "ProfileRevisionScope": {
-        "enum": [
-          "future_partition_assignments"
-        ],
-        "type": "string"
       },
       "ProviderBinding": {
         "additionalProperties": false,
@@ -9297,23 +9264,17 @@
           }
         ]
       },
-      "SourceAdmissionAuthority": {
-        "enum": [
-          "channel",
-          "unknown"
-        ],
-        "type": "string"
-      },
       "SourceAdmissionManagement": {
         "properties": {
           "authority": {
-            "$ref": "#/components/schemas/SourceAdmissionAuthority"
+            "type": "string"
           },
           "can_edit": {
+            "description": "Whether the owner can edit the admission policy saved in this channel.",
             "type": "boolean"
           },
           "reason_code": {
-            "$ref": "#/components/schemas/ConfigurationReasonCode"
+            "type": "string"
           }
         },
         "required": [
@@ -9387,37 +9348,24 @@
       "SourceConfigurationEffectivity": {
         "properties": {
           "status": {
-            "$ref": "#/components/schemas/SourceConfigurationEffectivityStatus"
+            "type": "string"
           }
         },
         "required": [
           "status"
         ],
         "type": "object"
-      },
-      "SourceConfigurationEffectivityStatus": {
-        "enum": [
-          "unconfirmed"
-        ],
-        "type": "string"
       },
       "SourceConfigurationSync": {
         "properties": {
           "status": {
-            "$ref": "#/components/schemas/SourceConfigurationSyncStatus"
+            "type": "string"
           }
         },
         "required": [
           "status"
         ],
         "type": "object"
-      },
-      "SourceConfigurationSyncStatus": {
-        "enum": [
-          "not_required",
-          "unknown"
-        ],
-        "type": "string"
       },
       "SourceConfigurationView": {
         "properties": {
@@ -9428,7 +9376,7 @@
             "type": "string"
           },
           "identity_verification": {
-            "$ref": "#/components/schemas/SourceIdentityVerification"
+            "type": "string"
           },
           "management": {
             "$ref": "#/components/schemas/SourceAdmissionManagement"
@@ -9462,14 +9410,6 @@
       },
       "SourceId": {
         "description": "A source slot's stable id, derived from a configured source and never stored\nwith it, though routing policies refer to slots by it: \"telegram\", \"relay_<platform>\"\n(\"relay_telegram\", \"relay_lark\", \"relay_feishu\", \"relay_discord\", \"relay_slack\",\n\"relay_whatsapp\"), native \"discord\" or \"whatsapp\", \"github\", \"custom\", or the\nreserved \"agent\" (hand-offs only; never configurable).\n\nAn id names a slot rather than a source instance. A channel holds at most\none source per variant and relay platform, so the id is unique within it,\nand a relay that is detached and later re-attached gets the same id back.",
-        "type": "string"
-      },
-      "SourceIdentityVerification": {
-        "enum": [
-          "platform_verified",
-          "trusted_normalized",
-          "unavailable"
-        ],
         "type": "string"
       },
       "SourceKind": {

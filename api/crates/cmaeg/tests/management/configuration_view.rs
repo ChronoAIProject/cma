@@ -1,6 +1,7 @@
 use super::*;
 use cmaeg_core::{
-    channel::ChannelDefinition,
+    channel::{ChannelCreation, ChannelDefinition, ChannelMutation, ChannelMutationKind},
+    ids::ChannelId,
     seal::{open_blob, seal_blob},
 };
 use serde_json::Value;
@@ -101,7 +102,7 @@ async fn configuration_view_is_owner_only_and_read_only_even_when_writes_are_dis
         source["management"],
         json!({
             "authority": "unknown",
-            "can_edit": false,
+            "can_edit": true,
             "reason_code": "upstream_authority_unconfirmed"
         })
     );
@@ -123,6 +124,108 @@ async fn configuration_view_is_owner_only_and_read_only_even_when_writes_are_dis
     provider.close().await;
     cma.close().await;
     nyxid.close().await;
+}
+
+#[tokio::test]
+async fn relay_admission_is_editable_under_current_channel_authority() {
+    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let cma = FakeCma::start(false).await;
+    let nyxid = FakeNyxid::start().await;
+    let (base, stop, task) = app(&provider, &cma, &nyxid).await;
+    let client = Client::new();
+    let channel = created(&client, &base).await;
+    let id = channel["channel_id"].as_str().unwrap();
+    let url = format!("{base}/v1/channels/{id}");
+    let view_url = format!("{url}/configuration-view");
+    let before = owner_view(&client, &view_url).await;
+    assert_eq!(before["sources"][0]["management"]["can_edit"], true);
+    assert_eq!(before["sources"][0]["management"]["authority"], "unknown");
+
+    let admission = json!({"type":"allowlist","sender_ids":["updated-sender"]});
+    let mut update = create_body();
+    update.as_object_mut().unwrap().remove("credentials");
+    update["expected_version"] = before["channel_version"].clone();
+    update["sources"][0]["admission"] = admission.clone();
+    let response = client
+        .put(&url)
+        .bearer_auth("token-alice")
+        .json(&update)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let receipt: Value = response.json().await.unwrap();
+    let after = owner_view(&client, &view_url).await;
+    let source = &after["sources"][0];
+    assert_eq!(after["channel_version"], receipt["version"]);
+    assert_eq!(source["saved_admission"], admission);
+    assert_eq!(
+        source["identity_scope"],
+        before["sources"][0]["identity_scope"]
+    );
+    assert_eq!(source["management"], before["sources"][0]["management"]);
+    assert_eq!(source["sync"]["status"], "unknown");
+    assert_eq!(source["effectivity"]["status"], "unconfirmed");
+
+    let record_id = channel["record_id"].as_str().unwrap();
+    let stored = cma.records().remove(record_id).unwrap();
+    let opened = open_blob(&key_ring(1), &stored.blob).unwrap();
+    let definition: ChannelDefinition = serde_json::from_slice(&opened.payload).unwrap();
+    let mut incomplete = definition.clone();
+    incomplete.creation = Some(ChannelCreation {
+        channel_id: ChannelId::new(id).unwrap(),
+        fingerprint: "fixture-create-intent".into(),
+        ready: false,
+    });
+    let mut pending = definition;
+    pending.mutation = Some(ChannelMutation {
+        nonce: uuid::Uuid::new_v4().to_string(),
+        operation_id: uuid::Uuid::new_v4().to_string(),
+        operation: ChannelMutationKind::Update,
+        original_version: stored.version,
+        fingerprint: "fixture-update-intent".into(),
+        intended: "fixture-target".into(),
+        completed: Vec::new(),
+        effect: None,
+    });
+    for (restricted, reason) in [
+        (incomplete, "channel_creation_incomplete"),
+        (pending, "channel_mutation_pending"),
+    ] {
+        restricted.validate().unwrap();
+        let payload = serde_json::to_vec(&restricted.to_blob_json()).unwrap();
+        cma.seed(
+            record_id,
+            "alice",
+            seal_blob(&key_ring(1), &payload).unwrap(),
+        );
+        let view = owner_view(&client, &view_url).await;
+        assert_eq!(
+            view["sources"][0]["management"],
+            json!({
+                "authority": "unknown",
+                "can_edit": false,
+                "reason_code": reason
+            })
+        );
+        assert_eq!(view["profile_revision"]["reason_code"], reason);
+    }
+    stop.send(()).unwrap();
+    task.await.unwrap();
+    provider.close().await;
+    cma.close().await;
+    nyxid.close().await;
+}
+
+async fn owner_view(client: &Client, url: &str) -> Value {
+    let response = client
+        .get(url)
+        .bearer_auth("token-alice")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    response.json().await.unwrap()
 }
 
 #[tokio::test]

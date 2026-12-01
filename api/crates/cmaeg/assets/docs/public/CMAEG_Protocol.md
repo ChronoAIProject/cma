@@ -918,7 +918,8 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 The configuration view reports the retained channel version and observation time.
 Each source has an opaque identity scope and, where applicable, its saved
 `AdmissionPolicy`. Relay ownership and synchronization are unknown until the
-upstream authority supplies evidence. Ingress effectivity remains unconfirmed
+upstream authority supplies evidence. `management.can_edit` describes whether
+the owner can edit the policy saved in Event Gateway. Ingress effectivity remains unconfirmed
 until execution evidence covers the reported revision. The default consumer's
 profile summary reports availability and any retained revision for future
 partition assignments. Publication requires a fresh scoped Agent credential.
@@ -927,6 +928,10 @@ The authenticated capabilities catalog advertises this read with
 `channel_configuration_view_v1` in `source_features`. On an older gateway,
 clients may fall back to saved configuration after confirming both that this
 capability is absent and that the same channel is still readable.
+Configuration view statuses and reason codes may grow over time. The SDK keeps
+saved configuration readable and uses conservative states for unrecognized
+status values. An unfamiliar management authority or publication scope grants
+no edit or publication capability.
 
 Activity snapshots may include `produced_by` when `produced_at` is unavailable.
 It is the earliest confirmation time of an Answer receipt whose
