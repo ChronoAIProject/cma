@@ -1,5 +1,7 @@
 use super::*;
-use layer2_core::sandbox::{RuntimeBinding, SandboxRuntimeUpdateService, TypedFailure};
+use layer2_core::sandbox::{
+    RuntimeBinding, SandboxRuntimeUpdateService, SandboxWorkState, TypedFailure,
+};
 const PATH: &str = "/api/v1/sandboxes/sbx_update/runtime-update";
 
 #[path = "sandbox_retained_recovery_tests.rs"]
