@@ -222,6 +222,11 @@ impl MongoSandboxStore {
         self.sandbox_admission_routing.get()
     }
 
+    #[cfg(test)]
+    pub(crate) fn install_sandbox_admission_routing_fixture(&self) -> Result<(), &'static str> {
+        self.install_sandbox_admission_routing(DispatchRouting::fixture())
+    }
+
     pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
         self

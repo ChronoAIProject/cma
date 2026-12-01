@@ -176,9 +176,11 @@ mod tests {
         let clone = store.clone();
         assert!(clone.sandbox_admission_routing().is_none());
 
-        let (_router, routing) = DispatchRouting::standalone("fixture-member".into());
-        store.install_sandbox_admission_routing(routing).unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
         let original = store.sandbox_admission_routing().unwrap();
+        let view = original.snapshot(tokio::time::Instant::now()).unwrap();
+        let bucket = layer2_core::sandbox_shard_id("sbx_fixture");
+        assert_eq!(view.owner_of(bucket).unwrap().instance_id, "fixture-member");
         assert!(std::ptr::eq(
             original,
             clone.sandbox_admission_routing().unwrap()
