@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::profiles::store::InMemoryProfileStore;
 use crate::{Authorization, Caller, Capability, SubjectId};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::lifecycle_test_support::{checkpoint, sandbox};
 use super::store::SandboxStore;
 use super::*;
@@ -107,9 +108,15 @@ async fn ineligible_lifecycle_states_have_route_specific_errors() {
     let owner = caller("owner", [Capability::UseOwnSandboxes]);
     let mut retiring = stored_sandbox();
     retiring.status = SandboxStatus::Retiring;
-    retiring
-        .work
-        .schedule(SandboxWorkStep::StopAgents, "2026-09-05T00:31:00Z".into());
+    let operation = ActiveOpLease::successor(
+        None,
+        "retire-owner-sandbox".into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    retiring.hydrate_operation_lease(Some(operation));
     store.create_sandbox(retiring.clone()).await.unwrap();
 
     assert_eq!(
