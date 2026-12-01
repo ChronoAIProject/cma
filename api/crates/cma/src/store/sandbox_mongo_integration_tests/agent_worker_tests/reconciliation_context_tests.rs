@@ -11,7 +11,7 @@ use layer3_adapter::ConversationInputSender;
 use crate::sandbox::binding_lifecycle_test_support::{
     AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, EmptyAgentSkillResolver,
 };
-use crate::sandbox::LiveAgentRegistry;
+use crate::sandbox::{LiveAgentRegistry, LiveAgentTarget};
 
 mod cpu_profile;
 mod eligibility_tests;
@@ -187,7 +187,7 @@ async fn hold_retained_connection(store: &MongoSandboxStore, agent: &Agent) {
 }
 
 fn assert_recording(registry: &LiveAgentRegistry, agent: &Agent) {
-    let target = crate::sandbox::live_agents::LiveAgentTarget {
+    let target = LiveAgentTarget {
         agent_id: agent.id.clone(),
         conversation_id: agent.conversation.conversation_id.clone().unwrap(),
         runtime_generation: agent.conversation.runtime_generation.unwrap(),
@@ -203,7 +203,7 @@ fn assert_recording(registry: &LiveAgentRegistry, agent: &Agent) {
 }
 
 fn records_under(registry: &LiveAgentRegistry, agent: &Agent, owner: &OwnershipToken) -> bool {
-    let target = crate::sandbox::live_agents::LiveAgentTarget {
+    let target = LiveAgentTarget {
         agent_id: agent.id.clone(),
         conversation_id: agent.conversation.conversation_id.clone().unwrap(),
         runtime_generation: agent.conversation.runtime_generation.unwrap(),

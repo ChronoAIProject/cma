@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     runtime_migration_now_ms, RuntimeMigrationAdmissionBasis, RuntimeMigrationClearance,
     SandboxCustomRuntimeMigrationAdmission,
@@ -57,30 +58,22 @@ fn paused(id: &str) -> Sandbox {
     binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     binding.runtime_version = image('a');
     binding.boot_id = Some("b".repeat(32));
-    value.begin_pause(IDLE_AT.into(), None).unwrap();
-    let step = |value: &mut Sandbox, apply: fn(&mut Sandbox, u64)| {
-        let fence = value
-            .work
-            .claim("migration-fixture".into(), IDLE_AT, LATER.into())
-            .unwrap();
-        apply(value, fence);
-    };
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_persistent_pause("migration-fixture", f, IDLE_AT.into())
-            .unwrap();
-    });
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_agent_pause("migration-fixture", f, IDLE_AT.into())
-            .unwrap();
-    });
-    step(&mut value, |v, f| {
-        v.complete_lifecycle_runtime_suspension("migration-fixture", f, IDLE_AT.into())
-            .unwrap();
-    });
-    step(&mut value, |v, f| {
-        v.publish_lifecycle_paused("migration-fixture", f, IDLE_AT.into())
-            .unwrap();
-    });
+    let pause = ActiveOpLease::successor(
+        value.operation_lease(),
+        "migration-fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "migration-fixture".into(),
+        i64::try_from(layer2_core::seconds_from_rfc3339(IDLE_AT).unwrap()).unwrap() * 1000,
+    )
+    .unwrap();
+    value
+        .begin_pause(IDLE_AT.into(), None, pause.clone())
+        .unwrap();
+    value
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, IDLE_AT.into())
+        .unwrap();
+    assert_eq!(value.status, SandboxStatus::Paused);
+    assert_eq!(value.operation_lease(), Some(&pause));
     value.revision = 1;
     value.validate().unwrap();
     value

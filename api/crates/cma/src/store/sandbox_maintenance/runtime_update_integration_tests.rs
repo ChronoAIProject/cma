@@ -59,11 +59,9 @@ fn admit_deletion(agent: &mut Agent) {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
-    let (client, name, store) = database().await;
     for scenario in ["turn", "cleanup", "workspace", "workspace_lease", "idle"] {
-        let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox_with_id(&format!(
-            "sbx_update_{scenario}"
-        ));
+        let (client, name, store) = database().await;
+        let sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
         store.create_sandbox(sandbox.clone()).await.unwrap();
         let mut agent = ready_agent(&sandbox, &format!("agt_{scenario}"));
         let mut workspace = workspace(&sandbox);
@@ -195,8 +193,8 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
         } else {
             assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
         }
+        client.database(&name).drop().await.unwrap();
     }
-    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
