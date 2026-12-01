@@ -1,3 +1,4 @@
+pub(in crate::store) use super::conversation_fixtures::ready_conversation_fixture;
 use super::*;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::AgentEffect;
@@ -367,7 +368,7 @@ pub(super) async fn claimed_agent_work_fixture(
     (claim.sandbox, claim.worktree, claim.agent)
 }
 
-async fn claim_startup_fixture(
+pub(super) async fn claim_startup_fixture(
     store: &MongoSandboxStore,
     suffix: &str,
 ) -> layer2_core::sandbox::store::AgentStartupClaim {
@@ -485,73 +486,6 @@ pub(super) async fn replace_worktree_fixture(store: &MongoSandboxStore, worktree
         .await
         .unwrap();
     assert_eq!(result.matched_count, 1);
-}
-
-pub(in crate::store) async fn ready_conversation_fixture(
-    store: &MongoSandboxStore,
-    suffix: &str,
-) -> Agent {
-    use layer2_core::sandbox::store::{AgentStartupPublication, AgentStartupReady};
-    use layer3_adapter::wire::v4::{
-        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
-    };
-
-    let claimed = claim_startup_fixture(store, suffix).await;
-    let effect_key = claimed
-        .lease
-        .effect_keys(claimed.agent.id.as_str())
-        .supervisor_operation_key("open_agent_complete")
-        .to_string();
-    let base = claimed.workspace.resolved_commit.clone().unwrap();
-    let payload = OpenAgentCompletePayload {
-        rt_op_id: effect_key.clone(),
-        resources: AgentResourcePlan {
-            agent_id: layer3_adapter::AgentSlot(claimed.agent.id.to_string()),
-            worktree: WorktreeTarget {
-                workspace: claimed.workspace.id.to_string(),
-                name: claimed.worktree.name.clone(),
-            },
-            base: base.clone(),
-            files: vec![],
-            symlinks: vec![],
-            skills: vec![],
-        },
-        launch: AgentProcessPlan {
-            program: "fixture-agent".into(),
-            args: vec![],
-            env: Default::default(),
-        },
-    };
-    let recorded = store.agents.update_one(
-        doc! {"_id": claimed.agent.id.as_str()},
-        doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap()}},
-    ).await.unwrap();
-    assert_eq!(recorded.matched_count, 1);
-    let proof = AgentStartupReady {
-        agent_id: claimed.agent.id.clone(),
-        open_request_sha256: layer2_core::profiles::content_digest(&payload).unwrap(),
-        authority_fence: claimed.lease.op_fence,
-        runtime_generation: 1,
-        conversation_id: format!("conversation-{suffix}"),
-        worktree_path: claimed.worktree.path.clone(),
-        worktree_branch: format!("cma/{}-{effect_key}", claimed.worktree.name),
-        worktree_base_commit: base,
-        effect_key,
-    };
-    assert_eq!(
-        store
-            .publish_startup_ready(&claimed, &proof, NOW)
-            .await
-            .unwrap(),
-        AgentStartupPublication::Committed,
-    );
-    let ready = store.get_agent(&claimed.agent.id).await.unwrap().unwrap();
-    assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(
-        ready.conversation.conversation_id.as_deref(),
-        Some(proof.conversation_id.as_str())
-    );
-    ready
 }
 
 pub(super) fn advance_claimed_agent(claimed: &Agent) -> Agent {
