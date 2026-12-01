@@ -1,7 +1,8 @@
 //! A consented revival cannot supersede a newer owner lifecycle or worker lease.
 use super::*;
+use crate::store::sandboxes::sandbox_replacement_fields;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::SandboxWorkState;
 
 use crate::store::agent_access_requests::grant::tests::paused_fixture;
 
@@ -12,6 +13,9 @@ async fn granted_fixture() -> (
     AgentAccessRecord,
 ) {
     let (client, name, store, paused) = paused_fixture().await;
+    let mut parent = parent(&store, &paused).await;
+    qualify_paused_home(&mut parent, &paused);
+    save_parent(&store, &parent).await;
     let record = store
         .grant_access_request_services(paused.lease.as_ref().unwrap())
         .await
@@ -29,14 +33,79 @@ async fn parent(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandbo
 
 pub(super) async fn save_parent(store: &MongoSandboxStore, sandbox: &Sandbox) {
     sandbox.validate().unwrap();
+    let mut fields = sandbox_replacement_fields(sandbox).unwrap();
+    if let Some(lease) = sandbox.operation_lease() {
+        fields.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_document(lease).unwrap(),
+        );
+        fields.insert("owner_epoch", 1_i64);
+    }
     store
         .sandboxes
-        .update_one(
-            doc! {"_id":sandbox.id.as_str()},
-            doc! {"$set":sandbox_replacement_fields(sandbox).unwrap()},
-        )
+        .update_one(doc! {"_id":sandbox.id.as_str()}, doc! {"$set": fields})
         .await
         .unwrap();
+}
+
+pub(super) fn qualify_paused_home(paused: &mut Sandbox, access: &AgentAccessRecord) {
+    use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+    use layer2_core::sandbox::SandboxHomeRecovery;
+
+    let home = native_home(&paused.id);
+    let attachment = home.attachment().unwrap();
+    let image = &home
+        .native_pool
+        .as_ref()
+        .unwrap()
+        .request
+        .pool
+        .spec
+        .image
+        .uri;
+    let mut retained = access.requester.runtime.clone();
+    retained.runtime_version.clone_from(image);
+    retained.boot_id = Some("a".repeat(32));
+    let generation = retained.provision_generation.unwrap();
+    paused.lifecycle.runtime_generation_high_water = generation;
+    paused.lifecycle.suspended_runtime = Some(Box::new(retained));
+    paused.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: attachment.identity().unwrap(),
+        source_generation: generation,
+        resume_pause: None,
+    }));
+    paused.lifecycle.home = Some(Box::new(home));
+}
+
+fn route(id: &SandboxId) -> Action<'_> {
+    Action::Revive {
+        routed_id: id,
+        owner_member: "fixture-manager",
+        owner_epoch: 1,
+    }
+}
+
+pub(super) async fn schedule_revival(
+    store: &MongoSandboxStore,
+    lease: &AgentAccessLease,
+    id: &SandboxId,
+) -> Result<SandboxMaintenanceOutcome, AgentAccessError> {
+    store
+        .schedule_access_request_revival(lease, id, "fixture-manager", 1)
+        .await
+        .map(|(outcome, _)| outcome)
+}
+
+fn replace_operation(sandbox: &mut Sandbox, kind: MajorOpKind) {
+    let lease = ActiveOpLease::successor(
+        sandbox.operation_lease(),
+        "later-owner-action".into(),
+        kind,
+        "fixture-manager".into(),
+        DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease));
 }
 
 #[tokio::test]
@@ -50,10 +119,11 @@ async fn consented_revival_records_operation_atomically_and_replays_only_its_own
         .await
         .unwrap()
         .len();
-    assert_eq!(
-        store.schedule_access_request_revival(lease).await.unwrap(),
-        SandboxMaintenanceOutcome::Scheduled
-    );
+    let (outcome, admitted_id) = store
+        .schedule_access_request_revival(lease, &before.id, "fixture-manager", 1)
+        .await
+        .unwrap();
+    assert_eq!(outcome, SandboxMaintenanceOutcome::Scheduled);
     let reviving = parent(&store, &record).await;
     assert_eq!(reviving.status, SandboxStatus::Reviving);
     assert_eq!(reviving.revision, before.revision + 1);
@@ -63,23 +133,13 @@ async fn consented_revival_records_operation_atomically_and_replays_only_its_own
         .unwrap()
         .unwrap();
     assert_eq!(saved.phase, AgentAccessPhase::Reviving);
-    assert_eq!(
-        saved.progress.revive_operation_id.as_deref(),
-        Some(
-            reviving
-                .lifecycle
-                .operation
-                .as_ref()
-                .unwrap()
-                .authority()
-                .operation_id
-                .as_str()
-        )
-    );
+    assert_eq!(saved.progress.revive_operation_id, admitted_id);
+    let custody = reviving.operation_lease().unwrap();
+    assert_eq!(custody.op_kind, MajorOpKind::ReviveSandbox);
+    assert_eq!(admitted_id.as_deref(), Some(custody.op_id.as_str()));
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
-        reopened
-            .schedule_access_request_revival(lease)
+        schedule_revival(&reopened, lease, &record.requester.sandbox_id)
             .await
             .unwrap(),
         SandboxMaintenanceOutcome::AlreadyScheduled
@@ -100,23 +160,27 @@ async fn consented_revival_records_operation_atomically_and_replays_only_its_own
 
     let mut active = reviving;
     active.status = SandboxStatus::Active;
-    active.runtime = Some(record.requester.runtime.clone());
+    let mut runtime = *active.lifecycle.suspended_runtime.take().unwrap();
+    runtime.provision_generation = Some(active.lifecycle.runtime_generation_high_water);
+    runtime.boot_id = Some("b".repeat(32));
+    active.runtime = Some(runtime);
     active.lifecycle.operation = None;
     active.lifecycle.home_recovery = None;
     active.lifecycle.paused_notice = None;
-    active.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
     active.revision += 1;
     save_parent(&store, &active).await;
     assert_eq!(
-        store.schedule_access_request_revival(lease).await.unwrap(),
+        schedule_revival(&store, lease, &record.requester.sandbox_id)
+            .await
+            .unwrap(),
         SandboxMaintenanceOutcome::AlreadyScheduled
     );
     // A later independently completed revive has the same status but a new authority.
-    active.lifecycle.next_authority += 2;
+    replace_operation(&mut active, MajorOpKind::ReviveSandbox);
     active.revision += 1;
     save_parent(&store, &active).await;
     assert_eq!(
-        store.schedule_access_request_revival(lease).await,
+        schedule_revival(&store, lease, &record.requester.sandbox_id).await,
         Err(AgentAccessError::Conflict)
     );
     assert_eq!(parent(&store, &record).await, active);
@@ -132,15 +196,15 @@ async fn consented_revival_refuses_replaced_lease_conversation_and_newer_pause_w
     let mut stale = lease.clone();
     stale.token = "newer-worker".into();
     assert_eq!(
-        store.schedule_access_request_revival(&stale).await,
+        schedule_revival(&store, &stale, &record.requester.sandbox_id).await,
         Err(AgentAccessError::Conflict)
     );
     let mut later_pause = before.clone();
-    later_pause.lifecycle.next_authority += 2;
+    replace_operation(&mut later_pause, MajorOpKind::PauseSandbox);
     later_pause.revision += 1;
     save_parent(&store, &later_pause).await;
     assert_eq!(
-        store.schedule_access_request_revival(lease).await,
+        schedule_revival(&store, lease, &record.requester.sandbox_id).await,
         Err(AgentAccessError::Conflict)
     );
     assert_eq!(parent(&store, &record).await, later_pause);
@@ -153,7 +217,11 @@ async fn consented_revival_refuses_replaced_lease_conversation_and_newer_pause_w
         )
         .await
         .unwrap();
-    assert!(store.schedule_access_request_revival(lease).await.is_err());
+    assert!(
+        schedule_revival(&store, lease, &record.requester.sandbox_id)
+            .await
+            .is_err()
+    );
     assert_eq!(parent(&store, &record).await, before);
     assert_eq!(
         store.read_access_request(&record.id).await.unwrap(),
@@ -198,11 +266,17 @@ async fn consented_revival_snapshot_loses_to_worker_takeover_and_manual_lifecycl
                 .unwrap()
                 .unwrap();
         }
-        let attempted = apply(&store, lease, Action::Revive, &mut session).await;
+        let attempted = apply(
+            &store,
+            lease,
+            route(&record.requester.sandbox_id),
+            &mut session,
+        )
+        .await;
         assert!(matches!(attempted, Err(error) if error.transient()));
         let _ = session.abort_transaction().await;
         assert_eq!(
-            store.schedule_access_request_revival(lease).await,
+            schedule_revival(&store, lease, &record.requester.sandbox_id).await,
             Err(AgentAccessError::Conflict)
         );
         let saved = store
@@ -256,9 +330,12 @@ async fn consented_revival_retries_transient_writes_and_reconciles_ambiguous_com
             )
             .await
             .unwrap();
-        let result = store
-            .schedule_access_request_revival(record.lease.as_ref().unwrap())
-            .await;
+        let result = schedule_revival(
+            &store,
+            record.lease.as_ref().unwrap(),
+            &record.requester.sandbox_id,
+        )
+        .await;
         named_client
             .database("admin")
             .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})

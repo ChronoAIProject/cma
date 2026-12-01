@@ -5,7 +5,7 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::SandboxWorkState;
+use layer2_core::sandbox::{SandboxWorkState, SandboxWorkStep};
 use layer2_core::ServiceId;
 
 async fn approve_calendar(
@@ -60,6 +60,7 @@ async fn complete_first(store: &MongoSandboxStore, first: &AgentAccessRecord) {
     sandbox.lifecycle.operation = None;
     sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, layer2_core::now_rfc3339());
     sandbox.revision += 1;
+    revival_tests::qualify_paused_home(&mut sandbox, first);
     revival_tests::save_parent(store, &sandbox).await;
     let record = store.read_access_request(&first.id).await.unwrap().unwrap();
     store
@@ -72,14 +73,19 @@ async fn complete_first(store: &MongoSandboxStore, first: &AgentAccessRecord) {
         .await
         .unwrap();
     store.grant_access_request_services(lease).await.unwrap();
-    store.schedule_access_request_revival(lease).await.unwrap();
+    revival_tests::schedule_revival(store, lease, &first.requester.sandbox_id)
+        .await
+        .unwrap();
     let mut sandbox = store
         .get_sandbox(&first.requester.sandbox_id)
         .await
         .unwrap()
         .unwrap();
     sandbox.status = SandboxStatus::Active;
-    sandbox.runtime = Some(first.requester.runtime.clone());
+    let mut runtime = *sandbox.lifecycle.suspended_runtime.take().unwrap();
+    runtime.provision_generation = Some(sandbox.lifecycle.runtime_generation_high_water);
+    runtime.boot_id = Some("b".repeat(32));
+    sandbox.runtime = Some(runtime);
     sandbox.lifecycle.operation = None;
     sandbox.lifecycle.home_recovery = None;
     sandbox.lifecycle.paused_notice = None;
