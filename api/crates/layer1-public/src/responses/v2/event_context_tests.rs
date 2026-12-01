@@ -258,14 +258,23 @@ fn binding_retry_mapping_preserves_permanent_refusals_and_ordinary_client_confli
 
 #[tokio::test]
 async fn changed_message_returns_422_on_both_routes_across_sender_policy() {
+    for event_context in [false, true] {
+        assert_changed_message_refusal(event_context).await;
+    }
+}
+
+async fn assert_changed_message_refusal(event_context: bool) {
     use layer2_core::sandbox::binding::{BindingConversationState, BindingStore};
     let (app, store, _, principal) =
         super::binding_tests::fixture_for_owner(BindingConversationState::Ready, false, "human")
             .await;
-    let original = json!({
+    let mut original = json!({
         "conversation":"conversation-external", "stream":true,
-        "input":"Hello", "event_context":context(),
+        "input":"Hello",
     });
+    if event_context {
+        original["event_context"] = context();
+    }
     let first = app
         .clone()
         .oneshot(request("/api/v2/responses", &principal, original.clone()))
@@ -316,6 +325,87 @@ async fn changed_message_returns_422_on_both_routes_across_sender_policy() {
         .await
         .unwrap();
     assert_eq!(replay.headers()["x-cma-response-id"], response_id);
+}
+
+#[tokio::test]
+async fn sender_readback_race_classifies_the_elected_message_by_key() {
+    use super::{BindingEventRouter, BindingRouteError};
+    use layer2_core::sandbox::agent_io::ExternalEventContext;
+    use layer2_core::sandbox::binding::{BindingConversationState, BindingPrincipal, BindingStore};
+    use std::sync::{Arc, Mutex};
+
+    struct CompetingAdmission(Mutex<Option<(axum::Router, BindingPrincipal)>>);
+
+    #[async_trait::async_trait]
+    impl BindingEventRouter for CompetingAdmission {
+        async fn route(
+            &self,
+            _: &crate::AuthenticatedResourceCaller,
+            _: &mut ExternalEventContext,
+        ) -> Result<Option<layer2_core::AgentId>, BindingRouteError> {
+            Ok(None)
+        }
+
+        async fn verified_sender_line(
+            &self,
+            _: &crate::AuthenticatedResourceCaller,
+            _: &ExternalEventContext,
+            _: u64,
+        ) -> Result<String, BindingRouteError> {
+            let (app, principal) = self.0.lock().unwrap().take().unwrap();
+            let response = app
+                .oneshot(request(
+                    "/api/v2/responses",
+                    &principal,
+                    json!({"conversation":"conversation-external","stream":true,"input":"Elected"}),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            Ok("Verified sender".into())
+        }
+    }
+
+    let competing = Arc::new(CompetingAdmission(Mutex::new(None)));
+    let (app, store, _, principal) = super::binding_tests::fixture_for_owner_with_router(
+        BindingConversationState::Ready,
+        false,
+        "human",
+        Some(competing.clone()),
+    )
+    .await;
+    *competing.0.lock().unwrap() = Some((app.clone(), principal.clone()));
+    let current = store.binding("binding-responses").await.unwrap().unwrap();
+    let mut profile = current.profile.clone();
+    profile
+        .honoured
+        .push("environment.verified_sender_context".into());
+    let next = current
+        .reconfigure(
+            profile,
+            current.key_sha256.clone(),
+            layer2_core::now_rfc3339(),
+        )
+        .unwrap();
+    store
+        .save_binding(Some(current.revision), next)
+        .await
+        .unwrap();
+
+    let response = app
+        .oneshot(request(
+            "/api/v2/agents/conversation-external/responses",
+            &principal,
+            json!({"conversation":"conversation-external","stream":true,
+                "input":"Different","event_context":context()}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+    assert_eq!(problem["error"]["param"], "Idempotency-Key");
 }
 
 #[tokio::test]

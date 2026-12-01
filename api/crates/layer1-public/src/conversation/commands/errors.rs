@@ -156,6 +156,11 @@ pub(super) fn unbound_failure(command: &AgentCommand, status: &CommandStatusView
             "runtime_unavailable",
             "The command was refused before dispatch because its runtime was unavailable.",
         ),
+        Some(CommandFailureCode::SandboxReviveTimeout) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "sandbox_revive_timeout",
+            "The Sandbox did not resume before the command could dispatch.",
+        ),
         Some(CommandFailureCode::RuntimeLost) => (
             StatusCode::CONFLICT,
             "runtime_lost",

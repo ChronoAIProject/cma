@@ -165,11 +165,8 @@ async fn submit(
     };
     let binding_generation = binding_policy.as_ref().map(|policy| policy.generation);
     // A binding's URL and body may use different aliases of the same Agent.
-    let parse_alias = if binding && body.get("conversation").is_some() {
-        None
-    } else {
-        alias.clone()
-    };
+    let use_body_alias = binding && body.get("conversation").is_some();
+    let parse_alias = alias.as_ref().filter(|_| !use_body_alias).cloned();
     let mut submission = match super::parse::parse(body, parse_alias, key) {
         Ok(value) => value,
         Err(error) => return *error,
@@ -299,6 +296,9 @@ async fn submit(
                     .await
                 {
                     Ok(value) => value,
+                    Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
+                        return error::retained_message_conflict(retained_message().await);
+                    }
                     Err(value) => return error::binding_admission(value),
                 },
                 Ok(None) => return error::retained_message_conflict(retained_message().await),
@@ -307,7 +307,7 @@ async fn submit(
         }
         Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
             return if binding {
-                error::admission(CommandLedgerError::IdempotencyConflict.into())
+                error::retained_message_conflict(retained_message().await)
             } else {
                 error::message_key_reused()
             };
