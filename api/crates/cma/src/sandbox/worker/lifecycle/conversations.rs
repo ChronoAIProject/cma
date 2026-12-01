@@ -28,6 +28,10 @@ pub(crate) struct DispatchedRetainedReopen {
 }
 
 impl DispatchedRetainedReopen {
+    pub(crate) fn receipt(&self) -> &RestoreAndReopenBatchResponse {
+        &self.response
+    }
+
     pub(super) fn into_parts(
         self,
     ) -> (
