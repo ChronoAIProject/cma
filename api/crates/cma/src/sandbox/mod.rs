@@ -222,11 +222,7 @@ mod scoped_sandbox_effects {
 
         fn supports_operation(&self, kind: MajorOpKind) -> bool {
             self.receiver.0.is_some()
-                && match kind {
-                    MajorOpKind::PauseSandbox => true,
-                    MajorOpKind::ReviveSandbox => self.managed_credentials.is_some(),
-                    _ => false,
-                }
+                && matches!(kind, MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox)
         }
 
         async fn create(
@@ -246,13 +242,14 @@ mod scoped_sandbox_effects {
         }
 
         async fn revive(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
-            let managed = self
-                .managed_credentials
-                .as_deref()
-                .ok_or(PhaseBError::CustodyLost)?;
             self.worker()
                 .map_err(|_| PhaseBError::CustodyLost)?
-                .execute_retained_revive(&self.store, ctx, managed, &self.credential_store)
+                .execute_retained_revive(
+                    &self.store,
+                    ctx,
+                    self.managed_credentials.as_deref(),
+                    &self.credential_store,
+                )
                 .await
                 .map(|receipt| RetainedReceipt::Revive(Box::new(receipt)))
         }
