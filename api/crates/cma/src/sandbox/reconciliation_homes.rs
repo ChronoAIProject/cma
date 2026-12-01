@@ -31,13 +31,18 @@ pub(super) trait OrphanLeaseCheck: Send + Sync {
 
 type RuntimeScan = BoxFuture<'static, layer3_adapter::Result<Vec<RuntimeObservation>>>;
 
+struct PendingRuntimeScan {
+    started_at: Instant,
+    read: RuntimeScan,
+}
+
 pub(super) struct HomeInventory {
     lease: OrphanLease,
     custody: BindingResources,
     phase: HomeInventoryPhase,
     claims: VecDeque<NativePoolClaim>,
     homes: VecDeque<HomeVolumeAttachment>,
-    runtime_scan: Option<RuntimeScan>,
+    runtime_scan: Option<PendingRuntimeScan>,
     runtime_proof: Option<RuntimeProof>,
 }
 
@@ -50,6 +55,7 @@ enum HomeInventoryPhase {
 }
 
 const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
+const RUNTIME_SCAN_AGE: Duration = Duration::from_secs(15);
 const RELEASES_PER_PROOF: usize = 32;
 
 struct RuntimeProof {
@@ -59,13 +65,13 @@ struct RuntimeProof {
 }
 
 impl RuntimeProof {
-    fn new(runtimes: Vec<RuntimeObservation>) -> Self {
+    fn new(runtimes: Vec<RuntimeObservation>, started_at: Instant) -> Self {
         Self {
             live_sandboxes: runtimes
                 .into_iter()
                 .map(|runtime| runtime.sandbox_id)
                 .collect(),
-            valid_until: Instant::now() + RUNTIME_PROOF_AGE,
+            valid_until: (Instant::now() + RUNTIME_PROOF_AGE).min(started_at + RUNTIME_SCAN_AGE),
             remaining: RELEASES_PER_PROOF,
         }
     }
@@ -102,7 +108,10 @@ impl HomeInventory {
 
     #[cfg(test)]
     pub(super) fn install_runtime_scan(&mut self, scan: RuntimeScan) {
-        self.runtime_scan = Some(scan);
+        self.runtime_scan = Some(PendingRuntimeScan {
+            started_at: Instant::now(),
+            read: scan,
+        });
     }
 
     /// Each turn advances one provider page or one exact candidate. Until every
@@ -220,13 +229,17 @@ impl HomeInventory {
         // polling so an expired scheduling slice cannot restart the inventory.
         let scan = self.runtime_scan.get_or_insert_with(|| {
             let adapter = reconciler.adapter.clone();
-            Box::pin(async move { adapter.runtime_inventory().await })
+            PendingRuntimeScan {
+                started_at: Instant::now(),
+                read: Box::pin(async move { adapter.runtime_inventory().await }),
+            }
         });
-        let runtime = scan.await;
+        let started_at = scan.started_at;
+        let runtime = scan.read.as_mut().await;
         self.runtime_scan = None;
         let runtime = runtime.map_err(provider_error)?;
         self.custody.include_runtime_aliases(&runtime);
-        self.runtime_proof = Some(RuntimeProof::new(runtime));
+        self.runtime_proof = Some(RuntimeProof::new(runtime, started_at));
         Ok(())
     }
 }
@@ -250,7 +263,7 @@ impl SandboxReconciler {
         self.reclaim_home(
             observed,
             (&fixture_guard::LEASE, &fixture_guard::Confirmed),
-            &RuntimeProof::new(Vec::new()),
+            &RuntimeProof::new(Vec::new(), Instant::now()),
         )
         .await
         .map(|_| ())
@@ -379,5 +392,15 @@ mod fixture_guard {
         async fn is_current(&self, _: &OrphanLease) -> Result<bool, SandboxStoreError> {
             Ok(true)
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn completed_inventory_expires_from_the_first_page() {
+        let started = Instant::now();
+        tokio::time::advance(RUNTIME_SCAN_AGE - Duration::from_secs(1)).await;
+        let proof = RuntimeProof::new(Vec::new(), started);
+        assert!(proof.is_current());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(!proof.is_current());
     }
 }
