@@ -60,7 +60,6 @@ mod startup_open;
 mod startup_publication;
 mod startup_support;
 mod startup_timing;
-mod startup_wait;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;
 use support::lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites};
@@ -110,7 +109,6 @@ pub(crate) struct AgentWorkerConfig {
     pub retry_delay: Duration,
     pub open_timeout: Duration,
     pub sign_in_timeout: Duration,
-    parent_readiness: Option<Arc<tokio::sync::Notify>>,
     command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
 }
 
@@ -136,7 +134,6 @@ impl AgentWorkerConfig {
             retry_delay: DEFAULT_RETRY,
             open_timeout: DEFAULT_OPEN_TIMEOUT,
             sign_in_timeout: DEFAULT_SIGN_IN_TIMEOUT,
-            parent_readiness: None,
             command_wake: None,
         }
     }
@@ -197,11 +194,6 @@ impl AgentWorkerConfig {
 
     pub(crate) fn with_cleanup_continuation(mut self, enabled: bool) -> Self {
         self.cleanup_continuation_enabled = enabled;
-        self
-    }
-
-    pub(crate) fn with_parent_readiness(mut self, readiness: Arc<tokio::sync::Notify>) -> Self {
-        self.parent_readiness = Some(readiness);
         self
     }
 

@@ -34,25 +34,6 @@ impl PublicationParents {
         }
     }
 
-    pub(in crate::sandbox::agent_worker) fn workspace_became_ready(
-        &self,
-        current: &Self,
-        agent: &Agent,
-    ) -> bool {
-        if self.workspace.status != WorkspaceStatus::Preparing
-            || current.workspace.status != WorkspaceStatus::Ready
-            || current.workspace.revision <= self.workspace.revision
-        {
-            return false;
-        }
-        let mut normalized = current.clone();
-        normalized.workspace.status = self.workspace.status;
-        normalized.workspace.work = self.workspace.work.clone();
-        normalized.workspace.resolved_commit = self.workspace.resolved_commit.clone();
-        normalized.workspace.ready_at = self.workspace.ready_at.clone();
-        self.compatible(&normalized, agent)
-    }
-
     fn compatible(&self, current: &Self, agent: &Agent) -> bool {
         if validate_lineage(
             agent,
@@ -113,23 +94,6 @@ impl AgentWorker {
         }))
     }
 
-    pub(in crate::sandbox::agent_worker) async fn publish_lifecycle_work<F, Fut>(
-        &self,
-        original: Agent,
-        observed_parents: Option<PublicationParents>,
-        now: SystemTime,
-        publish: F,
-    ) -> Result<(), SandboxStoreError>
-    where
-        F: FnMut(Agent, SystemTime, Option<AgentWorkPublicationParents>) -> Fut,
-        Fut: Future<Output = Result<AgentWorkPublication, SandboxStoreError>>,
-    {
-        publication_result(
-            self.try_publish_lifecycle_work(original, observed_parents, now, publish)
-                .await?,
-        )
-    }
-
     pub(in crate::sandbox::agent_worker) async fn try_publish_lifecycle_work<F, Fut>(
         &self,
         original: Agent,
@@ -176,31 +140,6 @@ impl AgentWorker {
             publish,
         )
         .await
-    }
-
-    pub(super) async fn publish_rejected_lineage<F, Fut>(
-        &self,
-        original: Agent,
-        rejection: AgentWorkPublicationParents,
-        now: SystemTime,
-        publish: F,
-    ) -> Result<(), SandboxStoreError>
-    where
-        F: FnMut(Agent, SystemTime, Option<AgentWorkPublicationParents>) -> Fut,
-        Fut: Future<Output = Result<AgentWorkPublication, SandboxStoreError>>,
-    {
-        // A retry must retain the exact revisions that established the rejection.
-        publication_result(
-            self.publish_with_parent_proof(
-                original,
-                rejection,
-                None,
-                now,
-                tokio::time::Instant::now(),
-                publish,
-            )
-            .await?,
-        )
     }
 
     async fn publish_with_parent_proof<F, Fut>(
@@ -280,14 +219,7 @@ impl AgentWorker {
     }
 }
 
-fn publication_result(result: AgentWorkPublication) -> Result<(), SandboxStoreError> {
-    match result {
-        AgentWorkPublication::Published => Ok(()),
-        AgentWorkPublication::KnownAborted => Err(SandboxStoreError::Conflict),
-    }
-}
-
-pub(in crate::sandbox::agent_worker) fn same_publication_claim(
+fn same_publication_claim(
     original: &Agent,
     current: &Agent,
     holder: &str,

@@ -21,7 +21,7 @@ use failures::{missing_parent, parent_store_failure};
 mod ledger_hold_tests;
 mod mapping;
 mod publication;
-pub(super) use publication::{same_publication_claim, PublicationParents};
+pub(super) use publication::PublicationParents;
 mod retry_delay;
 #[cfg(test)]
 mod startup_hold_tests;
