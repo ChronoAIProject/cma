@@ -1,23 +1,23 @@
 use super::*;
 use crate::store::{
     agent_control_lineage::{
-        LineageError, fence_restart_lineage, load_control_snapshot, matches_retained_runtime,
+        fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
     },
     agent_control_transaction::{
         restart::{
-            ACTIVE_RESTART_FIELD,
             plan::{
-                ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM, PINNED_RESTART_DISPATCH,
-                PinnedRestartDispatch, SETTLED_RESTART_DISPATCH,
+                PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
+                PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
             },
+            ACTIVE_RESTART_FIELD,
         },
-        restart_dispatch::{DISPATCH_FIELD, read_work},
+        restart_dispatch::{read_work, DISPATCH_FIELD},
         restart_live_lease_expression,
     },
 };
 use layer2_core::sandbox::{
-    SandboxStatus, WorkspaceStatus, WorktreeStatus,
     store::{AgentControlTarget, AgentWorkPublicationLineage},
+    SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
 
 pub(in crate::store) const CONNECTION_FIELD: &str = "control_restart_connection_v1";
@@ -123,10 +123,10 @@ impl MongoSandboxStore {
         at: &str,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-        use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use cma_am_mongo_primitives::guarded::{
-            FenceCheck, TransitionOutcome, check_fence, transition_with_fence_where,
+            check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},

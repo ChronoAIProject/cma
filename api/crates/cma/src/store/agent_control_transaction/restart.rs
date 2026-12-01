@@ -13,15 +13,15 @@ use crate::store::{
     work_publication::FenceError,
 };
 use cma_am_mongo_primitives::guarded::{
-    GuardedWriteError, TransitionOutcome, lifecycle_admission_filter, transition_with_fence_where,
+    lifecycle_admission_filter, transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
-    AgentStatus,
     store::{AgentRestartAcceptance, AgentRestartRequest},
+    AgentStatus,
 };
 use mongodb::{
-    bson::{Binary, Timestamp, spec::BinarySubtype},
+    bson::{spec::BinarySubtype, Binary, Timestamp},
     options::ReadConcern,
 };
 

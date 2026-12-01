@@ -1,4 +1,4 @@
-use super::super::{AgentWorker, support::cleanup_failure};
+use super::super::{support::cleanup_failure, AgentWorker};
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
@@ -16,10 +16,10 @@ impl AgentWorker {
         };
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-        use layer3_adapter::wire::FencedRequest;
         use layer3_adapter::wire::v4::{
             MutationProvenance, PurgeAgentSlotPayload, RuntimeIdentity, StopAgentPayload,
         };
+        use layer3_adapter::wire::FencedRequest;
 
         let operation: &OperationContext = &claim.context;
         let lease = &operation.lease;
@@ -175,7 +175,7 @@ impl AgentWorker {
                 {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence);
+                        return Ok(Outcome::StaleFence)
                     }
                     Ok(Err(error)) => {
                         tracing::debug!(
@@ -223,7 +223,7 @@ impl AgentWorker {
                 {
                     Ok(Ok(response)) => response,
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
-                        return Ok(Outcome::StaleFence);
+                        return Ok(Outcome::StaleFence)
                     }
                     Ok(Err(error)) => {
                         tracing::debug!(

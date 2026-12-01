@@ -2,7 +2,7 @@
 use super::{
     restart::ACTIVE_RESTART_FIELD,
     restart_cancel::TEARDOWN,
-    restart_dispatch::{DISPATCH_FIELD, live_lease_expression, read_restart_record},
+    restart_dispatch::{live_lease_expression, read_restart_record, DISPATCH_FIELD},
     *,
 };
 use crate::store::{
@@ -18,16 +18,16 @@ use crate::store::{
     sandbox_mongo::record_bson,
     work_publication::FenceError,
 };
-use cma_am_mongo_primitives::guarded::{FenceCheck, GuardedWriteError, check_fence};
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use layer2_core::{
     sandbox::{
-        AgentStatus, AgentStopReason, AgentWorkStep,
         lifecycle::OpExecPhase,
         store::{
-            AgentControlTarget, AgentRestartTeardown, AgentRestartTeardownProof,
-            AgentRestartTeardownPublication, AgentWorkPublicationLineage,
-            missing_runtime_restart_teardown_is_eligible,
+            missing_runtime_restart_teardown_is_eligible, AgentControlTarget, AgentRestartTeardown,
+            AgentRestartTeardownProof, AgentRestartTeardownPublication,
+            AgentWorkPublicationLineage,
         },
+        AgentStatus, AgentStopReason, AgentWorkStep,
     },
     seconds_from_rfc3339,
 };

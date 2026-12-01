@@ -9,17 +9,17 @@ use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites
 use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
 use crate::store::agent_log_segments::startup_failure::{
-    MongoAgentStartupCustody, tests::configure_funding,
+    tests::configure_funding, MongoAgentStartupCustody,
 };
-use crate::store::{MongoSandboxStore, agent_ownership::MongoAgentOwnership};
+use crate::store::{agent_ownership::MongoAgentOwnership, MongoSandboxStore};
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer3_adapter::hosted::HostedBackend;
 use mongodb::{
+    bson::{doc, Document},
     Client,
-    bson::{Document, doc},
 };
 
 type WrapBackend = Box<dyn FnOnce(InMemoryHostedBackend) -> Arc<dyn HostedBackend>>;
@@ -365,11 +365,9 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
     assert_eq!(fixture.lease(&deleting.id).await, incumbent);
     let harness = &fixture.harness;
     let runtime = harness.backend.snapshot(&harness.runtime).await.unwrap();
-    assert!(
-        runtime
-            .homes
-            .contains_key(&AgentSlot::new(deleting.id.as_str()))
-    );
+    assert!(runtime
+        .homes
+        .contains_key(&AgentSlot::new(deleting.id.as_str())));
     assert_eq!(runtime.worktrees.len(), 1);
     fixture.database.drop().await.unwrap();
 }
@@ -421,15 +419,13 @@ pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
         .unwrap();
     assert_eq!(ack.conversation_id, native_id);
     assert_eq!(ack.stop.operation_id, stop.op_id);
-    assert!(
-        harness
-            .backend
-            .snapshot(&harness.runtime)
-            .await
-            .unwrap()
-            .agents
-            .is_empty()
-    );
+    assert!(harness
+        .backend
+        .snapshot(&harness.runtime)
+        .await
+        .unwrap()
+        .agents
+        .is_empty());
     let settled = commands
         .find_one(command_filter.clone())
         .await
