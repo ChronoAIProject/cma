@@ -275,18 +275,20 @@ fn check_review(directory: &Path, report: &Report, approvals: &Value) -> Verdict
         serde_json::to_vec(approvals).unwrap(),
     )
     .unwrap();
-    review::verify(directory, report, |decision, bytes| {
-        let (trusted, identity) = fixture_signer(decision.role);
-        if decision.identity_ref.as_str() == identity
-            && UnparsedPublicKey::new(&ED25519, trusted.public_key())
-                .verify(&decision.fixture_signature_payload(), bytes)
-                .is_ok()
-        {
-            Verdict::Pass
-        } else {
-            Verdict::Fail
-        }
-    })
+    review::verify(directory, report, authenticate_fixture_decision)
+}
+
+fn authenticate_fixture_decision(decision: &review::Decision, bytes: &[u8]) -> Verdict {
+    let (trusted, identity) = fixture_signer(decision.role);
+    if decision.identity_ref.as_str() == identity
+        && UnparsedPublicKey::new(&ED25519, trusted.public_key())
+            .verify(&decision.fixture_signature_payload(), bytes)
+            .is_ok()
+    {
+        Verdict::Pass
+    } else {
+        Verdict::Fail
+    }
 }
 
 #[test]
@@ -342,6 +344,37 @@ fn f57_unadapted_elapsed_ns_fails_the_schema_and_canonical_measure_keeps_precisi
     assert!(schema_error
         .to_string()
         .contains("unknown field `elapsed_ns`"));
+}
+
+#[test]
+fn identical_frozen_inputs_reproduce_the_signed_review_payload() {
+    use crate::alv2::gate::checksums;
+
+    let frozen = FrozenInput::new();
+    let directory = frozen.refresh_checksums();
+    let verified = checksums::verify(directory).unwrap();
+    let bundle = EvidenceBundle::read(directory).unwrap();
+    assert!(verified.matches(&bundle.input_digests));
+    let first = report::compute(directory, &bundle).unwrap();
+    report::write(directory, &first, &bundle.manifest, &verified).unwrap();
+    let first_bytes = fs::read(directory.join("summary.json")).unwrap();
+    let approvals = review_packet(directory, &first, "APPROVE");
+    assert_eq!(check_review(directory, &first, &approvals), Verdict::Pass);
+
+    let verified_again = checksums::verify(directory).unwrap();
+    let reopened = EvidenceBundle::read(directory).unwrap();
+    assert_eq!(reopened.input_digests, bundle.input_digests);
+    let repeated = report::compute(directory, &reopened).unwrap();
+    report::write(directory, &repeated, &reopened.manifest, &verified_again).unwrap();
+    assert_eq!(
+        fs::read(directory.join("summary.json")).unwrap(),
+        first_bytes
+    );
+    assert_eq!(repeated.review_payload_sha256, first.review_payload_sha256);
+    assert_eq!(
+        review::verify(directory, &repeated, authenticate_fixture_decision),
+        Verdict::Pass
+    );
 }
 
 #[test]
