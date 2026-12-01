@@ -75,8 +75,7 @@ pub(super) async fn release(store: &MongoSandboxStore, mut agent: Agent) {
         class: "synthetic_start_failure".into(),
         detail: "release test reservation".into(),
     });
-    agent.work.step = AgentWorkStep::None;
-    agent.work.lease = None;
+    agent.work.settle(agent.work.ready_at.clone());
     replace_agent_fixture(store, &agent).await;
 }
 

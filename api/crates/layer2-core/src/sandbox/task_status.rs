@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
+use super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,21 +19,21 @@ pub enum AgentTaskStatus {
 
 impl AgentTaskStatus {
     pub fn in_sandbox(self, sandbox: &super::Sandbox) -> Self {
+        self.for_sandbox_status(sandbox.status)
+    }
+
+    fn for_sandbox_status(self, status: SandboxStatus) -> Self {
         if matches!(self, Self::Failed | Self::Stopped) {
             return self;
         }
-        if let Some(operation) = &sandbox.lifecycle.operation {
-            return match operation {
-                super::SandboxLifecycleOperation::Pause { .. } => Self::Paused,
-                _ => Self::Starting,
-            };
-        }
-        match sandbox.status {
-            super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating => self,
-            super::SandboxStatus::Paused | super::SandboxStatus::Pausing => Self::Paused,
-            super::SandboxStatus::Failed => Self::Failed,
-            super::SandboxStatus::Retiring | super::SandboxStatus::Retired => Self::Stopped,
-            _ => Self::Starting,
+        match status {
+            SandboxStatus::Active => self,
+            SandboxStatus::Paused | SandboxStatus::Pausing => Self::Paused,
+            SandboxStatus::Failed => Self::Failed,
+            SandboxStatus::Retiring | SandboxStatus::Retired => Self::Stopped,
+            SandboxStatus::Provisioning | SandboxStatus::Reviving | SandboxStatus::Rotating => {
+                Self::Starting
+            }
         }
     }
 
@@ -92,11 +92,14 @@ impl AgentTaskStatus {
         pending_work: bool,
     ) -> Self {
         match agent.status {
-            AgentStatus::Starting => return Self::Starting,
+            AgentStatus::Starting | AgentStatus::Restarting => return Self::Starting,
             AgentStatus::Working => return Self::Working,
             AgentStatus::WaitingApproval => return Self::WaitingApproval,
             AgentStatus::Paused => return Self::Paused,
-            AgentStatus::Stopped | AgentStatus::Deleted => return Self::Stopped,
+            AgentStatus::Stopping
+            | AgentStatus::Stopped
+            | AgentStatus::Deleting
+            | AgentStatus::Deleted => return Self::Stopped,
             AgentStatus::Failed => return Self::Failed,
             AgentStatus::Ready => (),
         }
@@ -161,6 +164,60 @@ impl AgentTaskStatus {
             AgentLogKind::TurnInterrupted { .. } => Self::Stopped,
             AgentLogKind::TurnStarted { .. } => Self::Working,
             _ => Self::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentStatus, AgentTaskStatus, SandboxStatus};
+    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
+
+    #[test]
+    fn service_credential_refresh_preserves_task_progress() {
+        let mut value = sandbox();
+        assert_eq!(value.status, SandboxStatus::Active);
+        let mut pending = value.credential.current.clone().unwrap();
+        pending.generation = value.credential.next_generation().unwrap();
+        pending.provider_key_id = "pending-key".into();
+        value.credential.key_generation = pending.generation;
+        value.credential.pending = Some(pending);
+        assert!(value.credential.validate());
+        for status in [AgentTaskStatus::Working, AgentTaskStatus::Completed] {
+            assert_eq!(status.in_sandbox(&value), status);
+        }
+    }
+
+    #[test]
+    fn task_progress_projects_through_canonical_sandbox_status() {
+        use AgentTaskStatus::{Failed, Paused, Starting, Stopped, Working};
+        for (sandbox_status, expected) in [
+            (SandboxStatus::Provisioning, Starting),
+            (SandboxStatus::Active, Working),
+            (SandboxStatus::Pausing, Paused),
+            (SandboxStatus::Paused, Paused),
+            (SandboxStatus::Reviving, Starting),
+            (SandboxStatus::Rotating, Starting),
+            (SandboxStatus::Retiring, Stopped),
+            (SandboxStatus::Failed, Failed),
+            (SandboxStatus::Retired, Stopped),
+        ] {
+            assert_eq!(Working.for_sandbox_status(sandbox_status), expected);
+            assert_eq!(Failed.for_sandbox_status(sandbox_status), Failed);
+            assert_eq!(Stopped.for_sandbox_status(sandbox_status), Stopped);
+        }
+    }
+
+    #[test]
+    fn admitted_agent_controls_take_precedence_over_pending_turn_work() {
+        let mut value = agent("agt_control", "conversation-control", 1);
+        for (status, expected) in [
+            (AgentStatus::Stopping, AgentTaskStatus::Stopped),
+            (AgentStatus::Restarting, AgentTaskStatus::Starting),
+            (AgentStatus::Deleting, AgentTaskStatus::Stopped),
+        ] {
+            value.status = status;
+            assert_eq!(AgentTaskStatus::from_log(&value, &[], true), expected);
         }
     }
 }

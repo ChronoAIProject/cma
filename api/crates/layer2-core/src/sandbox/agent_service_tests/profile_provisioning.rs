@@ -275,7 +275,7 @@ async fn automatic_profile_agents_do_not_replace_stopped_or_deleted_children() {
 #[tokio::test]
 async fn automatic_profile_agents_do_not_revive_or_create_before_readiness() {
     for (sandbox_status, workspace_status) in [
-        (SandboxStatus::Installing, WorkspaceStatus::Ready),
+        (SandboxStatus::Provisioning, WorkspaceStatus::Ready),
         (SandboxStatus::Paused, WorkspaceStatus::Ready),
         (SandboxStatus::Active, WorkspaceStatus::Preparing),
         (SandboxStatus::Active, WorkspaceStatus::Removed),

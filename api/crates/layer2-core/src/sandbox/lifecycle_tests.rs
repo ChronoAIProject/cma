@@ -128,7 +128,7 @@ fn image_rotation_has_distinct_status_and_preserves_target_identity() {
         .unwrap();
 
     assert_eq!(value.status, SandboxStatus::Rotating);
-    assert_ne!(value.status, SandboxStatus::CredentialRotating);
+    assert_ne!(value.status, SandboxStatus::Active);
     let Some(SandboxLifecycleOperation::ImageRotation {
         authority,
         phase,

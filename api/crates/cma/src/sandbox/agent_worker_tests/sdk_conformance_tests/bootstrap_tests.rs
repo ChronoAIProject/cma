@@ -61,8 +61,7 @@ impl<S: FixtureStore> BootstrapHarness<S> {
         parent.credential.current = None;
         parent.credential.delivered = false;
         parent.lifecycle.runtime_generation_high_water = 0;
-        parent.work =
-            SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, rfc3339_at(original.now));
+        parent.work.ready_at = rfc3339_at(original.now);
         store
             .admit_sandbox(
                 SandboxAdmission::new(

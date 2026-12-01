@@ -136,11 +136,13 @@ impl Workspace {
 
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
-        let bootstrapping = matches!(
-            (&parent.status, &parent.origin),
-            (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id })
-                if parent.accepts_lifecycle_bootstrap(operation_id)
-        );
+        let bootstrapping = match (&parent.status, &parent.origin) {
+            (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
+                parent.accepts_lifecycle_bootstrap(operation_id)
+            }
+            (SandboxStatus::Provisioning, _) => true,
+            _ => false,
+        };
         bootstrapping
             && self.status == WorkspaceStatus::Preparing
             && self.sandbox_id == parent.id
@@ -363,7 +365,7 @@ pub(crate) mod tests {
         WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
     };
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
-    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState};
+    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState, WorkspaceWorkStep};
     use crate::WorkspaceProfileId;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
@@ -391,7 +393,7 @@ pub(crate) mod tests {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::pending(NOW.into()),
+            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,
@@ -448,6 +450,11 @@ pub(crate) mod tests {
         binding.provision_generation = Some(1);
         binding.boot_id = Some("b".repeat(32));
         assert!(workspace.profile_bootstrap_is_ready(&parent));
+        let mut ordinary = parent.clone();
+        ordinary.origin = SandboxOrigin::Manual;
+        assert!(workspace.profile_bootstrap_is_ready(&ordinary));
+        ordinary.credential.delivered = false;
+        assert!(!workspace.profile_bootstrap_is_ready(&ordinary));
         parent.credential.delivered = false;
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
         parent.credential.delivered = true;
