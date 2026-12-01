@@ -276,3 +276,143 @@ fn scan_stops_at_the_directory_entry_bound() {
     assert!(error.detail.contains("too many entries"));
     cleanup(&config);
 }
+
+mod trash_tests {
+    use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath, SweepCursor};
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn trash_reclaims_verified_legacy_entries_and_current_artifacts_without_replay() {
+        use crate::workspace_removal_paths::trash_destination;
+        use serde_json::json;
+
+        let config = super::config("legacy-trash");
+        let home = &config.home;
+        let root = home.join(".trash");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&config.state_root).unwrap();
+        let database = config.state_root.join("legacy-fixture.sqlite3");
+        let db = rusqlite::Connection::open(&database).unwrap();
+        db.execute_batch(
+            "CREATE TABLE mutation_receipts (
+                operation TEXT UNIQUE, scope TEXT, action TEXT, generation BLOB,
+                state INTEGER, outcome BLOB, terminal_rank INTEGER
+            );",
+        )
+        .unwrap();
+        let record = |operation: &str, scope: serde_json::Value, action, state, outcome| {
+            db.execute(
+                "INSERT INTO mutation_receipts VALUES (?, ?, ?, zeroblob(8), ?, ?, ?)",
+                rusqlite::params![
+                    operation,
+                    scope.to_string(),
+                    action,
+                    state,
+                    serde_json::to_vec(&outcome).unwrap(),
+                    state
+                ],
+            )
+            .unwrap();
+        };
+        let workspace_scope = |id: &str| json!({"kind": "workspace", "workspace": id});
+        let legacy = |source: &str, operation: &str, marker: Option<&str>| {
+            let path = home.join(source);
+            fs::create_dir_all(&path).unwrap();
+            if let Some(id) = marker {
+                fs::create_dir_all(path.join(".git/info")).unwrap();
+                fs::write(path.join(".git/info/cma-workspace-id"), id).unwrap();
+            }
+            let identity = OwnedPath::capture(home, &path).unwrap().identity();
+            let retired =
+                trash_destination(&root, Path::new(source), identity, operation, None, false)
+                    .unwrap();
+            fs::rename(path, &retired).unwrap();
+            (retired, identity)
+        };
+        let mut retained = Vec::new();
+        for (index, observed, source) in [
+            (0, Some("removed"), "old-workspace"),
+            (1, Some("successor"), "old-workspace"),
+            (2, Some("removed"), "wrong-source"),
+            (3, None, "old-workspace"),
+            (4, None, "old-workspace"),
+        ] {
+            let operation = format!("{:064x}", index + 1);
+            let (path, _) = legacy(source, &operation, observed);
+            if index == 4 {
+                fs::write(path.join(".git"), "gitdir: lost").unwrap();
+            }
+            record(
+                &operation,
+                workspace_scope("removed"),
+                "remove_workspace",
+                2,
+                json!({"kind": "completed", "receipt": {"rt_op_id": operation, "workspace_id": "removed"}}),
+            );
+            if index != 0 {
+                retained.push(path);
+            }
+        }
+        record(
+            "init",
+            workspace_scope("removed"),
+            "initialize_workspace",
+            2,
+            json!({"kind": "completed", "receipt": {"rt_op_id": "init", "setup_commands": [],
+                "workspace": {"workspace_id": "removed", "name": "old-workspace",
+                    "path": "old-workspace", "resolved_commit": "fixture"}}}),
+        );
+        let discard = "d".repeat(64);
+        let staged = format!(".cma/staging/{discard}/checkout/staged-workspace");
+        let (_, identity) = legacy(&staged, &discard, Some("discarded"));
+        let intent = json!({"rt_op_id": discard, "request_sha256": "a".repeat(64)});
+        let stage = home.join(".cma/staging").join(&discard);
+        for (file, payload) in [
+            ("intent.json", intent.clone()),
+            (
+                "discarded.json",
+                json!({"intent": intent, "checkout": {"state": "Isolated", "identity": identity}}),
+            ),
+        ] {
+            fs::write(stage.join(file), serde_json::to_vec(&payload).unwrap()).unwrap();
+        }
+        record(
+            &discard,
+            workspace_scope("discarded"),
+            "initialize_workspace",
+            3,
+            json!({"kind": "failed", "code": "workspace_initialize_discarded", "detail": "fixture"}),
+        );
+        let purge = "e".repeat(64);
+        legacy(".cma/agents/slot/home", &purge, None);
+        record(
+            &purge,
+            json!({"kind": "agent_slot", "workspace": "removed", "slot": "slot"}),
+            "purge_agent_slot",
+            2,
+            json!({"kind": "completed", "receipt": {"rt_op_id": purge, "slot": "slot"}}),
+        );
+        for source in [
+            ".cma/agents/slot/home",
+            "workspace/.worktrees/tree",
+            "workspace/.git/worktrees/registration",
+        ] {
+            let path = home.join(source);
+            fs::create_dir_all(&path).unwrap();
+            let owned = OwnedPath::capture(home, &path).unwrap();
+            atomic_move_to_trash(home, &owned, "current-operation").unwrap();
+        }
+        retained.push(legacy("unproven", "unknown-operation", None).0);
+        drop(db);
+        assert_eq!(
+            SweepCursor::default()
+                .sweep_with_legacy(home, Some(&database), 32)
+                .unwrap(),
+            6
+        );
+        assert_eq!(fs::read_dir(&root).unwrap().count(), retained.len());
+        assert!(retained.iter().all(|path| path.is_dir()));
+        super::cleanup(&config);
+    }
+}

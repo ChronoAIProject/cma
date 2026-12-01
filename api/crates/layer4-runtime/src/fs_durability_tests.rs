@@ -202,9 +202,11 @@ fn workspace_sweep_rechecks_lineage_after_interrupted_release() {
                 fs::write(changed.join(lineage), workspace_id).unwrap();
             }
         });
-        fail_rename_sync_for_test(&held, std::io::ErrorKind::Other);
+        if scenario == "valid" {
+            fail_rename_sync_for_test(&held, std::io::ErrorKind::Other);
+        }
         assert!(trash::release_held_trash(&home, &target, operation, "original").is_err());
-        assert!(ready.is_dir());
+        assert_eq!(ready.is_dir(), scenario == "valid");
         let released = trash::release_held_trash(&home, &target, operation, "original");
         let swept = trash::SweepCursor::default().sweep(&home, 1).unwrap();
         if scenario == "valid" {
@@ -214,7 +216,7 @@ fn workspace_sweep_rechecks_lineage_after_interrupted_release() {
         } else {
             assert!(released.is_err());
             assert_eq!(swept, 0);
-            assert!(ready.is_dir());
+            assert!(held.is_dir());
         }
         fs::remove_dir_all(home).unwrap();
     }
@@ -266,7 +268,7 @@ async fn v4_trash_sweeper_cannot_remove_immediate_namesake() {
     fs::create_dir(&live).unwrap();
     fs::write(live.join("successor"), b"retained").unwrap();
     let (shutdown, receiver) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(run_sweeper(home.clone(), receiver));
+    let worker = tokio::spawn(run_sweeper(home.clone(), None, receiver));
     tokio::time::timeout(Duration::from_secs(5), async {
         while moved.exists() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -349,53 +351,88 @@ fn workspace_removal_reopens_predecessor_isolation_records() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn trash_reclaims_verified_legacy_entries_and_current_artifacts_without_replay() {
+fn trash_shared_move_keeps_entry_private_until_verified() {
+    use crate::supervisor::Supervisor;
     use crate::workspace_removal_paths::trash_destination;
     use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath, SweepCursor};
     use std::fs;
 
-    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-    let root = home.join(".trash");
-    fs::create_dir_all(&root).unwrap();
-    for (source, workspace, operation) in [
-        ("old-workspace", Some("original"), "original"),
-        ("foreign-workspace", Some("successor"), "foreign"),
-        ("old-home", None, "legacy-operation"),
-    ] {
-        let path = home.join(source);
-        fs::create_dir(&path).unwrap();
-        if let Some(id) = workspace {
-            fs::create_dir_all(path.join(".git/info")).unwrap();
-            fs::write(path.join(".git/info/cma-workspace-id"), id).unwrap();
+    let home = Fixture::new();
+    for source in ["workspace", ".cma/agents/slot/home"] {
+        let live = home.0.join(source);
+        fs::create_dir_all(&live).unwrap();
+        if source == "workspace" {
+            fs::create_dir_all(live.join(".git/info")).unwrap();
+            fs::write(live.join(".git/info/cma-workspace-id"), "original").unwrap();
         }
-        let owned = OwnedPath::capture(&home, &path).unwrap();
-        let legacy = trash_destination(
+        let root = home.0.join(".trash");
+        let target = OwnedPath::capture(&home.0, &live).unwrap();
+        let private = trash_destination(
             &root,
             Path::new(source),
-            owned.identity(),
-            operation,
+            target.identity(),
+            "isolate",
             None,
-            false,
+            true,
         )
         .unwrap();
-        fs::rename(path, legacy).unwrap();
+        let observed = private.clone();
+        let sweep_home = home.0.clone();
+        Supervisor::set_workspace_discard_hook(&private, move || {
+            assert!(observed.is_dir());
+            assert_eq!(SweepCursor::default().sweep(&sweep_home, 8).unwrap(), 0);
+            assert!(observed.is_dir());
+        });
+        atomic_move_to_trash(&home.0, &target, "isolate").unwrap();
+        assert!(!live.exists());
+        assert!(!private.exists());
+        assert_eq!(SweepCursor::default().sweep(&home.0, 8).unwrap(), 1);
     }
-    for artifact in [
-        ".cma/agents/slot/home",
-        "workspace/.worktrees/tree",
-        "workspace/.git/worktrees/registration",
-    ] {
-        let path = home.join(artifact);
-        fs::create_dir_all(&path).unwrap();
-        let owned = OwnedPath::capture(&home, &path).unwrap();
-        atomic_move_to_trash(&home, &owned, "current-operation").unwrap();
-    }
-    assert_eq!(SweepCursor::default().sweep(&home, 12).unwrap(), 5);
-    let retained = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trash_resumes_partial_reclamation_and_preserves_live_namesake() {
+    use crate::supervisor::Supervisor;
+    use crate::workspace_journal::reclaim_path;
+    use crate::workspace_removal_paths::trash_destination;
+    use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath, SweepCursor};
+    use std::fs;
+
+    let home = Fixture::new();
+    let live = home.0.join("workspace");
+    fs::create_dir_all(live.join(".git/info")).unwrap();
+    fs::write(live.join(".git/info/cma-workspace-id"), "original").unwrap();
+    fs::write(live.join("old"), "retired contents").unwrap();
+    let target = OwnedPath::capture(&home.0, &live).unwrap();
+    atomic_move_to_trash(&home.0, &target, "partial").unwrap();
+    let ready = trash_destination(
+        &home.0.join(".trash"),
+        Path::new("workspace"),
+        target.identity(),
+        "partial",
+        Some("original"),
+        false,
+    )
+    .unwrap();
+    let isolated = reclaim_path(&ready).unwrap();
+    let interrupted = isolated.clone();
+    Supervisor::set_workspace_discard_hook(&isolated, move || {
+        fs::remove_dir_all(interrupted.join(".git")).unwrap();
+        fail_remove_tree_for_test(&interrupted);
+    });
+    assert_eq!(SweepCursor::default().sweep(&home.0, 1).unwrap(), 0);
+    assert!(!ready.exists());
+    assert!(!isolated.join(".git").exists());
+    assert!(isolated.join("old").is_file());
+    fs::create_dir_all(live.join(".git/info")).unwrap();
+    fs::write(live.join(".git/info/cma-workspace-id"), "successor").unwrap();
+    assert_eq!(SweepCursor::default().sweep(&home.0, 8).unwrap(), 1);
+    assert!(!isolated.exists());
     assert_eq!(
-        fs::read(retained.join(".git/info/cma-workspace-id")).unwrap(),
+        fs::read(live.join(".git/info/cma-workspace-id")).unwrap(),
         b"successor"
     );
-    fs::remove_dir_all(home).unwrap();
 }

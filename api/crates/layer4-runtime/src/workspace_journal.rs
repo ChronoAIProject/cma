@@ -11,7 +11,11 @@ mod inventory;
 mod io;
 #[path = "workspace_journal_validation.rs"]
 mod validation;
-pub(crate) use inventory::validate_inventory;
+#[cfg(test)]
+pub(crate) use inventory::SweepCursor;
+pub(crate) use inventory::{
+    has_reclaim_authorization, reclaim_path, run_sweeper, validate_inventory,
+};
 
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;

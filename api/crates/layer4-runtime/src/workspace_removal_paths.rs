@@ -227,7 +227,7 @@ pub(crate) fn artifact_workspace(path: &Path) -> Result<Option<String>> {
     }
 }
 
-pub(crate) fn sweep_workspace_identity<'a>(name: &'a str, path: &Path) -> Result<&'a str> {
+pub(crate) fn qualified_trash_operation<'a>(name: &'a str, path: &Path) -> Result<Option<&'a str>> {
     if let Some((expected, operation)) = name
         .strip_prefix("workspace-")
         .and_then(|name| name.split_once('-'))
@@ -236,20 +236,16 @@ pub(crate) fn sweep_workspace_identity<'a>(name: &'a str, path: &Path) -> Result
         safe_component(operation, "trash operation ID")?;
         let workspace_id = workspace_identity(path)?;
         if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) == expected {
-            return Ok(operation);
+            return Ok(Some(operation));
         }
         return Err(trash_identity_error());
     }
     if let Some(operation) = name.strip_prefix("~artifact-") {
         safe_component(operation, "trash operation ID")?;
-        return Ok(operation);
+        return Ok(Some(operation));
     }
-    safe_component(name, "trash operation ID")?;
-    match artifact_workspace(path)? {
-        None => Ok(name),
-        Some(workspace_id) if workspace_id == name => Ok(name),
-        Some(_) => Err(trash_identity_error()),
-    }
+    safe_component(name, "legacy trash operation ID")?;
+    Ok(None)
 }
 
 pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {

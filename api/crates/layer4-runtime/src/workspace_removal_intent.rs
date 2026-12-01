@@ -103,6 +103,25 @@ fn save_discard(path: &Path, intent: &StagingIntent, checkout: DiscardCheckout) 
     save_cleanup(path, &record)
 }
 
+/// The isolated staging checkpoint binds this operation to the checkout inode.
+pub(crate) fn legacy_discard_isolated(
+    home: &Path,
+    operation: &str,
+    identity: (u64, u64),
+) -> Result<bool> {
+    let relative = Path::new(".cma/staging").join(operation);
+    let directory = home.join(&relative);
+    if !exists(&directory)? {
+        return Ok(false);
+    }
+    crate::workspace_removal_paths::checked_directory(home, &relative)?;
+    let intent = read_cleanup::<StagingIntent>(&directory.join("intent.json"))?;
+    let discard = read_cleanup::<DiscardRecord>(&directory.join("discarded.json"))?;
+    Ok(matches!((intent, discard), (Some(intent), Some(discard))
+        if intent.rt_op_id == operation && discard.matches(&intent)
+            && discard.finished() && discard.identity() == Some(identity)))
+}
+
 pub(crate) fn save_cleanup(path: &Path, record: &impl Serialize) -> Result<()> {
     let bytes =
         serde_json::to_vec(record).map_err(|error| discard_unconfirmed(error.to_string()))?;

@@ -265,7 +265,12 @@ impl Supervisor {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             };
             let (shutdown, receiver) = tokio::sync::watch::channel(false);
-            let worker = tokio::spawn(trash::run_sweeper(config.home.clone(), receiver));
+            let database = config.state_root.join("mutation-ledger-v2/ledger.sqlite3");
+            let worker = tokio::spawn(trash::run_sweeper(
+                config.home.clone(),
+                Some(database),
+                receiver,
+            ));
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let Some(supervisor) = weak.upgrade() else {
