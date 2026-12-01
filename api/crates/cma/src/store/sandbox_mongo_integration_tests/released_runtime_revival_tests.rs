@@ -1,4 +1,5 @@
 use super::command_ledger_tests::execution_tests::resource_execution::revival::revive_managed_sandbox;
+use crate::store::MongoSandboxStore;
 use crate::warm_pools::tests::runtime_pointer::released_source::{Call, ControlledSource};
 use layer3_adapter::ReleasedRuntime;
 use std::sync::Arc;
@@ -26,14 +27,17 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
     assert_eq!(snapshot_reads(&source), [Call::Snapshot(current.revision)]);
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn op7_admission_pins_retained_image_and_followup_in_one_write() {
+impl MongoSandboxStore {
+    pub(crate) async fn verify_op7_admission_pins_retained_image_and_followup() {
+        verify_op7_admission_pins_retained_image_and_followup().await;
+    }
+}
+
+async fn verify_op7_admission_pins_retained_image_and_followup() {
     use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
     use crate::store::sandbox_maintenance::retained_transition::tests::retained_fixture;
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
-    use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
     use layer2_core::sandbox::{SandboxReviveCause, SandboxStatus};
