@@ -1,6 +1,61 @@
+use std::collections::BTreeMap;
+
 use super::*;
+use crate::wire::v4::{
+    AgentReopenOutcome, RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
+};
 
 impl HostedAdapter {
+    pub(in crate::hosted) async fn reopen_batch_exact(
+        &self,
+        handle: &RuntimeHandle,
+        request: &RestoreAndReopenBatchRequest,
+    ) -> crate::Result<RestoreAndReopenBatchResponse> {
+        self.verify_mutation_target(handle, request).await?;
+        let mut expected = BTreeMap::new();
+        for agent in &request.request.agents {
+            if expected
+                .insert(&agent.agent_id, &agent.conversation_id)
+                .is_some()
+            {
+                return Err(AdapterError::Rejected(
+                    "reopen batch repeats an agent slot".into(),
+                ));
+            }
+        }
+        let response = self
+            .backend
+            .restore_and_reopen_batch(handle, request)
+            .await?;
+        super::super::exchange::require_mutation_receipt(
+            request.authority_fence,
+            &request.request.rt_op_id,
+            response.authority_fence,
+            &response.receipt.rt_op_id,
+        )?;
+        for outcome in &response.receipt.agents {
+            let valid = match outcome {
+                AgentReopenOutcome::Reopened(agent) => expected
+                    .remove(&agent.agent_id)
+                    .is_some_and(|id| id == &agent.conversation_id),
+                AgentReopenOutcome::AgentFault(agent) => {
+                    expected.remove(&agent.agent_id).is_some() && !agent.code.is_empty()
+                }
+            };
+            if !valid {
+                return Err(AdapterError::Rejected(
+                    "reopen batch returned an invalid agent outcome".into(),
+                ));
+            }
+        }
+        if !expected.is_empty() {
+            return Err(AdapterError::Rejected(
+                "reopen batch omitted an agent outcome".into(),
+            ));
+        }
+        Ok(response)
+    }
+
     pub(in crate::hosted) async fn resume_exact(
         &self,
         request: &RuntimeAdoptionRequest,
@@ -91,6 +146,11 @@ impl HostedAdapter {
                     "rendered retained successor changes its admitted specification".into(),
                 ));
             }
+        }
+        if !upgrade && next.image.uri != previous.image.uri {
+            return Err(AdapterError::Rejected(
+                "runtime resume must retain the original image".into(),
+            ));
         }
         next.funded_until = successor.funded_until;
         self.backend

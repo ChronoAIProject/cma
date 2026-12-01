@@ -85,7 +85,7 @@ impl Bridge {
         };
         let mut waiting = self.begin(method, params).await?;
         let initialize = (method == "initialize").then(|| {
-            let attempt_id = uuid::Uuid::new_v4();
+            let attempt_id = super::super::startup_timing::initialize_id(&self.request_namespace);
             let sent_at = Instant::now();
             tracing::info!(
                 parent: None,
