@@ -265,42 +265,52 @@ async fn delete_cleans_snapshots_before_retirement_and_preserves_history_until_g
         .is_empty());
 }
 
-#[tokio::test]
-async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
+pub(super) async fn exercise_retirement_policy(store: crate::store::MongoSandboxStore) {
+    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+
+    let store = Arc::new(store);
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    harness
-        .service
-        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let now = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
+    store.create_sandbox(created.clone()).await.unwrap();
+    let outcome = store
+        .seal_retirement(&RetireRequest {
+            sandbox_id: &created.id,
+            owner: &created.owner,
+            op_id: "retire-policy-fixture",
+            member: "live-policy-worker",
+            now_ms,
+        })
         .await
         .unwrap();
-    for _ in 0..3 {
-        harness.run(&active.id, now).await;
-    }
-    assert_eq!(
-        harness.stored(&active.id).await.work.step,
-        SandboxWorkStep::MarkRetired
-    );
+    assert!(matches!(outcome, RetirementOutcome::Sealed(_)));
+    let sealed = store.get_sandbox(&created.id).await.unwrap().unwrap();
+    assert_eq!(sealed.status, SandboxStatus::Retiring);
+    assert!(sealed.purge_after.is_none());
 
     let source = Arc::new(MutablePolicy(Mutex::new(harness.policy.clone())));
-    let policy_source: Arc<dyn SandboxPolicySource> = source.clone();
-    let credentials: Arc<dyn SandboxCredentialController> = harness.credentials.clone();
     let worker = harness.worker_with_policy_source(
         "live-policy-worker",
-        credentials,
+        harness.credentials.clone(),
         Duration::from_secs(60),
-        policy_source,
+        source.clone(),
     );
+    worker.install_sealed_retirements(store.clone()).unwrap();
     source
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .retention_grace = Duration::from_secs(120);
-    assert!(worker.run_one(&active.id, now).await.unwrap());
-
-    let retired = harness.stored(&active.id).await;
+    assert_eq!(
+        worker
+            .run_due_in(now, &DispatchRouting::fixture())
+            .await
+            .unwrap(),
+        1
+    );
+    let retired = store.get_sandbox(&created.id).await.unwrap().unwrap();
     assert_eq!(retired.status, SandboxStatus::Retired);
     assert_eq!(
         retired.purge_after,

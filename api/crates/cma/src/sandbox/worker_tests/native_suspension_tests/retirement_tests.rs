@@ -83,6 +83,14 @@ mod b5_mongo_contracts {
     const MEMBER: &str = "test-manager";
 
     #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retirement_reads_current_policy_when_it_sets_the_purge_deadline() {
+        let (database, store) = mongo().await;
+        crate::sandbox::worker_tests::base_retirement::exercise_retirement_policy(store).await;
+        database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
     async fn retirement_wake_requires_an_exact_seal_after_an_unknown_commit() {
         super::super::retirement_retry_tests::exercise_retirement_commit_uncertainty().await;
