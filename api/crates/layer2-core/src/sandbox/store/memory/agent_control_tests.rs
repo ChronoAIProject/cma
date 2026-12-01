@@ -52,7 +52,8 @@ fn replace_worktree_status(store: &InMemorySandboxStore, agent: &Agent, status: 
 
 fn terminal_agent(mut agent: Agent, status: AgentStatus) -> Agent {
     agent.status = status;
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent.work.settle(NOW.into());
+    agent.hydrate_operation_lease(None);
     agent.requested_stop_reason = None;
     agent.stop_reason = None;
     agent.stopped_at = None;
@@ -81,23 +82,4 @@ fn terminal_agent(mut agent: Agent, status: AgentStatus) -> Agent {
         _ => {}
     }
     agent
-}
-
-fn all_work_steps() -> [AgentWorkStep; 14] {
-    [
-        AgentWorkStep::AddWorktree,
-        AgentWorkStep::MaterializeHome,
-        AgentWorkStep::OpenConversation,
-        AgentWorkStep::PublishReady,
-        AgentWorkStep::PublishConnection,
-        AgentWorkStep::DispatchFirstMessage,
-        AgentWorkStep::FenceInteraction,
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::PublishStopped,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-        AgentWorkStep::PublishDeleted,
-        AgentWorkStep::None,
-    ]
 }

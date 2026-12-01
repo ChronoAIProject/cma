@@ -13,7 +13,7 @@ fn pause(store: &InMemorySandboxStore) -> Sandbox {
     let mut state = store.lock();
     let parent = state.sandboxes.get_mut(&sandbox(4).id).unwrap();
     parent.status = SandboxStatus::Paused;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
     parent.validate().unwrap();
     parent.clone()
@@ -25,7 +25,7 @@ fn workspace_request(name: &str) -> WorkspaceAdmission {
     value.name = name.into();
     value.path = format!("/home/cma/{name}");
     value.status = WorkspaceStatus::Preparing;
-    value.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    value.work = WorkspaceWorkState::pending(NOW.into());
     value.resolved_commit = None;
     value.ready_at = None;
     WorkspaceAdmission {
