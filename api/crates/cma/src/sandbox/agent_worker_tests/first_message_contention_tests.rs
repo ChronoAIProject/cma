@@ -52,64 +52,26 @@ impl StartupControl {
 pub(in crate::sandbox) mod scoped_startup {
     use super::*;
     use crate::agent_manager::shard_router::DispatchRouting;
-    use crate::sandbox::agent_worker::support::effects::{
-        AgentOperationClaim, AgentPurgePlan, ScopedAgentControls, ScopedAgentOperations,
-    };
+    use crate::sandbox::agent_worker::support::effects::{AgentPurgePlan, ScopedAgentOperations};
     use crate::sandbox::agent_worker::support::lifecycle_failure::{
         AgentStartupWriteCustody, AgentStartupWrites,
     };
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Phase};
     use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof, RollbackCause,
+        Confirmed, OperationContext, QuiescenceProof, RollbackCause,
     };
     use crate::store::agent_ownership::MongoAgentOwnership;
     use layer2_core::agent_ownership::{
-        AgentPlacementTarget, Authority, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
-        PROTOCOL_VERSION,
+        AgentPlacementTarget, Authority, Member, OwnershipCoordinator, PROTOCOL_VERSION,
     };
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
     use mongodb::bson::Document;
-    use std::collections::BTreeSet;
 
     const MEMBER: &str = "fixture-member";
 
     struct StartupOnly;
-
-    #[async_trait::async_trait]
-    impl ScopedAgentControls for StartupOnly {
-        async fn due_control_in(
-            &self,
-            _: &WorkScope<'_>,
-            _: SystemTime,
-            _: u16,
-            _: &BTreeSet<AgentId>,
-        ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-            Ok(Vec::new())
-        }
-
-        async fn claim_control_in(
-            &self,
-            _: &WorkScope<'_>,
-            _: &ScopedCandidate<AgentId>,
-            _: SystemTime,
-            _: Option<u64>,
-        ) -> Result<Option<AgentOperationClaim>, SandboxStoreError> {
-            panic!("startup qualification must not execute a control claim")
-        }
-
-        async fn confirm_claim(
-            &self,
-            _: &AgentOperationClaim,
-        ) -> Result<Confirmed<()>, SandboxStoreError> {
-            panic!("startup qualification has no control operation")
-        }
-
-        async fn run_control(&self, _: &AgentOperationClaim) -> Result<Outcome, ExecError> {
-            panic!("startup qualification has no control operation")
-        }
-    }
 
     #[async_trait::async_trait]
     impl AgentStartupWriteCustody for StartupOnly {
@@ -221,7 +183,7 @@ pub(in crate::sandbox) mod scoped_startup {
                 .worker
                 .install_scoped_operations(
                     ScopedAgentOperations {
-                        controls: Arc::new(StartupOnly),
+                        controls: harness.worker.mongo_controls(store.clone()),
                         connections: harness.worker.scoped_connections(store),
                     },
                     AgentStartupWrites::new(
