@@ -28,9 +28,16 @@ fn custom_runtime_retains_source_until_verified_publication_across_restart() {
         .unwrap());
     admit(&mut value, 'b');
     suspend(&mut value);
+    let pending = value.clone();
     let pending_record = serde_json::to_value(&value).unwrap();
     value = serde_json::from_value(pending_record).unwrap();
+    value.hydrate_operation_lease(pending.operation_lease().cloned());
+    value
+        .lifecycle
+        .rollback_image
+        .clone_from(&pending.lifecycle.rollback_image);
     value.validate().unwrap();
+    assert_eq!(value, pending);
     assert_eq!(
         value.custom_runtime_image_for_binding().unwrap(),
         Some(image('a').as_str())
@@ -63,15 +70,43 @@ fn custom_runtime_retains_source_until_verified_publication_across_restart() {
 fn custom_runtime_paused_migration_returns_to_pause_and_resumes_new_pin() {
     let mut value = custom();
     pause(&mut value);
+    let original = value.clone();
     queue(&mut value, 'b', "migration-1");
+    let revive = lease(
+        value.operation_lease(),
+        "revive-before-custom-update",
+        MajorOpKind::ReviveSandbox,
+        NOW,
+    );
+    value
+        .begin_revive(
+            SandboxReviveCause::ExplicitRequest,
+            NOW.into(),
+            revive.clone(),
+        )
+        .unwrap();
+    assert_eq!(value.in_flight_operation(), Some(&revive));
+    assert!(value.admitted_runtime_update_target().is_none());
+    provision(&mut value, 'a');
+    finish(&mut value);
+    assert_eq!(value.status, SandboxStatus::Active);
+    assert_eq!(
+        value.effective_custom_runtime_image(),
+        Some(image('a').as_str())
+    );
     admit(&mut value, 'b');
+    let update = value.in_flight_operation().unwrap().clone();
+    assert!(update.op_fence > revive.op_fence);
+    assert_ne!(update.op_id, revive.op_id);
+    suspend(&mut value);
     provision(&mut value, 'b');
     finish(&mut value);
-    assert_eq!(value.status, SandboxStatus::Pausing);
-    suspend(&mut value);
-    step(&mut value, |v, f| {
-        v.publish_lifecycle_paused(HOLDER, f, NOW.into())
-    });
+    assert_eq!(value.status, SandboxStatus::Active);
+    assert_eq!(value.lifecycle.home, original.lifecycle.home);
+    let updated = value.runtime.clone().unwrap();
+    pause(&mut value);
+    assert_eq!(value.status, SandboxStatus::Paused);
+    assert!(value.operation_lease().unwrap().op_fence > update.op_fence);
     let revive = lease(
         value.operation_lease(),
         "revive-custom-runtime",
@@ -83,17 +118,18 @@ fn custom_runtime_paused_migration_returns_to_pause_and_resumes_new_pin() {
         .unwrap();
     assert_eq!(value.admitted_runtime_update_target(), None);
     assert!(value.pending_followup_update().is_none());
-    crate::sandbox::runtime_update_lifecycle_tests::provision(&mut value);
-    value.lifecycle.cancel_operation();
-    value
-        .transition(SandboxStatus::Active, NOW.into(), None)
-        .unwrap();
-    value.validate().unwrap();
+    provision(&mut value, 'b');
+    finish(&mut value);
     assert_eq!(
         value.effective_custom_runtime_image(),
         Some(image('b').as_str())
     );
-    assert_eq!(value.runtime.as_ref().unwrap().runtime_version, image('b'));
+    let resumed = value.runtime.as_ref().unwrap();
+    assert_eq!(resumed.runtime_version, image('b'));
+    assert_eq!(resumed.runtime_id, updated.runtime_id);
+    assert!(resumed.provision_generation > updated.provision_generation);
+    assert_ne!(resumed.boot_id, updated.boot_id);
+    assert_eq!(value.lifecycle.home, original.lifecycle.home);
 }
 
 #[test]

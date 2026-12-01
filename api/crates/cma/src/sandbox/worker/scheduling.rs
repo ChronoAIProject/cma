@@ -5,6 +5,7 @@ use super::{SandboxReceiverCustody, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
 use crate::store::MongoSandboxStore;
+use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -284,7 +285,15 @@ impl SandboxWorker {
         Ok(())
     }
 
-    pub(crate) async fn run_due_in(
+    pub(crate) fn run_due_in<'a>(
+        &'a self,
+        now: SystemTime,
+        routing: &'a DispatchRouting,
+    ) -> BoxFuture<'a, Result<usize, SandboxStoreError>> {
+        Box::pin(self.run_scoped_sweep(now, routing))
+    }
+
+    async fn run_scoped_sweep(
         &self,
         now: SystemTime,
         routing: &DispatchRouting,
