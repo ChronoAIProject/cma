@@ -13,7 +13,7 @@ use layer2_core::sandbox::{
 use layer3_adapter::*;
 use std::time::Duration;
 
-fn parent() -> Sandbox {
+pub(super) fn parent() -> Sandbox {
     let mut sandbox = active_sandbox("sbx_background_checkpoint");
     sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
     sandbox.lifecycle.home = Some(Box::new(retained_home(&sandbox.id, "home-uid")));
@@ -43,7 +43,7 @@ fn retained_home(id: &SandboxId, storage_generation: &str) -> SandboxHome {
     home
 }
 
-fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
+pub(super) fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
     SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(current),
         appended_at: next.updated_at.clone(),
@@ -54,7 +54,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
     }
 }
 
-fn propose_export(current: &Sandbox, agent: &Agent) -> Sandbox {
+pub(super) fn propose_export(current: &Sandbox, agent: &Agent) -> Sandbox {
     let epoch = current.next_checkpoint_epoch().unwrap();
     let plan = SandboxBackgroundCheckpointPlan {
         snapshot: HomeSnapshotRequest {

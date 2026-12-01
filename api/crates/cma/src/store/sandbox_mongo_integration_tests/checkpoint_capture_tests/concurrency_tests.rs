@@ -1,3 +1,6 @@
+use super::super::background_checkpoint_tests::{
+    mutation as export_mutation, parent as export_parent, propose_export,
+};
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 
@@ -256,4 +259,62 @@ async fn disable_failpoint(admin: &Client) {
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .expect("disable failpoint before assertions");
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn generic_sandbox_saves_cannot_create_or_erase_offline_export_custody() {
+    let (client, name) = database("offline_export_generic_guard").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let parent = export_parent();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let agent = ready_agent(&parent, "agt_export_generic_guard");
+    insert_agent(&store, &agent, NOW).await;
+    let current = propose_export(&parent, &agent);
+    assert_generic_save_rejected(&store, &parent, current.clone()).await;
+    store
+        .commit_sandbox_lifecycle(export_mutation(&parent, current.clone()))
+        .await
+        .unwrap();
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(
+        peer.get_sandbox(&current.id).await.unwrap().as_ref(),
+        Some(&current)
+    );
+    let mut erased = current.clone();
+    erased.lifecycle.background_checkpoint = None;
+    erased.revision += 1;
+    assert_generic_save_rejected(&peer, &current, erased).await;
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn assert_generic_save_rejected(store: &MongoSandboxStore, current: &Sandbox, next: Sandbox) {
+    let events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
+    assert_eq!(
+        store.save_sandbox(current.revision, next.clone()).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store
+            .commit(SandboxTransaction::SaveSandboxAndAppend {
+                command_revival: None,
+                released_runtime: None,
+                expected_revision: current.revision,
+                sandbox: Box::new(next),
+                event_at: NOW.into(),
+                event: SandboxEventKind::CheckpointSealed {
+                    object_reference: "fixture-checkpoint".into(),
+                },
+            })
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&current.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&current.id, 0, 10).await.unwrap(),
+        events
+    );
 }

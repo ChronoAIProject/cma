@@ -104,11 +104,20 @@ async fn runtime_writer_claims_require_persisted_parent_authority() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn checkpoint_capture_begin_requires_every_agent_log_to_match_its_head() {
-    let (client, name) = database("capture_log_integrity").await;
+async fn retained_runtime_assessment_requires_every_agent_log_to_match_its_head() {
+    let (client, name) = database("retained_home_log_integrity").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
     for missing in [true, false] {
-        let (parent, _, agent) = capture_fixture(&store, &format!("log_{missing}")).await;
+        let (parent, workspace, agent) = capture_fixture(&store, &format!("log_{missing}")).await;
+        let before = store
+            .retained_runtime_recovery_snapshot(&parent.id)
+            .await
+            .unwrap();
+        assert_eq!(before.sandbox, parent);
+        assert_eq!(before.agents, vec![agent.clone()]);
+        assert_eq!(before.workspaces, vec![workspace]);
+        let tail = store.agent_log_entry(&agent.id, 1).await.unwrap().unwrap();
         if missing {
             store
                 .agent_log
@@ -131,20 +140,41 @@ async fn checkpoint_capture_begin_requires_every_agent_log_to_match_its_head() {
                 .await
                 .unwrap();
         }
-        assert_eq!(
-            store.commit_sandbox_lifecycle(begin(&parent)).await,
+        assert!(matches!(
+            peer.retained_runtime_recovery_snapshot(&parent.id).await,
             Err(SandboxStoreError::SequenceConflict)
-        );
+        ));
         assert_eq!(
             store.get_sandbox(&parent.id).await.unwrap(),
             Some(parent.clone())
         );
-        assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap(),
+            Some(agent.clone())
+        );
         assert!(store
             .sandbox_events(&parent.id, 0, 10)
             .await
             .unwrap()
             .is_empty());
+        if missing {
+            store
+                .agent_log
+                .insert_one(crate::store::agent_log::log_document(&tail).unwrap())
+                .await
+                .unwrap();
+        } else {
+            store
+                .agent_log
+                .delete_one(doc! {"agent_id": agent.id.as_str(), "seq": 2_i64})
+                .await
+                .unwrap();
+        }
+        let repaired = peer
+            .retained_runtime_recovery_snapshot(&parent.id)
+            .await
+            .unwrap();
+        assert_eq!(repaired, before);
     }
     client.database(&name).drop().await.unwrap();
 }
@@ -417,55 +447,4 @@ async fn checkpoint_capture_begin_refuses_pending_and_expired_child_writer_work(
             .is_empty());
     }
     client.database(&name).drop().await.unwrap();
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn generic_sandbox_saves_cannot_create_or_erase_checkpoint_capture_debt() {
-    let (client, name) = database("capture_generic_guard").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let (parent, _, _) = capture_fixture(&store, "generic_guard").await;
-    let request = begin(&parent);
-    assert_generic_save_rejected(&store, &parent, request.sandbox.clone()).await;
-    store
-        .commit_sandbox_lifecycle(request.clone())
-        .await
-        .unwrap();
-    let current = request.sandbox;
-    let mut erased = current.clone();
-    erased.lifecycle.checkpoint_capture = None;
-    erased.revision += 1;
-    assert_generic_save_rejected(&store, &current, erased).await;
-    client.database(&name).drop().await.unwrap();
-}
-
-async fn assert_generic_save_rejected(store: &MongoSandboxStore, current: &Sandbox, next: Sandbox) {
-    let events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
-    assert_eq!(
-        store.save_sandbox(current.revision, next.clone()).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: current.revision,
-                sandbox: Box::new(next),
-                event_at: NOW.into(),
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation
-                },
-            })
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        store.get_sandbox(&current.id).await.unwrap(),
-        Some(current.clone())
-    );
-    assert_eq!(
-        store.sandbox_events(&current.id, 0, 10).await.unwrap(),
-        events
-    );
 }
