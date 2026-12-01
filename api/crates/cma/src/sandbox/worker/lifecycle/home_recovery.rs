@@ -6,8 +6,8 @@ use layer3_adapter::{
     RetainedStartupPolicyControl, RuntimeHandle, RuntimeStatus, RuntimeStatusRequest,
 };
 
+use super::super::support::{adapter_failure, WorkerFailure};
 use super::super::SandboxWorker;
-use super::super::support::{WorkerFailure, adapter_failure};
 use super::support::{lifecycle_lease, model_error};
 
 impl SandboxWorker {

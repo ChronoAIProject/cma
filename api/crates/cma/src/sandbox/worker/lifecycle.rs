@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
     Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxPausePhase,
     SandboxRevivePhase,
 };
-use layer3_adapter::{InspectionAdmission, reopen_diagnostics};
+use layer3_adapter::{reopen_diagnostics, InspectionAdmission};
 
 use super::SandboxWorker;
 

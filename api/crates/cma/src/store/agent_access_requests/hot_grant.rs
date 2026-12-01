@@ -2,7 +2,7 @@
 use super::grant::retained_lifecycle_lease;
 use super::*;
 use crate::store::sandbox_events::{
-    TransactionEventError, append_in_transaction, validate_in_transaction,
+    append_in_transaction, validate_in_transaction, TransactionEventError,
 };
 use crate::store::sandbox_mongo::{signed, unsigned};
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
