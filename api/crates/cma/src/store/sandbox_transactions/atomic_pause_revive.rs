@@ -322,7 +322,6 @@ impl MongoSandboxStore {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::agent_commands::binding::{CommandReviveOperation, ReviveSettlement};
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::outbox_debts::{
             CredentialTarget, DebtResource, DebtWriter, Origin, PendingIntent, WriterError,
         };
@@ -330,7 +329,6 @@ impl MongoSandboxStore {
         use crate::store::sandbox_transactions::ReviveIssuanceDisposition;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
-        use layer2_core::sandbox::AgentStatus;
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
@@ -405,26 +403,11 @@ impl MongoSandboxStore {
                     next.validate().map_err(|error| corrupt(error.to_string()))?;
                 }
             }
-            let agents = load_sandbox_agents(self, &previous.id, &mut session)
-                .await
-                .map_err(|error| match error {
-                    LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                    LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-                })?;
-            if agents.iter().any(|agent| {
-                agent.sandbox_id != previous.id
-                    || agent.owner != previous.owner
-                    || (agent.status.is_live() && agent.status != AgentStatus::Paused)
-            }) {
-                return Err(conflict());
-            }
+            let agents = self.read_paused_revive_agents(&previous, &mut session).await?;
             let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
             fields.insert("op_revive_rollback_sha256", proof_sha256);
             fields.remove("pending_followup_update");
-            let paused_agents = agents
-                .iter()
-                .filter(|agent| agent.status == AgentStatus::Paused)
-                .map(|agent| agent.id.as_str())
+            let paused_agents = agents.iter().map(|agent| agent.id.as_str())
                 .collect::<Vec<_>>();
             let event = SandboxEventKind::StatusChanged {
                 from: previous.status,
@@ -476,10 +459,7 @@ impl MongoSandboxStore {
                         error => corrupt(error.to_string()),
                     })?;
             }
-            for agent in agents
-                .iter()
-                .filter(|agent| agent.status == AgentStatus::Paused)
-            {
+            for agent in &agents {
                 self.settle_revive(
                     &mut session,
                     CommandReviveOperation {
@@ -554,12 +534,11 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
     ) -> Result<Option<RetainedReviveInputs>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::sandbox_mongo::start_transaction;
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
         use crate::store::worktrees::read_worktree;
-        use layer2_core::sandbox::{AgentStatus, WorktreeStatus};
+        use layer2_core::sandbox::WorktreeStatus;
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
@@ -634,20 +613,11 @@ impl MongoSandboxStore {
                         .await?
                 }
             };
-            let agents = load_sandbox_agents(self, &sandbox.id, &mut session)
-                .await
-                .map_err(|error| match error {
-                    LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                    LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-                })?;
-            let mut slots = Vec::new();
-            for agent in agents
-                .into_iter()
-                .filter(|agent| agent.status == AgentStatus::Paused)
-            {
-                if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
-                    return Err(conflict());
-                }
+            let agents = self
+                .read_paused_revive_agents(&sandbox, &mut session)
+                .await?;
+            let mut slots = Vec::with_capacity(agents.len());
+            for agent in agents {
                 let row = self
                     .worktrees
                     .find_one(doc! {
@@ -680,6 +650,43 @@ impl MongoSandboxStore {
         .await;
         session.abort_guarded().await.map_err(db_unavailable)?;
         captured.map_err(domain_error)
+    }
+
+    async fn read_paused_revive_agents(
+        &self,
+        sandbox: &Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<Vec<Agent>, ApplyError> {
+        use crate::store::agents::read_agent;
+        use layer2_core::sandbox::{store::MAX_SANDBOX_LIFECYCLE_AGENTS, AgentStatus};
+
+        let mut cursor = self
+            .agents
+            .find(doc! {
+                "sandbox_id": sandbox.id.as_str(),
+                "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+            })
+            .sort(doc! {"_id": 1})
+            .limit(MAX_SANDBOX_LIFECYCLE_AGENTS as i64 + 1)
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let mut agents = Vec::new();
+        while let Some(row) = cursor.next(&mut *session).await {
+            let row = row.map_err(ApplyError::Driver)?;
+            if agents.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
+                return Err(corrupt("too many Agents for retained Revive".into()));
+            }
+            let agent = read_agent(&row).map_err(ApplyError::Domain)?;
+            if agent.sandbox_id != sandbox.id
+                || agent.owner != sandbox.owner
+                || agent.status != AgentStatus::Paused
+            {
+                return Err(conflict());
+            }
+            agents.push(agent);
+        }
+        Ok(agents)
     }
 
     /// Stage the parent of Op 6 in the session used to settle its children.
