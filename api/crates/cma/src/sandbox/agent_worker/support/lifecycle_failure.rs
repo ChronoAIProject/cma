@@ -12,7 +12,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
 use cma_am_mongo_primitives::transactions::{
-    commit_with, CommitFailure, CommitOperation, CommitResolution,
+    commit_with, is_transient, CommitFailure, CommitOperation, CommitResolution,
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::execution_authority;
@@ -253,7 +253,7 @@ impl ScopedTimeout<'_> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        let confirmed = transition_with_fence_where(
+        let transition = transition_with_fence_where(
             &self.writes.agents,
             session,
             ctx.resource_id(),
@@ -262,16 +262,29 @@ impl ScopedTimeout<'_> {
             predicate,
             mutation,
         )
-        .await
-        .map(Confirmed::from)
-        .map_err(write_guard_error)?;
+        .await;
+        let confirmed = match transition {
+            Err(GuardedWriteError::Mongo(error)) if is_transient(&error) => {
+                return Err(SandboxStoreError::Conflict);
+            }
+            result => result.map(Confirmed::from).map_err(write_guard_error)?,
+        };
         if confirmed != Confirmed::Applied(()) {
             return Ok(confirmed);
         }
         match commit_with(&mut StartupCommit(session)).await {
             CommitResolution::Committed => Ok(confirmed),
             CommitResolution::Retry(_) => Err(SandboxStoreError::Conflict),
-            CommitResolution::Unknown(error) => self.reconcile_update(ctx, witness, error).await,
+            CommitResolution::Unknown(error) => {
+                tracing::debug!(
+                    agent_id = ctx.resource_id(),
+                    fence = ctx.lease.op_fence,
+                    unknown_commit_label =
+                        error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT),
+                    "Agent startup write needs durable readback"
+                );
+                self.reconcile_update(ctx, witness).await
+            }
             CommitResolution::Failed(error) => Err(write_unavailable(error)),
         }
     }
@@ -280,7 +293,6 @@ impl ScopedTimeout<'_> {
         &self,
         context: &OperationContext,
         witness: Document,
-        commit_error: mongodb::error::Error,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let mut session = self.writes.begin().await?;
         let result = async {
@@ -317,20 +329,14 @@ impl ScopedTimeout<'_> {
                 .map_err(write_unavailable)?;
             observed
                 .map(|_| Confirmed::Replayed(()))
-                .ok_or_else(|| write_unavailable(commit_error))
+                .ok_or_else(unconfirmed_startup_write)
         }
         .await;
         if matches!(&result, Ok(Confirmed::Replayed(()))) {
             // Snapshot proof must be backed by the majority commit of the
             // read-only transaction before a subsequent effect can use it.
-            return match commit_with(&mut StartupCommit(&mut session)).await {
-                CommitResolution::Committed if (self.scope_is_current)() => result,
-                CommitResolution::Committed => Ok(Confirmed::Superseded),
-                CommitResolution::Retry(_) => Err(SandboxStoreError::Conflict),
-                CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
-                    Err(write_unavailable(error))
-                }
-            };
+            let commit = commit_with(&mut StartupCommit(&mut session)).await;
+            return confirm_startup_readback(commit, (self.scope_is_current)());
         }
         session
             .abort_transaction()
@@ -436,6 +442,25 @@ impl ScopedTimeout<'_> {
             .custody
             .publish_failed_startup(self.claim, context, &proof, cause, self.scope_is_current)
             .await
+    }
+}
+
+fn unconfirmed_startup_write() -> SandboxStoreError {
+    SandboxStoreError::Unavailable("Agent startup write outcome is unconfirmed".into())
+}
+
+pub(in crate::sandbox) fn confirm_startup_readback(
+    commit: CommitResolution<mongodb::error::Error>,
+    scope_is_current: bool,
+) -> Result<Confirmed<()>, SandboxStoreError> {
+    match commit {
+        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(())),
+        CommitResolution::Committed => Ok(Confirmed::Superseded),
+        // A failed readback cannot prove that the original write aborted,
+        // even when the readback itself is safe to retry.
+        CommitResolution::Retry(_) | CommitResolution::Unknown(_) | CommitResolution::Failed(_) => {
+            Err(unconfirmed_startup_write())
+        }
     }
 }
 

@@ -1,8 +1,10 @@
 use super::*;
 use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
+use crate::sandbox::agent_worker::support::lifecycle_failure::confirm_startup_readback;
 use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, OperationResource, QuiescenceTarget,
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
 };
+use cma_am_mongo_primitives::transactions::CommitResolution;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteReceipt, OpenAgentCompleteResponse,
@@ -10,6 +12,29 @@ use layer3_adapter::wire::v4::{
     WorktreeTarget,
 };
 use layer3_adapter::{AgentSlot, ConversationId};
+
+#[test]
+fn startup_write_readback_requires_a_committed_witness_under_current_scope() {
+    assert_eq!(
+        confirm_startup_readback(CommitResolution::Committed, true),
+        Ok(Confirmed::Replayed(()))
+    );
+    assert_eq!(
+        confirm_startup_readback(CommitResolution::Committed, false),
+        Ok(Confirmed::Superseded)
+    );
+    let error = || mongodb::error::Error::custom("fixture readback error");
+    for resolution in [
+        CommitResolution::Retry(error()),
+        CommitResolution::Unknown(error()),
+        CommitResolution::Failed(error()),
+    ] {
+        assert!(matches!(
+            confirm_startup_readback(resolution, true),
+            Err(SandboxStoreError::Unavailable(_))
+        ));
+    }
+}
 
 fn scoped_start_claim() -> AgentOperationClaim {
     AgentOperationClaim {
