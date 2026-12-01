@@ -1,12 +1,17 @@
-//! Count actual complete-log Mongo finds through the real worker/store paths.
+//! Count complete-log Mongo reads through the fenced Agent control writer.
 use super::*;
-use crate::sandbox::agent_worker::WorkerFailure;
-use layer2_core::sandbox::store::{
-    plan_agent_cleanup_capacity_retry, plan_agent_marked_cleanup_capacity_retry, AgentWorkMutation,
-    SandboxStoreError,
+use crate::agent_manager::shard_router::DispatchRouting;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::{
+    admit_delete, ScopedDeleteFixture,
 };
+use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::agent_ownership::{AgentPlacementTarget, Authority};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{AgentLogStore as _, AgentStopRequest, SandboxStoreError};
 use mongodb::{
-    event::{command::CommandEvent, EventHandler},
+    event::{cmap::CmapEvent, command::CommandEvent, EventHandler},
     options::ClientOptions,
 };
 
@@ -14,22 +19,42 @@ mod races;
 mod transactions;
 mod work_retry_policy_tests;
 
-struct Fixture {
-    client: Client,
-    name: String,
-    h: Harness<MongoSandboxStore>,
+#[derive(Clone)]
+pub(super) struct Claim {
+    pub(super) agent: Agent,
+    pub(super) lease: ActiveOpLease,
+    authority: Arc<Authority>,
+    pub(super) tail: AgentLogEntry,
+}
+
+pub(super) struct Fixture {
+    pub(super) client: Client,
+    pub(super) name: String,
+    pub(super) scope: ScopedDeleteFixture,
     scans: Arc<AtomicUsize>,
     app: String,
 }
+
 impl Fixture {
-    async fn new() -> Self {
-        let app = format!("cma-marked-retry-{}", uuid::Uuid::new_v4().simple());
+    pub(super) async fn new() -> Self {
+        Self::with_checkouts(None).await
+    }
+
+    pub(super) async fn with_checkouts(checkouts: Option<Arc<AtomicUsize>>) -> Self {
+        let app = format!("cma-control-retry-{}", uuid::Uuid::new_v4().simple());
         let scans = Arc::new(AtomicUsize::new(0));
         let observed = scans.clone();
         let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
             .await
             .unwrap();
         options.app_name = Some(app.clone());
+        if let Some(checkouts) = checkouts {
+            options.cmap_event_handler = Some(EventHandler::callback(move |event| {
+                if matches!(event, CmapEvent::ConnectionCheckedOut(_)) {
+                    checkouts.fetch_add(1, Ordering::SeqCst);
+                }
+            }));
+        }
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             if let CommandEvent::Started(event) = event {
                 if event.command_name == "find"
@@ -45,219 +70,183 @@ impl Fixture {
                 }
             }
         }));
-        let (client, name, h) = fixture_with_client(Client::with_options(options).unwrap()).await;
+        let client = Client::with_options(options).unwrap();
+        let scope = ScopedDeleteFixture::with_client(client.clone(), None).await;
+        let name = scope.database.name().to_owned();
         Self {
             client,
             name,
-            h,
+            scope,
             scans,
             app,
         }
     }
+
     fn reset_scans(&self) {
         self.scans.store(0, Ordering::SeqCst);
     }
+
     fn scans(&self) -> usize {
         self.scans.load(Ordering::SeqCst)
     }
-    async fn pending(&self, step: AgentWorkStep) -> Agent {
-        let agent = self.h.admit("marked-retry", vec![]).await;
-        for _ in 0..5 {
-            self.h.run(&agent.id, SystemTime::now()).await;
-        }
-        let ready = self.h.stored(&agent.id).await;
-        self.h
-            .store
-            .schedule_agent_stop(layer2_core::sandbox::store::AgentStopRequest {
-                target: AgentControlTarget::from(&ready),
-                reason: AgentStopReason::Owner,
-                requested_at: rfc3339_at(SystemTime::now()),
+
+    pub(super) async fn pending(&self, kind: MajorOpKind) -> Agent {
+        let agent = match kind {
+            MajorOpKind::StopAgent => pending_stop(&self.scope, "numbered-retry-stop").await,
+            MajorOpKind::DeleteAgent => admit_delete(&self.scope, "numbered-retry-delete").await,
+            _ => panic!("fixture requires an admitted Agent control"),
+        };
+        fill_history(&self.client, &self.name, &self.scope.harness, &agent.id).await
+    }
+
+    pub(super) async fn claim(&self, id: &AgentId) -> Claim {
+        let candidate = self.scope.candidate(id).await;
+        let routing = DispatchRouting::fixture();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = placement.work_scope().unwrap();
+        let authority = self
+            .scope
+            .coordinator
+            .acquire_target(&AgentPlacementTarget {
+                agent_id: candidate.id.clone(),
+                sandbox_id: candidate.sandbox_id.clone(),
             })
             .await
+            .unwrap()
             .unwrap();
-        self.h.run(&agent.id, SystemTime::now()).await;
-        if step != AgentWorkStep::CloseProcess {
-            for _ in 0..2 {
-                self.h.run(&agent.id, SystemTime::now()).await;
-            }
-            let stopped = self.h.stored(&agent.id).await;
-            self.h
-                .store
-                .schedule_agent_delete(AgentDeleteRequest {
-                    target: AgentControlTarget::from(&stopped),
-                    requested_at: rfc3339_at(SystemTime::now()),
-                })
-                .await
-                .unwrap();
-            for _ in 0..match step {
-                AgentWorkStep::RemoveHome => 1,
-                AgentWorkStep::RemoveWorktree => 2,
-                _ => 0,
-            } {
-                self.h.run(&agent.id, SystemTime::now()).await;
-            }
+        let store = &self.scope.harness.store;
+        let (agent, _, _, _, lease, _, _) = authority
+            .run(store.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let tail = store
+            .agent_log_entry(id, agent.conversation.last_seq)
+            .await
+            .unwrap()
+            .unwrap();
+        Claim {
+            agent,
+            lease,
+            authority,
+            tail,
         }
-        let pending = fill_history(&self.client, &self.name, &self.h, &agent.id).await;
-        assert_eq!(pending.work.step, step);
-        pending
     }
-    async fn claim(&self, id: &AgentId, at: SystemTime) -> Agent {
-        self.h
-            .store
-            .claim_agent_work(
-                id,
-                "agent-worker",
-                rfc3339_at(at),
-                rfc3339_at(at + Duration::from_secs(18 * 60)),
+
+    pub(super) async fn retry(
+        &self,
+        store: &MongoSandboxStore,
+        claim: &Claim,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        claim
+            .authority
+            .run(store.retry_scoped_agent_control(
+                &claim.agent,
+                &claim.lease,
+                Some(&claim.tail),
+                "agent_cleanup_receiver_unavailable",
+                Duration::from_secs(30),
+            ))
+            .await
+            .unwrap()
+    }
+
+    async fn marked_claim(&self) -> Claim {
+        let initial = self.pending(MajorOpKind::StopAgent).await;
+        let first = self.claim(&initial.id).await;
+        assert_eq!(
+            self.retry(&self.scope.harness.store, &first).await.unwrap(),
+            TransitionOutcome::Applied
+        );
+        make_retry_due(&self.scope, &initial.id).await;
+        self.claim(&initial.id).await
+    }
+
+    pub(super) async fn cleanup(self) {
+        self.scope.database.drop().await.unwrap();
+    }
+}
+
+pub(super) async fn pending_stop(scope: &ScopedDeleteFixture, key: &str) -> Agent {
+    let h = &scope.harness;
+    let admitted = h.admit(key, vec![]).await;
+    let candidate = scope.candidate(&admitted.id).await;
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = h.stored(&admitted.id).await;
+    h.store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap()
+        .into_agent()
+}
+
+// Move the fixture clock past the due time and custody expiry without sleeping.
+pub(super) async fn make_retry_due(scope: &ScopedDeleteFixture, id: &AgentId) {
+    let row = scope.row(id).await;
+    assert_eq!(
+        scope
+            .database
+            .collection::<Document>("agents")
+            .update_one(
+                doc! {"_id": id.as_str(), "revision": row.get_i64("revision").unwrap()},
+                doc! {"$set": {"work_ready_at": "1970-01-01T00:00:00Z",
+                "record.work.ready_at": "1970-01-01T00:00:00Z", "op_lease.lease_until_ms": 0_i64}},
             )
             .await
             .unwrap()
-            .unwrap()
-    }
-    async fn fail(&self, claimed: &Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let result = self
-            .h
-            .worker
-            .handle_failure(
-                claimed.clone(),
-                WorkerFailure::retryable("agent_cleanup_unavailable", "fixture operation failed"),
-                now,
-            )
-            .await;
-        self.h
-            .worker
-            .finish_capacity_attempt(claimed, result, now + started.elapsed())
-            .await
-    }
-    async fn marked_claim(&self) -> (Agent, SystemTime) {
-        let initial = self.pending(AgentWorkStep::CloseProcess).await;
-        let now = SystemTime::now();
-        let claimed = self.claim(&initial.id, now).await;
-        self.fail(&claimed, now).await.unwrap();
-        let saved = self.h.stored(&initial.id).await;
-        let now = due(&saved);
-        (self.claim(&initial.id, now).await, now)
-    }
-    async fn selected(&self, current: &Agent, now: SystemTime) -> AgentWorkMutation {
-        let tail = self
-            .h
-            .store
-            .agent_log_entry(&current.id, current.conversation.last_seq)
-            .await
-            .unwrap();
-        plan_agent_marked_cleanup_capacity_retry(
-            current,
-            tail.as_ref(),
-            "agent-worker",
-            current.work.lease.as_ref().unwrap().fence,
-            &rfc3339_at(now),
-            &rfc3339_at(now + Duration::from_secs(30)),
-        )
-        .unwrap()
-        .unwrap()
-    }
-    async fn cleanup(self) {
-        self.client.database(&self.name).drop().await.unwrap();
-    }
+            .matched_count,
+        1,
+    );
 }
-fn due(agent: &Agent) -> SystemTime {
-    SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(&agent.work.ready_at).unwrap())
-}
+
 fn assert_retry(current: &Agent, saved: &Agent, delay: u64) {
-    assert_eq!(saved.work.step, current.work.step);
     assert_eq!(saved.status, current.status);
+    assert_eq!(saved.revision, current.revision + 1);
     assert_eq!(saved.work.attempts, current.work.attempts + 1);
-    assert_eq!(saved.work.receipts, current.work.receipts);
+    assert_eq!(saved.work.original_open, current.work.original_open);
     assert_eq!(saved.work.cleanup_debt, current.work.cleanup_debt);
     assert_eq!(saved.conversation, current.conversation);
-    assert!(saved.work.lease.is_none());
     assert_eq!(
         layer2_core::seconds_from_rfc3339(&saved.work.ready_at).unwrap()
             - layer2_core::seconds_from_rfc3339(&saved.updated_at).unwrap(),
-        delay
+        delay,
     );
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn marked_failed_cleanup_uses_one_scan_versus_two_in_the_known_abort_control() {
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
+async fn marked_failed_cleanup_keeps_the_selected_retry_to_one_history_scan() {
+    for kind in [MajorOpKind::StopAgent, MajorOpKind::DeleteAgent] {
         let f = Fixture::new().await;
-        let initial = f.pending(step).await;
-        let now = SystemTime::now();
-        let first = f.claim(&initial.id, now).await;
-        f.reset_scans();
-        f.fail(&first, now).await.unwrap();
-        assert_eq!(f.scans(), 2, "first marker {step:?}");
-        let saved = f.h.stored(&initial.id).await;
-        assert_eq!(saved.conversation.last_seq, 10_001);
-        let now = due(&saved);
-        let current = f.claim(&initial.id, now).await;
-        f.reset_scans();
-        f.fail(&current, now).await.unwrap();
-        assert_eq!(f.scans(), 1, "marked repeat {step:?}");
-        let saved = f.h.stored(&initial.id).await;
-        assert_retry(
-            &current,
-            &saved,
-            if step == AgentWorkStep::RemoveWorktree {
-                60
-            } else {
-                30
-            },
-        );
-        // Reproduce the original normal-append/known-abort path on the same
-        // marked state. Both actual transactions retain complete validation.
-        let now = due(&saved);
-        let current = f.claim(&initial.id, now).await;
-        let mut ordinary = plan_agent_cleanup_capacity_retry(
-            &current,
-            None,
-            "agent-worker",
-            current.work.lease.as_ref().unwrap().fence,
-            &rfc3339_at(now),
-            &rfc3339_at(now + Duration::from_secs(30)),
-        )
-        .unwrap();
-        ordinary.agent_logs = vec![AgentLogKind::WorkStepFailed {
-            step,
-            failure: layer2_core::sandbox::TypedFailure {
-                class: "agent_cleanup_unavailable".into(),
-                detail: "fixture operation failed".into(),
-            },
-        }];
-        f.reset_scans();
-        let result = f.h.store.commit_agent_work(ordinary).await;
-        assert_eq!(result, Err(SandboxStoreError::AgentLogCapacityExceeded));
-        f.h.worker
-            .finish_capacity_attempt(&current, result, now)
-            .await
-            .unwrap();
-        assert_eq!(f.scans(), 2, "known-abort control {step:?}");
-        let saved = f.h.stored(&initial.id).await;
-        assert_retry(
-            &current,
-            &saved,
-            if step == AgentWorkStep::RemoveWorktree {
-                120
-            } else {
-                30
-            },
-        );
-        // Recovery still advances the original cleanup step and consumes only
-        // its finite completion reserve. No retry fabricated a receipt.
-        assert!(f.h.worker.run_one(&initial.id, due(&saved)).await.unwrap());
-        let completed = f.h.stored(&initial.id).await;
-        assert_ne!(completed.work.step, step);
-        assert_eq!(completed.work.attempts, 0);
-        assert_eq!(completed.conversation.last_seq, 10_002);
+        let initial = f.pending(kind).await;
+        for delay in [30, 60, 120] {
+            let current = f.claim(&initial.id).await;
+            assert_eq!(current.lease.op_kind, kind);
+            f.reset_scans();
+            assert_eq!(
+                f.retry(&f.scope.harness.store, &current).await.unwrap(),
+                TransitionOutcome::Applied
+            );
+            assert_eq!(f.scans(), 1, "{kind:?}");
+            let saved = f.scope.harness.stored(&initial.id).await;
+            assert_retry(&current.agent, &saved, delay);
+            assert_eq!(saved.conversation.last_seq, 10_000);
+            let row = f.scope.row(&initial.id).await;
+            let retry = row.get_document("agent_control_retry").unwrap();
+            assert_eq!(retry.get_str("operation_id").unwrap(), current.lease.op_id);
+            assert_eq!(retry.get_i64("tail_seq").unwrap(), 10_000);
+            make_retry_due(&f.scope, &initial.id).await;
+        }
+        let candidate = f.scope.candidate(&initial.id).await;
+        assert_eq!(f.scope.run(&candidate).await, ScheduleOutcome::Completed);
+        let completed = f.scope.harness.stored(&initial.id).await;
+        assert!(completed.work.is_settled());
+        assert!(completed.conversation.last_seq > 10_000);
         f.cleanup().await;
     }
 }
@@ -265,28 +254,32 @@ async fn marked_failed_cleanup_uses_one_scan_versus_two_in_the_known_abort_contr
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn real_failed_close_runs_the_selected_retry_without_repeating_diagnostics() {
-    let f = Fixture::new().await;
-    let initial = f.pending(AgentWorkStep::CloseProcess).await;
-    let mut now = SystemTime::now();
-    for attempt in 0..70 {
-        f.h.backend.fail_next(
-            WireOperation::CloseAgent,
-            "runtime_unavailable",
-            "fixture unavailable",
+    let (scope, receiver) = hold::scoped_receiver().await;
+    let initial = pending_stop(&scope, "full-history-stop-receiver-retry").await;
+    let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let initial = fill_history(&client, scope.database.name(), &scope.harness, &initial.id).await;
+    let original = scope.lease(&initial.id).await;
+    let candidate = scope.candidate(&initial.id).await;
+    for attempt in 1..=70 {
+        receiver.refuse(
+            ReceiverEffect::Stop,
+            AdapterError::Unavailable("fixture unavailable".into()),
         );
-        f.reset_scans();
-        assert!(f.h.worker.run_one(&initial.id, now).await.unwrap());
-        assert_eq!(f.scans(), if attempt == 0 { 2 } else { 1 });
-        let saved = f.h.stored(&initial.id).await;
-        assert_eq!(saved.work.attempts, attempt + 1);
-        assert_eq!(saved.work.step, AgentWorkStep::CloseProcess);
-        assert_eq!(saved.conversation.last_seq, 10_001);
-        now = due(&saved);
+        scope.run(&candidate).await;
+        let saved = scope.harness.stored(&initial.id).await;
+        assert_eq!(saved.work.attempts, attempt);
+        assert_eq!(saved.status, AgentStatus::Stopping);
+        assert_eq!(saved.conversation.last_seq, initial.conversation.last_seq);
+        assert_eq!(scope.lease(&initial.id).await.op_id, original.op_id);
+        make_retry_due(&scope, &initial.id).await;
     }
-    assert!(f.h.worker.run_one(&initial.id, now).await.unwrap());
+    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
     assert_eq!(
-        f.h.stored(&initial.id).await.work.step,
-        AgentWorkStep::PublishStopped
+        scope.harness.stored(&initial.id).await.status,
+        AgentStatus::Stopped
     );
-    f.cleanup().await;
+    assert_eq!(receiver.count(ReceiverEffect::Stop), 71);
+    scope.database.drop().await.unwrap();
 }
