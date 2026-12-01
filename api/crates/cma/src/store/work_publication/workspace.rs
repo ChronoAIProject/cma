@@ -27,17 +27,21 @@ pub(in crate::store) async fn claim_operation(
     workspace: &Workspace,
 ) -> Result<bool, ApplyError> {
     let domain = ApplyError::Domain;
-    let holder = &workspace
+    let work = workspace
         .work
         .lease
         .as_ref()
-        .ok_or(domain(SandboxStoreError::Conflict))?
-        .holder;
+        .ok_or(domain(SandboxStoreError::Conflict))?;
+    let holder = &work.holder;
     let id = workspace.id.as_str();
     let row = store
         .workspaces
         .find_one(doc! {"_id": id})
-        .projection(doc! {"op_lease": 1, "claim_time_ms": {"$toLong": "$$NOW"}})
+        .projection(doc! {
+            "op_lease": 1,
+            "workspace_operation_claim": 1,
+            "claim_time_ms": {"$toLong": "$$NOW"},
+        })
         .session(&mut *tx)
         .await
         .map_err(ApplyError::Driver)?
@@ -45,57 +49,80 @@ pub(in crate::store) async fn claim_operation(
     let now = row
         .get_i64("claim_time_ms")
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let Some(value) = row.get("op_lease") else {
-        use crate::store::workspace_admission::commit::legacy_initialize_candidate;
-        if !legacy_initialize_candidate(workspace)
-            || workspace.work.lease.as_ref().map(|lease| lease.fence) != Some(1)
-        {
-            return Ok(false);
+    let (lease, preempt) = match row.get("op_lease") {
+        None => {
+            use crate::store::workspace_admission::commit::legacy_initialize_candidate;
+            if row.contains_key("workspace_operation_claim")
+                || !legacy_initialize_candidate(workspace)
+                || work.fence != 1
+            {
+                return Ok(false);
+            }
+            // A first-ever work claim proves no split preparation was dispatched.
+            let lease = ActiveOpLease::successor(
+                None,
+                format!("workspace:{}:create", workspace.id),
+                MajorOpKind::CreateWorkspace,
+                holder.clone(),
+                now,
+            )
+            .ok_or(domain(SandboxStoreError::Conflict))?;
+            (lease, true)
         }
-        // A first-ever work claim proves no split preparation was dispatched.
-        // Establish the new operation in the same transaction as that claim.
-        let lease = ActiveOpLease::successor(
-            None,
-            format!("workspace:{}:create", workspace.id),
-            MajorOpKind::CreateWorkspace,
-            holder.clone(),
-            now,
-        )
-        .ok_or(domain(SandboxStoreError::Conflict))?;
-        let lease = mongodb::bson::serialize_to_document(&lease)
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        Some(value) => {
+            let incumbent: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone())
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+            let expected_kind = match workspace.status {
+                WorkspaceStatus::Preparing => MajorOpKind::CreateWorkspace,
+                WorkspaceStatus::Removing => MajorOpKind::RemoveWorkspace,
+                _ => return Ok(false),
+            };
+            if incumbent.op_kind != expected_kind {
+                return Ok(false);
+            }
+            if incumbent.lease_until_ms > now {
+                if incumbent.owner_member != *holder
+                    || row.contains_key("workspace_operation_claim")
+                {
+                    return Ok(false);
+                }
+                (incumbent, false)
+            } else {
+                let takeover = if incumbent.owner_member == *holder {
+                    incumbent.reacquire_expired(now)
+                } else {
+                    incumbent.take_over(holder.clone(), now)
+                }
+                .ok_or(domain(SandboxStoreError::Conflict))?;
+                (takeover, true)
+            }
+        }
+    };
+    let mut claim = mongodb::bson::serialize_to_document(&lease)
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let operation = claim.clone();
+    claim.remove("lease_until_ms");
+    claim.insert(
+        "work_fence",
+        signed(work.fence, "Workspace work fence")
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
+    );
+    let update = doc! {"$set": {"workspace_operation_claim": claim}};
+    if preempt {
         return Ok(matches!(
-            preempt_with_fence(&store.workspaces, tx, id, lease, doc! {})
+            preempt_with_fence(&store.workspaces, tx, id, operation, update)
                 .await
                 .map_err(guard_error)?,
-            PreemptionOutcome::Applied { fence: 1 }
+            PreemptionOutcome::Applied { fence } if fence == lease.op_fence
         ));
-    };
-    let incumbent: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let expected_kind = match workspace.status {
-        WorkspaceStatus::Preparing => MajorOpKind::CreateWorkspace,
-        WorkspaceStatus::Removing => MajorOpKind::RemoveWorkspace,
-        _ => return Ok(false),
-    };
-    if incumbent.op_kind != expected_kind {
-        return Ok(false);
     }
-    if incumbent.lease_until_ms > now {
-        return Ok(incumbent.owner_member == *holder);
-    }
-    let takeover = if incumbent.owner_member == *holder {
-        incumbent.reacquire_expired(now)
-    } else {
-        incumbent.take_over(holder.clone(), now)
-    }
-    .ok_or(domain(SandboxStoreError::Conflict))?;
-    let new_lease = mongodb::bson::serialize_to_document(&takeover)
-        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    Ok(matches!(
-        preempt_with_fence(&store.workspaces, tx, id, new_lease, doc!{}).await.map_err(guard_error)?,
-        PreemptionOutcome::Applied { fence } if fence == takeover.op_fence
-    ))
+    let bound = store
+        .workspaces
+        .update_one(doc! {"_id":id}, update)
+        .session(tx)
+        .await
+        .map_err(ApplyError::Driver)?;
+    Ok(bound.matched_count == 1)
 }
 
 pub(in crate::store) enum WorkspaceEffect {
@@ -220,7 +247,10 @@ pub(in crate::store) async fn fence_expired_effect(
                     {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
                 ]},
             }]},
-            doc! {"$set": {"op_lease.phase": "fencing_rollback"}},
+            doc! {"$set": {
+                "op_lease.phase": "fencing_rollback",
+                "workspace_operation_claim.phase": "fencing_rollback",
+            }},
         )
         .write_concern(mongodb::options::WriteConcern::majority())
         .await

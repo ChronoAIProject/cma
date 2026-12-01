@@ -864,3 +864,172 @@ async fn offline_workspace_removal_rejects_changes_to_the_admitted_victim_set() 
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn workspace_renewal_binds_both_leases_to_the_claimed_operation() {
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::store::{
+        WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceWorkerStore,
+    };
+    use mongodb::bson::{doc, Bson};
+    use std::time::{Duration, SystemTime};
+
+    let (client, name, store) = database("workspace_operation_renewal").await;
+    let parent = sandbox(
+        "sbx_operation_renewal",
+        "owner",
+        "renewal",
+        SandboxStatus::Active,
+        "fixture-image",
+    );
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store.sandboxes.update_one(
+        doc! {"_id": parent.id.as_str()},
+        doc! {"$set": {"shard_id": i32::from(layer2_core::sandbox_shard_id(parent.id.as_str()))}},
+    ).await.unwrap();
+    let mut proposed = workspace(&parent);
+    proposed.status = WorkspaceStatus::Preparing;
+    proposed.ready_at = None;
+    proposed.resolved_commit = None;
+    proposed
+        .work
+        .schedule(WorkspaceWorkStep::Prepare, NOW.into());
+    store
+        .admit_workspace(WorkspaceAdmission {
+            binding: None,
+            workspace: proposed.clone(),
+            kind: WorkspaceAdmissionKind::Manual,
+            event_at: NOW.into(),
+        })
+        .await
+        .unwrap();
+
+    let at = |seconds| layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds));
+    let id = doc! {"_id": proposed.id.as_str()};
+    let claim =
+        |holder: &'static str| store.claim_workspace_work(&proposed.id, holder, at(0), at(15));
+    let renew = async |claimed: &Workspace| {
+        store
+            .renew_workspace_authority(claimed, &at(0), &at(15))
+            .await
+    };
+    let read = || async {
+        store
+            .workspaces
+            .find_one(id.clone())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let read_lease = |document: &mongodb::bson::Document| {
+        mongodb::bson::deserialize_from_document::<ActiveOpLease>(
+            document.get_document("op_lease").unwrap().clone(),
+        )
+        .unwrap()
+    };
+    let first = claim("first").await.unwrap().unwrap();
+    let grant = renew(&first).await.unwrap().unwrap();
+    assert!(grant.valid_for <= ActiveOpLease::LEASE_DURATION);
+    let original = read().await;
+    let original_lease = read_lease(&original);
+    let expiry = mongodb::bson::DateTime::parse_rfc3339_str(&grant.expires_at)
+        .unwrap()
+        .timestamp_millis();
+    assert!(expiry <= original_lease.lease_until_ms);
+    assert_eq!(
+        original.get_str("work_lease_expires_at").unwrap(),
+        grant.expires_at
+    );
+    assert_eq!(
+        original
+            .get_document("record")
+            .unwrap()
+            .get_document("work")
+            .unwrap()
+            .get_document("lease")
+            .unwrap()
+            .get_str("expires_at")
+            .unwrap(),
+        grant.expires_at,
+    );
+
+    for (field, invalid) in [
+        ("lease_until_ms", Bson::Int64(0)),
+        ("lease_until_ms", Bson::String("9999-01-01".into())),
+        (
+            "lease_until_ms",
+            Bson::DateTime(mongodb::bson::DateTime::from_millis(i64::MAX)),
+        ),
+        ("deadline_at_ms", Bson::String("9999-01-01".into())),
+        (
+            "op_fence",
+            Bson::Int64(i64::try_from(original_lease.op_fence).unwrap() + 1),
+        ),
+        ("op_id", Bson::String("replacement".into())),
+        ("op_kind", Bson::String("remove_workspace".into())),
+        ("phase", Bson::String("fencing_rollback".into())),
+    ] {
+        let mut forged = original.get_document("op_lease").unwrap().clone();
+        forged.insert(field, invalid);
+        store
+            .workspaces
+            .update_one(id.clone(), doc! {"$set": {"op_lease": forged}})
+            .await
+            .unwrap();
+        let before = read().await;
+        assert_eq!(renew(&first).await.unwrap(), None, "{field}");
+        assert_eq!(read().await, before, "{field} changed an ordinary claim");
+    }
+    store
+        .workspaces
+        .update_one(id.clone(), doc! {"$unset": {"op_lease": ""}})
+        .await
+        .unwrap();
+    let before = read().await;
+    assert_eq!(renew(&first).await.unwrap(), None);
+    assert_eq!(read().await, before);
+
+    // Cross the five-second boundary using persisted expiry rather than a wall-clock sleep.
+    let expire = || async {
+        let mut lease = read().await.get_document("op_lease").unwrap().clone();
+        lease.insert("lease_until_ms", 0_i64);
+        store
+            .workspaces
+            .update_one(
+                id.clone(),
+                doc! {"$set": {
+                    "op_lease": lease,
+                    "work_lease_expires_at": NOW,
+                    "record.work.lease.expires_at": NOW,
+                }},
+            )
+            .await
+            .unwrap();
+    };
+    store
+        .workspaces
+        .update_one(
+            id.clone(),
+            doc! {"$set": {
+                "op_lease": original.get_document("op_lease").unwrap().clone(),
+            }},
+        )
+        .await
+        .unwrap();
+    expire().await;
+    let reacquired = claim("first").await.unwrap().unwrap();
+    let reacquired_lease = read_lease(&read().await);
+    assert!(reacquired_lease.op_fence > original_lease.op_fence);
+    assert_eq!(renew(&first).await.unwrap(), None);
+    assert!(renew(&reacquired).await.unwrap().is_some());
+
+    expire().await;
+    let successor = claim("successor").await.unwrap().unwrap();
+    let successor_lease = read_lease(&read().await);
+    assert!(successor_lease.op_fence > reacquired_lease.op_fence);
+    assert_eq!(successor_lease.originating_fence(), original_lease.op_fence);
+    assert_eq!(renew(&reacquired).await.unwrap(), None);
+    assert!(renew(&successor).await.unwrap().is_some());
+    client.database(&name).drop().await.unwrap();
+}

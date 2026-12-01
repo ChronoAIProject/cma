@@ -356,7 +356,7 @@ pub trait WorkspaceWorkerStore: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{
         InMemorySandboxStore, SandboxStore, WorkspaceAdmissionStore, WorkspaceStore,
     };
@@ -369,7 +369,7 @@ mod tests {
     use crate::WorkspaceProfileId;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
-    fn workspace(parent: &Sandbox, profile: WorkspaceProfileRef) -> Workspace {
+    pub(crate) fn workspace(parent: &Sandbox, profile: WorkspaceProfileRef) -> Workspace {
         Workspace {
             id: WorkspaceId("wks_provisioning".into()),
             sandbox_id: parent.id.clone(),

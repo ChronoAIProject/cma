@@ -418,9 +418,14 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         _now: &str,
         requested_until: &str,
     ) -> Result<Option<String>, SandboxStoreError> {
-        super::work_lease_parent::grant(self, claimed, requested_until, false)
-            .await
-            .map(|grant| grant.map(|grant| grant.expires_at))
+        super::workspace_admission::commit::renew_workspace_claim(
+            self,
+            claimed,
+            requested_until,
+            false,
+        )
+        .await
+        .map(|grant| grant.map(|grant| grant.expires_at))
     }
 
     async fn renew_workspace_authority(
@@ -429,13 +434,13 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         _now: &str,
         requested_until: &str,
     ) -> Result<Option<layer2_core::sandbox::store::WorkLeaseGrant>, SandboxStoreError> {
-        let grant = super::work_lease_parent::grant(self, claimed, requested_until, true).await?;
-        if grant.is_some()
-            && !super::workspace_admission::commit::renew_workspace_operation(self, claimed).await?
-        {
-            return Ok(None);
-        }
-        Ok(grant)
+        super::workspace_admission::commit::renew_workspace_claim(
+            self,
+            claimed,
+            requested_until,
+            true,
+        )
+        .await
     }
 
     async fn claim_workspace_work(
