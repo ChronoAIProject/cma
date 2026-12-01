@@ -23,29 +23,31 @@ impl StartupControl {
             AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
         };
 
-        let target = AgentControlTarget::from(agent);
-        let requested_at = rfc3339_at(SystemTime::now());
-        match self {
-            Self::Stop => fixture
-                .harness
-                .store
-                .schedule_agent_stop(AgentStopRequest {
-                    target,
-                    reason: AgentStopReason::Owner,
-                    requested_at,
-                })
-                .await
-                .unwrap(),
-            Self::Delete => fixture
-                .harness
-                .store
+        let store = &fixture.harness.store;
+        let stopping = store
+            .schedule_agent_stop(AgentStopRequest {
+                target: AgentControlTarget::from(agent),
+                reason: AgentStopReason::Owner,
+                requested_at: rfc3339_at(SystemTime::now()),
+            })
+            .await
+            .unwrap()
+            .into_agent();
+        assert_eq!(stopping.status, AgentStatus::Stopping);
+        assert!(stopping.operation_fence() > agent.operation_fence());
+        if matches!(self, Self::Delete) {
+            // Ready requires Stop admission before Delete can preempt the operation.
+            let deleting = store
                 .schedule_agent_delete(AgentDeleteRequest {
-                    target,
-                    requested_at,
+                    target: AgentControlTarget::from(&stopping),
+                    requested_at: rfc3339_at(SystemTime::now()),
                 })
                 .await
-                .unwrap(),
-        };
+                .unwrap()
+                .into_agent();
+            assert_eq!(deleting.status, AgentStatus::Deleting);
+            assert!(deleting.operation_fence() > stopping.operation_fence());
+        }
     }
 }
 
