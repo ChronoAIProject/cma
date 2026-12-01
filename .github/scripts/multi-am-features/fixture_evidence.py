@@ -32,7 +32,8 @@ def startup_outcomes(raw):
 
 
 CREATION_STATES = {
-    'agent': {'starting', 'ready', 'working', 'waiting_approval', 'paused', 'stopped', 'deleted', 'failed'},
+    'agent': {'starting', 'ready', 'working', 'waiting_approval', 'paused',
+              'stopping', 'stopped', 'restarting', 'deleting', 'deleted', 'failed'},
     'sandbox': {'provisioning', 'active', 'pausing', 'paused', 'reviving',
                 'rotating', 'failed', 'retiring', 'retired'},
     'workspace': {'preparing', 'ready', 'failed', 'removing', 'removed'},

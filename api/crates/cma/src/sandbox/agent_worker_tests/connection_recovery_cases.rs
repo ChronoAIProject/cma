@@ -2,7 +2,6 @@ use super::*;
 
 use super::cleanup_scheduling_tests::ScopedDeleteFixture;
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::sandbox::agent_worker::support::effects::ScopedAgentConnections;
 use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::store::SandboxStoreError;
 
