@@ -12,6 +12,7 @@ use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteErro
 use cma_am_mongo_primitives::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
+use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::execution_authority;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -71,6 +72,35 @@ impl AgentStartupWrites {
             .await
             .map_err(write_unavailable)?;
         Ok(session)
+    }
+
+    pub(super) async fn server_time_ms(
+        &self,
+        claim: &AgentStartupClaim,
+    ) -> Result<Option<i64>, SandboxStoreError> {
+        let fence = i64::try_from(claim.lease.op_fence)
+            .map_err(|_| SandboxStoreError::Corrupt("Agent fence is outside BSON range".into()))?;
+        let mut rows = self
+            .agents
+            .aggregate([
+                doc! {"$match": {
+                    "_id": claim.agent.id.as_str(),
+                    "status": "starting",
+                    "op_lease.op_id": &claim.lease.op_id,
+                    "op_lease.op_fence": fence,
+                }},
+                doc! {"$project": {"_id": 0, "now_ms": {"$toLong": "$$NOW"}}},
+            ])
+            .await
+            .map_err(write_unavailable)?;
+        rows.try_next()
+            .await
+            .map_err(write_unavailable)?
+            .map(|row| {
+                row.get_i64("now_ms")
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+            })
+            .transpose()
     }
 }
 

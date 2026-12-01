@@ -1,6 +1,9 @@
 use std::{
     collections::BTreeSet,
-    sync::OnceLock,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
     time::{Duration, SystemTime},
 };
 
@@ -133,8 +136,6 @@ pub(crate) trait ScopedAgentOperations: Send + Sync {
         claim: &AgentOperationClaim,
     ) -> Result<Confirmed<()>, SandboxStoreError>;
 
-    async fn server_time_ms(&self) -> Result<i64, SandboxStoreError>;
-
     /// Resolve the immutable request under the current startup fence.
     async fn open_plan(&self, claim: &AgentOperationClaim)
         -> Result<AgentOpenPlan, AgentOpenError>;
@@ -264,11 +265,18 @@ impl AgentOperationClaim {
             return Ok(Outcome::StaleFence);
         };
 
-        let server_now = tokio::time::timeout_at(sample_deadline, operations.server_time_ms())
-            .await
-            .map_err(|_| SandboxStoreError::Unavailable("Agent clock read expired".into()))??;
+        let clock_sample = tokio::time::Instant::now();
+        let Some(server_now) = tokio::time::timeout_at(
+            sample_deadline,
+            registered.startup_writes.server_time_ms(startup),
+        )
+        .await
+        .map_err(|_| SandboxStoreError::Unavailable("Agent clock read expired".into()))??
+        else {
+            return Ok(Outcome::StaleFence);
+        };
         let clock = || {
-            let elapsed = i64::try_from(sampling_started.elapsed().as_millis()).unwrap_or(i64::MAX);
+            let elapsed = i64::try_from(clock_sample.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(elapsed)
         };
         if clock() >= incumbent.lease_until_ms {
@@ -283,6 +291,7 @@ impl AgentOperationClaim {
         };
         let timeout = FencedTimeoutGuard::new(&persistence, &clock);
         let published = OnceLock::new();
+        let rolling_back = AtomicBool::new(context.lease.phase == OpExecPhase::FencingRollback);
         let run = timeout.run(
             context,
             async {
@@ -299,7 +308,10 @@ impl AgentOperationClaim {
                     }
                 }
             },
-            async |rollback| self.purge(worker, operations, rollback, &may_act).await,
+            async |rollback| {
+                rolling_back.store(true, Ordering::Release);
+                self.purge(worker, operations, rollback, &may_act).await
+            },
             async |receipt: VerifiedAgentOpen| {
                 if !scope_is_current() {
                     return Ok(Confirmed::Superseded);
@@ -340,6 +352,7 @@ impl AgentOperationClaim {
         );
         let renew = async {
             let mut incumbent = incumbent;
+            let mut renewal_claim = startup.clone();
             loop {
                 let remaining_ms = incumbent.lease_until_ms.saturating_sub(clock());
                 if remaining_ms <= 0 {
@@ -355,13 +368,23 @@ impl AgentOperationClaim {
                 if !may_act() {
                     return Ok(Outcome::Superseded);
                 }
+                if rolling_back.load(Ordering::Acquire) {
+                    renewal_claim.lease.phase = OpExecPhase::FencingRollback;
+                    incumbent.phase = OpExecPhase::FencingRollback;
+                }
                 let renewed = tokio::time::timeout_at(
                     expires,
-                    store.startup_custody(startup, Some(&incumbent)),
+                    store.startup_custody(&renewal_claim, Some(&incumbent)),
                 )
                 .await;
                 incumbent = match renewed {
                     Ok(Ok(Some(lease))) => lease,
+                    Ok(Ok(None))
+                        if incumbent.phase == OpExecPhase::Executing
+                            && rolling_back.load(Ordering::Acquire) =>
+                    {
+                        continue;
+                    }
                     Ok(Ok(None)) | Err(_) => return Ok(Outcome::StaleFence),
                     Ok(Err(error)) => return Err(ExecError::from(error)),
                 };
