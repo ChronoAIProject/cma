@@ -216,6 +216,157 @@ fn paused_agent_successor_uses_only_valid_persisted_fences() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn quiet_pause_and_image_update_use_validated_agent_settlement() {
+    use crate::store::sandbox_transactions::atomic_update::ActiveImageUpdate;
+
+    let (client, name, store) = database().await;
+    for (suffix, image_update) in [("quiet_pause", false), ("quiet_image_update", true)] {
+        let (parent, agents) = active_pause_fixture(&store, suffix).await;
+        let fence_only = doc! { "_id": agents[0].id.as_str() };
+        store
+            .agents
+            .update_one(
+                fence_only,
+                doc! { "$set": { "op_lease": { "op_fence": 17_i64 } } },
+            )
+            .await
+            .unwrap();
+
+        let now = store
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .unwrap();
+        let mut prior = ActiveOpLease::successor(
+            None,
+            "prior-agent-start".into(),
+            MajorOpKind::StartAgent,
+            "fixture-member".into(),
+            now,
+        )
+        .unwrap();
+        prior.op_fence = 17;
+        let encoded = bson::serialize_to_document(&prior).unwrap();
+        let full = doc! { "_id": agents[1].id.as_str() };
+        store
+            .agents
+            .update_one(full.clone(), doc! { "$set": { "op_lease": encoded } })
+            .await
+            .unwrap();
+
+        for (witness, accepted) in [
+            (None, false),
+            (Some(("foreign-agent-start", 17_i64)), false),
+            (Some(("prior-agent-start", 16_i64)), false),
+            (Some(("prior-agent-start", 17_i64)), true),
+        ] {
+            if let Some((operation_id, fence)) = witness {
+                store
+                    .agents
+                    .update_one(
+                        full.clone(),
+                        doc! { "$set": { "agent_settled_operation": {
+                            "operation_id": operation_id,
+                            "op_fence": fence,
+                        } } },
+                    )
+                    .await
+                    .unwrap();
+            }
+            let at = layer2_core::now_rfc3339();
+            let admitted_at_ms = store
+                .sandbox_phases("active")
+                .server_time_ms()
+                .await
+                .unwrap();
+            let mut session = client.start_session().await.unwrap();
+            let scope = TransactionScope::start(&mut session).await.unwrap();
+            let next = if image_update {
+                let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+                store
+                    .stage_active_image_update_with_agents(
+                        scope,
+                        &parent,
+                        ActiveImageUpdate {
+                            request_id: "quiet-update-request",
+                            operation_id: "quiet-update-operation",
+                            target_image: &target,
+                            owner_member: "fixture-member",
+                            owner_epoch: 1,
+                            admitted_at_ms,
+                            at: &at,
+                        },
+                    )
+                    .await
+                    .map(|(_, sandbox, _, _)| sandbox)
+            } else {
+                store
+                    .stage_retained_pause_with_agents(
+                        scope,
+                        &parent,
+                        RetainedPause {
+                            operation_id: "quiet-pause-operation",
+                            owner_member: "fixture-member",
+                            owner_epoch: 1,
+                            at: &at,
+                            cause: RetainedPauseCause::SpendStop,
+                            notice: None,
+                        },
+                    )
+                    .await
+                    .map(|(_, sandbox, _)| sandbox)
+            };
+            if accepted {
+                let next = next.unwrap();
+                let lease = next.in_flight_operation().unwrap();
+                assert_eq!(
+                    lease.op_kind,
+                    if image_update {
+                        MajorOpKind::UpdateSandboxImage
+                    } else {
+                        MajorOpKind::PauseSandbox
+                    }
+                );
+                for agent in &agents {
+                    let row = store
+                        .agents
+                        .find_one(doc! { "_id": agent.id.as_str() })
+                        .session(&mut session)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    let parked = read_agent(&row).unwrap();
+                    assert_eq!(parked.status, AgentStatus::Paused);
+                    assert_eq!(
+                        parked.conversation.last_seq,
+                        agent.conversation.last_seq + 1
+                    );
+                    assert_eq!(parked.operation_fence(), 18);
+                    assert_eq!(parked.operation_lease().unwrap().op_id, lease.op_id);
+                }
+            } else {
+                assert!(matches!(
+                    next,
+                    Err(ApplyError::Domain(SandboxStoreError::Conflict))
+                ));
+            }
+            session.abort_guarded().await.unwrap();
+            assert_eq!(
+                store.get_sandbox(&parent.id).await.unwrap(),
+                Some(parent.clone())
+            );
+            assert!(store
+                .sandbox_events(&parent.id, 0, 10)
+                .await
+                .unwrap()
+                .is_empty());
+        }
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_pause_command_parks_settled_ready_agents_in_both_log_formats() {
     let (client, name, store) = database().await;
     store.install_sandbox_admission_routing_fixture().unwrap();
