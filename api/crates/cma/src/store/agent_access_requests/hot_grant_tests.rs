@@ -2,8 +2,11 @@
 mod exact_connection;
 
 use super::*;
+use crate::store::agent_access_requests::grant::tests::{
+    pause_access_fixture, put_access_fixture_sandbox,
+};
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState};
+use layer2_core::sandbox::SandboxStatus;
 use std::sync::Arc;
 
 async fn sandbox(store: &MongoSandboxStore, record: &AgentAccessRecord) -> Sandbox {
@@ -123,14 +126,8 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
         Err(AgentAccessError::Conflict)
     );
     let mut paused = before.clone();
-    paused
-        .begin_pause(layer2_core::now_rfc3339(), None)
-        .unwrap();
-    paused.lifecycle.operation = None;
-    paused.status = SandboxStatus::Paused;
-    paused.runtime = None;
-    paused.work = SandboxWorkState::settled(layer2_core::now_rfc3339());
-    put(&store, &paused).await;
+    pause_access_fixture(&mut paused);
+    put_access_fixture_sandbox(&store, &paused).await;
     assert_eq!(
         store.grant_live_access_request_services(lease).await,
         Err(AgentAccessError::Conflict)
@@ -140,7 +137,7 @@ async fn mongo_hot_scope_refuses_expired_claim_paused_runtime_and_missing_event_
         store.read_access_request(&record.id).await.unwrap(),
         Some(record.clone())
     );
-    put(&store, &before).await;
+    put_access_fixture_sandbox(&store, &before).await;
     store
         .sandbox_events
         .delete_many(doc! {"sandbox_id":before.id.as_str()})
