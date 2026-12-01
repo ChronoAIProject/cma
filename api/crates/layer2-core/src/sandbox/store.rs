@@ -439,6 +439,7 @@ struct State {
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
+    workspace_effects: HashMap<WorkspaceId, workspace_worker::WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
