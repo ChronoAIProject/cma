@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {request as httpRequest} from 'node:http';
 import {createInterface} from 'node:readline';
+import {text} from 'node:stream/consumers';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 
@@ -126,22 +128,23 @@ function fixtureEnvironment(initial, updated) {
 }
 
 function responseCookie(response, prefix) {
-  const cookie = response.headers.getSetCookie().map(value => value.split(';', 1)[0])
+  const cookie = (response.headers['set-cookie'] ?? []).map(value => value.split(';', 1)[0])
     .find(value => value.startsWith(prefix));
   assert(cookie, 'CMA did not issue the expected owner login cookie');
   return cookie;
 }
 
 async function ownerLogin(send, publicOrigin, env) {
-  const login = await send('/auth/login', {redirect: 'manual'});
+  const login = await send('/auth/login');
   assert.equal(login.status, 303, 'CMA did not start the owner login');
-  const loginLocation = login.headers.get('location');
+  const loginLocation = login.headers.location;
   assert(loginLocation && URL.canParse(loginLocation), 'CMA did not provide an authorization URL');
   const authorize = new URL(loginLocation);
   const providerOrigins = [env.CHRONO_NYXID_BASE_URL, env.CHRONO_NYXID_PUBLIC_URL]
     .map(value => new URL(value).origin);
   assert(providerOrigins.includes(authorize.origin), 'CMA selected a different identity provider');
   const approved = await fetch(authorize, {redirect: 'manual', signal: AbortSignal.timeout(5000)});
+  await approved.body?.cancel();
   assert([302, 303].includes(approved.status), 'fixture provider did not authorize the owner');
   const callbackLocation = approved.headers.get('location');
   assert(callbackLocation && URL.canParse(callbackLocation), 'provider did not supply a callback URL');
@@ -151,10 +154,22 @@ async function ownerLogin(send, publicOrigin, env) {
     && state && callback.searchParams.get('state') === state && callback.searchParams.has('code'),
     'provider returned a different or incomplete owner login callback');
   const session = await send(callback.pathname + callback.search, {
-    redirect: 'manual', headers: {Cookie: responseCookie(login, 'cma_login_')},
+    headers: {Cookie: responseCookie(login, 'cma_login_')},
   });
   assert.equal(session.status, 303, 'CMA did not complete the owner login');
   return responseCookie(session, 'cma_session=');
+}
+
+async function sendLoopback(base, publicOrigin, path, {method, headers, body} = {}) {
+  // Dispatch to the isolated listener with the canonical Host expected by /auth/login.
+  const response = await new Promise((resolve, reject) => {
+    const request = httpRequest(base + path, {
+      method, signal: AbortSignal.timeout(5000), headers: {Host: publicOrigin.host, ...headers},
+    }, resolve);
+    request.once('error', reject);
+    request.end(body);
+  });
+  return {status: response.statusCode, headers: response.headers, body: await text(response)};
 }
 
 async function run(fixture) {
@@ -178,10 +193,7 @@ async function run(fixture) {
 
   function send(path, options = {}) {
     assert(!serving.exited, 'composed CMA exited');
-    return fetch(base + path, {
-      redirect: 'error', signal: AbortSignal.timeout(5000), ...options,
-      headers: {Host: publicOrigin.host, ...options.headers},
-    });
+    return sendLoopback(base, publicOrigin, path, options);
   }
 
   async function request(path, status, method = 'GET', body) {
@@ -192,7 +204,7 @@ async function run(fixture) {
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     });
     assert.equal(response.status, status, method + ' returned unexpected status');
-    return response.json();
+    return JSON.parse(response.body);
   }
 
   async function ready() {
@@ -280,7 +292,7 @@ async function run(fixture) {
   console.log(JSON.stringify({candidate: sha, replicated: true, operations}));
 }
 
-async function testOutputDrain() {
+async function testWitness() {
   const {test} = await import('node:test');
   const identity = 'kind=PauseSandbox sandbox_sha256=' + digest('fixture-sandbox')
     + ' operation_sha256=' + digest('fixture-operation')
@@ -325,13 +337,53 @@ async function testOutputDrain() {
     assert.throws(() => matchOperation(output.rows, 'PauseSandbox', digest('fixture-sandbox')),
       /applied more than once/);
   });
+  test('uses the canonical CMA host and preserves the provider login binding', async () => {
+    const {once} = await import('node:events');
+    const {createServer} = await import('node:http');
+    const publicOrigin = new URL('https://cma.example');
+    const callback = '/auth/callback?state=fixture-state&code=fixture-code';
+    const seen = [];
+    const provider = createServer((request, response) => {
+      seen.push(request.url);
+      response.writeHead(302, {Location: publicOrigin.origin + callback}).end();
+    }).listen(0, '127.0.0.1');
+    await once(provider, 'listening');
+    const providerOrigin = 'http://127.0.0.1:' + provider.address().port;
+    const cma = createServer((request, response) => {
+      seen.push([request.headers.host, request.url, request.headers.cookie]);
+      if (request.url === '/auth/login') {
+        response.writeHead(303, {Location: providerOrigin + '/authorize?state=fixture-state',
+          'Set-Cookie': 'cma_login_fixture=binding; HttpOnly; Secure'}).end();
+      } else {
+        response.writeHead(303, {Location: '/', 'Set-Cookie': [
+          'cma_login_fixture=; Max-Age=0', 'cma_session=fixture-owner; HttpOnly; Secure',
+        ]}).end();
+      }
+    }).listen(0, '127.0.0.1');
+    try {
+      await once(cma, 'listening');
+      const base = 'http://127.0.0.1:' + cma.address().port;
+      const send = (path, options) => sendLoopback(base, publicOrigin, path, options);
+      const cookie = await ownerLogin(send, publicOrigin, {
+        CHRONO_NYXID_BASE_URL: providerOrigin, CHRONO_NYXID_PUBLIC_URL: 'https://provider.example',
+      });
+      assert.equal(cookie, 'cma_session=fixture-owner');
+      assert.deepEqual(seen, [
+        ['cma.example', '/auth/login', undefined],
+        '/authorize?state=fixture-state',
+        ['cma.example', callback, 'cma_login_fixture=binding'],
+      ]);
+    } finally {
+      await Promise.all([cma, provider].map(server => new Promise(resolve => server.close(resolve))));
+    }
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = process.argv[2];
   assert(config, 'provide the isolated CMA fixture configuration');
   if (config === '--self-test') {
-    await testOutputDrain();
+    await testWitness();
   } else {
     await run(JSON.parse(readFileSync(config, 'utf8')));
   }
