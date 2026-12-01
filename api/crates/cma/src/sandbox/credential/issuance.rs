@@ -106,7 +106,6 @@ impl ManagedSandboxCredentials {
             || operation.lease.op_kind != MajorOpKind::ReviveSandbox
             || operation.lease.phase != OpExecPhase::Executing
             || sandbox.validate().is_err()
-            || !sandbox.needs_service_access_credential()
             || !sandbox.credential.source.is_managed()
             || sandbox.credential.pending.is_some()
             || sandbox.credential.next_generation() != Some(generation)

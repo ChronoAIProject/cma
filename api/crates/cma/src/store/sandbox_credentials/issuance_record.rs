@@ -73,7 +73,9 @@ impl MongoSandboxCredentialStore {
         intent: &CredentialIssuance,
     ) -> Result<bool, CredentialCustodyError> {
         validate_revive_issuance(sandbox, ctx, intent)?;
-        let mut session = self.begin_revive_issuance(sandbox, ctx).await?;
+        let mut session = self
+            .begin_revive_issuance(sandbox, ctx, intent.generation)
+            .await?;
         let result = async {
             let existing = self
                 .intents
@@ -142,7 +144,9 @@ impl MongoSandboxCredentialStore {
         let mut accepted = intent.clone();
         accepted.state = IssuanceState::Accepted;
         let material = self.document(material).map_err(custody_store_error)?;
-        let mut session = self.begin_revive_issuance(sandbox, ctx).await?;
+        let mut session = self
+            .begin_revive_issuance(sandbox, ctx, intent.generation)
+            .await?;
         let result = async {
             let matched = self
                 .intents
@@ -174,6 +178,7 @@ impl MongoSandboxCredentialStore {
         &self,
         sandbox: &Sandbox,
         ctx: &OperationContext,
+        generation: u64,
     ) -> Result<ClientSession, CredentialCustodyError> {
         let phase = crate::store::work_schema::sandbox_phase_filter(
             "reviving",
@@ -182,13 +187,28 @@ impl MongoSandboxCredentialStore {
             true,
         )
         .map_err(unavailable)?;
+        let credential = &sandbox.credential;
+        let scope_sha256 = layer2_core::profiles::content_digest(&(
+            &credential.source,
+            credential.effective_reaches(),
+            credential.selected_connection(),
+            credential.service_access_generation_floor(),
+        ))
+        .map_err(unavailable)?;
+        let admitted = doc! {
+            "generation": i64::try_from(generation).map_err(unavailable)?,
+            "scope_sha256": scope_sha256,
+        };
         let predicate = doc! { "$and": [
             phase,
             doc! {
                 "owner": sandbox.owner.as_str(),
-                "record.credential": bson::serialize_to_document(&sandbox.credential)
+                "record.credential": bson::serialize_to_document(credential)
                     .map_err(unavailable)?,
-                "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+                "$expr": { "$and": [
+                    { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+                    { "$eq": ["$op_revive_credential_renewal", { "$literal": admitted }] },
+                ]},
             },
         ] };
         let mut session = self.client.start_session().await.map_err(unavailable)?;
