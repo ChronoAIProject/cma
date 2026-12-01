@@ -1,0 +1,259 @@
+use std::time::Duration;
+
+use layer2_core::operation_keys::DeterministicKeyTree;
+use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
+use layer3_adapter::wire::v4::{
+    MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
+    PreparedAgentResources, RuntimeIdentity,
+};
+use layer3_adapter::{AgentHomeRequest, RuntimeHandle};
+
+use super::{
+    AdapterError, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
+    Confirmed, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
+};
+use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
+
+impl AgentOperationClaim {
+    pub(super) async fn open(
+        &self,
+        worker: &AgentWorker,
+        config: &CodexConfig,
+        persistence: &dyn StartupAttemptPersistence,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<VerifiedAgentOpen, AgentOpenError> {
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            boot_id,
+            ..
+        } = &self.context.quiescence_target
+        else {
+            return Err(PhaseBError::Fatal.into());
+        };
+        let Some(material) = persistence.open_material().await? else {
+            return Err(AgentOpenError::StaleFence);
+        };
+        if !scope_is_current() {
+            return Err(AgentOpenError::Superseded);
+        }
+        let key = self
+            .context
+            .keys()
+            .supervisor_operation_key("open_agent_complete");
+        let expected = self
+            .expected_open_resources(key.as_str())
+            .ok_or(PhaseBError::Fatal)?;
+        let provenance = MutationProvenance {
+            originating_fence: material.originating_fence,
+            runtime: RuntimeIdentity {
+                sandbox_id: self.context.sandbox_id.to_string(),
+                generation: self.context.runtime_generation,
+                home_identity: self.home_identity.clone(),
+                boot_id: boot_id.clone(),
+            },
+            workspace_id: Some(self.workspace_id.to_string()),
+        };
+        if !self.matches_provenance(&provenance, *authority_fence) {
+            return Err(PhaseBError::Fatal.into());
+        }
+        let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let conversation_generation = startup
+            .agent
+            .conversation
+            .runtime_generation
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(PhaseBError::Fatal)?;
+        let payload = match material.payload {
+            Some(payload) => payload,
+            None => {
+                use crate::sandbox::agent_skills::AgentSkillResolutionError;
+                let resolver = &worker.dependencies.skills;
+                let resolve_error = |error| match error {
+                    AgentSkillResolutionError::Unavailable(_) => {
+                        PhaseBError::RetryAfter(Duration::from_millis(250))
+                    }
+                    AgentSkillResolutionError::NotFound(_)
+                    | AgentSkillResolutionError::Invalid(_) => PhaseBError::Fatal,
+                };
+                let resolved;
+                let material = match startup.agent.work.resolved_skills.as_deref() {
+                    Some(material) => material,
+                    None => {
+                        resolved = resolver
+                            .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
+                            .await
+                            .map_err(resolve_error)?;
+                        &resolved
+                    }
+                };
+                let skills = resolver.runtime_skills(material).map_err(resolve_error)?;
+                let options = crate::sandbox::runtime_mapping::runtime_options(
+                    &startup.agent,
+                    &startup.sandbox,
+                    &startup.worktree,
+                );
+                let home = AgentHomeRequest::new(
+                    key.as_str(),
+                    options,
+                    &startup.agent.profile.content.system_prompt,
+                    skills,
+                );
+                render_open_agent_plan(
+                    &home,
+                    self.worktree.clone(),
+                    expected.base_commit.clone(),
+                    config,
+                )?
+            }
+        };
+        if payload.rt_op_id != key.as_str()
+            || payload.resources.agent_id.as_str() != slot
+            || payload.resources.worktree != self.worktree
+            || payload.resources.base != expected.base_commit
+        {
+            return Err(PhaseBError::Fatal.into());
+        }
+        match persistence
+            .pin_open_payload(&self.context, &payload, &provenance)
+            .await
+            .map_err(|error| match error {
+                SandboxStoreError::Conflict => error.into(),
+                // Unknown publication requires durable readback before this
+                // claim may retry or start rollback.
+                error => AgentOpenError::Write(error),
+            })? {
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
+            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
+        }
+        let open_request_sha256 =
+            layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
+        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
+        let runtime = self.inspect_claimed_runtime(worker).await?;
+        let custody = worker
+            .dependencies
+            .store
+            .startup_custody(startup, None)
+            .await
+            .map_err(|_| PhaseBError::RetryAfter(Duration::from_millis(250)))?;
+        if custody.is_none() {
+            return Err(AgentOpenError::StaleFence);
+        }
+        if !scope_is_current() {
+            return Err(AgentOpenError::Superseded);
+        }
+        let reply = worker
+            .dependencies
+            .adapter
+            .open_agent_complete(&runtime, &request)
+            .await?;
+        self.verify_open_reply(
+            reply,
+            &expected,
+            conversation_generation,
+            &open_request_sha256,
+        )
+        .map_err(Into::into)
+    }
+
+    pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
+        &self,
+        worker: &AgentWorker,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
+        let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            worker.dependencies.adapter.as_ref(),
+            &startup.sandbox,
+            &worker.config.deployment_id,
+        )
+        .await?;
+        Ok(runtime)
+    }
+
+    fn expected_open_resources(&self, effect_key: &str) -> Option<PreparedAgentResources> {
+        let startup = self.startup.as_deref()?;
+        let options = crate::sandbox::runtime_mapping::runtime_options(
+            &startup.agent,
+            &startup.sandbox,
+            &startup.worktree,
+        );
+        Some(PreparedAgentResources {
+            agent_id: options.slot,
+            worktree_path: options.working_directory,
+            branch: format!("cma/{}-{effect_key}", self.worktree.name),
+            base_commit: startup.workspace.resolved_commit.clone()?,
+            home: options.home_directory,
+        })
+    }
+
+    pub(in crate::sandbox) fn verify_open_reply(
+        &self,
+        reply: OpenAgentCompleteResponse,
+        expected: &PreparedAgentResources,
+        conversation_generation: u64,
+        open_request_sha256: &str,
+    ) -> Result<VerifiedAgentOpen, PhaseBError> {
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            ..
+        } = &self.context.quiescence_target
+        else {
+            return Err(PhaseBError::Fatal);
+        };
+        let key = self
+            .context
+            .keys()
+            .supervisor_operation_key("open_agent_complete");
+        let resources = &reply.receipt.resources;
+        let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
+        if reply.authority_fence != *authority_fence
+            || reply.receipt.rt_op_id != key.as_str()
+            || resources.agent_id.as_str() != slot
+            || resources != expected
+            || conversation_id.is_empty()
+            || conversation_id.len() > 512
+            || conversation_id.trim() != conversation_id
+            || conversation_id.chars().any(char::is_control)
+        {
+            return Err(PhaseBError::Fatal);
+        }
+        Ok(VerifiedAgentOpen(AgentStartupReady {
+            agent_id: AgentId(slot.clone()),
+            effect_key: reply.receipt.rt_op_id,
+            open_request_sha256: open_request_sha256.to_owned(),
+            authority_fence: reply.authority_fence,
+            runtime_generation: conversation_generation,
+            conversation_id: conversation_id.to_string(),
+            worktree_path: reply.receipt.resources.worktree_path,
+            worktree_branch: reply.receipt.resources.branch,
+            worktree_base_commit: reply.receipt.resources.base_commit,
+        }))
+    }
+
+    pub(in crate::sandbox) fn matches_provenance(
+        &self,
+        provenance: &MutationProvenance,
+        authority: u64,
+    ) -> bool {
+        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
+            return false;
+        };
+        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
+            && provenance.runtime.generation == self.context.runtime_generation
+            && provenance.runtime.boot_id == *boot_id
+            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
+            && !self.home_identity.is_empty()
+            && provenance.runtime.home_identity == self.home_identity
+            && provenance.originating_fence > 0
+            && provenance.originating_fence <= authority
+            && self.context.keys()
+                == DeterministicKeyTree::new(
+                    self.context.resource_id(),
+                    self.context.lease.op_id.as_str(),
+                    provenance.originating_fence,
+                )
+    }
+}

@@ -7,33 +7,22 @@ use std::{
 use layer2_core::agent_ownership::{
     LifecycleLeaseClaim, LifecycleResource, ScopedCandidate, TrackedLifecycleLease, WorkScope,
 };
-use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupPublication, AgentStartupReady, SandboxStoreError,
 };
-#[cfg(test)]
-use layer2_core::sandbox::store::{AgentWorkMutation, MAX_AGENT_CLEANUP_DEBT};
-use layer2_core::sandbox::{Agent, AgentWorkStep};
-#[cfg(test)]
-use layer2_core::sandbox::{AgentCleanupDebt, ResolvedAgentSkill, Sandbox};
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
-use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
-use layer3_adapter::wire::v4::{
-    MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
-    PreparedAgentResources, RuntimeIdentity, WorktreeTarget,
-};
-use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
+use layer3_adapter::wire::v4::{MutationProvenance, WorktreeTarget};
+use layer3_adapter::AdapterError;
 
-#[cfg(test)]
-use super::claimed_fence;
-use super::{lifecycle_failure::ScopedTimeout, RequestEvidence};
 use crate::sandbox::agent_worker::{AgentWorker, ConnectionSweep, RegisteredAgentOperations};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     PhaseBError, QuiescenceTarget,
 };
+
+mod open;
 
 pub(crate) struct AgentOperationClaim {
     pub(crate) startup: Option<Box<AgentStartupClaim>>,
@@ -257,11 +246,7 @@ impl AgentOperationClaim {
             ))?;
         let sampling_started = tokio::time::Instant::now();
         let sample_deadline = sampling_started + ActiveOpLease::LEASE_DURATION / 2;
-        let lease_reader = ScopedTimeout {
-            writes: &registered.startup_writes,
-            claim: startup,
-            scope_is_current,
-        };
+        let lease_reader = registered.startup_writes.scope(startup, scope_is_current);
         let observe_custody = async {
             if context.lease.phase == OpExecPhase::FencingRollback {
                 lease_reader.confirmed_rollback_lease(context).await
@@ -277,12 +262,10 @@ impl AgentOperationClaim {
         };
 
         let clock_sample = tokio::time::Instant::now();
-        let Some(server_now) = tokio::time::timeout_at(
-            sample_deadline,
-            registered.startup_writes.server_time_ms(startup),
-        )
-        .await
-        .map_err(|_| SandboxStoreError::Unavailable("Agent clock read expired".into()))??
+        let Some(server_now) =
+            tokio::time::timeout_at(sample_deadline, lease_reader.server_time_ms())
+                .await
+                .map_err(|_| SandboxStoreError::Unavailable("Agent clock read expired".into()))??
         else {
             return Ok(Outcome::StaleFence);
         };
@@ -319,12 +302,8 @@ impl AgentOperationClaim {
                     .as_ref()
                     .is_some_and(|claim| claim.lease.lease_until_ms > clock())
         };
-        let persistence = ScopedTimeout {
-            writes: &registered.startup_writes,
-            claim: startup,
-            scope_is_current: &may_act,
-        };
-        let timeout = FencedTimeoutGuard::new(&persistence, &clock);
+        let persistence = registered.startup_writes.scope(startup, &may_act);
+        let timeout = FencedTimeoutGuard::new(persistence.as_ref(), &clock);
         let published = OnceLock::new();
         let outcome = timeout.run(
             context,
@@ -338,7 +317,7 @@ impl AgentOperationClaim {
                     () = wait_for_startup_custody_loss(&executing_watch, &clock) => {
                         return stop(Ok(Outcome::StaleFence));
                     }
-                    opened = self.open(worker, &registered.codex_config, &persistence, &may_act) => opened,
+                    opened = self.open(worker, &registered.codex_config, persistence.as_ref(), &may_act) => opened,
                 };
                 match opened {
                     Ok(receipt) => Ok(receipt),
@@ -373,7 +352,7 @@ impl AgentOperationClaim {
                         let _ = stopped.set(Ok(Outcome::StaleFence));
                         return Ok(None);
                     }
-                    purged = self.purge(worker, &persistence, rollback) => purged?,
+                    purged = self.purge(worker, persistence.as_ref(), rollback, &may_act) => purged?,
                 };
                 match purged {
                     None => Ok(None),
@@ -442,248 +421,6 @@ impl AgentOperationClaim {
         Ok(outcome)
     }
 
-    async fn open(
-        &self,
-        worker: &AgentWorker,
-        config: &CodexConfig,
-        persistence: &ScopedTimeout<'_>,
-        scope_is_current: &(dyn Fn() -> bool + Sync),
-    ) -> Result<VerifiedAgentOpen, AgentOpenError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            boot_id,
-            ..
-        } = &self.context.quiescence_target
-        else {
-            return Err(PhaseBError::Fatal.into());
-        };
-        let Some(material) = persistence.open_material().await? else {
-            return Err(AgentOpenError::StaleFence);
-        };
-        if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
-        }
-        let key = self
-            .context
-            .keys()
-            .supervisor_operation_key("open_agent_complete");
-        let expected = self
-            .expected_open_resources(key.as_str())
-            .ok_or(PhaseBError::Fatal)?;
-        let provenance = MutationProvenance {
-            originating_fence: material.originating_fence,
-            runtime: RuntimeIdentity {
-                sandbox_id: self.context.sandbox_id.to_string(),
-                generation: self.context.runtime_generation,
-                home_identity: self.home_identity.clone(),
-                boot_id: boot_id.clone(),
-            },
-            workspace_id: Some(self.workspace_id.to_string()),
-        };
-        if !self.matches_provenance(&provenance, *authority_fence) {
-            return Err(PhaseBError::Fatal.into());
-        }
-        let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
-        let conversation_generation = startup
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or(PhaseBError::Fatal)?;
-        let payload = match material.payload {
-            Some(payload) => payload,
-            None => {
-                use crate::sandbox::agent_skills::AgentSkillResolutionError;
-                let resolver = &worker.dependencies.skills;
-                let resolve_error = |error| match error {
-                    AgentSkillResolutionError::Unavailable(_) => {
-                        PhaseBError::RetryAfter(Duration::from_millis(250))
-                    }
-                    AgentSkillResolutionError::NotFound(_)
-                    | AgentSkillResolutionError::Invalid(_) => PhaseBError::Fatal,
-                };
-                let resolved;
-                let material = match startup.agent.work.resolved_skills.as_deref() {
-                    Some(material) => material,
-                    None => {
-                        resolved = resolver
-                            .resolve(&startup.sandbox, &startup.agent.profile.content.skills)
-                            .await
-                            .map_err(resolve_error)?;
-                        &resolved
-                    }
-                };
-                let skills = resolver.runtime_skills(material).map_err(resolve_error)?;
-                let options = crate::sandbox::runtime_mapping::runtime_options(
-                    &startup.agent,
-                    &startup.sandbox,
-                    &startup.worktree,
-                );
-                let home = AgentHomeRequest::new(
-                    key.as_str(),
-                    options,
-                    &startup.agent.profile.content.system_prompt,
-                    skills,
-                );
-                render_open_agent_plan(
-                    &home,
-                    self.worktree.clone(),
-                    expected.base_commit.clone(),
-                    config,
-                )?
-            }
-        };
-        if payload.rt_op_id != key.as_str()
-            || payload.resources.agent_id.as_str() != slot
-            || payload.resources.worktree != self.worktree
-            || payload.resources.base != expected.base_commit
-        {
-            return Err(PhaseBError::Fatal.into());
-        }
-        match persistence
-            .pin_open_payload(&self.context, &payload, &provenance)
-            .await
-            .map_err(|error| match error {
-                SandboxStoreError::Conflict => error.into(),
-                // Unknown publication requires durable readback before this
-                // claim may retry or start rollback.
-                error => AgentOpenError::Write(error),
-            })? {
-            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
-            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
-            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
-        }
-        let open_request_sha256 =
-            layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
-        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
-        let runtime = self.inspect_claimed_runtime(worker).await?;
-        let custody = worker
-            .dependencies
-            .store
-            .startup_custody(startup, None)
-            .await
-            .map_err(|_| PhaseBError::RetryAfter(Duration::from_millis(250)))?;
-        if custody.is_none() {
-            return Err(AgentOpenError::StaleFence);
-        }
-        if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
-        }
-        let reply = worker
-            .dependencies
-            .adapter
-            .open_agent_complete(&runtime, &request)
-            .await?;
-        self.verify_open_reply(
-            reply,
-            &expected,
-            conversation_generation,
-            &open_request_sha256,
-        )
-        .map_err(Into::into)
-    }
-
-    pub(super) async fn inspect_claimed_runtime(
-        &self,
-        worker: &AgentWorker,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        let startup = self.startup.as_deref().ok_or(AdapterError::AccessRevoked)?;
-        let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
-            worker.dependencies.adapter.as_ref(),
-            &startup.sandbox,
-            &worker.config.deployment_id,
-        )
-        .await?;
-        Ok(runtime)
-    }
-
-    fn expected_open_resources(&self, effect_key: &str) -> Option<PreparedAgentResources> {
-        let startup = self.startup.as_deref()?;
-        let options = crate::sandbox::runtime_mapping::runtime_options(
-            &startup.agent,
-            &startup.sandbox,
-            &startup.worktree,
-        );
-        Some(PreparedAgentResources {
-            agent_id: options.slot,
-            worktree_path: options.working_directory,
-            branch: format!("cma/{}-{effect_key}", self.worktree.name),
-            base_commit: startup.workspace.resolved_commit.clone()?,
-            home: options.home_directory,
-        })
-    }
-
-    pub(in crate::sandbox) fn verify_open_reply(
-        &self,
-        reply: OpenAgentCompleteResponse,
-        expected: &PreparedAgentResources,
-        conversation_generation: u64,
-        open_request_sha256: &str,
-    ) -> Result<VerifiedAgentOpen, PhaseBError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            ..
-        } = &self.context.quiescence_target
-        else {
-            return Err(PhaseBError::Fatal);
-        };
-        let key = self
-            .context
-            .keys()
-            .supervisor_operation_key("open_agent_complete");
-        let resources = &reply.receipt.resources;
-        let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
-        if reply.authority_fence != *authority_fence
-            || reply.receipt.rt_op_id != key.as_str()
-            || resources.agent_id.as_str() != slot
-            || resources != expected
-            || conversation_id.is_empty()
-            || conversation_id.len() > 512
-            || conversation_id.trim() != conversation_id
-            || conversation_id.chars().any(char::is_control)
-        {
-            return Err(PhaseBError::Fatal);
-        }
-        Ok(VerifiedAgentOpen(AgentStartupReady {
-            agent_id: AgentId(slot.clone()),
-            effect_key: reply.receipt.rt_op_id,
-            open_request_sha256: open_request_sha256.to_owned(),
-            authority_fence: reply.authority_fence,
-            runtime_generation: conversation_generation,
-            conversation_id: conversation_id.to_string(),
-            worktree_path: reply.receipt.resources.worktree_path,
-            worktree_branch: reply.receipt.resources.branch,
-            worktree_base_commit: reply.receipt.resources.base_commit,
-        }))
-    }
-
-    pub(in crate::sandbox) fn matches_provenance(
-        &self,
-        provenance: &MutationProvenance,
-        authority: u64,
-    ) -> bool {
-        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
-            return false;
-        };
-        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
-            && provenance.runtime.generation == self.context.runtime_generation
-            && provenance.runtime.boot_id == *boot_id
-            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
-            && !self.home_identity.is_empty()
-            && provenance.runtime.home_identity == self.home_identity
-            && provenance.originating_fence > 0
-            && provenance.originating_fence <= authority
-            && self.context.keys()
-                == DeterministicKeyTree::new(
-                    self.context.resource_id(),
-                    self.context.lease.op_id.as_str(),
-                    provenance.originating_fence,
-                )
-    }
-
     pub(in crate::sandbox::agent_worker) fn matches_candidate(
         &self,
         candidate: &ScopedCandidate<AgentId>,
@@ -728,134 +465,4 @@ async fn wait_for_startup_custody_loss(
             () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
         }
     }
-}
-
-#[cfg(test)]
-impl AgentWorker {
-    pub(in crate::sandbox::agent_worker) async fn prepare_side_effect(
-        &self,
-        agent: Agent,
-        evidence: &RequestEvidence,
-        resolved_skills: Option<Vec<ResolvedAgentSkill>>,
-        sandbox: &Sandbox,
-        now: SystemTime,
-    ) -> Result<Agent, SandboxStoreError> {
-        self.retry_startup_publication(agent, sandbox, now, |current, at| {
-            self.prepare_side_effect_once(current, evidence, resolved_skills.clone(), at)
-        })
-        .await
-    }
-
-    async fn prepare_side_effect_once(
-        &self,
-        mut agent: Agent,
-        evidence: &RequestEvidence,
-        resolved_skills: Option<Vec<ResolvedAgentSkill>>,
-        now: SystemTime,
-    ) -> Result<Agent, SandboxStoreError> {
-        if evidence.step != agent.work.step
-            || (evidence.step == AgentWorkStep::MaterializeHome) != resolved_skills.is_some()
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "agent side-effect intent does not match its work step".into(),
-            ));
-        }
-        if let Some(existing) = agent
-            .work
-            .cleanup_debt
-            .iter()
-            .find(|debt| debt.step == evidence.step)
-        {
-            return if existing.operation_id == evidence.operation_id
-                && existing.request_sha256 == evidence.request_sha256
-                && (resolved_skills.is_none() || agent.work.resolved_skills == resolved_skills)
-            {
-                Ok(agent)
-            } else {
-                Err(SandboxStoreError::Corrupt(
-                    "agent side-effect intent changed across retry".into(),
-                ))
-            };
-        }
-        if agent.work.cleanup_debt.len() >= MAX_AGENT_CLEANUP_DEBT {
-            return Err(SandboxStoreError::Corrupt(
-                "agent side-effect intent capacity exceeded".into(),
-            ));
-        }
-        let expected = agent.revision;
-        let fence = claimed_fence(&agent, &self.config.holder)?;
-        if let Some(material) = resolved_skills {
-            if agent.work.resolved_skills.is_some()
-                && (agent.work.warm_conversation_id.is_none()
-                    || agent.work.resolved_skills.as_ref() != Some(&material))
-            {
-                return Err(SandboxStoreError::Corrupt(
-                    "agent skill selection has no home intent".into(),
-                ));
-            }
-            agent.work.resolved_skills = Some(material);
-        }
-        agent.work.cleanup_debt.push(AgentCleanupDebt {
-            step: evidence.step,
-            operation_id: evidence.operation_id.clone(),
-            request_sha256: evidence.request_sha256.clone(),
-        });
-        agent.updated_at = rfc3339_at(now);
-        agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-        self.dependencies
-            .store
-            .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: expected,
-                holder: self.config.holder.clone(),
-                fence,
-                agent: agent.clone(),
-                worktree: None,
-                appended_at: rfc3339_at(now),
-                sandbox_event: None,
-                agent_logs: Vec::new(),
-            })
-            .await?;
-        Ok(agent)
-    }
-}
-
-pub(in crate::sandbox::agent_worker) fn settle_cleanup_debt(
-    agent: &mut Agent,
-    evidence: &RequestEvidence,
-) -> Result<(), SandboxStoreError> {
-    let Some(index) = agent
-        .work
-        .cleanup_debt
-        .iter()
-        .position(|debt| debt.step == evidence.step)
-    else {
-        return Ok(());
-    };
-    let debt = &agent.work.cleanup_debt[index];
-    if debt.operation_id != evidence.operation_id || debt.request_sha256 != evidence.request_sha256
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "agent side-effect completion does not match its durable intent".into(),
-        ));
-    }
-    agent.work.cleanup_debt.remove(index);
-    Ok(())
-}
-
-pub(in crate::sandbox::agent_worker) fn settle_compensated_cleanup_debt(
-    agent: &mut Agent,
-    completed_step: AgentWorkStep,
-) {
-    let source_step = match completed_step {
-        AgentWorkStep::CloseProcess | AgentWorkStep::EnsureProcessClosed => {
-            AgentWorkStep::OpenConversation
-        }
-        AgentWorkStep::RemoveHome => AgentWorkStep::MaterializeHome,
-        AgentWorkStep::RemoveWorktree => AgentWorkStep::AddWorktree,
-        _ => return,
-    };
-    agent
-        .work
-        .cleanup_debt
-        .retain(|debt| debt.step != source_step);
 }
