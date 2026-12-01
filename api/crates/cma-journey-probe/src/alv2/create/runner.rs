@@ -51,7 +51,7 @@ pub(super) fn complete_case(
         return Err(Error::Invalid("creation fixture scope or cohort"));
     }
 
-    let checks = validate_creation(&observed);
+    let checks = validate_creation(&observed, &context.manifest.clocks);
     observed.sample.ok =
         !checks.is_empty() && checks.iter().all(|check| check.verdict == Verdict::Pass);
     if !observed.sample.ok {

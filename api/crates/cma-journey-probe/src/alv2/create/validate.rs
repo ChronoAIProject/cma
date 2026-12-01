@@ -22,9 +22,16 @@ fn state(value: &str) -> FactValue {
 
 /// Row-specific predicates. The independent verifier also checks provenance,
 /// reconciliation, and population statistics across the complete bundle.
-pub fn validate_creation(result: &OperationResult) -> Vec<Check> {
+pub fn validate_creation(result: &OperationResult, manifest_clocks: &[Clock]) -> Vec<Check> {
+    let mut clocks = manifest_clocks.to_vec();
+    for clock in &result.sample.observed_clocks {
+        if !clocks.iter().any(|existing| existing.id == clock.id) {
+            clocks.push(clock.clone());
+        }
+    }
     let mut checks = Checks {
         result,
+        clocks: &clocks,
         checks: Vec::new(),
     };
     let sample = &result.sample;
@@ -116,6 +123,7 @@ pub fn validate_creation(result: &OperationResult) -> Vec<Check> {
 
 struct Checks<'a> {
     result: &'a OperationResult,
+    clocks: &'a [Clock],
     checks: Vec<Check>,
 }
 
@@ -208,7 +216,7 @@ impl Checks<'_> {
         let sample = &self.result.sample;
         let measurement = sample.measurements.get(key);
         let elapsed = measurement.and_then(|measure| {
-            sample_latency(&measure.start.at, &measure.end.at, &sample.observed_clocks).ok()
+            sample_latency(&measure.start.at, &measure.end.at, self.clocks).ok()
         });
         let observed = elapsed.and_then(|value| u128::try_from(value.upper_ns).ok());
         let pass = measurement.zip(elapsed).map(|(measure, elapsed)| {
@@ -259,9 +267,7 @@ impl Checks<'_> {
                 events
                     .get("listener_ready")
                     .zip(events.get("desktop_ready"))
-                    .and_then(|(listener, desktop)| {
-                        ordered(listener, desktop, &self.result.sample.observed_clocks)
-                    }),
+                    .and_then(|(listener, desktop)| ordered(listener, desktop, self.clocks)),
             );
         }
         let sample = &self.result.sample;
@@ -284,8 +290,8 @@ impl Checks<'_> {
                 .and_then(|((ready, prompt), terminal)| {
                     Some(
                         (terminal == ready || terminal == prompt)
-                            && ordered(ready, terminal, &sample.observed_clocks)?
-                            && ordered(prompt, terminal, &sample.observed_clocks)?,
+                            && ordered(ready, terminal, self.clocks)?
+                            && ordered(prompt, terminal, self.clocks)?,
                     )
                 }),
         );
@@ -400,12 +406,7 @@ impl Checks<'_> {
             .zip(events.get("pod_absence_confirmed"))
             .zip(events.get("failed_commit"))
             .and_then(|((fencing, physical), terminal)| {
-                verdict_result(rollback_order(
-                    fencing,
-                    physical,
-                    terminal,
-                    &self.result.sample.observed_clocks,
-                ))
+                verdict_result(rollback_order(fencing, physical, terminal, self.clocks))
             });
         self.predicate("rollback_order", rollback);
         self.predicate(
@@ -413,9 +414,7 @@ impl Checks<'_> {
             events
                 .get("pod_absence_confirmed")
                 .zip(events.get("failed_commit"))
-                .and_then(|(physical, failed)| {
-                    ordered(physical, failed, &self.result.sample.observed_clocks)
-                }),
+                .and_then(|(physical, failed)| ordered(physical, failed, self.clocks)),
         );
         self.duration_cap("failed_to_settlement", 10_000_000_000);
         self.predicate(

@@ -184,7 +184,7 @@ fn measurement(start: Event, end: Event, duration: u128) -> Measure {
 }
 
 fn verdict(result: &OperationResult, key: &str) -> Verdict {
-    validate_creation(result)
+    validate_creation(result, &[])
         .into_iter()
         .find(|check| check.check_id.as_str() == format!("create.{key}"))
         .unwrap()
