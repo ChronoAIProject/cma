@@ -244,7 +244,7 @@ impl Fixture {
                 "refusal must not invent admission"
             );
         }
-        let value = json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"ingress":if ingress==self.owner {"owner"} else {"non_owner"}, "status":status,"body":body,"elapsed_ms":start.elapsed().as_millis(),"handler_entries":self.replicas.iter().map(|r|r.entered.load(Ordering::SeqCst)).sum::<usize>()-entries,"before_revision":before.revision,"after_revision":after.revision,"status_after":format!("{:?}",after.status),"work_after":format!("{:?}",after.work.step),"durable_lease_live":lease.is_some(),"epoch":lease.map(|l|l.token.epoch),"original_authority_cancelled":self.authority.receiver_cancelled(),"failed_mongo_commands":self.failed_commands.load(Ordering::SeqCst),"log_format":log_format});
+        let value = json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"ingress":if ingress==self.owner {"owner"} else {"non_owner"}, "status":status,"body":body,"elapsed_ms":start.elapsed().as_millis(),"handler_entries":self.replicas.iter().map(|r|r.entered.load(Ordering::SeqCst)).sum::<usize>()-entries,"before_revision":before.revision,"after_revision":after.revision,"status_after":format!("{:?}",after.status),"work_after":after.operation_lease().map(|lease| lease.op_kind),"durable_lease_live":lease.is_some(),"epoch":lease.map(|l|l.token.epoch),"original_authority_cancelled":self.authority.receiver_cancelled(),"failed_mongo_commands":self.failed_commands.load(Ordering::SeqCst),"log_format":log_format});
         println!("AM503_RESULT {value}");
         if expected != 0 {
             assert_eq!(status, expected, "{value}");
@@ -271,7 +271,7 @@ impl Fixture {
                 );
             }
             let agent = self.h.stored(&self.agent.id).await;
-            if agent.work.step == AgentWorkStep::None
+            if agent.work.is_settled()
                 && agent.status
                     == if self.deleting {
                         AgentStatus::Deleted
@@ -316,7 +316,7 @@ impl Fixture {
         }
         panic!(
             "cleanup did not complete: {:?}",
-            self.h.stored(&self.agent.id).await.work.step
+            self.h.stored(&self.agent.id).await.operation_lease()
         );
     }
     pub(super) async fn assert_pending_while_cancelled(&self, case: &str) {
@@ -336,10 +336,18 @@ impl Fixture {
         }
         let after = self.h.stored(&self.agent.id).await;
         assert_eq!(before.revision, after.revision);
-        assert_ne!(after.work.step, AgentWorkStep::None);
+        let expected = if self.deleting {
+            MajorOpKind::DeleteAgent
+        } else {
+            MajorOpKind::StopAgent
+        };
+        assert_eq!(
+            after.operation_lease().map(|lease| lease.op_kind),
+            Some(expected)
+        );
         println!(
             "AM503_PENDING {}",
-            json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"status":format!("{:?}",after.status),"work":format!("{:?}",after.work.step),"no_worker_progress":true,"revision":after.revision})
+            json!({"case":case,"method":if self.deleting {"DELETE"} else {"STOP"},"status":format!("{:?}",after.status),"work":after.operation_lease().map(|lease| lease.op_kind),"no_worker_progress":true,"revision":after.revision})
         );
     }
     pub(super) async fn acquire_successor_for_worker(&self) {
