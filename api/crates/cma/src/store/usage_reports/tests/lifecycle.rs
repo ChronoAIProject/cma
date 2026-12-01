@@ -37,7 +37,7 @@ fn native_home(id: &SandboxId) -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (RUNTIME_CONTRACT_LABEL.into(), "4".into()),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),

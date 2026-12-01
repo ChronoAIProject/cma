@@ -192,7 +192,7 @@ async fn retained_sandbox_quarantine_preserves_native_claim_and_home_through_sta
         handle: RuntimeHandle("agent-sandbox:member:sandbox-uid".into()),
         image_sha256: "a".repeat(43),
         spec_fingerprint: "b".repeat(43),
-        runtime_contract: "3".into(),
+        runtime_contract: "4".into(),
         lifecycle: layer3_adapter::RuntimeLifecycle {
             state: "stopped".into(),
             reason: None,
@@ -300,7 +300,7 @@ async fn startup_event_gap_quarantines_only_the_damaged_binding() {
             handle: RuntimeHandle(broken.runtime.as_ref().unwrap().runtime_id.clone()),
             image_sha256: "a".repeat(43),
             spec_fingerprint: "b".repeat(43),
-            runtime_contract: "3".into(),
+            runtime_contract: "4".into(),
             lifecycle: layer3_adapter::RuntimeLifecycle {
                 state: "stopped".into(),
                 reason: None,
