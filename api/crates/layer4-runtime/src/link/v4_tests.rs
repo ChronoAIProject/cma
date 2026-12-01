@@ -1,7 +1,11 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use axum::http::StatusCode;
-use layer3_adapter::{owner_protocol::*, wire::v4::*};
+use layer3_adapter::{
+    owner_protocol::*,
+    runtime_bootstrap::{validate_bootstrap_receipt, validate_reopen_batch_receipt},
+    wire::v4::*,
+};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
@@ -119,7 +123,7 @@ impl Fixture {
     async fn receipt<T: DeserializeOwned>(
         &self,
         path: &str,
-        request: &Value,
+        request: &impl Serialize,
         owner: Option<&TransportOwner>,
     ) -> T {
         let response = self.post(path, request, owner).await;
@@ -157,7 +161,7 @@ impl Fixture {
     }
 
     async fn bootstrap(&self) -> BootstrapRuntimeResponse {
-        let request = self.envelope(
+        let request: BootstrapRuntimeRequest = serde_json::from_value(self.envelope(
             1,
             1,
             false,
@@ -168,8 +172,11 @@ impl Fixture {
                     "source": {"type":"init"}, "clone_depth": 1
                 }
             }),
-        );
-        self.receipt(BOOTSTRAP_RUNTIME_PATH, &request, None).await
+        ))
+        .unwrap();
+        let response = self.receipt(BOOTSTRAP_RUNTIME_PATH, &request, None).await;
+        validate_bootstrap_receipt(&request, &response).unwrap();
+        response
     }
 }
 
@@ -297,7 +304,7 @@ done
     let prior_boot = fixture.runtime.boot_id.clone();
     fixture.restart().await;
     assert_ne!(fixture.runtime.boot_id, prior_boot);
-    let batch = fixture.envelope(
+    let batch: RestoreAndReopenBatchRequest = serde_json::from_value(fixture.envelope(
         2,
         2,
         false,
@@ -307,11 +314,12 @@ done
                         "cwd": opened.receipt.resources.worktree_path,
                         "home": opened.receipt.resources.home, "launch": launch}]
         }),
-    );
+    ))
+    .unwrap();
     let reopened: RestoreAndReopenBatchResponse = fixture
         .receipt(RESTORE_AND_REOPEN_BATCH_PATH, &batch, None)
         .await;
-    assert_eq!(reopened.receipt.rt_op_id, id(15));
+    validate_reopen_batch_receipt(&batch, &reopened).unwrap();
     let [AgentReopenOutcome::Reopened(agent)] = reopened.receipt.agents.as_slice() else {
         panic!(
             "batch did not reopen the requested slot: {:?}",
