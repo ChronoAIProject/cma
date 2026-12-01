@@ -51,7 +51,7 @@ impl MongoSandboxStore {
             source: WorkspaceSource::Empty,
             resolved_commit: prepared.resolved_commit.clone(),
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::settled(at.into()),
+            work: WorkspaceWorkState::new(at.into()),
             next_worktree_number: 1,
             created_at: at.into(),
             ready_at: None,
@@ -363,7 +363,7 @@ impl AdditionalWorkspace {
                 ))
             }
         };
-        let mut work = WorkspaceWorkState::pending(at.to_owned());
+        let mut work = WorkspaceWorkState::new(at.to_owned());
         work.execution = parent.work.execution;
         let workspace = Workspace {
             id: self.id,

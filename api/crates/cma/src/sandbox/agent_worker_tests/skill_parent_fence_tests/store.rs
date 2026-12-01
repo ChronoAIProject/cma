@@ -230,12 +230,6 @@ impl AgentWorkerStore for ProbeStore {
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
         self.inner.live_agent_connections(page).await
     }
-    async fn schedule_agent_connection_recovery(
-        &self,
-        request: AgentConnectionRecoveryRequest,
-    ) -> Result<AgentConnectionRecoveryOutcome, SandboxStoreError> {
-        self.inner.schedule_agent_connection_recovery(request).await
-    }
     async fn due_agent_work(
         &self,
         now: &str,

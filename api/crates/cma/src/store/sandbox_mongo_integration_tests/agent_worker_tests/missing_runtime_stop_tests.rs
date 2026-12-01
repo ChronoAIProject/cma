@@ -3,6 +3,7 @@ use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::CompensationDebtKind;
 use std::time::{Duration, SystemTime};
 
@@ -14,12 +15,36 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
     let (mut parent, mut tree, claimed) =
         claimed_agent_work_fixture(&store, "missing_runtime").await;
     let (_, _, unrelated) = claimed_agent_work_fixture(&store, "other_parent").await;
-    let mut child = ready_publication_claim(claimed, "retained-conversation");
+    let mut child = claimed;
+    child.conversation.conversation_id = Some("retained-conversation".into());
+    child.conversation.runtime_generation = Some(1);
     child.status = AgentStatus::Ready;
     child.ready_at = Some(NOW.into());
-    child.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
-    child.work.step = AgentWorkStep::CloseProcess;
+    let now = SystemTime::now();
+    let at = layer2_core::rfc3339_at(now);
+    child
+        .request_stop(AgentStopReason::SandboxRetired, at.clone())
+        .unwrap();
+    child.work.settle(at.clone());
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-missing-runtime-stop".into(),
+        MajorOpKind::StopAgent,
+        "worker".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
     replace_agent_fixture(&store, &child).await;
+    let result = store
+        .agents
+        .update_one(
+            doc! {"_id": child.id.as_str(), "revision": i64::try_from(child.revision).unwrap()},
+            doc! {"$set": {"op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.matched_count, 1);
+    child.hydrate_operation_lease(Some(lease.clone()));
     tree.transition(WorktreeStatus::Ready).unwrap();
     replace_worktree_fixture(&store, &tree).await;
 
@@ -39,12 +64,11 @@ async fn missing_runtime_retirement_seal_fences_the_original_close_writer() {
     assert_eq!(updated.matched_count, 1);
     assert!(parent.runtime.is_none());
 
-    let now = SystemTime::now();
-    let at = layer2_core::rfc3339_at(now);
     let backoff = layer2_core::rfc3339_at(now + Duration::from_secs(1800));
-    let fence = child.work.lease.as_ref().unwrap().fence;
+    let fence = lease.op_fence;
     let mut denied = child.clone();
-    denied.work.retry("worker", fence, backoff.clone()).unwrap();
+    denied.work.attempts += 1;
+    denied.work.ready_at.clone_from(&backoff);
     denied.revision += 1;
     denied.updated_at.clone_from(&at);
     let refusal = AgentWorkMutation {
