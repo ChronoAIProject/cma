@@ -101,9 +101,20 @@ impl Client {
         {
             return Err(Error::Invalid);
         }
-        let value = self.call(&reply.identity, Method::POST,
-            &format!("/open-apis/im/v1/messages/{}/reply", reply.message_id), Some(token),
-            Some(json!({"msg_type":"text", "content":json!({"text":text}).to_string(), "reply_in_thread":true}))).await?;
+        let (kind, content) = crate::delivery::render::lark::content(text, None);
+        let encoded = content.to_string();
+        if encoded.len() > 28 * 1024 {
+            return Err(Error::Invalid);
+        }
+        let value = self
+            .call(
+                &reply.identity,
+                Method::POST,
+                &format!("/open-apis/im/v1/messages/{}/reply", reply.message_id),
+                Some(token),
+                Some(json!({"msg_type":kind.as_str(), "content":encoded, "reply_in_thread":true})),
+            )
+            .await?;
         let row = &value["data"];
         let identity = || {
             let id = optional_id(row, "message_id", "om_")?.ok_or(Error::Unconfirmed)?;
@@ -113,7 +124,7 @@ impl Client {
                 || row["root_id"].as_str() != Some(&reply.message_id)
                 || row["parent_id"].as_str() != Some(&reply.message_id)
                 || known_thread.is_some_and(|expected| thread != expected)
-                || row["msg_type"] != "text"
+                || row["msg_type"] != kind.as_str()
                 || row["deleted"] != false
                 || row["sender"]["sender_type"] != "app"
                 || row["sender"]["id_type"] != "app_id"
