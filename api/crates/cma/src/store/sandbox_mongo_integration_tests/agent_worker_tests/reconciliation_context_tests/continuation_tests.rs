@@ -42,7 +42,7 @@ impl layer3_adapter::ConversationSettingsSupport for PrefixProbe {
 }
 
 async fn attached_prefix(store: &MongoSandboxStore, suffix: &str) -> Agent {
-    let mut agent = idle_connection_fixture(store, suffix, AgentStatus::Ready).await;
+    let mut agent = retained_connection_agent(store, suffix, AgentStatus::Ready).await;
     let mut settings = agent.settings();
     settings.model = "fixture-model".into();
     agent.conversation.settings = Some(settings);
@@ -52,7 +52,7 @@ async fn attached_prefix(store: &MongoSandboxStore, suffix: &str) -> Agent {
 }
 
 async fn paused_rows(store: &MongoSandboxStore, count: usize) {
-    let base = idle_connection_fixture(store, "100_fill", AgentStatus::Paused).await;
+    let base = retained_connection_agent(store, "100_fill", AgentStatus::Paused).await;
     let rows = (1..count).map(|index| {
         let mut agent = base.clone();
         let suffix = format!("100_fill_{index:03}");
@@ -92,7 +92,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let first = attached_prefix(&fixture, "001_first").await;
     let slow = attached_prefix(&fixture, "002_slow").await;
     paused_rows(&fixture, 201).await;
-    let tail = idle_connection_fixture(&fixture, "900_tail", AgentStatus::Ready).await;
+    let tail = retained_connection_agent(&fixture, "900_tail", AgentStatus::Ready).await;
     let first_probe = Arc::new(PrefixProbe::default());
     let slow_probe = Arc::new(PrefixProbe::default());
     slow_probe.blocked.store(true, Ordering::Relaxed);
@@ -131,7 +131,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
         .is_err());
     assert_eq!(sweep.visited(), (1, 2));
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 3);
-    let inserted = idle_connection_fixture(&fixture, "000_inserted", AgentStatus::Ready).await;
+    let inserted = retained_connection_agent(&fixture, "000_inserted", AgentStatus::Ready).await;
     slow_probe.blocked.store(false, Ordering::Relaxed);
     let foreground = budget.foreground();
     let probe = sliced_work(budget.clone(), deadline);
@@ -160,8 +160,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
         }
     }
     let saved = fixture.get_agent(&tail.id).await.unwrap().unwrap();
-    assert_eq!(saved.revision, tail.revision + 1);
-    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(saved, tail);
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 3);
     assert_eq!(slow_probe.visits.load(Ordering::Relaxed), 4);
     assert_eq!(
@@ -181,10 +180,10 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
             .unwrap()
             .unwrap()
             .revision,
-        inserted.revision + 1
+        inserted.revision
     );
     let restart_target =
-        idle_connection_fixture(&fixture, "000_after_restart", AgentStatus::Ready).await;
+        retained_connection_agent(&fixture, "000_after_restart", AgentStatus::Ready).await;
     let restarted = worker(store.clone(), owner, registry, true);
     let restarted_connections = restarted.scoped_connections(store);
     assert!(!restarted_connections
@@ -198,7 +197,7 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
             .unwrap()
             .unwrap()
             .revision,
-        restart_target.revision + 1
+        restart_target.revision
     );
     client.database(&name).drop().await.unwrap();
 }
@@ -222,7 +221,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let first = attached_prefix(&fixture, "001_first").await;
     let blocked = attached_prefix(&fixture, "002_blocked").await;
     paused_rows(&fixture, 32).await;
-    let tail = idle_connection_fixture(&fixture, "900_tail", AgentStatus::Ready).await;
+    let tail = retained_connection_agent(&fixture, "900_tail", AgentStatus::Ready).await;
     let first_probe = Arc::new(PrefixProbe::default());
     let blocked_probe = Arc::new(PrefixProbe::default());
     blocked_probe.blocked.store(true, Ordering::Relaxed);
@@ -244,7 +243,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
         .await
         .is_err());
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
-    let inserted = idle_connection_fixture(&fixture, "000_inserted", AgentStatus::Ready).await;
+    let inserted = retained_connection_agent(&fixture, "000_inserted", AgentStatus::Ready).await;
 
     for expected in 2..=3 {
         owner.maintain().await.unwrap();
@@ -272,16 +271,11 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 2);
     assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), 4);
     let saved = fixture.get_agent(&inserted.id).await.unwrap().unwrap();
-    assert_eq!(saved.revision, inserted.revision + 1);
-    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
-    let owner = client
-        .database(&name)
-        .collection::<Document>(crate::store::agent_ownership::OWNERS)
-        .find_one(doc! {"_id": inserted.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(owner.get_i64("effect_revision").unwrap(), 1);
+    assert_eq!(saved, inserted);
+    let observed = owner.store.owner(&inserted.id).await.unwrap().unwrap();
+    assert_eq!(observed.token.instance_id, scope.member_instance_id);
+    assert!(records_under(&registry, &inserted, &observed.token));
+    assert_recording(&registry, &inserted);
     assert_eq!(
         fixture.get_agent(&tail.id).await.unwrap().as_ref(),
         Some(&tail)
@@ -305,7 +299,7 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     );
     assert_eq!(
         fixture.get_agent(&tail.id).await.unwrap().unwrap().revision,
-        tail.revision + 1
+        tail.revision
     );
     assert_eq!(fixture.get_agent(&inserted.id).await.unwrap(), Some(saved));
     eprintln!("stalled_admissions=2 prefix_recoveries_while_blocked=1 blocker_visits=4 tail_recoveries_after_release=1");
@@ -319,7 +313,7 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
     crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     paused_rows(&fixture, 64).await;
-    let mut tail = idle_connection_fixture(&fixture, "900_race", AgentStatus::Paused).await;
+    let mut tail = retained_connection_agent(&fixture, "900_race", AgentStatus::Paused).await;
     let second_client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
@@ -328,16 +322,18 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
         .unwrap();
     let (left_store, left_owner) = manager(&fixture, "left-continuation").await;
     let (right_store, right_owner) = manager(&second, "right-continuation").await;
+    let left_registry = Arc::new(LiveAgentRegistry::default());
+    let right_registry = Arc::new(LiveAgentRegistry::default());
     let left = worker(
         left_store.clone(),
-        left_owner,
-        Arc::new(LiveAgentRegistry::default()),
+        left_owner.clone(),
+        left_registry.clone(),
         true,
     );
     let right = worker(
         right_store.clone(),
         right_owner,
-        Arc::new(LiveAgentRegistry::default()),
+        right_registry.clone(),
         true,
     );
     let left_connections = left.scoped_connections(left_store.clone());
@@ -377,17 +373,29 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
     );
     assert!(left.unwrap() && right.unwrap());
     let saved = fixture.get_agent(&tail.id).await.unwrap().unwrap();
-    assert_eq!(saved.revision, tail.revision + 1);
-    assert_eq!(saved.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(saved, tail);
     assert_eq!(saved.conversation, tail.conversation);
-    let owner = client
-        .database(&name)
-        .collection::<Document>(crate::store::agent_ownership::OWNERS)
-        .find_one(doc! {"_id": tail.id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(owner.get_i64("effect_revision").unwrap(), 1);
+    let owner = left_owner.store.owner(&tail.id).await.unwrap().unwrap();
+    let left_attached = records_under(&left_registry, &tail, &owner.token);
+    let right_attached = records_under(&right_registry, &tail, &owner.token);
+    assert_ne!(left_attached, right_attached);
+    assert_eq!(
+        left_attached,
+        owner.token.instance_id == left_scope.member_instance_id
+    );
+    assert_eq!(
+        right_attached,
+        owner.token.instance_id == right_scope.member_instance_id
+    );
+    assert_recording(
+        if left_attached {
+            &left_registry
+        } else {
+            &right_registry
+        },
+        &tail,
+    );
+
     eprintln!("replicas=2 pages_per_replica=3 rows_per_replica=65 tail_ms={} fenced_recovery_publications=1", started.elapsed().as_millis());
     client.database(&name).drop().await.unwrap();
 }
@@ -422,10 +430,7 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
     let worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),
-            adapter: Arc::new(CodexAdapter::with_backend(
-                InMemoryHostedBackend::default(),
-                CodexSandboxSpec::default(),
-            )),
+            adapter: Arc::new(ReconnectAdapter::default()),
             skills: Arc::new(EmptyAgentSkillResolver),
             registry: registry.clone(),
             updates: DurableAgentUpdateRecorder::new(store.clone()),
