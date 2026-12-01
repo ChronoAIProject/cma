@@ -1,10 +1,10 @@
 use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
 use std::sync::Arc;
 
+use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::store::{SandboxStore, SandboxStoreError};
 use super::{
-    Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase,
-    SandboxStatus, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoveryVerifier,
+    Sandbox, SandboxStatus, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoveryVerifier,
 };
 use crate::{released_runtime::ReleasedLane, Caller, Capability, SandboxId, SubjectId};
 
@@ -424,16 +424,18 @@ async fn superseded_release(released: &layer3_adapter::ReleasedRuntime) {
 impl Sandbox {
     fn managed_reopen(&self) -> bool {
         self.managed_runtime_lane().is_some()
-            && matches!(
-                self.lifecycle.operation,
-                Some(SandboxLifecycleOperation::ImageRotation {
-                    phase: SandboxImageRotationPhase::ConversationReopen,
-                    ..
-                }) | Some(SandboxLifecycleOperation::Revive {
-                    phase: SandboxRevivePhase::ConversationReopen,
-                    ..
-                })
-            )
+            && self.in_flight_operation().is_some_and(|lease| {
+                lease.op_kind == MajorOpKind::ReviveSandbox && lease.phase == OpExecPhase::Executing
+            })
+            && self.runtime.as_ref().is_some_and(|binding| {
+                binding.boot_id.is_some()
+                    && binding.provision_generation
+                        == Some(self.lifecycle.runtime_generation_high_water)
+                    && self.retained_home_recovery().is_some_and(|home| {
+                        self.lifecycle.runtime_generation_high_water > home.source_generation
+                            && home.validate_for(self).is_ok()
+                    })
+            })
     }
 }
 
