@@ -138,25 +138,21 @@ impl RuntimeFixture {
         use layer3_adapter::wire::v4::*;
 
         let supervisor = self.start().await;
-        let reply: BootstrapRuntimeResponse = receipt(
-            submit(
-                &supervisor,
-                BOOTSTRAP_RUNTIME_PATH,
-                &fenced_v4(
-                    &supervisor,
-                    1,
-                    1,
-                    None,
-                    BootstrapRuntimePayload {
-                        rt_op_id: id(1),
-                        credential: test_credential(),
-                        install: commands(),
-                        default_workspace: workspace_plan(WORKSPACE, PROJECT),
-                    },
-                ),
-            )
-            .await,
+        let request = fenced_v4(
+            &supervisor,
+            1,
+            1,
+            None,
+            BootstrapRuntimePayload {
+                rt_op_id: id(1),
+                credential: test_credential(),
+                install: commands(),
+                default_workspace: workspace_plan(WORKSPACE, PROJECT),
+            },
         );
+        let reply: BootstrapRuntimeResponse =
+            receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
+        layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt(&request, &reply).unwrap();
         (supervisor, reply.receipt.default_workspace.resolved_commit)
     }
 

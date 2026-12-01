@@ -2,6 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use layer3_adapter::runtime_bootstrap::{
+    validate_bootstrap_receipt, validate_reopen_batch_receipt,
+};
 use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeResponse, ControlRequest, ControlResponse,
     InitializeWorkspacePayload, InitializeWorkspaceResponse, RestoreAndReopenBatchPayload,
@@ -125,7 +128,9 @@ async fn bootstrap_home(
             default_workspace: workspace_plan("default-workspace", "default-project"),
         },
     );
-    receipt(submit(supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await)
+    let response = receipt(submit(supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
+    validate_bootstrap_receipt(&request, &response).unwrap();
+    response
 }
 
 async fn rotate(
@@ -231,6 +236,7 @@ async fn retained_home_reopen_replays_without_replacing_subsequent_edits() {
     let request = fenced_v4(&restarted, 2, 2, None, payload.clone());
     let original: RestoreAndReopenBatchResponse =
         receipt(submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await);
+    validate_reopen_batch_receipt(&request, &original).unwrap();
     assert_eq!(original.receipt.rt_op_id, effect_id(2));
     assert!(original.receipt.agents.is_empty());
     assert!(status(restarted.dispatch(fixture.status()).await).credential_ready);
@@ -302,14 +308,10 @@ async fn invalid_reopen_request_cannot_publish_credential_or_touch_foreign_files
     );
 
     let valid = reopen_payload(3, Vec::new());
-    let result: RestoreAndReopenBatchResponse = receipt(
-        submit(
-            &restarted,
-            RESTORE_AND_REOPEN_BATCH_PATH,
-            &fenced_v4(&restarted, 3, 3, None, valid),
-        )
-        .await,
-    );
+    let request = fenced_v4(&restarted, 3, 3, None, valid);
+    let result: RestoreAndReopenBatchResponse =
+        receipt(submit(&restarted, RESTORE_AND_REOPEN_BATCH_PATH, &request).await);
+    validate_reopen_batch_receipt(&request, &result).unwrap();
     assert_eq!(result.receipt.rt_op_id, effect_id(3));
     let after = status(restarted.dispatch(fixture.status()).await);
     assert!(after.installation_ready && after.credential_ready);
