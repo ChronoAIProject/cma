@@ -471,7 +471,8 @@ impl MongoSandboxStore {
         if parent.owner != workspace.owner
             || parent.retirement_archive_pending()
             || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.defers_lifecycle_workspace(workspace)
+            || (parent.defers_lifecycle_workspace(workspace)
+                && !workspace.profile_bootstrap_is_ready(&parent))
             || parent.status == layer2_core::sandbox::SandboxStatus::Rotating
         {
             return Ok(None);

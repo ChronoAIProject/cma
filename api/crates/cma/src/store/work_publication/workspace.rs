@@ -108,7 +108,7 @@ pub(in crate::store) fn effect_parent_status(
     workspace: &Workspace,
     parent: &Sandbox,
 ) -> Result<&'static str, SandboxStoreError> {
-    use layer2_core::sandbox::{SandboxStatus, WorkspaceOrigin};
+    use layer2_core::sandbox::SandboxStatus;
 
     if !parent.credential.delivered
         || parent.lifecycle.checkpoint_capture.is_some()
@@ -116,16 +116,10 @@ pub(in crate::store) fn effect_parent_status(
     {
         return Err(SandboxStoreError::Conflict);
     }
-    match parent.status {
-        SandboxStatus::Active => Ok("active"),
-        SandboxStatus::Installing
-            if workspace.status == WorkspaceStatus::Preparing
-                && matches!(workspace.origin, WorkspaceOrigin::SandboxProfile { .. })
-                && workspace.origin_matches_sandbox_profile(parent) =>
-        {
-            Ok("installing")
-        }
-        _ => Err(SandboxStoreError::Conflict),
+    if parent.status == SandboxStatus::Active || workspace.profile_bootstrap_is_ready(parent) {
+        Ok(parent.status.name())
+    } else {
+        Err(SandboxStoreError::Conflict)
     }
 }
 
