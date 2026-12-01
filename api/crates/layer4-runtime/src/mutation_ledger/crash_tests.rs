@@ -1,7 +1,7 @@
-use super::ring_tests::{admit_started, complete_effect};
 use std::io::Write;
 use std::process::Command;
 
+use super::ring_tests::{admit_started, complete_effect};
 use super::tests::{close, Fixture};
 use super::*;
 use crate::mutation_journal::Status;
@@ -229,6 +229,8 @@ async fn workspace_slot_absence_requires_the_latest_exact_purge_after_reopen() {
 
 async fn purge_child(ledger: &Ledger, slot: &str, fence: u64) {
     use crate::mutation_ledger::{ring_tests::mutation, MutationLifetime};
+    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+
     let purge = Mutation {
         lifetime: MutationLifetime::Home,
         ..mutation(
