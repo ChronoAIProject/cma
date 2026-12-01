@@ -1,5 +1,6 @@
 use super::exchange::require_mutation_receipt;
 use super::*;
+use crate::hosted::hosted_control_transport::with_mutation_home;
 use crate::wire::v4::{
     InstallSkillRequest, InstallSkillResponse, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
     PurgeAgentSlotRequest, PurgeAgentSlotResponse, RestartAgentRequest, RestartAgentResponse,
@@ -12,7 +13,12 @@ pub(super) async fn open_complete(
     request: &OpenAgentCompleteRequest,
 ) -> crate::Result<OpenAgentCompleteResponse> {
     let state = adapter.verify_mutation_target(handle, request).await?;
-    let response = adapter.backend.open_agent_complete(handle, request).await?;
+    let response = with_mutation_home(
+        handle,
+        &state.home_directory,
+        adapter.backend.open_agent_complete(handle, request),
+    )
+    .await?;
     require_mutation_receipt(
         request.authority_fence,
         &request.request.rt_op_id,
