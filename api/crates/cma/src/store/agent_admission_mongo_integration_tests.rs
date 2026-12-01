@@ -78,7 +78,7 @@ async fn c3b_admission_persists_agent_worktree_and_first_command() {
         .await
         .unwrap()
         .is_some());
-    creation_revival::assert_pending_startup_unclaimable(&store, &admission, &command_id).await;
+    creation_revival::assert_pending_startup_unclaimable(&store, &admission).await;
     client.database(&database).drop().await.unwrap();
 }
 
