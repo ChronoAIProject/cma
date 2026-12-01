@@ -91,6 +91,8 @@ mod read_telemetry_tests;
 mod released_runtime_revival_tests;
 pub(in crate::store) mod resource_access_tests;
 mod visible_inventory;
+#[path = "workspace_archive/tests.rs"]
+mod workspace_archive;
 use conversation_fixtures::*;
 const MINUTE: &str = "2026-09-05T00:01:00Z";
 const TWO_MINUTES: &str = "2026-09-05T00:02:00Z";

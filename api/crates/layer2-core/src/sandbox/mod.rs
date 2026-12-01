@@ -258,12 +258,11 @@ mod title;
 mod title_effect;
 mod title_sanitize;
 mod title_service;
-pub use title_effect::{
-    AgentTitleEffect, AgentTitleEffectIntent, AgentTitleEffectState, PreparedAgentTitle,
-};
+pub use title_effect::*;
 mod title_store;
 mod warmup;
 mod workspace;
+pub mod workspace_archive;
 mod workspace_prepare_observations;
 mod workspace_prepare_recovery;
 mod workspace_service;

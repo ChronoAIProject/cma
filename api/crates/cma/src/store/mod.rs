@@ -264,6 +264,7 @@ mod work_lease_update;
 mod work_publication;
 mod work_schema;
 mod workspace_admission;
+mod workspace_archive;
 mod workspace_prepare_recovery;
 mod workspace_profiles;
 mod workspace_removal;
