@@ -1,9 +1,13 @@
 //! The production transfer/publication seam; Mongo separately proves owner-only proof selection.
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{
+    OperationContext, OperationResource, QuiescenceTarget,
+};
 use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     WorkspacePreparationCompletion, WorkspaceStore, WorkspaceWorkerStore,
 };
@@ -50,40 +54,73 @@ async fn owned(
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.work.execution = Some(prepared.plan.execution);
     assert_eq!(parent.status, SandboxStatus::Provisioning);
+    let now = start_time(&parent) + Duration::from_secs(1);
+    let binding = parent.runtime.as_ref().unwrap();
+    let runtime = RuntimeHandle::new(&binding.runtime_id);
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("transfer:{}", parent.id),
+        MajorOpKind::ClaimPreparedSandbox,
+        "owner".into(),
+        i64::try_from(
+            now.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ctx = OperationContext {
+        sandbox_id: parent.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch: 1,
+        runtime_generation: binding.provision_generation.unwrap(),
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: layer2_core::DeterministicKeyTree::runtime_allocation_name(
+                parent.id.as_str(),
+            ),
+            claim: None,
+            controller: None,
+        },
+    };
+    prepared.state = WarmSandboxState::Claimed;
+    parent.work.prepared_installation_digest = prepared.installed_request_sha256.clone();
+    let material = harness.credentials.issue(&parent, 1, now).await.unwrap();
+    let request = crate::sandbox::native_prepared::prepared_create_request(
+        &parent,
+        &prepared,
+        &ctx,
+        CredentialPlan {
+            value: layer3_adapter::RuntimeCredential::new(material.value.expose()),
+            custody_generation: Some(material.authority.generation),
+            github_route: material.github_route,
+        },
+    )
+    .unwrap();
+    let response = receiver
+        .prepare_agent_resources(&runtime, &request)
+        .await
+        .unwrap();
+    crate::sandbox::native_prepared::verify_prepared_create_receipt(
+        &request,
+        &response,
+        &crate::sandbox::native_prepared::prepared_worktree_branch(parent.id.as_str()),
+    )
+    .unwrap();
+    parent.credential.key_generation = material.authority.generation;
+    parent.credential.current = Some(material.authority);
+    parent.credential.delivered = true;
+    parent.hydrate_operation_lease(Some(ctx.lease));
     parent.revision += 1;
     harness
         .store
         .save_sandbox(previous, parent.clone())
         .await
         .unwrap();
-    let now = start_time(&parent) + Duration::from_secs(1);
-    let material = harness.credentials.issue(&parent, 1, now).await.unwrap();
-    let authority = material.authority.clone();
-    let runtime = parent.runtime.as_ref().unwrap();
-    let home = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .attachment()
-        .unwrap();
-    let mut request = rotate_request(&parent.id, runtime, &home, "prepared-workspace-owner");
-    request.request.credential = material.into_runtime_plan();
-    let receipt = receiver
-        .rotate_credential(&RuntimeHandle::new(&runtime.runtime_id), &request)
-        .await
-        .unwrap();
-    assert!(receipt.receipt.installed);
-    let revision = parent.revision;
-    parent.credential.key_generation = authority.generation;
-    parent.credential.current = Some(authority);
-    parent.credential.delivered = true;
-    parent.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, parent.clone())
-        .await
-        .unwrap();
+    parent = harness.stored(&parent.id).await;
+    assert!(parent.credential.delivered);
     let mut workspace = crate::store::agent_access_fixtures::workspace(&parent, "transfer");
     workspace.id = prepared.workspaces[0].id.clone();
     workspace.profile = prepared.plan.workspaces[0].profile.clone();
