@@ -71,10 +71,13 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
         assert!(failed.deleted_at.is_none());
         assert!(publication.worktree.is_none());
         failed.validate_conversation().unwrap();
-        assert_eq!(
-            serde_json::from_value::<Agent>(serde_json::to_value(failed).unwrap()).unwrap(),
-            *failed
-        );
+        let mut stored = crate::store::agents::agent_document(failed).unwrap();
+        stored.insert("op_lease", doc! {"op_fence": i64::try_from(fence).unwrap()});
+        let decoded = crate::store::agents::read_agent(&stored).unwrap();
+        assert_eq!(decoded, *failed);
+        assert_eq!(decoded.operation_fence(), fence);
+        assert!(decoded.operation_lease().is_none());
+        assert!(!decoded.work.skill_is_due(TWO_MINUTES));
         assert!(matches!(&publication.agent_logs[..],
             [AgentLogKind::LifecycleCapacityExhausted { failure }]
             if failure.class == AGENT_LOG_CAPACITY_FAILURE));
