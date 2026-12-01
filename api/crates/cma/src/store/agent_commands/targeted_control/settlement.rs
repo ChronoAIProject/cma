@@ -1,6 +1,8 @@
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::AgentCommandId;
-use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandLedgerError};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError, TargetedControlBinding,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentStatus, SandboxStatus,
@@ -229,7 +231,7 @@ impl MongoSandboxStore {
             return if control.status == AgentResponseStatus::Completed
                 && saved.as_document() == Some(&proof)
             {
-                Ok(())
+                verify_retained_cutoff(self, &control, &selected, &proof, Some(tx)).await
             } else {
                 Err(CommandLedgerError::Conflict.into())
             };
@@ -332,18 +334,97 @@ fn can_recover_premature_success(
             })
 }
 
+pub(super) async fn verify_retained_cutoff(
+    store: &MongoSandboxStore,
+    control: &AdmittedAgentCommand,
+    binding: &TargetedControlBinding,
+    outcome: &Document,
+    session: Option<&mut ClientSession>,
+) -> Result<(), ApplyError> {
+    let mut snapshot_session;
+    let snapshot = session.is_none();
+    let session = match session {
+        Some(session) => session,
+        None => {
+            snapshot_session = store.client.start_session().snapshot(true).await?;
+            &mut snapshot_session
+        }
+    };
+    let agent_id = &control.receipt.envelope.agent_id;
+    let source_row = store
+        .agent_commands
+        .find_one(doc! {"_id": binding.response_command_id.as_str()})
+        .session(&mut *session)
+        .await?
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let source = records::read(&source_row)?;
+    binding.validate_response(control, &source)?;
+    if source.status != AgentResponseStatus::Cancelled
+        || source_row.get_document("interruption").ok() != Some(outcome)
+        || source.work.dispatch.as_ref().is_none_or(|dispatch| {
+            i64::try_from(dispatch.runtime_generation).ok()
+                != outcome.get_i64("runtime_generation").ok()
+        })
+    {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
+    let agent = store
+        .agents
+        .find_one(doc! {"_id": agent_id.as_str()})
+        .session(&mut *session)
+        .await?
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let current =
+        crate::store::agents::read_agent(&agent).map_err(|_| CommandLedgerError::Corrupt)?;
+    let cutoff = AgentLogEntry {
+        agent_id: agent_id.clone(),
+        seq: outcome
+            .get_i64("event_cursor")
+            .ok()
+            .and_then(|seq| u64::try_from(seq).ok())
+            .ok_or(CommandLedgerError::Corrupt)?,
+        appended_at: outcome
+            .get_str("at")
+            .map_err(|_| CommandLedgerError::Corrupt)?
+            .into(),
+        kind: AgentLogKind::TurnInterrupted {
+            turn_sequence: binding.turn_sequence,
+        },
+    };
+    if current.created_at != binding.agent_created_at || cutoff.seq > current.conversation.last_seq
+    {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
+    check_interrupt_event(store, &agent, &cutoff, session, snapshot)
+        .await
+        .map_err(|error| match error {
+            ApplyError::Domain(_) => CommandLedgerError::Corrupt.into(),
+            error => error,
+        })
+}
+
 async fn require_interrupt_event(
     store: &MongoSandboxStore,
     agent: &Document,
     cutoff: &AgentLogEntry,
     tx: &mut ClientSession,
 ) -> Result<(), ApplyError> {
+    check_interrupt_event(store, agent, cutoff, tx, false).await
+}
+
+async fn check_interrupt_event(
+    store: &MongoSandboxStore,
+    agent: &Document,
+    cutoff: &AgentLogEntry,
+    tx: &mut ClientSession,
+    snapshot: bool,
+) -> Result<(), ApplyError> {
     use crate::store::agent_log_segments::{read_format, read_head, visit_range, LogRange};
     let segmented = read_format(agent)
         .map_err(|_| CommandLedgerError::Corrupt)?
         .is_some();
     let matches = if segmented {
-        let head = read_head(store, agent, tx, false)
+        let head = read_head(store, agent, tx, snapshot)
             .await
             .map_err(log_error)?;
         let mut found = false;
@@ -356,7 +437,7 @@ async fn require_interrupt_event(
                 limit: 1,
             },
             tx,
-            false,
+            snapshot,
             |entry| {
                 found = &entry == cutoff;
                 Ok(())

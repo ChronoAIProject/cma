@@ -138,7 +138,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         Some(pending)
     );
     if recover {
-        super::pair::persist_predecessor_success(&f.store, control_id).await;
+        super::persist_predecessor_success(&f.store, control_id).await;
     }
     let entry = layer2_core::sandbox::AgentLogEntry {
         agent_id: agent_id.clone(),
@@ -327,6 +327,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
         prior.conversation.conversation_id
     );
     assert!(ready.conversation.active_turn.is_none());
+    super::assert_completed_cutoff_reads(&f.store, &control).await;
     f.cleanup().await;
 }
 

@@ -33,24 +33,10 @@ pub(super) async fn apply(
         })
         .session(&mut *session)
         .await
-        .map_err(|error| trace_rejection(request, "existing_lookup", error.into()))?
-        .as_ref()
-        .map(|document| {
-            let retained = request.replay(records::read(document)?, binding(document)?)?;
-            if let Some(authority) =
-                validate_cancel_receipt(document, &retained.record, &retained.binding)?
-            {
-                super::require_saved_outcome(
-                    document,
-                    &retained.record,
-                    &retained.binding,
-                    &authority,
-                )?;
-            }
-            Ok::<_, CommandLedgerError>(retained)
-        })
-        .transpose()?;
-    if let Some(existing) = existing {
+        .map_err(|error| trace_rejection(request, "existing_lookup", error.into()))?;
+    if let Some(document) = existing {
+        let existing = request.replay(records::read(&document)?, binding(&document)?)?;
+        super::checked_cancel(store, &document, &existing.record, Some(&mut *session)).await?;
         let response = store
             .agent_commands
             .find_one(doc! { "_id": existing.binding.response_command_id.as_str() })

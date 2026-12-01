@@ -111,7 +111,8 @@ pub(super) async fn apply_observed(
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     let mut command = records::read(&document)?;
-    let cancel = targeted_control::cancel_for_reconciliation(&document, &command)?;
+    let cancel =
+        targeted_control::checked_cancel(store, &document, &command, Some(&mut *session)).await?;
     if command.work.dispatch.is_none()
         || command.status.is_terminal()
         || reconcile_park::blocked(&document)
@@ -207,18 +208,6 @@ pub(super) async fn apply_observed(
         }
         Err(error) => return Err(error.into()),
     };
-    let parked = targeted_control::park_lost_cancel(
-        store,
-        &document,
-        &command,
-        &agent,
-        cancel.as_ref(),
-        session,
-    )
-    .await?;
-    if let Some(block) = parked {
-        return Ok((command, Outcome::Blocked(block)));
-    }
     let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
@@ -304,6 +293,20 @@ pub(super) async fn apply_observed(
         }
         result => result?,
     };
+    if command.status != layer2_core::sandbox::agent_io::AgentResponseStatus::Failed {
+        let parked = targeted_control::park_lost_cancel(
+            store,
+            &document,
+            &command,
+            &agent,
+            cancel.as_ref(),
+            session,
+        )
+        .await?;
+        if let Some(block) = parked {
+            return Ok((records::read(&document)?, Outcome::Blocked(block)));
+        }
+    }
     // A fenced Stop Response completes when its cutoff is published atomically.
     if cancel.is_some()
         && command.status == layer2_core::sandbox::agent_io::AgentResponseStatus::Completed

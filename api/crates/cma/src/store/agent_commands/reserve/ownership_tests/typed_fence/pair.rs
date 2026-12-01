@@ -216,6 +216,13 @@ async fn dispatch_interrupt(
 pub(super) async fn acknowledge_targeted_interrupt(
     store: &MongoSandboxStore,
 ) -> (Agent, AdmittedTargetedControl) {
+    let (dispatched, control) = dispatch_targeted_interrupt(store).await;
+    (confirm_operation_write(store, dispatched).await, control)
+}
+
+pub(super) async fn dispatch_targeted_interrupt(
+    store: &MongoSandboxStore,
+) -> (Agent, AdmittedTargetedControl) {
     use super::scenarios::{Kind, Request};
     let (id, Request::Targeted(mut intent)) = Request::prepare(store, Kind::Targeted).await else {
         unreachable!();
@@ -226,53 +233,7 @@ pub(super) async fn acknowledge_targeted_interrupt(
     intent.observed_agent_revision = current.revision;
     let control = store.reserve_targeted_control(*intent).await.unwrap();
     let dispatched = dispatch_interrupt(store, current, &control).await;
-    (confirm_operation_write(store, dispatched).await, control)
-}
-
-pub(super) async fn persist_predecessor_success(store: &MongoSandboxStore, id: &AgentCommandId) {
-    let filter = doc! {"_id": id.as_str()};
-    let original = store
-        .agent_commands
-        .find_one(filter.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    // The historical reconciliation path reproduces the predecessor's write
-    // from actual transport delivery evidence, without a cutoff event.
-    store
-        .agent_commands
-        .update_one(filter.clone(), doc! {"$unset": {"turn_cancel": ""}})
-        .await
-        .unwrap();
-    let premature = store.reconcile_command(id).await.unwrap();
-    assert_eq!(premature.status, AgentResponseStatus::Completed);
-    store
-        .agent_commands
-        .update_one(
-            filter.clone(),
-            doc! {"$set": {"turn_cancel": original.get("turn_cancel").unwrap()}},
-        )
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        assert_eq!(
-            store.reconcile_command(id).await,
-            Err(CommandLedgerError::Corrupt)
-        );
-        assert_eq!(
-            store
-                .read_control_receipt(&premature.scope(), &premature.key_sha256)
-                .await,
-            Err(CommandLedgerError::Corrupt)
-        );
-    }
-    assert!(!store
-        .agent_commands
-        .find_one(filter)
-        .await
-        .unwrap()
-        .unwrap()
-        .contains_key("turn_cancel_outcome"));
+    (dispatched, control)
 }
 
 pub(super) async fn exercise_invalid_cancel_authority() {
@@ -321,7 +282,12 @@ pub(super) async fn exercise_invalid_cancel_authority() {
     f.cleanup().await;
 }
 
-async fn finish_naturally(store: &MongoSandboxStore, prior: &Agent, failed: bool) {
+pub(super) async fn finish_naturally(
+    store: &MongoSandboxStore,
+    prior: &Agent,
+    failed: bool,
+    cancel_delivery: Option<AgentOperationDelivery>,
+) {
     let turn_sequence = prior.conversation.active_turn.unwrap();
     let at = layer2_core::now_rfc3339();
     let mut next = prior.clone();
@@ -329,7 +295,7 @@ async fn finish_naturally(store: &MongoSandboxStore, prior: &Agent, failed: bool
         .unwrap();
     next.conversation.active_turn = None;
     next.conversation.operation = None;
-    next.conversation.last_seq += 2;
+    next.conversation.last_seq += 2 + u64::from(cancel_delivery.is_some());
     let end = if failed {
         AgentLogKind::TurnFailed {
             turn_sequence,
@@ -341,6 +307,21 @@ async fn finish_naturally(store: &MongoSandboxStore, prior: &Agent, failed: bool
     } else {
         AgentLogKind::TurnCompleted { turn_sequence }
     };
+    let mut logs = Vec::new();
+    if let Some(state) = cancel_delivery {
+        logs.push(AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: prior.conversation.operation.as_ref().unwrap().sequence,
+            operation: AgentOperationKind::Interrupt,
+            state,
+        });
+    }
+    logs.extend([
+        end,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Working,
+            to: AgentStatus::Ready,
+        },
+    ]);
     store
         .commit_agent_conversation(AgentConversationMutation {
             settings_fence: None,
@@ -353,13 +334,7 @@ async fn finish_naturally(store: &MongoSandboxStore, prior: &Agent, failed: bool
             runtime_generation: prior.conversation.runtime_generation.unwrap(),
             agent: next,
             appended_at: at,
-            agent_logs: vec![
-                end,
-                AgentLogKind::StatusChanged {
-                    from: AgentStatus::Working,
-                    to: AgentStatus::Ready,
-                },
-            ],
+            agent_logs: logs,
         })
         .await
         .unwrap();
@@ -389,7 +364,7 @@ pub(super) async fn exercise_lost_interrupt_target() {
         let reason = match target {
             Target::Completed | Target::Failed => {
                 let failed = matches!(target, Target::Failed);
-                finish_naturally(&f.store, &prior, failed).await;
+                finish_naturally(&f.store, &prior, failed, None).await;
                 let source = f
                     .store
                     .reconcile_command(&control.binding.response_command_id)
