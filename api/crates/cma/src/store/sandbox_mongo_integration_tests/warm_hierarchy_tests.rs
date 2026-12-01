@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use layer2_core::profiles::{content_digest, AgentProfileRef};
 use layer2_core::sandbox::store::AgentProvenanceStore;
 use layer2_core::sandbox::{
@@ -17,6 +18,9 @@ async fn fixture() -> (
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = sandbox("sbx_warm_hierarchy");
     parent.status = SandboxStatus::Provisioning;
+    parent.origin = SandboxOrigin::Lifecycle {
+        operation_id: "fixture-warm-hierarchy".into(),
+    };
     let mut candidate = workspace(&parent, "wks_candidate", "prepared");
     let mut agent = agent_admission(&candidate, "test", "candidate").profile;
     agent.digest = content_digest(&agent.content).unwrap();
@@ -29,6 +33,7 @@ async fn fixture() -> (
         candidate.profile.revision,
     )];
     parent.profile.digest = content_digest(&parent.profile.content).unwrap();
+    let runtime_version = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let mut warm = WarmSandbox::new(
         WarmSandboxPlan {
             profile: parent.profile.clone(),
@@ -37,19 +42,20 @@ async fn fixture() -> (
                 agents: vec![agent],
             }],
             reaches: vec![],
-            runtime_version: "warm-image".into(),
+            runtime_version: runtime_version.clone(),
             execution: Default::default(),
         },
         NOW.into(),
     )
     .unwrap();
     warm.state = WarmSandboxState::Claimed;
+    warm.home = Some(Box::new(native_home(&warm.id)));
     warm.installed_request_sha256 = Some("a".repeat(64));
     warm.runtime = Some(RuntimeBinding {
-        runtime_id: "prepared-runtime".into(),
-        runtime_version: "warm-image".into(),
+        runtime_id: "agent-sandbox:member:sandbox-uid".into(),
+        runtime_version,
         provision_generation: Some(1),
-        boot_id: None,
+        boot_id: Some("b".repeat(32)),
         bound_at: NOW.into(),
     });
     warm.workspaces[0].resolved_commit = Some("a".repeat(40));
@@ -59,9 +65,17 @@ async fn fixture() -> (
     warm.validate().unwrap();
     parent.id = warm.id.clone();
     parent.runtime = warm.runtime.clone();
+    parent.lifecycle.home = warm.home.clone();
     parent.lifecycle.runtime_generation_high_water = 1;
     candidate.sandbox_id = parent.id.clone();
-    store.create_sandbox(parent.clone()).await.unwrap();
+    let name_request = SandboxAdmissionName::Exact(parent.name.clone());
+    let request = SandboxAdmission::new(parent, name_request, 1, NOW.into()).unwrap();
+    let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
+    else {
+        panic!("fixture warm Sandbox must be newly admitted");
+    };
+    assert_eq!(parent.id, warm.id);
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     store
         .warm_sandboxes
         .insert_one(crate::store::warm_sandboxes::document(&warm).unwrap())
@@ -71,7 +85,7 @@ async fn fixture() -> (
 }
 
 async fn admit_workspace(store: &MongoSandboxStore, candidate: Workspace) -> Workspace {
-    let WorkspaceAdmissionResult::Created(mut workspace) = store
+    let WorkspaceAdmissionResult::Created(workspace) = store
         .admit_workspace(WorkspaceAdmission {
             binding: None,
             workspace: candidate,
@@ -83,13 +97,27 @@ async fn admit_workspace(store: &MongoSandboxStore, candidate: Workspace) -> Wor
     else {
         panic!("expected prepared workspace adoption")
     };
-    workspace.resolved_commit = Some("a".repeat(40));
-    workspace.status = WorkspaceStatus::Ready;
-    workspace.work = WorkspaceWorkState::settled(workspace.work.ready_at.clone());
-    workspace.ready_at = Some(NOW.into());
-    workspace.revision += 1;
-    store.save_workspace(1, workspace.clone()).await.unwrap();
-    workspace
+    let mut ready = workspace.clone();
+    let commit = "a".repeat(40);
+    ready.record_resolved_commit(commit.clone()).unwrap();
+    ready.work = WorkspaceWorkState::settled(NOW.into());
+    ready
+        .transition(WorkspaceStatus::Ready, NOW.into(), None)
+        .unwrap();
+    store
+        .commit(SandboxTransaction::SaveWorkspaceAndAppend {
+            repository_runtime: None,
+            expected_revision: workspace.revision,
+            workspace: Box::new(ready.clone()),
+            event_at: NOW.into(),
+            event: SandboxEventKind::WorkspaceReady {
+                workspace_id: workspace.id,
+                resolved_commit: commit,
+            },
+        })
+        .await
+        .unwrap();
+    ready
 }
 
 async fn activate(store: &MongoSandboxStore, id: &SandboxId) {
