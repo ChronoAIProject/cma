@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::sandbox::agent_io::AgentResponseStatus;
-use crate::sandbox::{AgentStatus, SandboxWorkStep};
+use crate::sandbox::{AgentStatus, SandboxStatus, WorkspaceStatus};
 use serde::Serialize;
 
 pub(super) fn capture(
@@ -26,8 +26,7 @@ pub(super) fn capture(
         .map_or(0, |event| event.seq);
     // A failed admitted update deliberately retains its phase for an explicit
     // restart. Its stopped work can earn a new interval; queued work cannot.
-    let parked_update = sandbox.work.step == SandboxWorkStep::None
-        && sandbox.work.lease.is_none()
+    let parked_update = sandbox.in_flight_operation().is_none()
         && sandbox.runtime_update_request().is_some_and(|request| {
             request.started_at.is_some()
                 && request.completed_at.is_none()
@@ -52,22 +51,20 @@ pub(super) fn capture(
                 sandbox.effective_custom_runtime_image(),
                 sandbox.retained_runtime_binding(),
                 home,
-                sandbox.lifecycle.next_authority,
+                sandbox.operation_lease().map(|lease| lease.op_fence),
                 sandbox.lifecycle.runtime_generation_high_water,
             ),
-            (
-                &sandbox.lifecycle.operation,
-                &sandbox.last_activity_at,
-                sandbox.work.next_fence,
-                &sandbox.work.lease,
-                sandbox.work.step,
-            ),
+            (sandbox.operation_lease(), &sandbox.last_activity_at),
         ),
-        !matches!(
-            sandbox.work.step,
-            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
-        ) || sandbox.work.lease.is_some()
-            || (sandbox.lifecycle.operation.is_some() && !parked_update),
+        sandbox.in_flight_operation().is_some() && !parked_update
+            || matches!(
+                sandbox.status,
+                SandboxStatus::Provisioning
+                    | SandboxStatus::Pausing
+                    | SandboxStatus::Reviving
+                    | SandboxStatus::Rotating
+                    | SandboxStatus::Retiring
+            ) && !parked_update,
     )?;
     let mut vector = RuntimeActivityVector {
         sandbox_id: id.clone(),
@@ -97,11 +94,13 @@ pub(super) fn capture(
                 &workspace.ready_at,
                 workspace.status,
                 workspace.next_worktree_number,
-                workspace.work.step,
-                workspace.work.next_fence,
+                workspace.work.last_fence(),
                 &workspace.work.lease,
             ),
-            workspace.work.step.is_pending() || workspace.work.lease.is_some(),
+            matches!(
+                workspace.status,
+                WorkspaceStatus::Preparing | WorkspaceStatus::Removing
+            ) || workspace.work.lease.is_some(),
         )?);
     }
     for agent in state
@@ -110,8 +109,14 @@ pub(super) fn capture(
         .filter(|agent| &agent.sandbox_id == id)
     {
         bounded(&vector.agents)?;
-        let busy = agent.work.step.is_pending()
-            || agent.work.lease.is_some()
+        let busy = !agent.work.is_settled()
+            || matches!(
+                agent.status,
+                AgentStatus::Starting
+                    | AgentStatus::Stopping
+                    | AgentStatus::Restarting
+                    | AgentStatus::Deleting
+            )
             || !agent.conversation.queued_messages.is_empty()
             || (agent.status != AgentStatus::Deleted && agent.conversation.active_turn.is_some())
             || agent
@@ -146,9 +151,8 @@ pub(super) fn capture(
             (
                 agent.conversation.active_turn,
                 agent.conversation.queued_messages.len(),
-                agent.work.step,
-                agent.work.next_fence,
-                &agent.work.lease,
+                agent.operation_fence(),
+                agent.operation_lease(),
                 agent.requested_stop_reason.is_some(),
             ),
         );

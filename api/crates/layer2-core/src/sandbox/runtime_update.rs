@@ -312,15 +312,19 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
         // and cleanup finish, that historical sequence cannot be dispatched.
         // Keep every real queue, operation, lease and cleanup fence below.
         let deleted = agent.status == AgentStatus::Deleted;
-        (!agent.status.is_live()
-            || matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused))
-            && (!deleted
-                || (agent
-                    .deleted_at
-                    .as_deref()
-                    .and_then(seconds_from_rfc3339)
-                    .is_some()
-                    && agent.work.cleanup_debt.is_empty()))
+        matches!(
+            agent.status,
+            AgentStatus::Ready
+                | AgentStatus::Paused
+                | AgentStatus::Stopped
+                | AgentStatus::Failed
+                | AgentStatus::Deleted
+        ) && (!deleted
+            || (agent
+                .deleted_at
+                .as_deref()
+                .and_then(seconds_from_rfc3339)
+                .is_some()))
             && (deleted || agent.conversation.active_turn.is_none())
             && agent
                 .conversation
@@ -328,7 +332,7 @@ pub fn runtime_update_agents_are_idle(agents: &[Agent]) -> bool {
                 .as_ref()
                 .is_none_or(|op| !op.blocks_dispatch())
             && agent.conversation.queued_messages.is_empty()
-            && !agent.work.step.is_pending()
+            && agent.work.is_settled()
             && agent.work.lease.is_none()
             && agent.requested_stop_reason.is_none()
     })

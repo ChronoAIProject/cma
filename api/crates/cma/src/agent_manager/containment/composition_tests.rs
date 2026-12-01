@@ -278,7 +278,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
                 newer_epoch: next.token.epoch
             })
         );
-        manager.containment_times.lock().unwrap().remove(&old);
+        manager.containment_times.lock().unwrap().remove(&old.token);
         let target = layer2_core::sandbox::AgentRuntimeTarget {
             agent_id: id.clone(),
             conversation_id: "successor-conversation".into(),
