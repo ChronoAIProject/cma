@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 
 #[path = "command_bootstrap_retry_results_tests.rs"]
@@ -106,7 +107,7 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                     if matches!(self.progress, Progress::PreparedReady) {
                         agent.status = AgentStatus::Ready;
                         agent.ready_at = Some(NOW.into());
-                        agent.work.step = AgentWorkStep::PublishConnection;
+                        agent.work.settle(NOW.into());
                         agent.conversation.conversation_id =
                             agent.work.warm_conversation_id.clone();
                         agent.conversation.runtime_generation = Some(1);
@@ -177,7 +178,7 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                         .unwrap();
                     let revision = parent.revision;
                     parent.revision += 1;
-                    parent.work.step = SandboxWorkStep::MintInitialCredential;
+                    parent.updated_at = "2026-09-05T00:00:01Z".into();
                     self.store.save_sandbox(revision, parent).await.unwrap();
                 }
             }
@@ -287,13 +288,17 @@ async fn bootstrap_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agen
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into());
+    workspace.work = WorkspaceWorkState::pending(NOW.into());
     let mut parent = sandbox("sandbox", "owner");
     parent.status = SandboxStatus::Provisioning;
     parent.origin = SandboxOrigin::Lifecycle {
         operation_id: "bootstrap-race".into(),
     };
-    parent.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
+    parent.hydrate_operation_lease(Some(fixture_lease(
+        format!("create:{}", parent.id),
+        MajorOpKind::ProvisionSandbox,
+    )));
     parent.profile.content.workspace_profiles = vec![crate::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
@@ -311,15 +316,14 @@ async fn bootstrap_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agen
         )
         .await
         .unwrap();
-    parent.revision += 1;
-    parent.status = SandboxStatus::Provisioning;
-    parent.work.step = SandboxWorkStep::RunInstall;
-    store.save_sandbox(1, parent.clone()).await.unwrap();
     store.create_workspace(workspace.clone()).await.unwrap();
     agent.origin = AgentOrigin::Lifecycle {
         operation_id: "bootstrap-race".into(),
     };
-    agent.work = AgentWorkState::new(AgentWorkStep::WaitForWorkspace, NOW.into());
+    agent.hydrate_operation_lease(Some(fixture_lease(
+        format!("start:{}", agent.id),
+        MajorOpKind::StartAgent,
+    )));
     let mut worktree = worktree("worktree", "workspace", "sandbox", "agent", "owner");
     worktree.status = WorktreeStatus::Creating;
     worktree.base_commit.clear();
@@ -329,6 +333,17 @@ async fn bootstrap_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agen
         Some("bootstrap-race")
     );
     (store, authority, agent)
+}
+
+fn fixture_lease(id: String, kind: MajorOpKind) -> ActiveOpLease {
+    ActiveOpLease::successor(
+        None,
+        id,
+        kind,
+        "fixture-member".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+    )
+    .unwrap()
 }
 
 fn service(

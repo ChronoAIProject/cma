@@ -207,9 +207,7 @@ async fn revival_transaction_refuses_changed_policy_command_and_transition() {
             }
             "event" => {
                 if let SandboxTransaction::SaveSandboxAndAppend { event, .. } = &mut mutation {
-                    *event = SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::RunLifecycleOperation,
-                    };
+                    *event = SandboxEventKind::Created;
                 }
             }
             "target" => {
@@ -392,13 +390,7 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
     parent.begin_pause(crate::now_rfc3339(), None).unwrap();
     store.save_sandbox(revision, parent.clone()).await.unwrap();
-    let authority = parent
-        .lifecycle
-        .operation
-        .as_ref()
-        .unwrap()
-        .authority()
-        .clone();
+    let authority = parent.operation_lease().unwrap().clone();
     let proof = proof(&access, &command).await;
     let SandboxLifecycleCommandResult::Accepted(result) =
         store.schedule_command_revival(proof).await.unwrap()
@@ -406,23 +398,17 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
         panic!("pause cancellation should be scheduled")
     };
     assert_eq!(result.sandbox.status, SandboxStatus::Pausing);
+    let rollback = result.sandbox.operation_lease().unwrap();
+    assert_eq!(rollback.op_id, authority.op_id);
+    assert_eq!(rollback.originating_fence(), authority.originating_fence());
     assert_eq!(
-        result
-            .sandbox
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority(),
-        &authority
+        rollback.op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::PauseSandbox
     );
-    assert!(matches!(
-        result.sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::ResumeWriters,
-            ..
-        })
-    ));
+    assert_eq!(
+        rollback.phase,
+        crate::sandbox::lifecycle::OpExecPhase::FencingRollback
+    );
     assert_eq!(
         store
             .get_command(&command.receipt.envelope.command_id)

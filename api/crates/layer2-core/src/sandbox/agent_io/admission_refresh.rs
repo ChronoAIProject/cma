@@ -1,7 +1,7 @@
 use super::*;
 use crate::sandbox::{
-    Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep,
-    ConversationState, Sandbox, SandboxStatus,
+    Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, ConversationState, Sandbox,
+    SandboxStatus,
 };
 
 macro_rules! changed_fields {
@@ -158,7 +158,7 @@ pub(super) fn onboarding_setup_transition<'a>(
     let operation = updated.conversation.operation.as_ref()?;
     if agent.status != AgentStatus::Ready
         || updated.status != AgentStatus::Working
-        || agent.work.step != AgentWorkStep::None
+        || !agent.work.is_settled()
         || agent.conversation.active_turn.is_some()
         || agent.conversation.operation.is_some()
         || first.state != FirstMessageDelivery::Queued
@@ -271,37 +271,6 @@ fn retained_target_mismatches(
     let mut comparable_agent = updated_agent.clone();
     comparable_agent.revision = agent.revision;
     comparable_agent.updated_at.clone_from(&agent.updated_at);
-    // Ready precedes publication of the already-open connection. A claim or
-    // completion of that work changes scheduling, while the comparison below
-    // still requires the same conversation, boot, incarnation and custody.
-    if agent.status == AgentStatus::Ready
-        && updated_agent.status == AgentStatus::Ready
-        && agent.work.step == AgentWorkStep::PublishConnection
-        && matches!(
-            updated_agent.work.step,
-            AgentWorkStep::PublishConnection | AgentWorkStep::None
-        )
-        && updated_agent.work.next_fence >= agent.work.next_fence
-        && (updated_agent.work.step.is_pending() || updated_agent.work.lease.is_none())
-        && agent.conversation.first_message.is_none()
-        && agent.conversation.active_turn.is_none()
-    {
-        comparable_agent.work.step = agent.work.step;
-        comparable_agent.work.next_fence = agent.work.next_fence;
-        comparable_agent.work.attempts = agent.work.attempts;
-        comparable_agent.work.lease.clone_from(&agent.work.lease);
-        comparable_agent
-            .work
-            .ready_at
-            .clone_from(&agent.work.ready_at);
-        if updated_agent.work.step == AgentWorkStep::None
-            && agent.conversation.last_seq.checked_add(1)
-                == Some(updated_agent.conversation.last_seq)
-        {
-            // Completing PublishConnection appends its single work-step receipt.
-            comparable_agent.conversation.last_seq = agent.conversation.last_seq;
-        }
-    }
     // Output can advance the history cursor while the same turn is active.
     // Keep the turn, retained boot, settings and lifecycle in the comparison.
     let conversation = &agent.conversation;

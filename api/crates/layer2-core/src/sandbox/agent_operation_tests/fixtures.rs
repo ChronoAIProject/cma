@@ -122,13 +122,17 @@ pub(super) async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox 
 }
 
 pub(super) fn authorize_first_message_work(agent: &mut Agent, fence: u64) {
-    agent.work.step = AgentWorkStep::DispatchFirstMessage;
-    agent.work.next_fence = fence + 1;
-    agent.work.lease = Some(AgentWorkLease {
-        holder: WORKER.into(),
-        fence,
-        expires_at: "2026-09-05T00:05:00Z".into(),
-    });
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let mut lease = ActiveOpLease::successor(
+        None,
+        format!("first-input:{}", agent.id),
+        MajorOpKind::Turn,
+        WORKER.into(),
+        crate::seconds_from_rfc3339(NOW).unwrap() as i64 * 1000,
+    )
+    .unwrap();
+    lease.op_fence = fence;
+    agent.hydrate_operation_lease(Some(lease));
 }
 
 pub(super) fn work_authority(fence: u64) -> AgentWorkAuthority {

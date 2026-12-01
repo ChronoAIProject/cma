@@ -124,9 +124,7 @@ async fn begin_capture(store: &InMemorySandboxStore, parent: Sandbox) {
             agents: vec![],
             agent_scope: SandboxLifecycleAgentScope::Touched,
             appended_at: LATER.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
+            events: Vec::new(),
         })
         .await
         .unwrap();

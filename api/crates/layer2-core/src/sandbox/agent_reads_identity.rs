@@ -1,6 +1,5 @@
 use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::{Agent, AgentLogEntry, AgentStatus};
-use crate::seconds_from_rfc3339;
 
 pub(super) fn validate(
     agent: &Agent,
@@ -21,14 +20,16 @@ pub(super) fn validate(
         // Retained data can contain a native Open receipt written before the
         // matching ConversationOpened event was committed.
         // It authorizes no turn and fabricates no conversation-available event.
-        (Some(id), Some(1), None) if !id.trim().is_empty() && unpublished_open(agent, entries) => {
+        (Some(id), Some(1), None)
+            if !id.trim().is_empty() && unpublished_open(agent, id, entries) =>
+        {
             Ok(())
         }
         _ => Err("agent conversation identity disagrees with its log".into()),
     }
 }
 
-fn unpublished_open(agent: &Agent, entries: &[AgentLogEntry]) -> bool {
+fn unpublished_open(agent: &Agent, id: &str, entries: &[AgentLogEntry]) -> bool {
     if agent.ready_at.is_some()
         || agent.conversation.active_turn.is_some()
         || agent.conversation.operation.is_some()
@@ -49,14 +50,7 @@ fn unpublished_open(agent: &Agent, entries: &[AgentLogEntry]) -> bool {
     let Some(receipt) = &agent.work.original_open else {
         return false;
     };
-    if receipt.operation_id != format!("agent:{}:open:v1", agent.id)
-        || receipt.request_sha256.len() != 64
-        || !receipt
-            .request_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        || seconds_from_rfc3339(&receipt.completed_at).is_none()
-    {
+    if !receipt.matches(&agent.id, id) {
         return false;
     }
     let mut completed = entries.iter().filter(|entry| {

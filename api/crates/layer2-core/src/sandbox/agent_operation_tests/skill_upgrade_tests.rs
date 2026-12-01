@@ -82,8 +82,7 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
     let mut item = AgentSkillInstallation::new(reference("1.1"));
     item.previous = Some(material("1.0"));
     next.work.live_skills.push(item);
-    next.work
-        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
+    next.work.ready_at = next.updated_at.clone();
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[1]
         .previous
@@ -104,9 +103,7 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
     let mut item = AgentSkillInstallation::new(reference("1.2"));
     item.previous = Some(material("1.0"));
     retry.work.live_skills.push(item);
-    retry
-        .work
-        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
+    retry.work.ready_at.clone_from(&next.updated_at);
     assert!(agent_live_skills::is_install_admission(&next, &retry));
 }
 #[test]
@@ -154,8 +151,7 @@ fn skill_slots_count_effective_identifiers_not_upgrade_history() {
     let mut item = AgentSkillInstallation::new(reference("1.1"));
     item.previous = Some(material("1.0"));
     next.work.live_skills.push(item);
-    next.work
-        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
+    next.work.ready_at = next.updated_at.clone();
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     let item = &mut ready.work.live_skills[0];
     item.status = AgentSkillInstallStatus::Failed;
@@ -258,8 +254,7 @@ fn preparation_retry_metadata_is_bounded_and_cannot_be_admitted_or_added_to_ordi
     upgrade.previous = Some(material("1.0"));
     upgrade.preparation_retries = 1;
     next.work.live_skills.push(upgrade);
-    next.work
-        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
+    next.work.ready_at = next.updated_at.clone();
     assert!(agent_live_skills::validate_installations(&next.work, &[]).is_ok());
     assert!(!agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[1].preparation_retries =

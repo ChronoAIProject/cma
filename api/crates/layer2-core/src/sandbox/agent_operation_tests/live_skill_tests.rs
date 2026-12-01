@@ -23,7 +23,7 @@ async fn live_skill_admission_is_durable_idempotent_and_blocks_conversation_inpu
         .install_skill(&owner(), &ready.id, reference())
         .await
         .unwrap();
-    assert_eq!(pending.work.step, AgentWorkStep::InstallSkill);
+    assert!(!pending.work.is_settled());
     assert_eq!(pending.work.live_skills.len(), 1);
     assert_eq!(
         pending.work.live_skills[0].status,
@@ -171,8 +171,7 @@ fn live_skill_persistence_rejects_changed_version_and_forged_admission_confirmat
     next.work
         .live_skills
         .push(AgentSkillInstallation::new(reference()));
-    next.work
-        .schedule(AgentWorkStep::InstallSkill, next.updated_at.clone());
+    next.work.ready_at = next.updated_at.clone();
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[0].material = Some(ResolvedAgentSkill {
         source: SkillSource::Ornn,
