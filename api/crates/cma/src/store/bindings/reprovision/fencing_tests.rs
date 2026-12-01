@@ -15,6 +15,11 @@ async fn mongo_preparation_abort_after_receipt_rolls_back_archive_custody_and_pa
         .find_one(doc! {"_id":data.sandbox.id.as_str()})
         .await
         .unwrap();
+    let old_workspace = store
+        .workspaces
+        .find_one(doc! {"_id":data.workspace.id.as_str()})
+        .await
+        .unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     let tentative = controller
@@ -48,6 +53,14 @@ async fn mongo_preparation_abort_after_receipt_rolls_back_archive_custody_and_pa
             .unwrap(),
         old_sandbox
     );
+    assert_eq!(
+        store
+            .workspaces
+            .find_one(doc! {"_id":data.workspace.id.as_str()})
+            .await
+            .unwrap(),
+        old_workspace
+    );
     assert!(controller
         .custody
         .get(&tentative.reserved.sandbox_id, 1)
@@ -58,7 +71,25 @@ async fn mongo_preparation_abort_after_receipt_rolls_back_archive_custody_and_pa
         .prepare_retired_binding(&data.intent, &data.key)
         .await
         .unwrap();
-    assert_ne!(committed.reserved.sandbox_id, tentative.reserved.sandbox_id);
+    assert_eq!(committed.operation_id, tentative.operation_id);
+    assert_eq!(committed.reserved.sandbox_id, tentative.reserved.sandbox_id);
+    assert_eq!(
+        committed.reserved.workspace_id,
+        tentative.reserved.workspace_id
+    );
+    assert!(controller
+        .custody
+        .get(&committed.reserved.sandbox_id, 1)
+        .await
+        .unwrap()
+        .is_some());
+    for (rows, id) in [
+        (&store.sandboxes, data.sandbox.id.as_str()),
+        (&store.workspaces, data.workspace.id.as_str()),
+    ] {
+        let parent = rows.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+        assert_eq!(parent.get_i64("binding_preparation_fence").unwrap(), 1);
+    }
     assert_eq!(
         store
             .bindings
