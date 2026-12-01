@@ -25,23 +25,28 @@ async fn periodic_failure_revokes_an_established_receiver_and_blocks_later_contr
             let endpoint =
                 RuntimeEndpoint::parse("http://fixture.invalid", &format!("http://{address}"))
                     .unwrap();
-            let (transport, endpoint) = if native {
-                (
-                    super::agent_sandbox::native_transport(address),
-                    endpoint.with_control_token("synthetic-control".into()),
-                )
+            let (_fixture, transport, endpoint) = if native {
+                let (fixture, transport, endpoint) =
+                    native_transport::tests::Fixture::forward_to(address).await;
+                (Some(fixture), transport, endpoint)
             } else {
                 (
-                    ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
-                        "http://unused.invalid",
-                        "fixture-key",
-                    ))
-                    .unwrap(),
+                    None,
+                    Arc::new(
+                        ProviderHostedControlTransport::for_retained_opensandbox(
+                            SandboxClient::new("http://unused.invalid", "fixture-key"),
+                        )
+                        .unwrap(),
+                    ),
                     endpoint,
                 )
             };
             let authority = TestAuthority::new(3);
             let expected = authority.owner();
+            let auth = endpoint.control_token().map_or_else(
+                || "open-sandbox-api-key: fixture-key".into(),
+                |token| format!("x-cma-runtime-token: {token}"),
+            );
             let server = tokio::spawn(async move {
                 let actions = if matches!(failure, Failure::Confirmation) {
                     vec!["challenge", "confirm", "challenge", "confirm"]
@@ -54,12 +59,7 @@ async fn periodic_failure_revokes_an_established_receiver_and_blocks_later_contr
                     assert!(request.starts_with(&format!(
                         "POST /runtime/agents/agent-1/manager-ownership/{action} "
                     )));
-                    let auth = if native {
-                        "x-cma-runtime-token: synthetic-control"
-                    } else {
-                        "open-sandbox-api-key: fixture-key"
-                    };
-                    assert!(request.to_ascii_lowercase().contains(auth));
+                    assert!(request.to_ascii_lowercase().contains(&auth));
                     let response = if index == 2 && matches!(failure, Failure::Challenge) {
                         http_response(
                             "503 Service Unavailable",

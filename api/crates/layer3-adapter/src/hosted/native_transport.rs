@@ -479,7 +479,7 @@ fn unavailable(message: &str) -> AdapterError {
 
 #[cfg(test)]
 #[path = "native_transport_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 fn cancelled_exchange() -> AdapterError {
     crate::agent_sandbox::relay_readiness_retry::clear_marker();

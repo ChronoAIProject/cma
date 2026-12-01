@@ -75,7 +75,7 @@ impl Drop for Active {
         self.0.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
-struct Fixture {
+pub(in crate::hosted::provider_transport) struct Fixture {
     transport: Arc<ProviderHostedControlTransport>,
     state: Arc<State>,
     task: tokio::task::JoinHandle<()>,
@@ -130,6 +130,24 @@ fn pods(state: &State, name: &str) -> Value {
 }
 
 impl Fixture {
+    pub(in crate::hosted::provider_transport) async fn forward_to(
+        address: std::net::SocketAddr,
+    ) -> (Self, Arc<ProviderHostedControlTransport>, RuntimeEndpoint) {
+        let fixture = Self::start(
+            Mode::Forward(address),
+            NativeRuntimeTransport::KubernetesPortforward,
+        )
+        .await;
+        fixture
+            .transport
+            .bind_native_runtime(&handle(), "sandbox-fixture", &"a".repeat(64))
+            .await
+            .unwrap();
+        let endpoint = fixture.endpoint().await;
+        let transport = fixture.transport.clone();
+        (fixture, transport, endpoint)
+    }
+
     async fn start(mode: Mode, transport_mode: NativeRuntimeTransport) -> Self {
         Self::with_capacity(mode, transport_mode, Default::default()).await
     }
