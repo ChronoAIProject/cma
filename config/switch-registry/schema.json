@@ -240,6 +240,7 @@
       "properties": {
         "site": {"$ref": "#/$defs/site"},
         "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$", "maxLength": 128},
+        "evidence": {"enum": ["finite_dispatch", "legacy_unproven"]},
         "keys": {
           "type": "array",
           "uniqueItems": true,
@@ -262,7 +263,7 @@
         },
         "issue": {"type": "integer", "minimum": 1}
       },
-      "required": ["site", "fingerprint", "keys", "reason", "issue"],
+      "required": ["site", "fingerprint", "keys", "evidence", "reason", "issue"],
       "additionalProperties": false
     },
     "other_input": {

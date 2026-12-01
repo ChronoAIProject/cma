@@ -10,6 +10,7 @@ from effective_config_scope import split_arguments, test_files, tokens
 
 from .defaults import read_defaults
 from .dispatch import resolve
+from .legacy_scope import workspace_digest
 from .model import KEY, SWITCH, Read, Scan, Site, Unresolved, source_files, symbol
 from .parser_defaults import linked_defaults, parser_reads
 from .rust_contracts import AM_DEFAULTS, EG_DEFAULTS, structured_reads
@@ -463,4 +464,10 @@ def scan(root, known):
     relative = {path.relative_to(root): tree for path, tree in trees.items()}
     reads.extend(linked_defaults(relative))
     test_paths = {path.relative_to(root) for path in external_tests}
-    return Scan(reads, list(resolve(relative, test_paths, unresolved)))
+    dynamic_reads = list(resolve(relative, test_paths, unresolved))
+    scope = (
+        workspace_digest(root)
+        if any(read.keys is None for read in dynamic_reads)
+        else None
+    )
+    return Scan(reads, dynamic_reads, scope)

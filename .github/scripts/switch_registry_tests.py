@@ -9,6 +9,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from switch_registry.legacy_scope_tests import check_legacy_callback_scope
 from switch_registry.schema import CATALOG
 from switch_registry_scan import main
 
@@ -60,6 +61,9 @@ def row(key, path, symbol, **updates):
 
 
 class SwitchRegistryTests(unittest.TestCase):
+    def test_legacy_callback_scope_rejects_downstream_mutations(self):
+        check_legacy_callback_scope(self, RUST)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="switch-registry-test-")
         self.addCleanup(temporary.cleanup)
@@ -333,6 +337,7 @@ fn configured() -> bool { env::var("CMA_TEST_ENABLED").ok().map(|value| value ==
         mapping = {
             "site": {"path": RUST, "symbol": "lookup_toggle"},
             "fingerprint": hashlib.sha256(b"std::env::var(key)").hexdigest(),
+            "evidence": "finite_dispatch",
             "reason": "config_parser",
             "keys": ["CMA_TEST_ENABLED"],
             "issue": 1,

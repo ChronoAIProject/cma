@@ -7,6 +7,7 @@ from effective_config_scope import attributes
 
 from . import scan_rust, scan_web, scan_workflows
 from .dispatch import authority
+from .dispatch_baseline import LEGACY_SCOPE_DIGEST
 from .dispatch_sources import source_families
 from .model import SWITCH, Site
 from .schema import load
@@ -76,7 +77,14 @@ def compare(registry, scans):
                 )
             else:
                 used_mappings.add(identifier)
-                if not authority(failure, mapping["keys"], mapping["reason"], families):
+                if (
+                    mapping["evidence"] == "legacy_unproven"
+                    and scan.legacy_scope_digest != LEGACY_SCOPE_DIGEST
+                ):
+                    diagnostics.append(
+                        "legacy callback source scope changed; review mapped inputs and workspace membership"
+                    )
+                elif not authority(failure, mapping, families):
                     diagnostics.append(
                         f"{failure.site.path}:{failure.line}: unresolved switch lookup outside mapped dispatch"
                     )

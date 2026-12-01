@@ -18,16 +18,19 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def authority(read, keys, reason, families):
+def authority(read, mapping, families):
+    keys = mapping["keys"]
     if read.keys is not None:
-        return set(read.keys) == set(keys)
+        return mapping["evidence"] == "finite_dispatch" and set(read.keys) == set(keys)
+    if mapping["evidence"] != "legacy_unproven":
+        return False
     identity = (read.site.path, read.site.symbol, read.fingerprint)
     expected = ADAPTERS.get(identity)
     if expected is None or read.dispatch_digest is None:
         return False
     if read.site in families:
         return expected == read.dispatch_digest and set(keys) == families[read.site]
-    claims = json.dumps([read.dispatch_digest, reason, sorted(keys)])
+    claims = json.dumps([read.dispatch_digest, mapping["reason"], sorted(keys)])
     return expected == digest(claims.encode())
 
 

@@ -1,10 +1,13 @@
-"""Guard legacy Rust adapters that cross callback and module boundaries.
+"""Reviewed legacy adapters and the Rust workspace that can consume them.
 
-Each digest locks the existing adapter and its references. Where a source
-family is available, the scanner derives its key set from Rust declarations
-or literal calls. The other records lock the reviewed switch projection
-along with those source references. Any new adapter needs a source proof.
+The workspace digest covers downstream source and file membership. Each
+adapter digest also guards its mapped inputs and direct references, with
+descriptor families checked separately against source declarations.
 """
+
+# Review source and membership changes with the mapping's input list before
+# refreshing this digest with legacy_scope.workspace_digest.
+LEGACY_SCOPE_DIGEST = "58bef2a4f163df80dcf80623747857721394db67f7219e8e98a438b44b23a86d"
 
 ADAPTERS = {
     (
