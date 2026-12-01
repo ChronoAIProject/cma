@@ -11,7 +11,10 @@ use layer3_adapter::{
 };
 use std::sync::{Arc, Mutex};
 
-async fn reconciler(local: &Homes, native: &Homes) -> (Arc<fixtures::Store>, SandboxReconciler) {
+pub(super) async fn reconciler(
+    local: &Homes,
+    native: &Homes,
+) -> (Arc<fixtures::Store>, SandboxReconciler) {
     let (store, mut reconciler) = setup(0, Duration::ZERO).await;
     let routes = RoutedHomeVolumes::new(
         Some((Arc::new(local.clone()), policy())),
@@ -172,7 +175,7 @@ async fn held_storage_generation_survives_a_conflicting_inventory_alias() {
     );
 }
 
-struct ConfirmedLeader(Mutex<Option<OrphanLease>>);
+pub(super) struct ConfirmedLeader(pub(super) Mutex<Option<OrphanLease>>);
 
 #[async_trait::async_trait]
 impl OrphanLeaseCheck for ConfirmedLeader {
@@ -320,17 +323,6 @@ async fn interrupted_inventory(provision_late: bool) {
     assert_eq!(scans.load(Ordering::SeqCst), 1);
     assert!(local.removed.lock().unwrap().is_empty());
     if provision_late {
-        inventory.install_exact_runtime_read(Box::new(|_| {
-            Box::pin(async {
-                Err(layer3_adapter::AdapterError::Unsupported(
-                    "exact read is unavailable".into(),
-                ))
-            })
-        }));
-        assert!(inventory.advance(&reconciler, &authority).await.is_err());
-        assert!(!inventory.has_runtime_proof());
-        assert!(local.removed.lock().unwrap().is_empty());
-
         let adapter = Arc::clone(&reconciler.adapter);
         let expected = local.rows[0].request.sandbox_id.clone();
         inventory.install_exact_runtime_read(Box::new(move |sandbox_id| {

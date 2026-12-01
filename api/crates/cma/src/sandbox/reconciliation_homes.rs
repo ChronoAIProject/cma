@@ -8,13 +8,13 @@ use layer3_adapter::{
     agent_sandbox::NativePoolClaim, HomeVolumeAttachment, HomeVolumeRequest, InventoryCursor,
     RuntimeObservation,
 };
-use std::{
-    collections::{HashSet, VecDeque},
-    time::Duration,
-};
+use std::{collections::VecDeque, time::Duration};
 use tokio::time::Instant;
 
-use super::{binding_holds::BindingResources, corrupt, provider_error, SandboxReconciler};
+use super::{
+    binding_holds::{BindingResources, RuntimeProof, RUNTIME_PROOF_AGE},
+    corrupt, provider_error, SandboxReconciler,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OrphanLease {
@@ -61,52 +61,7 @@ enum HomeInventoryPhase {
     Invalidated,
 }
 
-const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
-const RELEASES_PER_PROOF: usize = 32;
-
-struct RuntimeProof {
-    live_sandboxes: HashSet<String>,
-    exact_sandbox: Option<String>,
-    valid_until: Instant,
-    remaining: usize,
-}
-
-impl RuntimeProof {
-    fn new(runtimes: Vec<RuntimeObservation>, started_at: Instant) -> Self {
-        Self {
-            live_sandboxes: runtimes
-                .into_iter()
-                .map(|runtime| runtime.sandbox_id)
-                .collect(),
-            exact_sandbox: None,
-            valid_until: started_at + RUNTIME_PROOF_AGE,
-            remaining: RELEASES_PER_PROOF,
-        }
-    }
-
-    fn for_candidate(sandbox_id: String, present: bool, started_at: Instant) -> Self {
-        let live_sandboxes = if present {
-            HashSet::from([sandbox_id.clone()])
-        } else {
-            HashSet::new()
-        };
-        Self {
-            live_sandboxes,
-            exact_sandbox: Some(sandbox_id),
-            valid_until: started_at + RUNTIME_PROOF_AGE,
-            remaining: 1,
-        }
-    }
-
-    fn is_current_for(&self, sandbox_id: &str) -> bool {
-        self.remaining != 0
-            && Instant::now() < self.valid_until
-            && self
-                .exact_sandbox
-                .as_deref()
-                .is_none_or(|exact| exact == sandbox_id)
-    }
-}
+const EXACT_RUNTIME_READ: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum HomeInventoryStep {
@@ -147,6 +102,11 @@ impl HomeInventory {
     #[cfg(test)]
     pub(super) fn install_exact_runtime_read(&mut self, read: ExactRuntimeRead) {
         self.exact_runtime_read = Some(read);
+    }
+
+    #[cfg(test)]
+    pub(super) fn install_claims(&mut self, claims: Vec<NativePoolClaim>) {
+        self.claims = claims.into();
     }
 
     /// Each turn advances one provider page or one exact candidate. Until every
@@ -217,49 +177,82 @@ impl HomeInventory {
                 self.phase = HomeInventoryPhase::Reclaim;
             }
             HomeInventoryPhase::Reclaim => {
-                if let Some(claim) = self.claims.front() {
-                    if !self.custody.protects_claim(claim) {
-                        reconciler
-                            .reclaim_claim(claim, (&self.lease, authority))
-                            .await?;
-                    }
-                    self.claims.pop_front();
-                } else if let Some(home) = self.homes.front() {
-                    if self.custody.protects_home(home) {
-                        self.homes.pop_front();
-                        return Ok(HomeInventoryStep::Yielded);
-                    }
-                    if self
-                        .runtime_proof
-                        .as_ref()
-                        .is_none_or(|proof| !proof.is_current_for(&home.request.sandbox_id))
-                    {
-                        if self.runtime_proof.as_ref().is_some_and(|proof| {
-                            proof.exact_sandbox.is_none() && Instant::now() >= proof.valid_until
-                        }) {
-                            self.use_exact_proof = true;
-                        }
-                        let sandbox_id = home.request.sandbox_id.clone();
-                        self.refresh_runtime_proof(reconciler, sandbox_id).await?;
-                        return Ok(HomeInventoryStep::Yielded);
-                    }
-                    let proof = self.runtime_proof.as_mut().expect("fresh runtime proof");
-                    if reconciler
-                        .reclaim_home(home, (&self.lease, authority), proof)
-                        .await?
-                    {
-                        proof.remaining -= 1;
-                        self.homes.pop_front();
-                    }
-                } else {
-                    self.phase = HomeInventoryPhase::Complete;
-                    return Ok(HomeInventoryStep::Complete);
-                }
+                return self.reclaim_next(reconciler, authority).await;
             }
             HomeInventoryPhase::Complete => return Ok(HomeInventoryStep::Complete),
             HomeInventoryPhase::Invalidated => unreachable!("invalidated above"),
         }
         Ok(HomeInventoryStep::Yielded)
+    }
+
+    async fn reclaim_next(
+        &mut self,
+        reconciler: &SandboxReconciler,
+        authority: &dyn OrphanLeaseCheck,
+    ) -> Result<HomeInventoryStep, SandboxStoreError> {
+        let claim = self.claims.front();
+        let home = self.homes.front();
+        let (sandbox_id, protected) = match (claim, home) {
+            (Some(claim), _) => (
+                &claim.request.home.sandbox_id,
+                self.custody.protects_claim(claim)
+                    || reconciler.binding_holds.protects_claim(claim),
+            ),
+            (None, Some(home)) => (
+                &home.request.sandbox_id,
+                self.custody.protects_home(home) || reconciler.binding_holds.protects_home(home),
+            ),
+            (None, None) => {
+                self.phase = HomeInventoryPhase::Complete;
+                return Ok(HomeInventoryStep::Complete);
+            }
+        };
+        if protected {
+            self.finish_candidate();
+            return Ok(HomeInventoryStep::Yielded);
+        }
+        let Some(proof) = self
+            .runtime_proof
+            .as_mut()
+            .filter(|proof| proof.is_current_for(sandbox_id))
+        else {
+            if self
+                .runtime_proof
+                .as_ref()
+                .is_some_and(RuntimeProof::fleet_expired)
+            {
+                self.use_exact_proof = true;
+            }
+            let sandbox_id = sandbox_id.clone();
+            if let Err(error) = self
+                .refresh_runtime_proof(reconciler, sandbox_id.clone())
+                .await
+            {
+                if !self.use_exact_proof {
+                    return Err(error);
+                }
+                tracing::warn!(%sandbox_id, %error, "retaining storage after an indeterminate runtime lookup");
+                self.finish_candidate();
+            }
+            return Ok(HomeInventoryStep::Yielded);
+        };
+        let guard = (&self.lease, authority);
+        let finished = match (claim, home) {
+            (Some(claim), _) => reconciler.reclaim_claim(claim, guard, proof).await?,
+            (None, Some(home)) => reconciler.reclaim_home(home, guard, proof).await?,
+            (None, None) => unreachable!("candidate was selected above"),
+        };
+        if finished {
+            proof.consume();
+            self.finish_candidate();
+        }
+        Ok(HomeInventoryStep::Yielded)
+    }
+
+    fn finish_candidate(&mut self) {
+        if self.claims.pop_front().is_none() {
+            self.homes.pop_front();
+        }
     }
 
     async fn refresh_runtime_proof(
@@ -275,7 +268,7 @@ impl HomeInventory {
                 Some(fixture_read) => fixture_read(sandbox_id.clone()),
                 None => read,
             };
-            let present = tokio::time::timeout(RUNTIME_PROOF_AGE, read)
+            let present = tokio::time::timeout(EXACT_RUNTIME_READ, read)
                 .await
                 .map_err(|_| {
                     SandboxStoreError::Unavailable("exact runtime lookup deadline exceeded".into())
@@ -346,7 +339,7 @@ impl SandboxReconciler {
             .validate_for(&observed.request.sandbox_id)
             .map_err(provider_error)?;
         if self.binding_holds.protects_home(observed)
-            || proof.live_sandboxes.contains(&observed.request.sandbox_id)
+            || proof.protects(&observed.request.sandbox_id)
         {
             return Ok(true);
         }
@@ -361,6 +354,9 @@ impl SandboxReconciler {
         }
         if let Some(pools) = pools {
             require_leader(guard).await?;
+            if self.binding_holds.protects_home(observed) {
+                return Ok(true);
+            }
             if !proof.is_current_for(&observed.request.sandbox_id) {
                 return Ok(false);
             }
@@ -376,6 +372,9 @@ impl SandboxReconciler {
             }
         }
         require_leader(guard).await?;
+        if self.binding_holds.protects_home(observed) {
+            return Ok(true);
+        }
         if !proof.is_current_for(&observed.request.sandbox_id) {
             return Ok(false);
         }
@@ -390,21 +389,22 @@ impl SandboxReconciler {
         &self,
         claim: &NativePoolClaim,
         guard: CleanupGuard<'_>,
-    ) -> Result<(), SandboxStoreError> {
+        proof: &RuntimeProof,
+    ) -> Result<bool, SandboxStoreError> {
         let request = &claim.request.home;
         let id = SandboxId(request.sandbox_id.clone());
-        if self.binding_holds.protects_claim(claim) {
-            return Ok(());
+        if self.binding_holds.protects_claim(claim) || proof.protects(&request.sandbox_id) {
+            return Ok(true);
         }
         match self.store.unowned_home_reservation(&id).await? {
-            ReconciliationHomeReservation::Held => return Ok(()),
+            ReconciliationHomeReservation::Held => return Ok(true),
             ReconciliationHomeReservation::Present(home)
                 if !home.released
                     && home.native_pool.as_ref().is_some_and(|native| {
                         !native.cleaned && native.request == claim.request
                     }) =>
             {
-                return Ok(())
+                return Ok(true)
             }
             _ => {}
         }
@@ -414,11 +414,17 @@ impl SandboxReconciler {
             .map_err(provider_error)?
             .ok_or_else(|| corrupt("native claim belongs to another home authority"))?;
         if !self.home_is_orphaned(request).await? || self.binding_holds.protects_claim(claim) {
-            return Ok(());
+            return Ok(true);
         }
         require_leader(guard).await?;
+        if self.binding_holds.protects_claim(claim) {
+            return Ok(true);
+        }
+        if !proof.is_current_for(&request.sandbox_id) {
+            return Ok(false);
+        }
         owner.reclaim_claim(claim).await.map_err(provider_error)?;
-        Ok(())
+        Ok(true)
     }
 
     async fn home_is_orphaned(

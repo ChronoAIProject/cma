@@ -63,7 +63,7 @@ impl BindingResources {
         resources
     }
 
-    fn include_sandbox(&mut self, sandbox: &Sandbox) {
+    pub(super) fn include_sandbox(&mut self, sandbox: &Sandbox) {
         self.ids.insert(sandbox.id.to_string());
         for binding in sandbox
             .runtime
@@ -98,6 +98,21 @@ impl BindingResources {
         }
     }
 
+    pub(super) fn include_quarantined(
+        &mut self,
+        ids: BTreeSet<String>,
+        handles: BTreeSet<String>,
+        volumes: BTreeSet<String>,
+        storage_generations: BTreeSet<String>,
+        claims: BTreeSet<String>,
+    ) {
+        self.ids.extend(ids);
+        self.handles.extend(handles);
+        self.volumes.extend(volumes);
+        self.storage_generations.extend(storage_generations);
+        self.claims.extend(claims);
+    }
+
     pub(super) fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
         // A conflicting handle can advertise a different logical owner. Protect
         // its claim/home too, rather than interpreting the mismatch as orphanhood.
@@ -129,6 +144,65 @@ impl BindingResources {
         self.ids.contains(&claim.request.home.sandbox_id)
             || self.volumes.contains(&claim.request.home.volume_id)
             || self.claims.contains(&claim.uid)
+    }
+}
+
+pub(super) const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(5);
+const RELEASES_PER_PROOF: usize = 32;
+
+pub(super) struct RuntimeProof {
+    live_sandboxes: HashSet<String>,
+    exact_sandbox: Option<String>,
+    valid_until: Instant,
+    remaining: usize,
+}
+
+impl RuntimeProof {
+    pub(super) fn new(runtimes: Vec<RuntimeObservation>, started_at: Instant) -> Self {
+        Self {
+            live_sandboxes: runtimes
+                .into_iter()
+                .map(|runtime| runtime.sandbox_id)
+                .collect(),
+            exact_sandbox: None,
+            valid_until: started_at + RUNTIME_PROOF_AGE,
+            remaining: RELEASES_PER_PROOF,
+        }
+    }
+
+    pub(super) fn for_candidate(sandbox_id: String, present: bool, started_at: Instant) -> Self {
+        let live_sandboxes = if present {
+            HashSet::from([sandbox_id.clone()])
+        } else {
+            HashSet::new()
+        };
+        Self {
+            live_sandboxes,
+            exact_sandbox: Some(sandbox_id),
+            valid_until: started_at + RUNTIME_PROOF_AGE,
+            remaining: 1,
+        }
+    }
+
+    pub(super) fn is_current_for(&self, sandbox_id: &str) -> bool {
+        self.remaining != 0
+            && Instant::now() < self.valid_until
+            && self
+                .exact_sandbox
+                .as_deref()
+                .is_none_or(|exact| exact == sandbox_id)
+    }
+
+    pub(super) fn fleet_expired(&self) -> bool {
+        self.exact_sandbox.is_none() && Instant::now() >= self.valid_until
+    }
+
+    pub(super) fn protects(&self, sandbox_id: &str) -> bool {
+        self.live_sandboxes.contains(sandbox_id)
+    }
+
+    pub(super) fn consume(&mut self) {
+        self.remaining -= 1;
     }
 }
 
