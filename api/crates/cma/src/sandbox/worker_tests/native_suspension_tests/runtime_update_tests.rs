@@ -10,7 +10,7 @@ pub(crate) use reopen_refusal::exercise_runtime_update_reopen_http;
 
 #[path = "runtime_update_reopen_release_race.rs"]
 mod release_race;
-#[path = "runtime_update_worker_fixture.rs"]
+#[path = "runtime_update_worker_tests.rs"]
 mod worker_fixture;
 
 mod b4_mongo_contracts {

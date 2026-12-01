@@ -292,6 +292,16 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> OperationContext {
+        self.reassign_image_update_fixture(ctx, "fixture-successor", ctx.owner_epoch + 1)
+            .await
+    }
+
+    pub(crate) async fn reassign_image_update_fixture(
+        &self,
+        ctx: &OperationContext,
+        member: &str,
+        epoch: u64,
+    ) -> OperationContext {
         let phases = self.sandbox_phases("rotating");
         let expired = phases.server_time_ms().await.unwrap() - 1;
         let mut incumbent = ctx.clone();
@@ -310,7 +320,7 @@ impl MongoSandboxStore {
         assert_eq!(result.matched_count, 1);
         incumbent.lease.lease_until_ms = expired;
         let successor = match phases
-            .claim_expired_operation(&incumbent, "fixture-successor", incumbent.owner_epoch + 1)
+            .claim_expired_operation(&incumbent, member, epoch)
             .await
             .unwrap()
         {

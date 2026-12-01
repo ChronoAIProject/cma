@@ -4,7 +4,7 @@ use crate::sandbox::worker::{
     execution::{CreatePath, SandboxOperationEffects},
     fenced_timeout::{
         Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof,
-        RollbackCause,
+        RollbackCause, TimeoutPersistence,
     },
     lifecycle::{
         reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch},
@@ -401,6 +401,14 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         assert_eq!(fenced.lease.phase, OpExecPhase::FencingRollback);
         assert_eq!(fenced.attempt, retry.attempt);
         assert_eq!(fenced.keys(), retry.keys());
+        assert_eq!(
+            store
+                .sandbox_phases("rotating")
+                .mark_fencing_rollback(&fenced, None)
+                .await
+                .unwrap(),
+            Confirmed::Replayed(RollbackCause::EffectRefused),
+        );
         let mut expected = rotating;
         expected.hydrate_operation_lease(Some(fenced.lease.clone()));
         assert_eq!(
@@ -414,9 +422,21 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
             events
         );
     } else {
+        let successor = store
+            .reassign_image_update_fixture(&retry, &retry.lease.owner_member, retry.owner_epoch)
+            .await;
+        assert_eq!(successor.keys(), first.keys());
+        assert_eq!(successor.attempt, retry.attempt);
         assert_eq!(
             worker
                 .execute_admitted(&store, &retry, &effects)
+                .await
+                .unwrap(),
+            Outcome::StaleFence,
+        );
+        assert_eq!(
+            worker
+                .execute_admitted(&store, &successor, &effects)
                 .await
                 .unwrap(),
             Outcome::Published
@@ -452,6 +472,16 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
         );
         assert_eq!(reopened.worktree_id, agent.worktree_id);
         assert!(active.in_flight_operation().is_none());
+        let settled = store
+            .read_settled_image_update(&active)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.operation_id, first.lease.op_id);
+        assert_eq!(settled.target_image, TARGET);
+        assert_eq!(settled.generation, target.generation);
+        assert_eq!(settled.write_fence, successor.lease.op_fence);
+        assert!(!settled.rollback);
         assert_eq!(
             store
                 .sandbox_events(&original.id, 0, 200)
