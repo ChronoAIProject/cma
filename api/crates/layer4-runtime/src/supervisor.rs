@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::wire::{
+    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
+    RequestFrame, ResponseFrame,
+};
 use layer3_adapter::{AgentLaunch, AgentSlot};
 use tokio::sync::{Mutex, RwLock};
 
@@ -83,6 +86,99 @@ pub(crate) struct Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) async fn bootstrap_prepared_runtime_effect(
+        &self,
+        permit: &crate::mutation_ledger::MutationPermit,
+        started: bool,
+        request: BootstrapPreparedRuntimePayload,
+    ) -> crate::mutation_ledger::Fenced<BootstrapPreparedRuntimeReceipt> {
+        if !started {
+            if *self.phase.read().await == Phase::Credentialed {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_already_owned",
+                    "prepared bootstrap requires a runtime without owner credentials",
+                ));
+            }
+            if !self.allow_unowned_preparation {
+                return Err(RuntimeError::rejected(
+                    "prepared_bootstrap_requires_fresh_runtime",
+                    "a recovered runtime requires an already admitted preparation",
+                ));
+            }
+        }
+        let ledger = self.mutations.mutation_ledger()?;
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let installed = if started {
+            // An unsettled ledger entry can outlive credential adoption and boot changes.
+            // Recover the durable result without invoking the installer.
+            let intent =
+                crate::install::InstallIntent::from_plan(request.rt_op_id, request.install);
+            self.replay_prepared_install(&intent)?
+        } else {
+            crate::install::run_bootstrap(&self.config, &request.rt_op_id, request.install).await?
+        };
+        if let Err(refusal) = ledger.publish_mutation(permit, || Ok(())).await? {
+            return Ok(Err(refusal));
+        }
+        let mut phase = self.phase.write().await;
+        if *phase == Phase::Provisioned {
+            *phase = Phase::Installed;
+        }
+        Ok(Ok(BootstrapPreparedRuntimeReceipt {
+            rt_op_id: installed.operation_id,
+            install_request_sha256: installed.request_sha256,
+            install_commands: installed.commands,
+        }))
+    }
+
+    fn replay_prepared_install(
+        &self,
+        intent: &crate::install::InstallIntent,
+    ) -> Result<crate::install::InstallCompletion> {
+        use crate::install_state::InstallRecord;
+
+        let Some(record) = crate::install_state::inspect(&self.config)? else {
+            return Err(RuntimeError::unavailable(
+                "prepared_bootstrap_proof_unavailable",
+                "the started preparation has no published installation proof",
+            ));
+        };
+        const INTENT_CONFLICT: &str =
+            "ordinary installation does not match the admitted installation mode or request";
+        if record
+            .install_request()
+            .is_some_and(|request| request != intent)
+        {
+            return Err(RuntimeError::rejected(
+                "install_replay_mismatch",
+                INTENT_CONFLICT,
+            ));
+        }
+        match record {
+            InstallRecord::Started { .. } => Err(RuntimeError::unavailable(
+                "install_in_progress",
+                "the admitted installation has not recorded an outcome yet",
+            )),
+            InstallRecord::Completed { receipt, .. } => Ok(receipt),
+            InstallRecord::Failed {
+                code,
+                detail,
+                retryable,
+                ..
+            } => Err(RuntimeError::recorded(code, detail, retryable)),
+            InstallRecord::Indeterminate { .. } => Err(RuntimeError::rejected(
+                "install_outcome_unknown",
+                "a prior installation stopped without recording its outcome",
+            )),
+            InstallRecord::Inherited { .. } => Err(RuntimeError::rejected(
+                "install_mode_conflict",
+                INTENT_CONFLICT,
+            )),
+        }
+    }
+
     pub(crate) fn stale_turn_seal_enabled(&self) -> bool {
         self.config
             .process_env
