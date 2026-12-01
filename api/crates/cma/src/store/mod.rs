@@ -183,6 +183,7 @@ pub(crate) mod native_retirement_action;
 pub mod operation;
 mod operator_profiles;
 mod operator_sandboxes;
+pub(crate) mod outbox_debts;
 mod platform_write_coordination;
 mod profile_documents;
 mod profile_draft_admission;
