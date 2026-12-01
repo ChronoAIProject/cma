@@ -2,6 +2,7 @@ use super::*;
 use crate::store::agent_log_integrity::{parse_integrity, INTEGRITY_FIELD, QUARANTINE_FIELD};
 use crate::store::agent_log_telemetry::{self as scans, ScanCaller};
 use crate::store::mongo_read_telemetry as reads;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 mod exclusions;
 mod fixture;
@@ -10,7 +11,7 @@ mod refusals;
 mod repeated;
 mod startup_hold_tests;
 use fixture::{claim, retry, Fixture};
-const CALLER: ScanCaller = ScanCaller::WorkerPublication(AgentWorkStep::CloseProcess);
+const CALLER: ScanCaller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

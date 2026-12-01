@@ -113,10 +113,7 @@ async fn repeated_failure_at_capacity_audits_once_and_preserves_reserve() {
         scans::isolated_test(async {
             f.store.commit_agent_work(retry.clone()).await.unwrap();
             assert_eq!(
-                scans::snapshot(
-                    ScanCaller::CapacitySettlement(AgentWorkStep::CloseProcess),
-                    true
-                )[0],
+                scans::snapshot(ScanCaller::CapacitySettlement(MajorOpKind::StopAgent), true)[0],
                 u64::from(attempt < 2)
             );
         })

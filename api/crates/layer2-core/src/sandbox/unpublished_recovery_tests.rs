@@ -337,9 +337,6 @@ fn admission_cannot_suspend_or_advance_until_quiescence_is_durable() {
                         .unwrap(),
                 ),
             },
-            SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            },
         ],
     };
     crate::sandbox::store::validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
