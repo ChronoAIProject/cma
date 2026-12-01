@@ -157,15 +157,19 @@ runtime.on('exit', (code, signal) => {
   writeFileSync(join(root, 'runtime-exit.json'), JSON.stringify({ code, signal }));
   if (!stopping) { error = new Error('runtime exited unexpectedly'); process.exitCode = 1; }
 });
+const runtimeOrigin = 'http://127.0.0.1:' + runtimePort;
 const deadline = Date.now() + 30000;
-while (true) {
+let ready;
+while (!ready?.ok) {
   assert(Date.now() < deadline, 'runtime readiness deadline');
   assert.equal(runtime.exitCode, null, 'runtime failed to start: ' + readFileSync(join(root, 'runtime.log'), 'utf8'));
-  try { if ((await fetch('http://127.0.0.1:' + runtimePort + '/ready', { signal: AbortSignal.timeout(1000) })).ok) break; } catch {}
-  await delay(50);
+  ready = await fetch(runtimeOrigin + '/readyz', { signal: AbortSignal.timeout(1000) }).catch(() => undefined);
+  if (!ready?.ok) await delay(50);
 }
+const { boot_id } = await ready.json();
+assert.match(boot_id, /^[0-9a-f]{32}$/);
 const manifest = { origin, root, home, runtime_pid: runtime.pid,
-  runtime_origin: 'http://127.0.0.1:' + runtimePort, bridge, node: process.execPath,
+  runtime_origin: runtimeOrigin, runtime_identity: { ...runtimeIdentity, boot_id }, bridge, node: process.execPath,
   boundary: 'Real runtime/Codex/ACP and production transport; loopback model/provider discovery.' };
 writeFileSync(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2));
 process.stdout.write(JSON.stringify(manifest) + '\n');
