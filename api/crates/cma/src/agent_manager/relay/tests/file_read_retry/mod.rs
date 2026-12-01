@@ -47,11 +47,15 @@ impl SandboxResourceReader for NoResources {
     }
 }
 
+pub(super) fn native_home(id: &layer2_core::SandboxId) -> layer2_core::sandbox::SandboxHome {
+    home::native_home(id)
+}
+
 async fn resources(admin: &Client, name: &str) -> (Agent, l3::HomeVolumeAttachment) {
     let store = MongoSandboxStore::open(admin, name).await.unwrap();
     let (mut sandbox, agent) =
         crate::store::sandbox_maintenance::mongo_integration_tests::fixture(&store, SANDBOX).await;
-    let home = home::native_home(&sandbox.id);
+    let home = native_home(&sandbox.id);
     let attachment = home.attachment().unwrap();
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.runtime = Some(RuntimeBinding {

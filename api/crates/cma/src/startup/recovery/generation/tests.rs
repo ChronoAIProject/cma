@@ -463,8 +463,9 @@ pub(in crate::startup::recovery) async fn prepare_historical_store(db: &mongodb:
 }
 
 pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson::Document {
-    use layer2_core::sandbox::{SandboxHome, SandboxHomeRecovery, SandboxLifecycleState};
+    use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+    use mongodb::bson::{doc, serialize_to_document};
 
     let mut home = SandboxHome::reserve(
         &layer2_core::SandboxId(id.into()),
@@ -486,15 +487,10 @@ pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson:
     })
     .unwrap();
     let home_identity = home.attachment().unwrap().identity().unwrap();
-    mongodb::bson::serialize_to_document(&SandboxLifecycleState {
-        home: Some(Box::new(home)),
-        home_recovery: Some(Box::new(SandboxHomeRecovery {
-            home_identity,
-            source_generation: 1,
-            resume_pause: None,
-        })),
-        runtime_generation_high_water: 1,
-        ..Default::default()
-    })
-    .unwrap()
+    doc! {
+        "next_authority": 1_i64,
+        "home": serialize_to_document(&home).unwrap(),
+        "home_recovery": { "home_identity": home_identity, "source_generation": 1_i64 },
+        "runtime_generation_high_water": 1_i64,
+    }
 }
