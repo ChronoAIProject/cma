@@ -1,7 +1,6 @@
 use super::*;
 use crate::agent_manager::shard_router::preferred_member;
 // The batch-renewal fixture still consumes the transitional export through this module.
-use layer2_core::agent_ownership::candidates;
 use layer2_core::{
     agent_ownership::{AgentPlacementTarget, DEFAULT_MAX_OWNED_AGENTS},
     SandboxId,

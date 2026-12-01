@@ -52,7 +52,7 @@ pub(super) async fn setup(
             .await
             .unwrap();
     }
-    let placement = store.fixture_agent_placement(&agent).await;
+    let placement = store.fixture_agent_placement(agent).await;
     let member = preferred_member(
         &placement.sandbox_id,
         &ownership.membership().await.unwrap(),
