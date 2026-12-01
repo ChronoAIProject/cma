@@ -138,3 +138,60 @@ pub(super) async fn matches(
 fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn read_retained_reopen_tombstones(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &Sandbox,
+        op_fence: u64,
+    ) -> Result<Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>, ApplyError> {
+        let parent = crate::store::workspace_removal::TombstoneParent { sandbox, op_fence };
+        let entries = self
+            .read_dir_tombstones(session, &parent)
+            .await
+            .map_err(tombstone_error)?;
+        Ok(entries
+            .into_iter()
+            .map(
+                |entry| layer3_adapter::wire::v4::RetainedDirectoryTombstone {
+                    home_identity: entry.home_identity,
+                    incarnation_id: entry.incarnation_id,
+                    path: entry.path,
+                },
+            )
+            .collect())
+    }
+
+    pub(in crate::store) async fn clear_retained_reopen_tombstones(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &Sandbox,
+        op_fence: u64,
+        acknowledged: &[layer3_adapter::wire::v4::RetainedDirectoryTombstone],
+    ) -> Result<(), ApplyError> {
+        use crate::store::workspace_removal::{DirTombstone, TombstoneParent};
+
+        let parent = TombstoneParent { sandbox, op_fence };
+        let acknowledged = acknowledged
+            .iter()
+            .map(|entry| DirTombstone {
+                home_identity: entry.home_identity.clone(),
+                incarnation_id: entry.incarnation_id.clone(),
+                path: entry.path.clone(),
+            })
+            .collect::<Vec<_>>();
+        self.clear_dir_tombstones(session, &parent, &acknowledged)
+            .await
+            .map_err(tombstone_error)
+    }
+}
+
+fn tombstone_error(error: crate::store::workspace_admission::ApplyError) -> ApplyError {
+    use crate::store::workspace_admission::ApplyError as WorkspaceError;
+
+    match error {
+        WorkspaceError::Domain(error) => ApplyError::Domain(error),
+        WorkspaceError::Driver(error) | WorkspaceError::Retry(error) => ApplyError::Driver(error),
+    }
+}

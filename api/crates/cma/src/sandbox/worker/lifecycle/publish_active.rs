@@ -5,12 +5,11 @@ use std::collections::BTreeMap;
 use layer2_core::sandbox::{Agent, AgentStatus};
 use layer2_core::AgentId;
 use layer3_adapter::hosted::HostedAttachmentIdentity;
-use layer3_adapter::wire::v4::{
-    AgentReopenOutcome, RestoreAndReopenBatchResponse, RetainedDirectoryTombstone,
-};
+use layer3_adapter::wire::v4::{AgentReopenOutcome, RetainedDirectoryTombstone};
 use layer3_adapter::{AdapterError, Result, RuntimeHandle};
 
-use super::reopen_owned::{ReopenAuthority, RetainedAgentPosition, RetainedReopenBatch};
+use super::conversations::DispatchedRetainedReopen;
+use super::reopen_owned::{ReopenAuthority, RetainedAgentPosition};
 
 pub(crate) struct VerifiedRetainedReopen {
     pub(crate) outcomes: Vec<(RetainedAgentPosition, AgentReopenOutcome)>,
@@ -48,19 +47,18 @@ impl VerifiedRetainedReopen {
     }
 }
 
-impl RetainedReopenBatch {
+impl DispatchedRetainedReopen {
     /// The caller reads custody and children in the same guarded session that
     /// publishes the outcome. The successful runtime receipt covers its exact
     /// requested tombstones, including paths superseded by other incarnations.
     pub(crate) fn verify_publication(
         self,
         authority: &ReopenAuthority<'_>,
-        runtime: &RuntimeHandle,
-        response: &RestoreAndReopenBatchResponse,
         current_agents: &[Agent],
     ) -> Result<VerifiedRetainedReopen> {
-        let acknowledged_tombstones = self.request().request.pending_dir_tombstones.clone();
-        let outcomes = self.verify(authority, response)?;
+        let (batch, runtime, response) = self.into_parts();
+        let acknowledged_tombstones = batch.request().request.pending_dir_tombstones.clone();
+        let outcomes = batch.verify(authority, &response)?;
         let paused = current_agents
             .iter()
             .filter(|agent| agent.status == AgentStatus::Paused)
@@ -81,7 +79,7 @@ impl RetainedReopenBatch {
         Ok(VerifiedRetainedReopen {
             outcomes,
             acknowledged_tombstones,
-            runtime: runtime.clone(),
+            runtime,
             boot_id: authority.runtime.boot_id.clone(),
             authority_fence: response.authority_fence,
             rt_op_id: response.receipt.rt_op_id.clone(),

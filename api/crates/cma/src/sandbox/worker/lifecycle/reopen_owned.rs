@@ -344,7 +344,8 @@ mod tests {
             conversation_id: ConversationId::new(original.clone()),
         })];
         let verified = admitted
-            .verify_publication(&current, &runtime, &receipt, std::slice::from_ref(&agent))
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, std::slice::from_ref(&agent))
             .unwrap();
         let (position, outcome) = &verified.outcomes[0];
         assert_eq!(position.conversation_id, original);
@@ -370,10 +371,12 @@ mod tests {
         let mut advanced = agent.clone();
         advanced.conversation.last_seq += 1;
         assert!(admit()
-            .verify_publication(&current, &runtime, &receipt, &[advanced])
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, &[advanced])
             .is_err());
         assert!(admit()
-            .verify_publication(&current, &runtime, &receipt, &[])
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, &[])
             .is_err());
 
         receipt.receipt.agents[0] = AgentReopenOutcome::Reopened(Reopened {
@@ -381,7 +384,8 @@ mod tests {
             conversation_id: ConversationId::new("replacement-conversation"),
         });
         assert!(admit()
-            .verify_publication(&current, &runtime, &receipt, std::slice::from_ref(&agent))
+            .dispatched_fixture(runtime.clone(), receipt.clone())
+            .verify_publication(&current, std::slice::from_ref(&agent))
             .is_err());
     }
 
