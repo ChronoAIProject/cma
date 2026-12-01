@@ -19,6 +19,7 @@ mod receiver_tests;
 pub(super) mod records;
 mod support;
 use support::*;
+pub(super) use support::{open_manager, seed_accepted_mint};
 mod starting_worktree_cleanup;
 
 pub(crate) async fn exercise_native_retirement_finality() {

@@ -1,5 +1,66 @@
 use super::*;
 
+pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn open_manager(
+    database: &mongodb::Database,
+    member: &str,
+    relay: String,
+) -> (
+    Arc<crate::store::MongoSandboxStore>,
+    Arc<crate::agent_manager::AgentManager>,
+) {
+    use crate::agent_manager::AgentManager;
+    use crate::store::MongoSandboxStore;
+    use layer2_core::agent_ownership::MaintenancePolicy;
+
+    let store = Arc::new(
+        MongoSandboxStore::open(database.client(), database.name())
+            .await
+            .unwrap()
+            .enable_agent_ownership(member.into())
+            .await
+            .unwrap(),
+    );
+    let manager = AgentManager::register_with_policy(
+        store.clone(),
+        Arc::new(LiveAgentRegistry::default()),
+        relay,
+        4,
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    manager
+        .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
+        .unwrap();
+    manager.activate().await.unwrap();
+    (store, manager)
+}
+
+pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn seed_accepted_mint(
+    database: &mongodb::Database,
+    sandbox: &Sandbox,
+    op_id: &str,
+) {
+    use mongodb::bson::{doc, Document};
+
+    database
+        .collection::<Document>("sandbox_credential_issuance")
+        .insert_one(doc! {
+            "_id": sandbox.id.as_str(), "record": {
+                "operation_id": op_id, "sandbox_id": sandbox.id.as_str(),
+                "owner": sandbox.owner.as_str(), "generation": 1_i64,
+                "identity": { "kind": "prepared", "provider_identity": "a".repeat(64),
+                              "request_digest": "b".repeat(64) },
+                "original_holder": "fixture-create-manager", "original_fence": 1_i64,
+                "created_at": &sandbox.created_at, "next_check_at": &sandbox.created_at,
+                "state": "accepted",
+            },
+        })
+        .await
+        .unwrap();
+}
+
 pub(super) async fn active_siblings() -> (Fixture, Sandbox, Vec<Agent>, SystemTime) {
     let mut f = Fixture::new().await;
     let created = f.harness.create().await;
