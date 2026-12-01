@@ -1,9 +1,8 @@
 use super::transaction_fence::revive_owner_fixture;
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
-use crate::store::sandbox_mongo::start_transaction;
 use crate::store::MongoSandboxStore;
-use layer2_core::agent_ownership::{Authority, OwnershipCoordinator};
+use layer2_core::agent_ownership::{Authority, OwnershipCoordinator, ScopedCandidate};
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentMessageCheckpoint, AgentStartupClaim,
     AgentStore, AgentWorkDiscovery, AgentWorkerStore, SandboxStoreError, StartupWorkFilter,
@@ -199,8 +198,6 @@ pub(super) async fn claim_startup(
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn takeover_reclaims_expired_startup_under_the_same_operation_identity() {
     use crate::store::agent_admission::mongo_integration_tests::c3b_startup_fixture;
-    use crate::store::agent_ownership::FenceError;
-    use crate::store::transaction_terminal::GuardedTerminal as _;
 
     let (client, name, off, admission, _) = c3b_startup_fixture("ownership-work").await;
     let agent = off.get_agent(&admission.agent_id).await.unwrap().unwrap();
@@ -229,21 +226,51 @@ async fn takeover_reclaims_expired_startup_under_the_same_operation_identity() {
         .unwrap();
     expire(ownership, &first.token).await;
     let successor = acquire(&predecessor, &coordinators, &agent).await;
-    let mut store = predecessor.clone();
-    store.agent_manager_instance = Some(successor.token.instance_id.clone());
-    let advanced = store
+    assert_ne!(successor.token.instance_id, first.token.instance_id);
+    assert!(successor.token.epoch > first.token.epoch);
+    let mut expired = original.lease.clone();
+    expired.lease_until_ms = 1;
+    let advanced = predecessor
         .agents
         .update_one(
-            doc! {"_id": agent.id.as_str(), "op_lease.op_id": &original.lease.op_id},
-            doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
+            doc! {"_id": agent.id.as_str(), "op_lease": mongodb::bson::serialize_to_document(&original.lease).unwrap()},
+            doc! {"$set": {"op_lease.lease_until_ms": expired.lease_until_ms}},
         )
         .await
         .unwrap();
     assert_eq!(advanced.modified_count, 1);
 
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: shards[0],
+        placement_revision: original_scope.placement_revision,
+    };
+    let before = predecessor.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(before.operation_lease(), Some(&expired));
+    // Model a predecessor that still considers its local lease live. The
+    // actual startup transaction must consult receiver ownership in Mongo.
+    let stale_receiver = Authority::new(
+        first.token.clone(),
+        tokio::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
+    let now = std::time::SystemTime::now();
+    assert!(stale_receiver
+        .run(predecessor.claim_in(&original_scope, &candidate, now, None))
+        .await
+        .expect("the claim must reach the durable receiver fence")
+        .expect("stale receiver custody returns a clean refusal")
+        .is_none());
+    assert_eq!(
+        predecessor.get_agent(&agent.id).await.unwrap(),
+        Some(before)
+    );
+
+    let mut store = predecessor.clone();
+    store.agent_manager_instance = Some(successor.token.instance_id.clone());
     let successor_scope = startup_scope(&successor.token.instance_id, &shards);
     let next = successor
-        .run(claim_startup(&store, &successor_scope))
+        .run(store.claim_in(&successor_scope, &candidate, now, None))
         .await
         .unwrap()
         .unwrap();
@@ -254,19 +281,8 @@ async fn takeover_reclaims_expired_startup_under_the_same_operation_identity() {
         next.lease.originating_fence(),
         original.lease.originating_fence()
     );
-    let mut session = predecessor.client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    assert!(matches!(
-        ownership
-            .fence_transaction_typed(&first.token, &mut session)
-            .await,
-        Err(FenceError::Domain(SandboxStoreError::Conflict))
-    ));
-    session.abort_guarded().await.unwrap();
-    assert_eq!(
-        predecessor.startup_custody(&original, None).await.unwrap(),
-        None
-    );
+    assert_eq!(next.lease.owner_member, successor.token.instance_id);
+    assert_eq!(next.lease.deadline_at_ms, original.lease.deadline_at_ms);
     let persisted = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(persisted.operation_lease(), Some(&next.lease));
     client.database(&name).drop().await.unwrap();

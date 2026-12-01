@@ -14,6 +14,19 @@ pub(super) async fn publish(
 ) -> Result<(), AgentReadError> {
     if let Some(control) = &store.suggestion_control {
         control.hold_before_publish(claim, completion).await;
+        if completion.status == SuggestionStatus::Ready && completion.set.is_some() {
+            match observe_parent_for_hold(store, claim).await {
+                Ok(Some(parent)) => {
+                    control
+                        .hold_before_parent_fence(claim, completion, &parent)
+                        .await;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::debug!(%error, "Suggestion publication hold observation failed")
+                }
+            }
+        }
     }
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
@@ -63,6 +76,23 @@ pub(super) async fn publish(
     Err(unavailable("suggestion completion retry budget exhausted"))
 }
 
+async fn observe_parent_for_hold(
+    store: &MongoSandboxStore,
+    claim: &SuggestionWork,
+) -> Result<Option<layer2_core::sandbox::Sandbox>, AgentReadError> {
+    // Release this read-only snapshot before the operator hold can wait.
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    context::current_lineage(store, claim, &mut session, true)
+        .await
+        .map(|lineage| lineage.map(|(_, parent)| parent))
+        .map_err(ContextError::into_read_error)
+}
+
 async fn apply(
     store: &MongoSandboxStore,
     claim: &SuggestionWork,
@@ -84,11 +114,6 @@ async fn apply(
     }
     let lineage = context::current_lineage(store, &work, session, false).await?;
     if let Some((agent, parent)) = &lineage {
-        if let Some(control) = &store.suggestion_control {
-            control
-                .hold_before_parent_fence(claim, completion, parent)
-                .await;
-        }
         if !parent::fence(store, &work, parent, &mut *session).await? {
             return Ok(false);
         }
