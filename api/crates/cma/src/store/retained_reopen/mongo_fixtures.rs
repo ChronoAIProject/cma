@@ -2,8 +2,7 @@
 use crate::store::{
     agent_log::log_document,
     agents::agent_document,
-    sandbox_mongo::MongoSandboxStore,
-    sandbox_mongo::{record_bson, signed},
+    sandbox_mongo::{record_bson, signed, MongoSandboxStore},
     sandbox_unpublished_recovery::mongo_integration_tests::fixture,
     sandboxes::sandbox_replacement_fields,
 };

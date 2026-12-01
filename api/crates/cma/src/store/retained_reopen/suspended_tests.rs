@@ -8,7 +8,6 @@ use layer2_core::{
         OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
     },
     sandbox::{
-        lifecycle::{MajorOpKind, OpExecPhase},
         store::{AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, WorkspaceStore},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, RetainedReopenError, RetainedReopenProof,
         RetainedReopenService, RetainedReopenVerifier, RetainedSuspendedReopenProof,
