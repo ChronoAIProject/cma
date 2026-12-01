@@ -16,15 +16,12 @@ EXPECTED = {
     "web": {"web", "web-images"},
 }
 RUNTIME = {"runtime-images", "omarchy"}
-GATEWAY_FIXTURE = "eg-fixture-image"
 
 
 def evaluate(track, needs, *, full=False, split=False):
     expected = EXPECTED[track]
     if split and track == "eg":
         expected = expected - RUNTIME
-    if split and track == "am":
-        expected = expected | {GATEWAY_FIXTURE}
     if set(needs) != expected | {"changes"}:
         raise ValueError("missing or unexpected gate dependency")
     changes = needs["changes"]
@@ -54,35 +51,37 @@ def evaluate(track, needs, *, full=False, split=False):
     if selected not in {"true", "false"} or (track == "repo" and selected != "true"):
         raise ValueError("invalid track selection")
     contract_required = False
-    if track == "am":
+    if track == "am" or (split and track == "eg"):
         approval_contract = outputs.get("approval_contract")
         if approval_contract not in {"true", "false"} or (tracks["am"] and approval_contract != "true"):
             raise ValueError("invalid approval contract selection")
-        contract_required = approval_contract == "true"
-        if needs["approval-contract"].get("result") != ("success" if contract_required else "skipped"):
-            raise ValueError("approval contract did not reach its expected state")
-        if contract_required and needs["rust-test-build"].get("result") != "success":
-            raise ValueError("approval contract requires the Rust test archive")
         fixture = outputs.get("two_am_features")
         if fixture not in {"true", "false"} or (fixture == "true" and not tracks["am"]):
             raise ValueError("invalid two-Agent-Manager fixture selection")
+        if split:
+            shared = {"rust-test-build": tracks["am"] or tracks["eg"] or approval_contract == "true"}
+            if track == "eg":
+                shared["eg-images"] = tracks["eg"] or fixture == "true"
+            for job, required in shared.items():
+                if needs[job].get("result") != ("success" if required else "skipped"):
+                    raise ValueError(f"shared PR job {job} did not reach its expected state")
+            expected = expected - shared.keys()
+    if track == "am":
+        contract_required = approval_contract == "true"
+        if needs["approval-contract"].get("result") != ("success" if contract_required else "skipped"):
+            raise ValueError("approval contract did not reach its expected state")
+        if contract_required and not split and needs["rust-test-build"].get("result") != "success":
+            raise ValueError("approval contract requires the Rust test archive")
         if needs["two-am-features"].get("result") != ("success" if fixture == "true" else "skipped"):
             raise ValueError("two-Agent-Manager fixture did not reach its expected state")
-        if split and needs[GATEWAY_FIXTURE].get("result") != ("success" if fixture == "true" else "skipped"):
-            raise ValueError("two-Agent-Manager fixture Gateway image did not reach its expected state")
         expected = expected - {"approval-contract", "two-am-features"}
-        if split:
-            expected = expected - {GATEWAY_FIXTURE}
     if not split and track == "eg" and selected == "false" and outputs.get("two_am_features") == "true":
         if needs["eg-images"].get("result") != "success":
             raise ValueError("two-Agent-Manager fixture requires the Gateway image")
         expected = expected - {"eg-images"}
     if split:
-        # The Agent Manager workflow owns the runtime checks for either Rust
-        # product. An EG-only change still needs both runtime images to pass.
+        # The Agent Manager gate owns the runtime checks for either Rust product.
         required = expected if selected == "true" else set()
-        if contract_required:
-            required = required | {"rust-test-build"}
         if track == "am" and tracks["eg"]:
             required = required | RUNTIME
         failed = {
@@ -93,7 +92,7 @@ def evaluate(track, needs, *, full=False, split=False):
         if failed:
             raise ValueError("product children did not reach their expected state: " +
                              json.dumps(failed, sort_keys=True))
-        return "passed" if required else "skipped-by-path"
+        return "passed" if required or contract_required else "skipped-by-path"
     if selected == "false":
         # The archive can succeed for the other Rust product; this track's
         # own jobs must actually be skipped, rather than failing then hidden.
