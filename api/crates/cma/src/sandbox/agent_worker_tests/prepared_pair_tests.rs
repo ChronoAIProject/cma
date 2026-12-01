@@ -381,7 +381,7 @@ async fn prepared_pair_does_not_publish_after_stop_or_worker_takeover_during_eff
         Interleaving::Expire,
     ] {
         let (mut harness, agent) = prepared().await;
-        let _backend = interleave(
+        let backend = interleave(
             &mut harness,
             &agent,
             StartupEffect::PrepareResources,
@@ -395,6 +395,7 @@ async fn prepared_pair_does_not_publish_after_stop_or_worker_takeover_during_eff
                 .await,
             Err(layer2_core::sandbox::SandboxStoreError::Conflict)
         ));
+        assert_eq!(backend.matching_calls(), 1);
         let current = harness.stored(&agent.id).await;
         assert!(current.work.receipts.is_empty());
         assert_eq!(current.work.cleanup_debt.len(), 2);
