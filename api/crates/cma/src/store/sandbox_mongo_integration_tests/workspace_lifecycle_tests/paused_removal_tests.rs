@@ -110,14 +110,42 @@ async fn c2_workspace_initialize_reply_loss() {
         row.get_document("op_lease").unwrap().clone()
     };
     let original_lease = read_lease().await;
-    store
-        .workspaces
-        .update_one(
-            doc! {"_id": proposed.id.as_str()},
-            doc! {"$set": {"op_lease.lease_until_ms": 0_i64}},
-        )
-        .await
-        .unwrap();
+    let expire_claim = || async {
+        let update = doc! {
+            "$set": {"op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": Bson::Null},
+            "$unset": {"record.work.lease": ""},
+        };
+        store
+            .workspaces
+            .update_one(doc! {"_id": proposed.id.as_str()}, update)
+            .await
+            .unwrap();
+    };
+    let replace_parent = |record: Bson| async {
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": {"record": record}},
+            )
+            .await
+            .unwrap();
+    };
+    // Each new runtime passes inspection on its own. The durable Workspace
+    // pin must prevent it from receiving the original initialization.
+    for changed in WorkspaceWorker::initialization_displacement_cases(&parent) {
+        replace_parent(cma_am_mongo_primitives::record_bson(&changed).unwrap()).await;
+        expire_claim().await;
+        let (other, calls) =
+            WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &changed);
+        assert!(matches!(
+            other.run_one(&proposed.id, SystemTime::now()).await,
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+    }
+    replace_parent(cma_am_mongo_primitives::record_bson(&parent).unwrap()).await;
+    expire_claim().await;
 
     assert!(worker
         .run_one(&proposed.id, SystemTime::now())
