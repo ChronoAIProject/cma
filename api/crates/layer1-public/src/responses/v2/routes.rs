@@ -299,6 +299,9 @@ async fn submit(
                     .await
                 {
                     Ok(value) => value,
+                    Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
+                        return error::retained_message_conflict(retained_message().await);
+                    }
                     Err(value) => return error::binding_admission(value),
                 },
                 Ok(None) => return error::retained_message_conflict(retained_message().await),
@@ -307,7 +310,7 @@ async fn submit(
         }
         Err(CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)) => {
             return if binding {
-                error::admission(CommandLedgerError::IdempotencyConflict.into())
+                error::retained_message_conflict(retained_message().await)
             } else {
                 error::message_key_reused()
             };

@@ -215,14 +215,13 @@ impl MongoSandboxStore {
         &self,
         tx: &mut ClientSession,
         op: CommandReviveOperation<'_>,
-        mut command: AdmittedAgentCommand,
+        command: AdmittedAgentCommand,
         paused_after: Option<PauseAdmission<'_>>,
     ) -> Result<AdmittedAgentCommand, ApplyError> {
         if command.status != AgentResponseStatus::Queued || command.work != Default::default() {
             return Err(CommandLedgerError::Conflict.into());
         }
         let evidence = op.evidence(self, SandboxStatus::Reviving, tx).await?;
-        revive_agent_status(self, &op, &command.receipt.envelope.agent_id, tx).await?;
         let mut prior = doc! {"status": "queued"};
         if let Some(pause) = paused_after {
             if pause.sandbox_id != op.sandbox_id
@@ -240,22 +239,45 @@ impl MongoSandboxStore {
             "_id": command.receipt.envelope.command_id.as_str(),
             "revision": signed(command.revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?,
             "revive_operation": {"$exists": false},
+            "channel_history_seal": {"$exists": false},
         });
-        let revision = command.revision;
-        command.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
-        let mut fields = records::document(&command)?;
-        fields.remove("_id");
-        records::set_status(&mut fields, records::ADMITTED)?;
-        fields.insert("revive_operation", evidence);
+        let row = self
+            .agent_commands
+            .find_one(prior.clone())
+            .session(&mut *tx)
+            .await?
+            .ok_or(CommandLedgerError::Conflict)?;
+        let mut elected = records::read(&row)?;
+        if elected != command
+            || !matches!(
+                elected.receipt.envelope.command,
+                layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+            )
+        {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        revive_agent_status(self, &op, &elected.receipt.envelope.agent_id, tx).await?;
+        elected.revision = elected
+            .revision
+            .checked_add(1)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let revision = signed(elected.revision, "command revision")
+            .map_err(|_| CommandLedgerError::Corrupt)?;
         let result = self
             .agent_commands
-            .update_one(prior, doc! {"$set": fields})
+            .update_one(
+                prior,
+                doc! {"$set": {
+                    "status": records::ADMITTED, "record.status": records::ADMITTED,
+                    "revision": revision, "record.revision": revision, "revive_operation": evidence,
+                }},
+            )
             .session(tx)
             .await?;
         if result.matched_count != 1 {
             return Err(CommandLedgerError::Conflict.into());
         }
-        Ok(command)
+        Ok(elected)
     }
 
     /// Publish readiness or a known failure for commands linked to this

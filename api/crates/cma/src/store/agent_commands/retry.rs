@@ -393,6 +393,8 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
     }
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
+    let other = ready_agent(&parent, "agt_revive_other");
+    insert_agent(&store, &other, &other.updated_at).await;
     let unrelated = record(
         store
             .reserve_command(request(&agent, &parent, "already-queued"))
@@ -478,6 +480,52 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         PreemptionOutcome::Applied {
             fence: lease.op_fence
         },
+    );
+    let original = &pending[0];
+    let id = original.receipt.envelope.command_id.as_str();
+    let hold_key = format!("command:{id}");
+    let original_hold = store
+        .model_budget
+        .find_one(doc! {"_id": &hold_key})
+        .session(&mut tx)
+        .await
+        .unwrap();
+    let mut changed = original.clone();
+    changed.receipt.envelope.command =
+        layer2_core::sandbox::agent_io::AgentCommand::message("Changed retained input");
+    changed.receipt.envelope.request_fingerprint =
+        changed.receipt.envelope.command.fingerprint().unwrap();
+    let mut foreign = original.clone();
+    foreign.receipt.envelope.agent_id = other.id.clone();
+    for forged in [changed, foreign] {
+        assert!(matches!(
+            store
+                .park_for_revive(
+                    &mut tx,
+                    operation(&lease.op_id, lease.op_fence),
+                    forged,
+                    None
+                )
+                .await,
+            Err(ApplyError::Domain(CommandLedgerError::Conflict)),
+        ));
+    }
+    let stored = store
+        .agent_commands
+        .find_one(doc! {"_id": id})
+        .session(&mut tx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&super::records::read(&stored).unwrap(), original);
+    assert_eq!(
+        store
+            .model_budget
+            .find_one(doc! {"_id": &hold_key})
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        original_hold,
     );
     for command in &pending {
         store

@@ -297,6 +297,82 @@ async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
         .session(&mut tx)
         .await
         .unwrap();
+    let budget_key = crate::store::budget::turn_key(&prior, control.binding.turn_sequence);
+    let generation = i64::try_from(prior.conversation.runtime_generation.unwrap()).unwrap();
+    let wrong_budget = doc! {
+        "_id": &budget_key,
+        "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+        "record": {
+            "owner": prior.owner.as_str(), "agent_id": agent_id.as_str(),
+            "turn_sequence": i64::try_from(control.binding.turn_sequence).unwrap(),
+            "runtime_generation": generation + 1,
+            "reservation": {"settled": false},
+        },
+    };
+    f.store
+        .model_budget
+        .insert_one(wrong_budget.clone())
+        .session(&mut tx)
+        .await
+        .unwrap();
+    let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
+    let lane_filter = doc! {"_id": agent_id.as_str()};
+    let original_command = f
+        .store
+        .agent_commands
+        .find_one(source_filter.clone())
+        .session(&mut tx)
+        .await
+        .unwrap();
+    let original_lane = f
+        .store
+        .agent_command_orders
+        .find_one(lane_filter.clone())
+        .session(&mut tx)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.store
+            .settle_targeted_interrupt(&mut tx, publication())
+            .await,
+        Err(crate::store::agent_commands::ApplyError::Domain(
+            CommandLedgerError::StaleClaim
+        )),
+    ));
+    assert_eq!(
+        f.store
+            .agent_commands
+            .find_one(source_filter)
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        original_command
+    );
+    assert_eq!(
+        f.store
+            .agent_command_orders
+            .find_one(lane_filter)
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        original_lane
+    );
+    let budget_filter = doc! {"_id": &budget_key};
+    assert_eq!(
+        f.store
+            .model_budget
+            .find_one(budget_filter.clone())
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        Some(wrong_budget)
+    );
+    f.store
+        .model_budget
+        .delete_one(budget_filter)
+        .session(&mut tx)
+        .await
+        .unwrap();
     for _ in 0..2 {
         f.store
             .settle_targeted_interrupt(&mut tx, publication())
@@ -409,6 +485,19 @@ async fn pause_turn_settlement_preserves_the_other_command() {
         .session(&mut tx)
         .await
         .unwrap();
+    let mut wrong_generation = previous.clone();
+    wrong_generation.conversation.runtime_generation = previous
+        .conversation
+        .runtime_generation
+        .map(|generation| generation + 1);
+    assert!(matches!(
+        f.store
+            .settle_pause_turn(&mut tx, &pause, &wrong_generation, pause.op_fence, &cutoff)
+            .await,
+        Err(crate::store::agent_commands::ApplyError::Domain(
+            CommandLedgerError::StaleClaim
+        )),
+    ));
     for _ in 0..2 {
         f.store
             .settle_pause_turn(&mut tx, &pause, &previous, pause.op_fence, &cutoff)
