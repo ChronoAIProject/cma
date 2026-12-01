@@ -171,6 +171,7 @@ async fn native_retirement_sweep_chains_steps_and_stops_before_purge_wait() {
     );
     assert!(retired.lifecycle.home.as_ref().unwrap().released);
     assert!(retired.lifecycle.suspended_runtime.is_none());
-    assert_eq!(retired.work.step, SandboxWorkStep::WaitForPurge);
+    assert!(retired.in_flight_operation().is_none());
+    assert!(stamp_time(retired.purge_after.as_deref().unwrap()) > now);
     assert_eq!(worker.run_due(now).await.unwrap(), 0);
 }

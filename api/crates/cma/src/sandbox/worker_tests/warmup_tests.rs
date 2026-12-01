@@ -150,7 +150,8 @@ async fn full_warm_environment_has_workspace_worktree_home_and_idle_session_befo
         record = prepare_environment(&adapter, "test", &record, None)
             .await
             .unwrap();
-        if record.state == WarmSandboxState::Installing && record.installed_request_sha256.is_some()
+        if record.state == WarmSandboxState::Bootstrapping
+            && record.installed_request_sha256.is_some()
         {
             prepare_hierarchy_step(
                 &adapter,
@@ -302,7 +303,7 @@ async fn persistent_warm(harness: &Harness) -> (Arc<dyn SandboxAdapter>, WarmSan
     let installing = prepare_environment(adapter.as_ref(), "test", &record, None)
         .await
         .unwrap();
-    assert_eq!(installing.state, WarmSandboxState::Installing);
+    assert_eq!(installing.state, WarmSandboxState::Bootstrapping);
     assert!(installing.runtime.as_ref().unwrap().boot_id.is_some());
     let ready = prepare_environment(adapter.as_ref(), "test", &installing, None)
         .await
@@ -344,7 +345,7 @@ async fn persistent_warm_retirement_releases_capacity_with_historical_boot_ident
     assert_eq!(repeated, restored);
     for state in [
         WarmSandboxState::Preparing,
-        WarmSandboxState::Installing,
+        WarmSandboxState::Bootstrapping,
         WarmSandboxState::Ready,
         WarmSandboxState::Claimed,
         WarmSandboxState::Retiring,
@@ -362,7 +363,7 @@ async fn legacy_cleanup_refuses_preparation_and_claimed_runtime_ownership() {
     let before = adapter.runtime_inventory().await.unwrap();
     for state in [
         WarmSandboxState::Preparing,
-        WarmSandboxState::Installing,
+        WarmSandboxState::Bootstrapping,
         WarmSandboxState::Ready,
         WarmSandboxState::Claimed,
     ] {

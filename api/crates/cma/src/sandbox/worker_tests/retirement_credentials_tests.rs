@@ -42,10 +42,7 @@ async fn unavailable_or_untrusted_retirement_census_retains_authority_and_paces_
         h.run(&active.id, now).await;
         let blocked = h.stored(&active.id).await;
         assert_eq!(blocked.status, SandboxStatus::Retiring, "{failure}");
-        assert_eq!(
-            blocked.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
+        assert!(!blocked.retirement_released_owner_slot());
         assert_eq!(blocked.credential.current, active.credential.current);
         assert_eq!(blocked.runtime, active.runtime);
         assert!(stamp_time(&blocked.work.ready_at) > now);
@@ -77,10 +74,8 @@ async fn permanent_revocation_outage_finishes_retry_budget_and_retains_custody()
         h.run(&active.id, now).await;
         let blocked = h.stored(&active.id).await;
         assert_eq!(blocked.status, SandboxStatus::Retiring);
-        assert_eq!(
-            blocked.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
+        assert!(!blocked.retirement_released_owner_slot());
+        assert_eq!(blocked.credential.current, active.credential.current);
         assert_eq!(blocked.credential.revoke_debt.len(), 1);
         assert_eq!(blocked.runtime, active.runtime);
         assert!(blocked.purge_after.is_none());
@@ -112,7 +107,10 @@ async fn permanent_revocation_outage_finishes_retry_budget_and_retains_custody()
     assert!(resumed.changed);
     assert!(restarted.run_one(&active.id, retry_at).await.unwrap());
     let settled = h.stored(&active.id).await;
-    assert_eq!(settled.work.step, SandboxWorkStep::TeardownRuntime);
+    assert_eq!(settled.status, SandboxStatus::Retiring);
+    assert!(settled.credential.current.is_none());
+    assert!(settled.credential.pending.is_none());
+    assert!(!settled.credential.delivered);
     assert!(settled.credential.revoke_debt.is_empty());
     assert_eq!(settled.runtime, active.runtime);
     assert!(!settled.retirement_released_owner_slot());
@@ -146,8 +144,7 @@ async fn exhausted_retirement_records_unresolved_issuance_and_retains_the_slot()
     assert!(matches!(
         &events.last().unwrap().kind,
         SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RevokeRetirementCredentials,
-            failure,
+            failure, ..
         } if failure.class == "credential_issuance_unresolved"
     ));
 }
@@ -157,14 +154,20 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
     let h = Harness::new(Vec::new(), 0, Duration::ZERO).await;
     let created = h.create().await;
     let now = start_time(&created);
-    let mut row = h.drive_active(&created.id, now).await;
-    let revision = row.revision;
-    row.begin_retirement(rfc3339_at(now)).unwrap();
-    row.work.step = SandboxWorkStep::TeardownRuntime;
-    row.credential.current = None;
-    row.credential.pending = None;
-    row.credential.delivered = false;
-    h.store.save_sandbox(revision, row.clone()).await.unwrap();
+    let active = h.drive_active(&created.id, now).await;
+    h.service
+        .delete(&caller("owner", [Capability::DeleteOwnSandbox]), &active.id)
+        .await
+        .unwrap();
+    h.run(&active.id, now).await;
+    h.run(&active.id, now).await;
+    let row = h.stored(&active.id).await;
+    assert_eq!(row.status, SandboxStatus::Retiring);
+    assert_eq!(row.runtime, active.runtime);
+    assert!(row.credential.current.is_none());
+    assert!(row.credential.pending.is_none());
+    assert!(row.credential.revoke_debt.is_empty());
+    assert!(!row.credential.delivered);
     let worker = h.worker_with(
         "without-provider-authority",
         Arc::new(crate::sandbox::UnavailableSandboxCredentials),
@@ -173,7 +176,8 @@ async fn missing_provider_authority_cannot_authorize_cleanup_from_empty_parent_m
     assert!(worker.run_one(&row.id, now).await.unwrap());
     let blocked = h.stored(&row.id).await;
     assert_eq!(blocked.status, SandboxStatus::Retiring);
-    assert_eq!(blocked.work.step, SandboxWorkStep::TeardownRuntime);
+    assert_eq!(blocked.credential, row.credential);
+    assert!(!blocked.retirement_released_owner_slot());
     assert_eq!(blocked.runtime, row.runtime);
     assert!(blocked.purge_after.is_none());
     assert!(stamp_time(&blocked.work.ready_at) > now);
@@ -252,10 +256,9 @@ async fn verified_reauthorization_requeues_parked_retirement_once_across_workers
             admitted.credential.revoke_debt,
             parked.credential.revoke_debt
         );
-        assert_eq!(
-            admitted.work.step,
-            SandboxWorkStep::RevokeRetirementCredentials
-        );
+        assert_eq!(admitted.status, SandboxStatus::Retiring);
+        assert_eq!(admitted.runtime, parked.runtime);
+        assert!(!admitted.retirement_released_owner_slot());
         h.credentials
             .lose_retirement_reply
             .store(lose_reply, Ordering::SeqCst);

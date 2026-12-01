@@ -7,7 +7,7 @@ pub(super) mod mongo {
     use super::fixture::historical_sandbox;
     pub(in crate::startup::recovery) use super::fixture::Fixture;
     use super::*;
-    use cma_service_migrations::lifecycle_v2;
+    use cma_service_migrations::atomic_lifecycle;
     use dependency::profile;
     pub(in crate::startup::recovery) use generation::tests::bind_test_address;
     use mongodb::{bson::Document, Client};
@@ -140,7 +140,7 @@ pub(super) mod mongo {
             let expected_error = if missing_index {
                 fixture
                     .db
-                    .collection::<Document>(lifecycle_v2::OUTBOX_DEBTS)
+                    .collection::<Document>(atomic_lifecycle::OUTBOX_DEBTS)
                     .drop_index("debt_key_1")
                     .await
                     .unwrap();
@@ -267,9 +267,9 @@ pub(super) mod mongo {
         fixture.verify_receipt_types().await;
         fixture
             .db
-            .collection::<Document>(lifecycle_v2::LEDGER)
+            .collection::<Document>(atomic_lifecycle::LEDGER)
             .update_one(
-                doc! {"_id": format!("completed:{}", lifecycle_v2::MIGRATION_ID)},
+                doc! {"_id": format!("completed:{}", atomic_lifecycle::MIGRATION_ID)},
                 doc! {"$set": {"schema": [1]}},
             )
             .await
@@ -316,7 +316,7 @@ pub(super) mod mongo {
         let fixture = Fixture::start(0, false).await;
         let (provider, surface) = mongo_regressions::provider().await;
         let bind = bind_test_address();
-        let namespace = format!("{}.{}", fixture.db.name(), lifecycle_v2::LEDGER);
+        let namespace = format!("{}.{}", fixture.db.name(), atomic_lifecycle::LEDGER);
         for failure in [
             doc! {"blockConnection":true,"blockTimeMS":5_000},
             doc! {"errorCode":50},
@@ -416,10 +416,10 @@ pub(super) mod mongo {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
     async fn confirmed_ambiguous_marker_preserves_terminal_startup_refusal() {
         let fixture = Fixture::start(0, false).await;
-        let completion = format!("completed:{}", lifecycle_v2::MIGRATION_ID);
+        let completion = format!("completed:{}", atomic_lifecycle::MIGRATION_ID);
         fixture
             .db
-            .collection::<Document>(lifecycle_v2::LEDGER)
+            .collection::<Document>(atomic_lifecycle::LEDGER)
             .update_one(doc! {"_id": &completion}, doc! {"$set": {"schema": [1]}})
             .await
             .unwrap();
@@ -447,7 +447,7 @@ pub(super) mod mongo {
             .unwrap()
             .is_some());
         assert_eq!(fixture.db.collection::<Document>("system.profile").count_documents(doc! {
-            "appName":profile::APP, "command.find":lifecycle_v2::LEDGER, "command.filter._id":completion,
+            "appName":profile::APP, "command.find":atomic_lifecycle::LEDGER, "command.filter._id":completion,
         }).await.unwrap(), 1);
         fixture.cleanup().await;
     }

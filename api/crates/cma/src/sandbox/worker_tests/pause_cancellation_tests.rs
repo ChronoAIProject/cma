@@ -1,6 +1,6 @@
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxStatus};
 
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
@@ -18,7 +18,7 @@ fn cancel_pause_reuses_live_runtime_and_releases_exact_hold_after_restart() {
     let at = "2026-01-02T03:04:05Z";
     let mut pausing = active.clone();
     pausing.begin_pause(at.into(), None).unwrap();
-    pausing.work.step = SandboxWorkStep::None;
+    pausing.work.clone_from(&active.work);
     let home = pausing
         .retained_home_recovery()
         .unwrap()
