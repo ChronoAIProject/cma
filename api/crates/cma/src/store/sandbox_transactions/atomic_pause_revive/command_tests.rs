@@ -146,6 +146,7 @@ fn lifecycle_command_receipt_requires_an_exact_bson_string() {
             },
         },
         digest: "expected-digest".into(),
+        revive_cause: None,
     };
     let row = sandbox_events::event_document(&receipt.event).unwrap();
     for (value, matches) in [
@@ -165,8 +166,26 @@ fn lifecycle_command_receipt_requires_an_exact_bson_string() {
             sandbox_events::read_event(&candidate).unwrap(),
             receipt.event
         );
-        assert_eq!(receipt.matches_digest(&candidate), matches);
+        assert_eq!(receipt.matches_fields(&candidate), matches);
     }
+
+    let trigger_launch = Bson::from("trigger_launch");
+    let receipt = LifecycleCommandReceipt {
+        revive_cause: Some(trigger_launch.clone()),
+        ..receipt
+    };
+    let mut candidate = row;
+    candidate.insert("lifecycle_command_receipt", &receipt.digest);
+    assert!(!receipt.matches_fields(&candidate));
+    candidate.insert(
+        REVIVE_CAUSE_FIELD,
+        Bson::Array(vec![trigger_launch.clone()]),
+    );
+    assert!(!receipt.matches_fields(&candidate));
+    candidate.insert(REVIVE_CAUSE_FIELD, "explicit_request");
+    assert!(!receipt.matches_fields(&candidate));
+    candidate.insert(REVIVE_CAUSE_FIELD, trigger_launch);
+    assert!(receipt.matches_fields(&candidate));
 }
 
 #[test]

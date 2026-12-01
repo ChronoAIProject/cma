@@ -28,6 +28,8 @@ use super::{
     RetainedPauseCause, SameImageRevive,
 };
 
+const REVIVE_CAUSE_FIELD: &str = "lifecycle_command_revive_cause";
+
 #[cfg(test)]
 #[path = "command_tests.rs"]
 mod tests;
@@ -35,6 +37,7 @@ mod tests;
 struct LifecycleCommandReceipt {
     event: SandboxEvent,
     digest: String,
+    revive_cause: Option<Bson>,
 }
 
 impl MongoSandboxStore {
@@ -103,7 +106,7 @@ impl MongoSandboxStore {
         .await
         .map_err(SandboxStoreError::Unavailable)?
         .map_err(db_unavailable)?
-        .filter(|row| receipt.matches_digest(row))
+        .filter(|row| receipt.matches_fields(row))
         .ok_or_else(|| db_unavailable(error))?;
         if sandbox_events::read_event(&row)? != receipt.event {
             return Err(SandboxStoreError::Corrupt(
@@ -279,11 +282,21 @@ impl MongoSandboxStore {
         let digest =
             layer2_core::profiles::content_digest(&(&sandbox, sandbox.operation_lease(), &event))
                 .map_err(|error| corrupt(error.to_string()))?;
+        let revive_cause = match (&command.kind, sandbox.status) {
+            (SandboxLifecycleCommandKind::Revive { cause }, SandboxStatus::Reviving) => {
+                Some(bson::serialize_to_bson(cause).map_err(|error| corrupt(error.to_string()))?)
+            }
+            _ => None,
+        };
+        let mut receipt_fields = doc! { "lifecycle_command_receipt": &digest };
+        if let Some(cause) = &revive_cause {
+            receipt_fields.insert(REVIVE_CAUSE_FIELD, cause.clone());
+        }
         let marked = self
             .sandbox_events
             .update_one(
                 doc! { "_id": sandbox_events::event_id(&event.sandbox_id, event.seq) },
-                doc! { "$set": { "lifecycle_command_receipt": &digest } },
+                doc! { "$set": receipt_fields },
             )
             .session(session)
             .await
@@ -297,7 +310,11 @@ impl MongoSandboxStore {
         };
         Ok((
             SandboxLifecycleCommandResult::Accepted(outcome),
-            Some(LifecycleCommandReceipt { event, digest }),
+            Some(LifecycleCommandReceipt {
+                event,
+                digest,
+                revive_cause,
+            }),
         ))
     }
 
@@ -367,8 +384,9 @@ impl MongoSandboxStore {
 }
 
 impl LifecycleCommandReceipt {
-    fn matches_digest(&self, row: &Document) -> bool {
+    fn matches_fields(&self, row: &Document) -> bool {
         row.get_str("lifecycle_command_receipt").ok() == Some(self.digest.as_str())
+            && row.get(REVIVE_CAUSE_FIELD) == self.revive_cause.as_ref()
     }
 }
 
