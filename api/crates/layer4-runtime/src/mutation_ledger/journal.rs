@@ -8,6 +8,7 @@ use crate::mutation_journal::{Operation, Record, Status};
 
 pub(crate) struct Entry {
     pub(crate) record: Record,
+    #[cfg(test)]
     pub(crate) new: bool,
 }
 
@@ -118,7 +119,11 @@ pub(super) fn begin(
 ) -> Result<Entry> {
     let stored = load(db, config, operation)?.ok_or_else(invalid)?;
     if let Some(record) = stored.record {
-        return Ok(Entry { record, new: false });
+        return Ok(Entry {
+            record,
+            #[cfg(test)]
+            new: false,
+        });
     }
     let record = Record::started(config, operation)?;
     db.execute(
@@ -131,7 +136,11 @@ pub(super) fn begin(
     )
     .map_err(|_| storage_error())?;
     processes::update(db, config, &record)?;
-    Ok(Entry { record, new: true })
+    Ok(Entry {
+        record,
+        #[cfg(test)]
+        new: true,
+    })
 }
 
 pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -> Result<()> {

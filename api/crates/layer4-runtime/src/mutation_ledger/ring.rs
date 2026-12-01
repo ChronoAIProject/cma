@@ -220,18 +220,13 @@ impl Ledger {
         self.storage
             .call(move |db| {
                 let tx = db.transaction().map_err(|_| storage_error())?;
-                match fence::check_fence(&tx, &permit.scope, permit.fence)? {
+                match fence::check_admission(&tx, &permit.scope, permit.fence, &permit.mutation)? {
                     Err(refusal) => return Ok(Err(refusal)),
-                    Ok(current) if current != permit.fence => return Err(invalid()),
-                    Ok(_) => {}
+                    Ok((current, historical)) if current == permit.fence => {
+                        historical.require_reconciled(&tx, &home, &permit.mutation)?;
+                    }
+                    Ok(_) => return Err(invalid()),
                 }
-                let historical = super::authority::historical(&tx, &home, &permit.mutation)?;
-                if permit.fence < historical.fence {
-                    return Ok(Err(MutationRefusal::StaleFence {
-                        current_fence: historical.fence,
-                    }));
-                }
-                historical.require_reconciled()?;
                 if store_id(&tx)? != permit.store {
                     return Err(invalid());
                 }
@@ -285,17 +280,11 @@ fn admit(
     {
         return Err(invalid());
     }
-    let current = match fence::check_fence(db, &scope, accepted)? {
+    let (current, historical) = match fence::check_admission(db, &scope, accepted, &mutation)? {
+        Ok(entry) => entry,
         Err(refusal) => return Ok(Err(refusal)),
-        Ok(current) => current,
     };
-    let historical = super::authority::historical(db, home, &mutation)?;
-    if accepted < historical.fence {
-        return Ok(Err(MutationRefusal::StaleFence {
-            current_fence: current.max(historical.fence),
-        }));
-    }
-    historical.require_reconciled()?;
+    historical.require_reconciled(db, home, &mutation)?;
     let parents = mutation.scope.parent_barriers(db)?;
     let stored = identity(db, &mutation.rt_op_id)?;
     let new = stored.is_none();

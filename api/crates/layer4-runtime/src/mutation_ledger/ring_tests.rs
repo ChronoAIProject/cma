@@ -355,6 +355,15 @@ async fn v4_fence_checks_aba_before_reading_the_receipt() {
         ..original.clone()
     };
     assert_eq!(
+        ledger.check_mutation_fence(10, &mismatch).await.unwrap(),
+        Err(MutationRefusal::StaleFence { current_fence: 12 })
+    );
+    ledger
+        .check_mutation_fence(50, &mismatch)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
         ledger
             .admit_mutation(10, mismatch.clone())
             .await

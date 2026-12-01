@@ -17,7 +17,7 @@ pub(super) fn decode(value: &[u8]) -> Result<u64> {
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
-use super::{invalid, storage_error, Fenced, Mutation};
+use super::{authority, invalid, storage_error, Fenced, Ledger, Mutation};
 use crate::failure::RuntimeError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Descendants {
@@ -135,6 +135,48 @@ pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced
         }));
     }
     Ok(Ok(current))
+}
+
+impl Ledger {
+    /// Read the applicable fence before consulting an external retirement archive.
+    /// Admission rechecks it before accessing a receipt or claiming an effect.
+    pub(crate) async fn check_mutation_fence(
+        &self,
+        authority_fence: u64,
+        mutation: &Mutation,
+    ) -> Fenced<()> {
+        self.verify()?;
+        let scope = mutation.scope.key()?;
+        let mutation = mutation.clone();
+        self.storage
+            .call(move |db| {
+                let tx = db.transaction().map_err(|_| storage_error())?;
+                Ok(check_admission(&tx, &scope, authority_fence, &mutation)?.map(|_| ()))
+            })
+            .await
+    }
+}
+
+pub(super) fn check_admission<'a>(
+    db: &Connection,
+    scope: &str,
+    accepted: u64,
+    mutation: &'a Mutation,
+) -> Fenced<(u64, authority::Historical<'a>)> {
+    if accepted == 0 {
+        return Err(invalid());
+    }
+    let current = match check_fence(db, scope, accepted)? {
+        Ok(current) => current,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let historical = authority::historical(db, mutation)?;
+    if accepted < historical.fence {
+        return Ok(Err(MutationRefusal::StaleFence {
+            current_fence: historical.fence,
+        }));
+    }
+    Ok(Ok((current, historical)))
 }
 
 /// Opening or closing a Workspace subtree requires its latest admission.

@@ -143,14 +143,36 @@ pub(super) fn decode(
     Ok(records)
 }
 
-pub(super) struct Historical {
+pub(super) struct Historical<'a> {
     pub(super) fence: u64,
-    unresolved: bool,
+    held: bool,
+    workspace: Option<&'a str>,
+    slot: Option<&'a str>,
+    worktree: Option<&'a str>,
 }
 
-impl Historical {
-    pub(super) fn require_reconciled(&self) -> Result<()> {
-        if self.unresolved {
+impl Historical<'_> {
+    pub(super) fn require_reconciled(
+        &self,
+        db: &Connection,
+        home: &Path,
+        mutation: &super::Mutation,
+    ) -> Result<()> {
+        use super::{Descendants, MutationScope};
+
+        let unresolved = if matches!(mutation.scope, MutationScope::Sandbox) {
+            mutation.descendants == Descendants::Invalidate
+                && db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM operations WHERE status IN (0,1,4))",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|_| storage_error())?
+        } else {
+            self.has_pending_target(db, home, mutation)?
+        };
+        if unresolved {
             return Err(crate::failure::RuntimeError::rejected(
                 "runtime_mutation_historical_hold",
                 "historical authority or unfinished effects require reconciliation",
@@ -158,15 +180,46 @@ impl Historical {
         }
         Ok(())
     }
+
+    fn has_pending_target(
+        &self,
+        db: &Connection,
+        home: &Path,
+        mutation: &super::Mutation,
+    ) -> Result<bool> {
+        use super::MutationScope;
+
+        let (slot, workspace, worktree) = (self.slot, self.workspace, self.worktree);
+        let pending = db
+            .query_row(
+                "SELECT EXISTS(
+                 SELECT 1 FROM operations WHERE status IN (0,1,4) AND (
+                     coalesce(json_extract(CAST(identity AS TEXT),'$.subject.agent_id'),
+                              json_extract(CAST(identity AS TEXT),'$.subject.request.agent_id'))=?1
+                     OR (json_extract(CAST(identity AS TEXT),'$.subject.workspace') IS NOT NULL
+                         AND (?2 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.workspace')=?2)
+                         AND (?3 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.name')=?3))
+                 )
+             )",
+                params![slot, workspace, worktree],
+                |row| row.get(0),
+            )
+            .map_err(|_| storage_error())?;
+        let destructive_workspace = matches!(mutation.scope, MutationScope::Workspace { .. })
+            && mutation.descendants == super::Descendants::Invalidate;
+        let unresolved = self.held
+            || pending
+            || (destructive_workspace && pending_workspace_descendant(db, home, workspace)?);
+        Ok(unresolved)
+    }
 }
 
 /// The old workspace key is a physical name. Agent keys use the durable slot ID.
 /// A missing name cannot exclude a legacy workspace effect from the target.
-pub(super) fn historical(
+pub(super) fn historical<'a>(
     db: &Connection,
-    home: &Path,
-    mutation: &super::Mutation,
-) -> Result<Historical> {
+    mutation: &'a super::Mutation,
+) -> Result<Historical<'a>> {
     use super::MutationScope;
 
     let workspace = mutation.historical_workspace.as_deref();
@@ -177,17 +230,12 @@ pub(super) fn historical(
         MutationScope::AgentSlot { slot, .. } => Some(slot.as_str()),
         MutationScope::Workspace { .. } => None,
         MutationScope::Sandbox => {
-            let unresolved = mutation.descendants == super::Descendants::Invalidate
-                && db
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM operations WHERE status IN (0,1,4))",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .map_err(|_| storage_error())?;
             return Ok(Historical {
                 fence: 0,
-                unresolved,
+                held: false,
+                workspace: None,
+                slot: None,
+                worktree: None,
             });
         }
     };
@@ -223,29 +271,12 @@ pub(super) fn historical(
         )
         .map_err(|_| storage_error())?;
 
-    let pending = db
-        .query_row(
-            "SELECT EXISTS(
-             SELECT 1 FROM operations WHERE status IN (0,1,4) AND (
-                 coalesce(json_extract(CAST(identity AS TEXT),'$.subject.agent_id'),
-                          json_extract(CAST(identity AS TEXT),'$.subject.request.agent_id'))=?1
-                 OR (json_extract(CAST(identity AS TEXT),'$.subject.workspace') IS NOT NULL
-                     AND (?2 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.workspace')=?2)
-                     AND (?3 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.name')=?3))
-             )
-         )",
-            params![slot, workspace, worktree],
-            |row| row.get(0),
-        )
-        .map_err(|_| storage_error())?;
-    let destructive_workspace = matches!(mutation.scope, MutationScope::Workspace { .. })
-        && mutation.descendants == super::Descendants::Invalidate;
-    let unresolved = held
-        || pending
-        || (destructive_workspace && pending_workspace_descendant(db, home, workspace)?);
     Ok(Historical {
         fence: high.as_deref().map(fence::decode).transpose()?.unwrap_or(0),
-        unresolved,
+        held,
+        slot,
+        workspace,
+        worktree,
     })
 }
 
