@@ -95,19 +95,24 @@ fn event_agent(kind: &layer2_core::sandbox::SandboxEventKind) -> Result<&str, Ap
     }
 }
 
-fn is_publication(mutation: &AgentWorkMutation) -> bool {
-    matches!(
-        mutation.agent_logs.as_slice(),
+fn is_publication(current: &Agent, mutation: &AgentWorkMutation) -> bool {
+    match mutation.agent_logs.as_slice() {
         [
             AgentLogKind::ConversationOpened { .. },
             AgentLogKind::StatusChanged {
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            }
-        ] | [AgentLogKind::Historical { payload, .. }]
-            if payload["type"].as_str() == Some("work_step_completed")
-                && payload["step"].as_str() == Some("publish_connection")
-    )
+            },
+        ] => true,
+        [] => {
+            current.work.step == AgentWorkStep::PublishConnection
+                && mutation.agent.work.step == AgentWorkStep::DispatchFirstMessage
+                && current.conversation.last_seq == mutation.agent.conversation.last_seq
+                && mutation.worktree.is_none()
+                && mutation.sandbox_event.is_none()
+        }
+        _ => false,
+    }
 }
 
 fn identity(
@@ -148,7 +153,7 @@ pub(super) async fn select(
     observed: Option<AgentWorkPublicationParents>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
-    let publication = is_publication(mutation);
+    let publication = is_publication(current, mutation);
     let pending_witness = witness::pending_step(current) && row.contains_key(witness::FIELD);
     if !publication && !pending_witness {
         return Ok(());
