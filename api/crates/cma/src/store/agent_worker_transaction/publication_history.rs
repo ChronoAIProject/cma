@@ -85,7 +85,7 @@ pub(super) async fn read(
             current, mutation, operation,
         );
     let caller = match (selection.reconciles_connection, operation) {
-        (true, _) => ScanCaller::RuntimeReconciliation,
+        (true, _) => ScanCaller::ConversationPublication,
         (false, Some(kind)) if settles_capacity => ScanCaller::CapacitySettlement(kind),
         (false, Some(kind)) => ScanCaller::WorkerPublication(kind),
         (false, None) => ScanCaller::Other,
@@ -127,7 +127,7 @@ pub(super) async fn read(
     let work = if matches!(caller, ScanCaller::CapacitySettlement(_)) {
         "capacity_settlement"
     } else if selection.reconciles_connection {
-        "runtime_reconciliation"
+        "conversation_publication"
     } else {
         "worker_publication"
     };
