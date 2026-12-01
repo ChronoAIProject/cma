@@ -2,14 +2,15 @@ use super::*;
 use super::{restart_publication, restart_receipt as receipts};
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
-    agent_control_receipt::STOP_RECEIPT_FIELD,
+    agent_control_receipt::{
+        matches_restart_predecessor, RESTART_PREDECESSOR_FIELD, STOP_RECEIPT_FIELD,
+    },
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_commit::{AggregateUpdate, PublicationInput},
     },
-    agents::STARTUP_UNCLAIMED,
     sandbox_mongo::{is_duplicate_key, record_bson},
     work_publication::FenceError,
 };
@@ -27,6 +28,7 @@ use mongodb::{
 };
 
 pub(in crate::store) mod plan;
+mod relay;
 use plan::plan;
 
 pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_v1";
@@ -138,12 +140,12 @@ async fn apply(
         Some(&stop_lease),
         acceptance.operation_id.clone(),
         MajorOpKind::RestartAgent,
-        STARTUP_UNCLAIMED.into(),
+        CONTROL_UNCLAIMED.into(),
         admitted_ms,
     )
     .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))?;
     restart_lease.op_fence =
-        restart_successor_fence(&current.row, &stop_lease, restart_lease.op_fence)?;
+        super::stop::successor_fence(&current.row, &stop_lease, restart_lease.op_fence)?;
     // Admission reserves the fence. A worker claims its own custody in the
     // routed shard before running any receiver effect.
     restart_lease.lease_until_ms = 0;
@@ -245,6 +247,18 @@ async fn apply(
             .map_err(AgentControlStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
+    let source = acceptance.source.as_ref().ok_or(ApplyError::Domain(
+        AgentControlStoreError::RestartEvidenceRequired,
+    ))?;
+    let predecessor = relay::relay_predecessor(row, &current.agent, &current.worktree, source)
+        .map_err(store_error)
+        .map_err(ApplyError::Domain)?;
+    fields.insert(
+        plan::ACTIVE_RESTART_RELAY_PREDECESSOR,
+        record_bson(&predecessor)
+            .map_err(AgentControlStoreError::Corrupt)
+            .map_err(ApplyError::Domain)?,
+    );
     crate::store::agent_conversation_store::carry_checkpoint_fields(
         row,
         &current.agent,
@@ -281,7 +295,7 @@ async fn apply(
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
     let removed = transition_with_fence_where(
-        &store.agents, session, current.agent.id.as_str(), restart_lease.op_fence, AgentStatus::Restarting.name(),
+        &store.agents, session, current.agent.id.as_str(), restart_lease.op_fence, "restarting",
         doc! {
             "revision": signed(next.revision, "restart revision").map_err(AgentControlStoreError::Corrupt).map_err(ApplyError::Domain)?,
             "op_lease.op_id": &restart_lease.op_id,
@@ -300,37 +314,6 @@ async fn apply(
         .await
         .map_err(ApplyError::Driver)?;
     Ok((acceptance, publication, true))
-}
-
-fn restart_successor_fence(
-    row: &mongodb::bson::Document,
-    predecessor: &ActiveOpLease,
-    successor: u64,
-) -> Result<u64, ApplyError> {
-    if predecessor.op_kind != MajorOpKind::RestartAgent {
-        return Ok(successor);
-    }
-    let conflict = || ApplyError::Domain(AgentControlStoreError::Conflict);
-    let Some(witness) = row.get(ROLLBACK_STOP_FINALITY) else {
-        return Ok(successor);
-    };
-    let reservation = witness
-        .as_document()
-        .and_then(|witness| witness.get_document("reservation").ok())
-        .ok_or_else(conflict)?;
-    if reservation.get_str("operation_id").ok() != Some(predecessor.op_id.as_str()) {
-        return Err(conflict());
-    }
-    let authority = reservation
-        .get_i64("authority_fence")
-        .ok()
-        .and_then(|fence| u64::try_from(fence).ok())
-        .filter(|fence| *fence > predecessor.op_fence)
-        .ok_or_else(conflict)?;
-    authority
-        .checked_add(1)
-        .filter(|fence| i64::try_from(*fence).is_ok())
-        .ok_or_else(conflict)
 }
 
 fn validate_replay(
@@ -457,9 +440,9 @@ impl MongoSandboxStore {
             "_id": agent.id.as_str(),
             "owner": agent.owner.as_str(),
             "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-            "status": AgentStatus::Restarting.name(),
+            "status": "restarting",
             "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-        }).projection(doc! {(ACTIVE_RESTART_FIELD): 1})
+        }).projection(doc! {(ACTIVE_RESTART_FIELD): 1, (RESTART_PREDECESSOR_FIELD): 1})
           .read_concern(ReadConcern::majority()).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
           .ok_or(SandboxStoreError::Conflict)?;
         let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
@@ -468,6 +451,9 @@ impl MongoSandboxStore {
                 .clone(),
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if !matches_restart_predecessor(&row, &acceptance) {
+            return Err(SandboxStoreError::Conflict);
+        }
         let source = acceptance.source.ok_or(SandboxStoreError::Conflict)?;
         if acceptance.operation_id != lease.op_id
             || acceptance.agent_id != agent.id

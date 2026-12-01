@@ -292,10 +292,8 @@ impl SandboxStatus {
     pub fn runtime_update_blocked_reason(self) -> Option<&'static str> {
         Some(match self {
         Self::Provisioning => "Runtime updates are unavailable while the Sandbox is provisioning.",
-        Self::Installing => "Runtime updates are unavailable while the Sandbox is installing software.",
         Self::Pausing => "Runtime updates are unavailable while the Sandbox is pausing.",
         Self::Reviving => "Runtime updates are unavailable while the Sandbox is resuming.",
-        Self::CredentialRotating => "Runtime updates are unavailable during Sandbox credential rotation.",
         Self::Rotating => "Runtime updates are unavailable during Sandbox runtime rotation.",
         Self::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
         Self::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",

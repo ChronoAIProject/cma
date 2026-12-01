@@ -1,6 +1,8 @@
 use super::*;
-use crate::sandbox::agent_process_proof::stop_matches_runtime;
-use crate::store::agent_control_receipt::read_owner_stop_acknowledgement;
+use crate::store::{
+    agent_control_lineage::matches_retained_runtime,
+    agent_control_receipt::read_owner_stop_acknowledgement,
+};
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
@@ -13,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub(in crate::store) const PINNED_RESTART_DISPATCH: &str = "agent_restart_dispatch";
 pub(in crate::store) const SETTLED_RESTART_DISPATCH: &str = "agent_restart_open_qualification";
 pub(in crate::store) const ACTIVE_RESTART_STREAM: &str = "control_restart_stream_v1";
+pub(in crate::store) const ACTIVE_RESTART_RELAY_PREDECESSOR: &str =
+    "control_restart_relay_predecessor";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,9 +40,10 @@ impl PinnedRestartDispatch {
         )
     }
 
-    fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
+    pub(super) fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
         let conversation_id: &str = self.payload.agent.conversation_id.0.as_ref();
         self.operation_id == lease.op_id
+            && self.write_fence >= lease.originating_fence()
             && self.write_fence <= lease.op_fence
             && self.provenance.originating_fence == lease.originating_fence()
             && self.provenance.runtime.sandbox_id == agent.sandbox_id.as_str()
@@ -51,6 +56,7 @@ impl PinnedRestartDispatch {
                     .supervisor_operation_key("restart_agent")
                     .as_str()
             && self.attachment.operation_id == self.payload.rt_op_id
+            && self.attachment.options.slot == self.payload.agent.agent_id
             && self.attachment.resume_conversation.as_deref() == Some(conversation_id)
             && self.attachment.has_valid_sha256()
             && self.stream_id.is_none_or(|id| !id.is_nil())
@@ -73,6 +79,8 @@ impl MongoSandboxStore {
         if lease.op_kind != MajorOpKind::RestartAgent
             || lease.phase != OpExecPhase::Executing
             || request.authority_fence != lease.op_fence
+            || request.request.agent.agent_id.as_str() != agent.id.as_str()
+            || attachment.options.slot != request.request.agent.agent_id
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -94,7 +102,7 @@ impl MongoSandboxStore {
             signed(agent.revision, "Restart Agent revision").map_err(SandboxStoreError::Corrupt)?;
         let lease_record = record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
         let custody = doc! {
-            "_id": agent.id.as_str(), "revision": revision, "status": AgentStatus::Restarting.name(),
+            "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
             "owner": agent.owner.as_str(), "op_lease": &lease_record,
             "$expr": {"$and": [
                 {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
@@ -147,7 +155,7 @@ impl MongoSandboxStore {
             &mut tx,
             agent.id.as_str(),
             lease.op_fence,
-            AgentStatus::Restarting.name(),
+            "restarting",
             predicate,
             doc! {"$set": {
                 (PINNED_RESTART_DISPATCH): &stored,
@@ -226,7 +234,7 @@ pub(super) fn plan(
         || !sandbox.credential.delivered
         || sandbox.lifecycle.operation.is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()
-        || !stop_matches_runtime(&source.stop, sandbox)
+        || !matches_retained_runtime(sandbox, &source.stop.runtime)
         || current.worktree.revision != source.worktree_revision
         || current.workspace.revision != source.workspace_revision
         || sandbox.revision != source.sandbox_revision
@@ -255,6 +263,8 @@ pub(super) fn plan(
         .plan_owner_restart(&current.worktree, request.requested_at.clone())
         .map_err(|_| AgentControlStoreError::Conflict)?;
     debug_assert!(interruption.is_none());
+    next.status = AgentStatus::Restarting;
+    next.work.step = layer2_core::sandbox::AgentWorkStep::None;
     next.conversation.runtime_generation = Some(next_incarnation);
     let acceptance = AgentRestartAcceptance {
         operation_id: receipts::operation_id(&request.claim),

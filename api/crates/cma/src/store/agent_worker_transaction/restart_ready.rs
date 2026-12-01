@@ -1,12 +1,13 @@
 use super::*;
-use crate::sandbox::agent_process_proof::stop_matches_runtime;
 use crate::store::{
-    agent_control_lineage::{fence_restart_lineage, load_control_snapshot, LineageError},
+    agent_control_lineage::{
+        fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
+    },
     agent_control_transaction::{
         restart::{
             plan::{
-                PinnedRestartDispatch, ACTIVE_RESTART_STREAM, PINNED_RESTART_DISPATCH,
-                SETTLED_RESTART_DISPATCH,
+                PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
+                PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
             },
             ACTIVE_RESTART_FIELD,
         },
@@ -33,7 +34,8 @@ pub(super) async fn finish(
     parents: Option<&AgentWorkPublicationParents>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
-    if current.status != AgentStatus::Restarting || next.status != AgentStatus::Ready {
+    if current.status != AgentStatus::Restarting || next.status != AgentStatus::Ready
+    {
         return Ok(());
     }
 
@@ -61,7 +63,7 @@ pub(super) async fn finish(
         || snapshot.sandbox.lifecycle.operation.is_some()
         || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
         || !snapshot.sandbox.credential.delivered
-        || !stop_matches_runtime(&source.stop, &snapshot.sandbox)
+        || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
         || snapshot.workspace.status != WorkspaceStatus::Ready
         || snapshot.worktree.status != WorktreeStatus::Ready
     {
@@ -206,7 +208,7 @@ impl MongoSandboxStore {
             || accepted.operation_id != lease.op_id
             || snapshot.worktree.revision != source.worktree_revision
             || snapshot.sandbox.status != SandboxStatus::Active
-            || !stop_matches_runtime(&source.stop, &snapshot.sandbox)
+            || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
             || snapshot.workspace.status != WorkspaceStatus::Ready
             || snapshot.worktree.status != WorktreeStatus::Ready
             || provenance.runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
@@ -232,7 +234,7 @@ impl MongoSandboxStore {
             .revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        ready.work.settle(at.into());
+        ready.work.lease = None;
         ready.work.cleanup_debt.clear();
         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
         let revision =
@@ -273,7 +275,7 @@ impl MongoSandboxStore {
         let settled = doc! {"operation_id": &lease.op_id, "op_fence": fence, "observation_generation": revision};
         fields.insert("agent_settled_operation", &settled);
         let outcome = transition_with_fence_where(
-            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, AgentStatus::Restarting.name(),
+            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, "restarting",
             doc! {
                 "op_lease.op_id": &lease.op_id,
                 "op_lease.owner_member": &lease.owner_member,
@@ -289,6 +291,7 @@ impl MongoSandboxStore {
             doc! {"$set": fields, "$unset": {
                 ACTIVE_RESTART_FIELD: "", DISPATCH_FIELD: "", PINNED_RESTART_DISPATCH: "",
                 (ACTIVE_RESTART_STREAM): "",
+                (ACTIVE_RESTART_RELAY_PREDECESSOR): "",
             }},
         ).await.map_err(guard_error)?;
         if outcome != TransitionOutcome::Applied {

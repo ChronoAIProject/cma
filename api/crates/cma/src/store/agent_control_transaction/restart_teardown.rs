@@ -5,8 +5,8 @@ use super::{
     restart_dispatch::{live_lease_expression, read_restart_record, DISPATCH_FIELD},
     *,
 };
-use crate::sandbox::agent_process_proof::stop_matches_runtime;
 use crate::store::{
+    agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
@@ -230,7 +230,7 @@ async fn apply(
     }
     let proof_bson = match &input.proof {
         AgentRestartTeardownProof::Stopped(acknowledgement) => {
-            if !stop_matches_runtime(&source.stop, &current.sandbox)
+            if !matches_retained_runtime(&current.sandbox, pin)
                 || acknowledgement.agent_id != current.agent.id
                 || acknowledgement.workspace_id != current.workspace.id
                 || acknowledgement.runtime != *pin
