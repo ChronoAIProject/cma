@@ -44,10 +44,7 @@ async fn unchanged_failed_close_retry_then_step_change_uses_full_scan() {
     });
     changed.agent.revision += 1;
     changed.agent.updated_at = TWO_MINUTES.into();
-    changed.agent.conversation.last_seq += 1;
-    changed.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::CloseProcess,
-    }];
+    changed.agent_logs.clear();
     let before = f.complete_reads.load(Ordering::SeqCst);
     let full = scans::isolated_test(reads::isolated_test(async {
         f.store.commit_agent_work(changed.clone()).await.unwrap();
@@ -139,10 +136,7 @@ async fn successful_close_keeps_full_validation_and_exact_effect_receipt() {
         .unwrap();
     mutation.agent.revision += 1;
     mutation.agent.updated_at = MINUTE.into();
-    mutation.agent.conversation.last_seq += 1;
-    mutation.agent_logs = vec![AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::CloseProcess,
-    }];
+    mutation.agent_logs.clear();
     scans::isolated_test(async {
         assert_eq!(
             f.store.commit_agent_work(mutation.clone()).await,
