@@ -1,9 +1,13 @@
 use super::*;
+use crate::store::agent_admission::ApplyError;
 use crate::store::agent_admission_records::reconcile_existing;
+use crate::store::agent_log_integrity::{empty_summary, prepare_append, AppendCapacity};
 use crate::store::agent_log_segments::{admission::apply, transaction_scope::TransactionScope};
 use crate::store::agents::agent_replacement_fields;
-use layer2_core::sandbox::AgentStatus;
+use layer2_core::sandbox::store::AgentLogStore;
+use layer2_core::sandbox::{AgentLogCheckpoint, AgentStatus};
 use mongodb::bson::Bson;
+use mongodb::bson::RawDocumentBuf;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -27,12 +31,47 @@ async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {
     store.save_workspace(revision, workspace).await.unwrap();
     let created = store.admit_agent(profile.clone()).await.unwrap();
     let mut child = created.creation().agent.clone();
+    let conversation_id = "fixture-retained-conversation";
     child.status = AgentStatus::Paused;
-    child.conversation.conversation_id = Some("fixture-retained-conversation".into());
+    child.conversation.conversation_id = Some(conversation_id.into());
     child.conversation.runtime_generation = Some(1);
+    child.conversation.last_seq = 2;
     child.ready_at = Some(NOW.into());
     child.work.settle(NOW.into());
+    child.revision += 1;
+    let logs = [
+        created.creation().initial_log.clone(),
+        AgentLogEntry {
+            agent_id: child.id.clone(),
+            seq: 2,
+            appended_at: NOW.into(),
+            kind: AgentLogKind::ConversationOpened {
+                conversation_id: conversation_id.into(),
+                runtime_generation: 1,
+            },
+        },
+    ];
+    // Seed a retained legacy row and the history that witnesses its conversation.
+    let semantic = AgentLogCheckpoint::from_entries(&child, &logs).unwrap();
+    assert!(semantic.valid);
+    let mut prepared = prepare_append(
+        &child,
+        &empty_summary(),
+        &logs,
+        child.revision,
+        semantic,
+        AppendCapacity::Normal,
+    )
+    .unwrap();
+    store
+        .agent_log
+        .clone_with_type::<RawDocumentBuf>()
+        .insert_one(prepared.documents.pop().unwrap())
+        .await
+        .unwrap();
     let mut fields = agent_replacement_fields(&child).unwrap();
+    fields.insert("last_seq", 2_i64);
+    fields.insert("agent_log_integrity_v1", prepared.integrity);
     let update = if let Some(lease) = &predecessor_lease {
         fields.insert("op_lease", lease.clone());
         doc! {"$set": fields}
@@ -55,6 +94,7 @@ async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {
     assert_eq!(before.status, AgentStatus::Paused);
     assert!(before.operation_lease().is_none());
     assert_eq!(before.operation_fence(), 0);
+    assert_eq!(store.agent_log(&child.id, 0, 10).await.unwrap(), logs);
     let paused = pause(
         &store,
         store.get_sandbox(&sandbox.id).await.unwrap().unwrap(),
@@ -77,7 +117,11 @@ async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {
     let result = Box::pin(apply(&store, &trigger, true, None, &mut scope)).await;
     let receipt = match result {
         Ok(AdmissionReceipt::Existing(creation)) => *creation,
-        _ => panic!("fixture must reuse the retained Agent without writing history"),
+        Ok(AdmissionReceipt::Created(_)) => panic!("{suffix}: reused Agent returned Created"),
+        Ok(AdmissionReceipt::Reused(_)) => panic!("{suffix}: expected legacy Existing receipt"),
+        Err(ApplyError::Domain(error)) => panic!("{suffix}: admission failed: {error}"),
+        Err(ApplyError::Driver(error)) => panic!("{suffix}: Mongo admission failed: {error}"),
+        Err(ApplyError::AgentDuplicate) => panic!("{suffix}: Agent insertion collided"),
     };
     scope.release().commit_transaction().await.unwrap();
     let committed_at = session.operation_time().unwrap();
@@ -106,5 +150,6 @@ async fn assert_retained_reuse(suffix: &str, predecessor_lease: Option<Bson>) {
     );
     assert_eq!(only_revival_event(&reopened, &sandbox.id).await, event);
     assert_eq!(reopened.agents.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(reopened.agent_log(&child.id, 0, 10).await.unwrap(), logs);
     client.database(&database).drop().await.unwrap();
 }
