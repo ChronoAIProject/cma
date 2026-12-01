@@ -121,9 +121,30 @@ pub(super) fn event_matches(
     record: &Reconcile,
     fact_key: &'static str,
 ) -> Check {
-    let event = evidence.event(event_key)?;
+    let sample = &evidence.result.sample;
+    let subject_event = observe(
+        sample
+            .subject_observations
+            .iter()
+            .find(|observation| observation.subject_ref == record.subject_ref)
+            .and_then(|observation| observation.events.get(event_key)),
+        event_key,
+    )?;
     let fact = field(record, fact_key)?;
-    require(event.witness == fact.witness, event_key)
+    require(subject_event.witness == fact.witness, event_key)?;
+    if let Some(event) = sample.events.get(event_key) {
+        // The same source locator can be projected into different evidence scopes.
+        require(
+            event.at == subject_event.at
+                && event.witness.at == subject_event.witness.at
+                && event.witness.source == subject_event.witness.source
+                && event.witness.source_ref == subject_event.witness.source_ref
+                && subject_event.witness.artifact.locator.is_some()
+                && event.witness.artifact.locator == subject_event.witness.artifact.locator,
+            event_key,
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn runner_event(evidence: &Evidence<'_>, key: &'static str, identity: &Id) -> Check {
