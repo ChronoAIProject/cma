@@ -69,6 +69,7 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
 
 #[tokio::test]
 async fn queued_control_keeps_original_result_deadline_when_applied_later() {
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use crate::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState};
     let f = Fixture::new().await;
     let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
@@ -92,9 +93,22 @@ async fn queued_control_keeps_original_result_deadline_when_applied_later() {
         Some(original.clone())
     );
     let parent = f.store.get_sandbox(&sandbox(4).id).await.unwrap().unwrap();
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        record.envelope.command_id.to_string(),
+        MajorOpKind::PauseSandbox,
+        "memory-sandbox-control".into(),
+        i64::try_from(
+            now.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap()
+            * 1_000,
+    );
     let SandboxControlPlan::Transition {
         sandbox: applied, ..
-    } = plan_sandbox_control(&record, &parent, &crate::rfc3339_at(now), None).unwrap()
+    } = plan_sandbox_control(&record, &parent, &crate::rfc3339_at(now), lease).unwrap()
     else {
         panic!("expected pause")
     };

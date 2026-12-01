@@ -86,14 +86,12 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let store = Arc::new(ready_store(4).await);
-        {
-            let mut state = store.lock();
-            let root = state.sandboxes.get_mut(&sandbox(4).id).unwrap();
-            let live = crate::sandbox::lifecycle_test_support::sandbox();
-            root.runtime = live.runtime;
-            root.credential = live.credential;
-        }
+        let store = Arc::new(InMemorySandboxStore::default());
+        let mut root = sandbox(4);
+        root.credential = crate::sandbox::lifecycle_test_support::sandbox().credential;
+        super::super::startup_commands::bind_fixture_runtime(&mut root);
+        store.create_sandbox(root).await.unwrap();
+        store.create_workspace(workspace()).await.unwrap();
         let membership = Arc::new(Membership(Mutex::new(Ok(OrganizationRole::Admin))));
         let access = Arc::new(ResourceAccessService::new(
             store.clone(),
