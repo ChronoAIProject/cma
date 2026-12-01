@@ -110,6 +110,22 @@ describe('CommandMenu', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it.each(['lab', 'zzz-no-match'])(
+    'leaves selection shortcuts to the input for %s',
+    async (query) => {
+      const actor = userEvent.setup();
+      render(<CommandMenu open onClose={vi.fn()} commands={commands()} />);
+      const field = screen.getByRole('combobox', { name: 'Search commands' });
+      await actor.type(field, query);
+      const active = field.getAttribute('aria-activedescendant');
+      for (const key of ['Home', 'End']) {
+        expect(fireEvent.keyDown(field, { key, shiftKey: true })).toBe(true);
+        expect(field.getAttribute('aria-activedescendant')).toBe(active);
+      }
+      expect(field).toHaveFocus();
+    },
+  );
+
   it('runs a command chosen with the pointer', async () => {
     const run = vi.fn();
     const actor = userEvent.setup();

@@ -49,7 +49,7 @@ for (const source of ['header', 'task row'] as const) {
       );
     }).toPass({ timeout: 10_000 });
     await expect(remove).toHaveAttribute('aria-disabled', 'true');
-    const recovery = page.getByRole('menuitem', { name: 'Open Sandbox to resume', exact: true });
+    const recovery = page.getByRole('menuitem', { name: /^Open Sandbox to resume\b/ });
     await expect(recovery).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
     await recovery.press('Enter');
     await expect(page).toHaveURL(`${baseURL}/sandboxes/${boundary.sandbox.id}`);

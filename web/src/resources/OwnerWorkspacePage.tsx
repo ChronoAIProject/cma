@@ -236,7 +236,9 @@ export function OwnerWorkspacePage({
                 disabled={createReason !== undefined}
                 aria-describedby={createReason === undefined ? undefined : reasonId}
                 aria-label="New agent in this Workspace"
-                onClick={() => onAction({ kind: 'new_agent', workspaceId })}
+                onClick={() =>
+                  onAction({ kind: 'new_agent', workspaceId, workspaceLabel: workspace.name })
+                }
               >
                 New agent
               </Button>

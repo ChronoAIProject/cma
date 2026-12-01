@@ -87,7 +87,7 @@ it('starts an Agent in this Workspace and deletes it from More actions', async (
   openMore();
   fireEvent.click(screen.getByRole('menuitem', { name: 'Delete workspace' }));
   expect(onAction.mock.calls).toEqual([
-    [{ kind: 'new_agent', workspaceId: 'wsp_1' }],
+    [{ kind: 'new_agent', workspaceId: 'wsp_1', workspaceLabel: 'chrono-bot' }],
     [{ kind: 'remove_workspace', workspaceId: 'wsp_1' }],
   ]);
 });

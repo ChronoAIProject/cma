@@ -8,6 +8,7 @@ import {
 } from '../auth/credentialSetup';
 
 export interface CreationFailure extends ProfileFailure {
+  readonly code: string;
   readonly credentialSetupRequired: boolean;
 }
 
@@ -50,6 +51,7 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
       : undefined;
   return {
     ...failure,
+    code,
     uncertain: unresolved || failure.uncertain,
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,

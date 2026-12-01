@@ -170,6 +170,83 @@ test('LOCAL #4918 Operations Activity announces zero-result and recovered filter
   expect(boundary.writes).toEqual([]);
 });
 
+test('LOCAL Operations Activity explains retention and keeps focus during a permission refusal', async ({
+  page,
+  baseURL,
+}, info) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page, [...ADMIN_CAPABILITIES]);
+  let refuse: (() => void) | undefined;
+  let blockRefresh = false;
+  await page.route('**/api/v1/admin/activity?**', async (route) => {
+    if (blockRefresh) {
+      await new Promise<void>((resolve) => {
+        refuse = resolve;
+      });
+      return route.fulfill({
+        status: 403,
+        contentType: 'application/problem+json',
+        json: { status: 403, title: 'Forbidden', code: 'forbidden', detail: 'Permission denied' },
+      });
+    }
+    const query = new URL(route.request().url()).searchParams;
+    const boundarySelected = query.has('recorded_from');
+    return route.fulfill({
+      json: {
+        items: [{ ...activityPageOne[0], recorded_at: '2026-01-03T00:00:00Z' }],
+        next: null,
+        coverage: {
+          status: 'unknown',
+          scope: 'request_audit',
+          retention_days: 30,
+          policy_retained_from: '2026-01-01T00:00:00Z',
+          effective_retention_verified: false,
+          gaps: boundarySelected ? ['legacy_unknown', 'retention_boundary'] : ['legacy_unknown'],
+        },
+      },
+    });
+  });
+  await page.goto('/operations?tab=activity');
+  const activity = page.getByRole('region', { name: 'Operator activity' });
+  const note = activity.getByRole('complementary', { name: 'Activity coverage and retention' });
+  await expect(note.getByText('Request audit coverage is unverified.')).toBeVisible();
+  await expect(note.getByText(/some records may have expired/i)).toHaveCount(0);
+
+  await activity.getByLabel('Recorded from (SGT)').fill('2025-12-01T12:00');
+  const apply = activity.getByRole('button', { name: 'Apply filters' });
+  await apply.press('Enter');
+  await expect(apply).toBeFocused();
+  await expect(note.getByText(/configured retention is 30 days/i)).toBeVisible();
+  await expect(note.getByText('Effective storage retention is unverified.')).toBeVisible();
+  await expect(note.getByText(/some records may have expired/i)).toBeVisible();
+  await note.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('retention-boundary.png') });
+
+  blockRefresh = true;
+  const refresh = activity.getByRole('button', { name: 'Refresh records' });
+  await refresh.press('Enter');
+  await expect(refresh).toBeFocused();
+  await expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  await expect.poll(() => refuse !== undefined).toBe(true);
+  const detail = activity.locator('summary').filter({ hasText: 'Event time (SGT)' });
+  await detail.focus();
+  await expect(detail).toBeFocused();
+  refuse?.();
+  await expect(
+    activity.getByText('This account does not have permission for this operation.'),
+  ).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await expect(detail).toHaveCount(0);
+  await expect(refresh).toBeFocused();
+  await page.screenshot({ path: info.outputPath('retention-permission-refusal.png') });
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.writes).toEqual([]);
+});
+
 test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control accessible names across sorting, filtering, pagination, and refresh', async ({
   page,
   baseURL,

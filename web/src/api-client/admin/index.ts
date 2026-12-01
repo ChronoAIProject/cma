@@ -66,6 +66,7 @@ import {
 import {
   activityAction,
   activityChannel,
+  activityPage,
   activityRecord,
   activitySummary,
   adminPage,
@@ -457,7 +458,7 @@ export class Administration {
         cursor: options.cursor,
         limit: options.limit,
       }),
-      adminPage(item),
+      activityPage(item),
       options,
     );
   }

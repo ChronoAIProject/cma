@@ -24,6 +24,8 @@ mod delegated;
 mod human_verification;
 #[cfg(test)]
 mod human_verification_tests;
+#[cfg(test)]
+mod input_receipt_custody_tests;
 mod owner_service_access;
 mod personal_owner;
 mod receipt;
@@ -41,13 +43,29 @@ const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for AuthState {
+    async fn input_receipt_authority(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+        owner: &AgentOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        if !matches!(
+            context.credential_source,
+            layer2_core::resource_access::CredentialSource::Independent { .. }
+        ) {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        self.read_receipt_authority(context, credential, owner)
+            .await
+    }
+
     async fn control_receipt_authority(
         &self,
         context: &layer2_core::resource_access::CallerContext,
         credential: &str,
         owner: &AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        self.read_control_receipt_authority(context, credential, owner)
+        self.read_receipt_authority(context, credential, owner)
             .await
     }
 

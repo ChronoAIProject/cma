@@ -163,6 +163,10 @@ pub(crate) struct Fixture {
 pub(crate) async fn fixture() -> Fixture {
     fixture_with_events(None, false).await
 }
+
+pub(crate) async fn paged_fixture() -> Fixture {
+    fixture_with_events(None, true).await
+}
 async fn fixture_with_events(
     reader: Option<Arc<dyn layer2_core::sandbox::store::AgentResponseLogStore>>,
     paged_events: bool,

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions, filterOwners } from './usage-filter-options.fixture';
 
 const measured = process.env.CMA_E2E_MEASURED_USAGE === 'true';
@@ -136,10 +136,20 @@ test.describe('Operations custom Usage range', () => {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
         await page.clock.setFixedTime(new Date('2026-11-30T00:01:00+08:00'));
         await page.goto('/operations?tab=sandboxes');
+        const dashboard = page.getByRole('region', { name: 'Operations resource dashboard' });
         await expect(
-          page.getByRole('button', { name: 'Research Sandbox', exact: true }),
+          dashboard.getByRole('button', { name: 'Research Sandbox', exact: true }),
         ).toBeVisible();
+        const identifier = dashboard.getByRole('group', { name: /^Sandbox ID: / });
+        await expect(identifier).toBeVisible();
+        expect(await renderedTextLines(identifier.locator('code'))).toBe(1);
+        await identifier.focus();
+        await page.keyboard.press('Tab');
+        await expect(
+          dashboard.getByRole('button', { name: 'Copy Sandbox ID for Research Sandbox' }),
+        ).toBeFocused();
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await page.screenshot({ path: info.outputPath('operations-identifier-focus.png') });
 
         const form = page.getByRole('form', { name: 'Usage filters' });
         const from = form.getByLabel('Usage range from');

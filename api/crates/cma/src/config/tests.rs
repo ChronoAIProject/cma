@@ -428,3 +428,19 @@ fn home_backup_expiry_cannot_enable_without_a_qualified_production_provider() {
     assert!(error.contains(key));
     assert!(error.contains("qualified deletion provider"));
 }
+
+#[test]
+fn create_refusal_evidence_requires_explicit_activation() {
+    const KEY: &str = "CHRONO_CREATE_REFUSAL_EVIDENCE_ENABLED";
+    for (value, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(value.filter(|_| key == KEY).map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.create_refusal_evidence, expected);
+    }
+    for value in ["", "1", "TRUE", " true "] {
+        let flags = FeatureFlags::from_lookup(&mut |key| Ok((key == KEY).then(|| value.into())));
+        assert!(flags.is_err(), "accepted invalid switch value {value:?}");
+    }
+}

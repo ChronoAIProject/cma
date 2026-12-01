@@ -275,7 +275,9 @@ export function PersonalAgentTree({
           if (!rows.length) return null;
           return (
             <div role="group" aria-label={heading} key={heading}>
-              <h3 className="task-group__heading">{heading}</h3>
+              <p className="task-group__heading" aria-hidden="true">
+                {heading}
+              </p>
               {rows.map(renderCard)}
             </div>
           );
@@ -311,7 +313,9 @@ export function RetiredAgentRow({
 }) {
   return (
     <div role="group" aria-label="Retired">
-      <h3 className="task-group__heading">Retired</h3>
+      <p className="task-group__heading" aria-hidden="true">
+        Retired
+      </p>
       <TreeRow
         nodeId={`agent:${detail.id}`}
         level={1}
