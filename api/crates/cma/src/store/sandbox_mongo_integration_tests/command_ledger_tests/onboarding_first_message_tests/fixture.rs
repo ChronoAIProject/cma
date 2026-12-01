@@ -52,30 +52,7 @@ impl Fixture {
         let store = MongoSandboxStore::open(&client, &database).await.unwrap();
         let mut sandbox = active_sandbox("sbx_onboarding");
         if boot_identity {
-            use layer2_core::sandbox::SandboxHome;
-            use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
-            let mut home = SandboxHome::reserve(
-                &sandbox.id,
-                HomeVolumePolicy {
-                    mode: Default::default(),
-                    storage_class: "fixture-storage".into(),
-                    capacity_gib: 8,
-                    template_name: "fixture-home".into(),
-                    template_generation: "fixture-generation".into(),
-                },
-            )
-            .unwrap();
-            home.bind(HomeVolumeReceipt {
-                native_authority: None,
-                volume_id: home.request.volume_id.clone(),
-                request_sha256: home.request.computed_sha256(),
-                storage_reference: "fixture-volume".into(),
-                storage_generation: "fixture-volume-generation".into(),
-            })
-            .unwrap();
-            sandbox.lifecycle.home = Some(Box::new(home));
-            sandbox.runtime.as_mut().unwrap().boot_id = Some("f".repeat(32));
-            sandbox.validate().unwrap();
+            bind_fixture_runtime(&mut sandbox);
         }
         let workspace = ready_workspace(&sandbox, "ws_onboarding", "project");
         store.create_sandbox(sandbox).await.unwrap();
@@ -295,6 +272,39 @@ impl Fixture {
     }
 }
 
+fn bind_fixture_runtime(sandbox: &mut Sandbox) {
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    if sandbox.lifecycle.home.is_none() {
+        let mut home = SandboxHome::reserve(
+            &sandbox.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 8,
+                template_name: "fixture-home".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-volume".into(),
+            storage_generation: "fixture-volume-generation".into(),
+        })
+        .unwrap();
+        sandbox.lifecycle.home = Some(Box::new(home));
+    }
+    let runtime = sandbox.runtime.as_mut().unwrap();
+    if !runtime.valid_boot_id() {
+        runtime.boot_id = Some("f".repeat(32));
+    }
+    sandbox.validate().unwrap();
+}
+
 async fn publish_startup(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -306,8 +316,22 @@ async fn publish_startup(
         StartupWorkFilter,
     };
     use layer3_adapter::wire::v4::{
-        AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
+        AgentProcessPlan, AgentResourcePlan, MutationProvenance, OpenAgentCompletePayload,
+        RuntimeIdentity, WorktreeTarget,
     };
+
+    let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    if sandbox.lifecycle.home.is_none()
+        || sandbox
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| !runtime.valid_boot_id())
+    {
+        let previous = sandbox.revision;
+        bind_fixture_runtime(&mut sandbox);
+        sandbox.revision += 1;
+        store.save_sandbox(previous, sandbox).await.unwrap();
+    }
 
     let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {
@@ -350,7 +374,7 @@ async fn publish_startup(
         resources: AgentResourcePlan {
             agent_id: layer3_adapter::AgentSlot(agent.id.to_string()),
             worktree: WorktreeTarget {
-                workspace: claim.workspace.id.to_string(),
+                workspace: claim.workspace.name.clone(),
                 name: claim.worktree.name.clone(),
             },
             base: base_commit.clone(),
@@ -363,6 +387,26 @@ async fn publish_startup(
             args: vec![],
             env: Default::default(),
         },
+    };
+    let runtime = claim.sandbox.runtime.as_ref().unwrap();
+    let provenance = MutationProvenance {
+        originating_fence: claim.lease.originating_fence(),
+        runtime: RuntimeIdentity {
+            sandbox_id: claim.sandbox.id.to_string(),
+            generation: runtime.provision_generation.unwrap(),
+            home_identity: claim
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .unwrap()
+                .attachment()
+                .unwrap()
+                .identity()
+                .unwrap(),
+            boot_id: runtime.boot_id.clone().unwrap(),
+        },
+        workspace_id: Some(claim.workspace.id.to_string()),
     };
     let proof = AgentStartupReady {
         agent_id: agent.id.clone(),
@@ -385,7 +429,8 @@ async fn publish_startup(
                 "op_lease.op_fence": i64::try_from(claim.lease.op_fence).unwrap(),
             },
             doc! { "$set": {
-                "startup_open_payload": mongodb::bson::serialize_to_document(&payload).unwrap(),
+                "startup_open_payload": crate::store::sandbox_mongo::record_bson(&payload).unwrap(),
+                "startup_open_provenance": crate::store::sandbox_mongo::record_bson(&provenance).unwrap(),
             }},
         )
         .await

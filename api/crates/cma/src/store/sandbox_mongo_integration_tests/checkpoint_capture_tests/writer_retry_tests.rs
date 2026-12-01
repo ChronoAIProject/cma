@@ -91,14 +91,8 @@ impl Fixture {
     }
 
     async fn due(&self, kind: &str) -> (Sandbox, Workspace, Agent) {
-        let (parent, mut workspace, mut agent) = capture_fixture(&self.store, kind).await;
-        let revision = agent.revision;
-        agent.work = AgentWorkState::new(AgentWorkStep::CloseProcess, NOW.into());
-        agent.revision += 1;
-        self.store
-            .save_agent(revision, agent.clone())
-            .await
-            .unwrap();
+        let (parent, mut workspace, agent) = capture_fixture(&self.store, kind).await;
+        let agent = schedule_stop_writer(&self.store, agent, None).await;
         let revision = workspace.revision;
         workspace.status = WorkspaceStatus::Removing;
         workspace.work = WorkspaceWorkState::new(NOW.into());
@@ -272,16 +266,16 @@ async fn agent_claim_distinguishes_read_driver_and_publication_custody_failures(
         );
     }
 
-    let revision = agent.revision;
     agent.revision += 1;
     agent.status = AgentStatus::Starting;
-    agent.work = AgentWorkState::new(AgentWorkStep::PublishReady, NOW.into());
-    f.store.save_agent(revision, agent.clone()).await.unwrap();
+    agent.requested_stop_reason = None;
+    agent.work.settle(NOW.into());
+    replace_agent_fixture(&f.store, &agent).await;
     f.store
         .agents
         .update_one(
             doc! {"_id": agent.id.as_str()},
-            doc! {"$set": {"pending_worker_log_adoption_v1": {"version": -1_i64}}},
+            doc! {"$set": {"pending_worker_log_adoption_v1": {"version": -1_i64}}, "$unset": {"op_lease": ""}},
         )
         .await
         .unwrap();

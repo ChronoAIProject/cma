@@ -12,30 +12,26 @@ async fn legacy_first_message_capacity_refusal_is_terminal_without_dispatch_or_r
     let revision = agent.revision;
     agent.conversation.first_message =
         Some(FirstMessageRecord::new("creation-capacity", "Begin", NOW).unwrap());
+    agent.work.settle(NOW.into());
+    agent.revision += 1;
+    store.save_agent(revision, agent.clone()).await.unwrap();
     let lease = ActiveOpLease::successor(
-        agent.operation_lease(),
+        None,
         "creation-capacity".into(),
         MajorOpKind::Turn,
         "legacy-capacity-worker".into(),
         mongodb::bson::DateTime::now().timestamp_millis(),
     )
     .unwrap();
-    agent.hydrate_operation_lease(Some(lease.clone()));
-    agent.revision += 1;
-    let mut fields = crate::store::agents::agent_replacement_fields(&agent).unwrap();
-    fields.insert(
-        "op_lease",
-        mongodb::bson::serialize_to_document(&lease).unwrap(),
-    );
-    let saved = store
+    let changed = store
         .agents
         .update_one(
-            doc! { "_id": agent.id.as_str(), "revision": i64::try_from(revision).unwrap() },
-            doc! { "$set": fields },
+            doc! { "_id": agent.id.as_str(), "op_lease": null },
+            doc! { "$set": { "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap() } },
         )
         .await
         .unwrap();
-    assert_eq!(saved.matched_count, 1);
+    assert_eq!(changed.modified_count, 1);
     configure(
         &store,
         AdmissionCeilings {
@@ -44,7 +40,11 @@ async fn legacy_first_message_capacity_refusal_is_terminal_without_dispatch_or_r
         },
     )
     .await;
-    let authority = AgentWorkAuthority::new(lease.owner_member, lease.op_fence).unwrap();
+    let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let stored_lease = agent.operation_lease().unwrap();
+    assert_eq!(stored_lease, &lease);
+    let authority =
+        AgentWorkAuthority::new(stored_lease.owner_member.clone(), stored_lease.op_fence).unwrap();
     let outcome = execution
         .operations
         .dispatch_queued_first_message(&agent.id, authority.clone())

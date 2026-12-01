@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 use crate::sandbox::{
     SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRotationIdentity,
     SandboxRuntimeImageOrigin,
@@ -28,7 +30,12 @@ fn parked(origin: Option<SandboxRuntimeImageOrigin>) -> (Arc<InMemorySandboxStor
         row.request_runtime_update("image-v2".into(), false, NOW.into())
             .unwrap();
         let identity = SandboxRotationIdentity::capture(row, &agents).unwrap();
-        row.begin_image_rotation("image-v2".into(), identity, NOW.into())
+        let lease = successor(row, MajorOpKind::UpdateSandboxImage);
+        row.begin_image_rotation("image-v2".into(), NOW.into(), lease.clone())
+            .unwrap();
+        // Recovery fixtures retain the historical phase and exact conversation lineage.
+        row.lifecycle
+            .start_image_rotation(&row.id, NOW.into(), "image-v2".into(), identity)
             .unwrap();
         let Some(SandboxLifecycleOperation::ImageRotation { phase, .. }) =
             &mut row.lifecycle.operation
@@ -37,20 +44,17 @@ fn parked(origin: Option<SandboxRuntimeImageOrigin>) -> (Arc<InMemorySandboxStor
         };
         *phase = SandboxImageRotationPhase::ConversationReopen;
         row.lifecycle.unpublished_recovery_attempted = true;
-        let fence = row
-            .work
-            .claim("fixture".into(), NOW, "2026-09-05T01:00:00Z".into())
-            .unwrap();
         row.park_failed_runtime_update(
             TypedFailure {
                 class: "terminal_validation".into(),
                 detail: "fixture terminal rejection".into(),
             },
-            "fixture",
-            fence,
+            &lease,
             NOW.into(),
         )
         .unwrap();
+        // The recovery scan only considers a previously stalled reopen.
+        row.work.attempts = 1;
         row.validate().unwrap();
     }
     (Arc::new(store), id)
