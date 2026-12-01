@@ -3,12 +3,16 @@ use super::{
     AgentWorker,
 };
 use layer2_core::{
+    operation_keys::DeterministicKeyTree,
     rfc3339_at,
     sandbox::store::{AgentSkillResultGuard, AgentWorkMutation, SandboxStoreError},
     sandbox::{
         Agent, AgentLogKind, AgentSkillInstallStatus as Status, AgentWorkStep, SandboxStatus,
         WorkspaceStatus, WorktreeStatus,
     },
+};
+use layer3_adapter::wire::v4::{
+    InstallSkillPayload, InstallSkillRequest, MutationProvenance, RuntimeIdentity,
 };
 #[path = "skill_publication.rs"]
 mod publication;
@@ -27,10 +31,8 @@ impl AgentWorker {
         let started = tokio::time::Instant::now();
         let context = match self.context(&agent).await {
             Ok(context)
-                if (matches!(
-                    context.sandbox.status,
-                    SandboxStatus::Active | SandboxStatus::CredentialRotating
-                ) || context.sandbox.restored_connection_is_ready(&agent))
+                if (context.sandbox.status == SandboxStatus::Active
+                    || context.sandbox.restored_connection_is_ready(&agent))
                     && context.sandbox.credential.delivered
                     && context.workspace.status == WorkspaceStatus::Ready
                     && context.worktree.status == WorktreeStatus::Ready =>
@@ -146,18 +148,87 @@ impl AgentWorker {
             },
             None => None,
         };
-        let request = skill_request::request(&agent, runtime_skills[0].clone(), previous);
+        let install = skill_request::request(&agent, runtime_skills[0].clone(), previous);
         let fence = claimed_fence(&agent, &self.config.holder)?;
+        let origin = installation
+            .origin
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        if origin.operation_id.is_empty()
+            || origin.originating_fence == 0
+            || origin.originating_fence > fence
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let runtime = context
+            .sandbox
+            .runtime
+            .as_ref()
+            .filter(|binding| binding.runtime_id == context.runtime.as_str())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| *generation > 0)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let boot_id = runtime.boot_id.clone().ok_or(SandboxStoreError::Conflict)?;
+        let home_identity = context
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(SandboxStoreError::Conflict)?
+            .identity()
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let key = DeterministicKeyTree::new(
+            agent.id.as_str(),
+            &origin.operation_id,
+            origin.originating_fence,
+        )
+        .supervisor_operation_key("install_skill");
+        let request = InstallSkillRequest::new_v4(
+            fence,
+            InstallSkillPayload {
+                rt_op_id: key.to_string(),
+                install,
+            },
+            MutationProvenance {
+                originating_fence: origin.originating_fence,
+                runtime: RuntimeIdentity {
+                    sandbox_id: context.sandbox.id.to_string(),
+                    generation,
+                    home_identity,
+                    boot_id,
+                },
+                workspace_id: Some(context.workspace.id.to_string()),
+            },
+        );
+        let upgrade = request.request.install.upgrade.is_some();
         let observed = SkillPublication::capture(&agent, &context)?;
+        self.confirm_skill_dispatch(&observed, now + started.elapsed())
+            .await?;
         let error = match self
             .dependencies
             .adapter
-            .install_agent_skill(&context.runtime, fence, &request)
+            .install_skill(&context.runtime, &request)
             .await
         {
-            Ok(()) => None,
+            Ok(reply)
+                if reply.authority_fence == fence
+                    && reply.receipt.rt_op_id == key.as_str()
+                    && reply.receipt.installed.matches(&request.request.install) =>
+            {
+                None
+            }
+            Ok(_)
+            | Err(
+                layer3_adapter::AdapterError::AccessRevoked
+                | layer3_adapter::AdapterError::StaleFence { .. },
+            ) => {
+                return Err(SandboxStoreError::Conflict);
+            }
             Err(layer3_adapter::AdapterError::Unsupported(_)) => Some(
-                if request.upgrade.is_some() {
+                if upgrade {
                     "runtime_skill_version_upgrade_unsupported"
                 } else {
                     "runtime_skill_install_unsupported"
@@ -168,16 +239,14 @@ impl AgentWorker {
                 Some(format!("{}: {reason}", reason.code()))
             }
             Err(layer3_adapter::AdapterError::Rejected(_)) => Some(
-                if request.upgrade.is_some() {
+                if upgrade {
                     "runtime_skill_upgrade_rejected"
                 } else {
                     "runtime_skill_install_rejected"
                 }
                 .to_owned(),
             ),
-            Err(layer3_adapter::AdapterError::OperationIdentityConflict(_))
-                if request.upgrade.is_some() =>
-            {
+            Err(layer3_adapter::AdapterError::OperationIdentityConflict(_)) if upgrade => {
                 Some("runtime_skill_upgrade_conflict".to_owned())
             }
             Err(
