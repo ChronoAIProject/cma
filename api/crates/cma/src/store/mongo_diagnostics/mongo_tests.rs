@@ -15,11 +15,10 @@ struct Counts {
     hold_us: u64,
     open: HashMap<u64, Instant>,
 }
-async fn client(uri: &str, enabled: bool) -> (Client, Arc<Mutex<Counts>>) {
+async fn client(uri: &str, diagnostics: Option<Diagnostics>) -> (Client, Arc<Mutex<Counts>>) {
     let mut options = ClientOptions::parse(uri).await.unwrap();
     options.max_pool_size = Some(30);
     options.tracing = Some(super::metadata_hook::disabled());
-    let diagnostics = enabled.then(Diagnostics::default);
     if let Some(commands) = diagnostics.clone() {
         drop(super::periodic::start(&commands));
         super::metadata_hook::install(&mut options, Some(commands));
@@ -72,8 +71,9 @@ async fn drain(counts: &Mutex<Counts>) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn real_mongo_monitoring_privacy_and_overhead() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let (off, off_counts) = client(&uri, false).await;
-    let (on, on_counts) = client(&uri, true).await;
+    let (off, off_counts) = client(&uri, None).await;
+    let diagnostics = Diagnostics::default();
+    let (on, on_counts) = client(&uri, Some(diagnostics.clone())).await;
     let name = format!("diagnostic_test_{}", uuid::Uuid::new_v4().simple());
     let database = off.database(&name);
     let payload = "x".repeat(1024);
@@ -85,6 +85,7 @@ async fn real_mongo_monitoring_privacy_and_overhead() {
         .unwrap();
     let output = super::tests::Output::default();
     let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
         .without_time()
         .with_ansi(false)
         .with_writer(output.clone())
@@ -154,8 +155,24 @@ async fn real_mongo_monitoring_privacy_and_overhead() {
         // ratios for reviewer judgement, do not hide relative decode overhead.
         assert!(means[1] < means[0].saturating_mul(2).saturating_add(5_000));
     }
+    // Cursor work can advance the two samplers independently. Align the next
+    // samples so a real single-command checkout proves the join even on fast fixtures.
+    {
+        let mut state = diagnostics.0.lock().unwrap();
+        assert!(state.commands.is_empty() && state.holds.is_empty());
+        let before_sample = |sequence| sequence + (SAMPLE_EVERY - 1 - sequence % SAMPLE_EVERY);
+        state.command_sequence = before_sample(state.command_sequence);
+        state.checkout_sequence = before_sample(state.checkout_sequence);
+    }
     context
         .scope(async {
+            assert!(on
+                .database(&name)
+                .collection::<Document>("agents")
+                .find_one(doc! {"_id":0})
+                .await
+                .unwrap()
+                .is_some());
             let mut session = on.start_session().await.unwrap();
             session.start_transaction().await.unwrap();
             on.database(&name)
@@ -232,7 +249,7 @@ async fn real_mongo_monitoring_privacy_and_overhead() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn application_modes_count_command_attempts_independently_of_checkouts() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let (unmonitored, _) = client(&uri, false).await;
+    let (unmonitored, _) = client(&uri, None).await;
     let name = format!("diagnostic_counts_{}", uuid::Uuid::new_v4().simple());
     let fixture = unmonitored.database(&name);
     fixture
