@@ -325,10 +325,14 @@ jobs:
           retention-days: 3
           if-no-files-found: "error"
   mongo-eg:
-    name: "Gateway Mongo execution"
+    name: "Gateway Mongo execution (${{ matrix.shard }})"
     if: "inputs.track == 'eg'"
     runs-on: "ubuntu-latest"
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["storage-and-ingress", "routed-turns"]
     # The shared archive restore lists and downloads this run's artifact.
     permissions:
       contents: "read"
@@ -351,32 +355,33 @@ jobs:
         uses: "./.github/actions/rust-archive"
       -
         name: "Authenticated Mongo startup regressions"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: "node --test .github/scripts/authenticated-mongo-readiness.test.mjs .github/scripts/authenticated-mongo-contract.test.mjs"
       -
         name: "Gateway sealed-record migration regressions"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: "node --test .github/scripts/export-gateway-records.test.mjs"
       -
         name: "Prepare compiled gateway browser contract"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: |
           npm ci --prefix web
           npm run build --prefix web
       -
         name: "Install gateway contract browser"
-        if: "inputs.track == 'eg'"
+        if: "matrix.shard == 'storage-and-ingress'"
         working-directory: "."
         run: |
           node --test .github/scripts/install-contract-browser.test.mjs
           node .github/scripts/install-contract-browser.mjs
       -
         name: "Gateway authenticated Mongo contracts"
-        if: "inputs.track == 'eg'"
         working-directory: "."
+        env:
+          CMA_EG_MONGO_SHARD: "${{ matrix.shard }}"
         run: "bash .github/scripts/authenticated-mongo-contract.sh eg"
   mongo:
     name: "Mongo contracts"
