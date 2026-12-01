@@ -95,7 +95,10 @@ pub struct PauseAdmission<'a> {
 
 impl PauseAdmission<'_> {
     fn evidence(&self) -> Result<Document, CommandLedgerError> {
-        if self.lease.op_kind != MajorOpKind::PauseSandbox {
+        if self.lease.op_kind != MajorOpKind::PauseSandbox
+            || self.lease.op_id.is_empty()
+            || !(1..=self.lease.op_fence).contains(&self.lease.originating_fence())
+        {
             return Err(CommandLedgerError::StaleClaim);
         }
         let key = self
@@ -182,36 +185,31 @@ impl MongoSandboxStore {
         let evidence = pause.evidence()?;
         let fence =
             signed(pause.lease.op_fence, "pause fence").map_err(|_| CommandLedgerError::Invalid)?;
-        let rollback =
-            record_bson(&OpExecPhase::FencingRollback).map_err(|_| CommandLedgerError::Corrupt)?;
         let parent = self
             .sandboxes
-            .find_one(doc! {
-                "_id": pause.sandbox_id.as_str(), "status": SandboxStatus::Active.as_str(),
-                "op_lease.op_id": &pause.lease.op_id, "op_lease.op_fence": fence,
-                "op_lease.phase": rollback,
-            })
-            .projection(doc! {"op_lease": 1, "status": 1})
+            .find_one(doc! {"_id": pause.sandbox_id.as_str()})
             .session(&mut *tx)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
-        let retained: ActiveOpLease = mongodb::bson::deserialize_from_document(
-            parent
-                .get_document("op_lease")
-                .map_err(|_| CommandLedgerError::Corrupt)?
-                .clone(),
-        )
-        .map_err(|_| CommandLedgerError::Corrupt)?;
+        let lease = parent
+            .get_document("op_lease")
+            .map_err(|_| CommandLedgerError::StaleClaim)?;
+        let retained: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
+            .map_err(|_| CommandLedgerError::Corrupt)?;
         let current = PauseAdmission {
             sandbox_id: pause.sandbox_id,
             lease: &retained,
         };
         if parent.get_str("status").ok() != Some(SandboxStatus::Active.as_str())
+            || lease.get("op_fence").and_then(records::integer) != Some(fence)
+            || retained.phase != OpExecPhase::FencingRollback
+            || retained.op_id != pause.lease.op_id
             || retained.owner_member != pause.lease.owner_member
             || current.evidence()? != evidence
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
+        super::super::sandboxes::read_sandbox(&parent).map_err(|_| CommandLedgerError::Corrupt)?;
 
         let filter = doc! {
             "status": records::ADMITTED, "wake_after_pause": evidence,

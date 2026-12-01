@@ -455,6 +455,47 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
             lease: &pause_successor,
         })
     };
+    let wake_before = fixture_row(&store.agent_commands, &mut tx, wake_id).await;
+    let wake_hold_key = doc! {"_id": format!("command:{wake_id}")};
+    let wake_hold = store
+        .model_budget
+        .find_one(wake_hold_key.clone())
+        .session(&mut tx)
+        .await
+        .unwrap();
+    for (field, value) in malformed_pause_fields(&pause_successor) {
+        let forged = pause_lease_with(&pause_successor, field, value);
+        assert!(
+            matches!(
+                store
+                    .park_for_revive(
+                        &mut tx,
+                        operation(&lease.op_id, lease.op_fence),
+                        wake_command.clone(),
+                        Some(PauseAdmission {
+                            sandbox_id: &parent.id,
+                            lease: &forged
+                        }),
+                    )
+                    .await,
+                Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+            ),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        fixture_row(&store.agent_commands, &mut tx, wake_id).await,
+        wake_before
+    );
+    assert_eq!(
+        store
+            .model_budget
+            .find_one(wake_hold_key)
+            .session(&mut tx)
+            .await
+            .unwrap(),
+        wake_hold
+    );
     let (wake_row, malformed_wake) =
         array_marker(&store, &mut tx, wake_id, "wake_after_pause").await;
     assert!(matches!(
@@ -849,6 +890,46 @@ pub(super) async fn exercise_cancelled_pause_release() {
             fence: original.op_fence
         },
     );
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    for (field, value) in malformed_pause_fields(&original) {
+        let mut refused = request(&agent, &pausing, "invalid-pause");
+        refused.queue_capacity = 8;
+        start_transaction(&mut tx).await.unwrap();
+        store
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": {format!("op_lease.{field}"): value}},
+            )
+            .session(&mut tx)
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                super::reserve::apply(&store, &refused, &mut tx).await,
+                Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+            ),
+            "{field}"
+        );
+        tx.abort_guarded().await.unwrap();
+        assert!(store
+            .agent_commands
+            .find_one(doc! {"_id": refused.envelope.command_id.as_str()},)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .model_budget
+            .find_one(doc! {"_id": format!("command:{}", refused.envelope.command_id)},)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    start_transaction(&mut tx).await.unwrap();
     let waking = record(
         super::reserve::apply(&store, &request(&agent, &pausing, "exact-pause"), &mut tx)
             .await
@@ -905,6 +986,52 @@ pub(super) async fn exercise_cancelled_pause_release() {
         Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
     ));
     let waking_id = waking.receipt.envelope.command_id.as_str();
+    let unchanged = fixture_row(&store.agent_commands, &mut tx, waking_id).await;
+    for (field, value) in malformed_pause_fields(&successor) {
+        let forged = pause_lease_with(&successor, field, value);
+        assert!(
+            matches!(
+                store
+                    .release_cancelled_pause(
+                        &mut tx,
+                        PauseAdmission {
+                            sandbox_id: &parent.id,
+                            lease: &forged,
+                        }
+                    )
+                    .await,
+                Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+            ),
+            "{field}"
+        );
+    }
+    let (valid_parent, contradictory_parent) = alter_authority(
+        &store.sandboxes,
+        &mut tx,
+        parent.id.as_str(),
+        "record.status",
+        "paused".into(),
+    )
+    .await;
+    assert!(matches!(
+        store
+            .release_cancelled_pause(&mut tx, admission(&successor))
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::Corrupt)),
+    ));
+    assert_eq!(
+        fixture_row(&store.agent_commands, &mut tx, waking_id).await,
+        unchanged
+    );
+    assert_eq!(fixture_row(&store.model_budget, &mut tx, &key).await, hold);
+    restore_fixture_row(
+        &store.sandboxes,
+        &mut tx,
+        parent.id.as_str(),
+        valid_parent,
+        contradictory_parent,
+    )
+    .await;
     let (waking_row, malformed_waking) =
         array_marker(&store, &mut tx, waking_id, "wake_after_pause").await;
     assert!(matches!(
@@ -961,20 +1088,29 @@ pub(super) async fn exercise_cancelled_pause_release() {
         .session(&mut tx)
         .await
         .unwrap();
-    assert_eq!(
+    use mongodb::bson::Bson;
+    let originating = i32::try_from(original.op_fence).unwrap();
+    for (expected, encoded_fence) in [
+        (1, Bson::Int32(originating)),
+        (0, Bson::Int64(i64::from(originating))),
+    ] {
         store
-            .release_cancelled_pause(&mut tx, admission(&successor))
+            .sandboxes
+            .update_one(
+                doc! {"_id": parent.id.as_str()},
+                doc! {"$set": {"op_lease.admitted_fence": encoded_fence}},
+            )
+            .session(&mut tx)
             .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        store
-            .release_cancelled_pause(&mut tx, admission(&successor))
-            .await
-            .unwrap(),
-        0
-    );
+            .unwrap();
+        assert_eq!(
+            store
+                .release_cancelled_pause(&mut tx, admission(&successor))
+                .await
+                .unwrap(),
+            expected,
+        );
+    }
     let released = store
         .agent_commands
         .find_one(doc! {"_id": waking.receipt.envelope.command_id.as_str()})
@@ -1010,4 +1146,28 @@ pub(super) async fn exercise_cancelled_pause_release() {
     );
     tx.abort_guarded().await.unwrap();
     client.database(&name).drop().await.unwrap();
+}
+
+fn malformed_pause_fields(
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> [(&'static str, mongodb::bson::Bson); 3] {
+    use mongodb::bson::Bson;
+    [
+        ("op_id", Bson::from("")),
+        ("admitted_fence", Bson::from(0_i64)),
+        (
+            "admitted_fence",
+            Bson::from(i64::try_from(lease.op_fence + 1).unwrap()),
+        ),
+    ]
+}
+
+fn pause_lease_with(
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    field: &str,
+    value: mongodb::bson::Bson,
+) -> layer2_core::sandbox::lifecycle::ActiveOpLease {
+    let mut stored = mongodb::bson::serialize_to_document(lease).unwrap();
+    stored.insert(field, value);
+    mongodb::bson::deserialize_from_document(stored).unwrap()
 }
