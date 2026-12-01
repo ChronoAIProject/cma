@@ -160,7 +160,7 @@ pub(in crate::store) fn archive_pending(row: &Document) -> Result<bool> {
         .get("retirement_archive")
         .filter(|value| **value != Bson::Null)
     else {
-        return if [ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE]
+        return if [ADMITTED, ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE]
             .iter()
             .any(|field| row.contains_key(*field))
         {

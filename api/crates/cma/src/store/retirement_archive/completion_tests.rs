@@ -173,6 +173,11 @@ async fn changed_or_unreadable_final_authority_preserves_hold_and_committed_repl
         .unwrap()
         .remove("retirement_archive");
     assert!(crate::store::retirement_archive::archive_pending(&missing_hold).is_err());
+    for field in [ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE] {
+        missing_hold.remove(field);
+    }
+    assert!(missing_hold.contains_key(ADMITTED));
+    assert!(crate::store::retirement_archive::archive_pending(&missing_hold).is_err());
     let field = "retirement_archive_restore_evidence_v1";
     let verified_bytes = committed.get_binary_generic(field).unwrap();
     store
