@@ -1,5 +1,7 @@
 """The Web result job fails unless each named Web job succeeded."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 import unittest
@@ -35,13 +37,24 @@ class WebResultTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIsNotNone(web_result.check(value))
 
-    def test_entrypoint_exit_codes(self):
-        with patch.dict(os.environ, {"NEEDS": json.dumps(needs())}):
-            self.assertEqual(web_result.main(), 0)
-        with patch.dict(os.environ, {"NEEDS": json.dumps(needs(web=None))}):
-            self.assertEqual(web_result.main(), 1)
-        with patch.dict(os.environ, {"NEEDS": "not json"}):
-            self.assertEqual(web_result.main(), 1)
+    def test_entrypoint_exit_codes_and_diagnostics(self):
+        cases = (
+            ("success", json.dumps(needs()), 0, "PASS web result: all 5 Web jobs succeeded"),
+            ("missing job", json.dumps(needs(web=None)), 1, "Web result must need exactly"),
+            ("invalid JSON", "not json", 1, "Web result must need exactly"),
+            ("failed job", json.dumps(needs(web="failure")), 1, "Web jobs did not succeed: web"),
+        )
+        for case, payload, exit_code, message in cases:
+            with self.subTest(case=case):
+                output = StringIO()
+                with patch.dict(os.environ, {"NEEDS": payload}), redirect_stdout(output):
+                    self.assertEqual(web_result.main(), exit_code)
+                diagnostic = output.getvalue()
+                self.assertIn(message, diagnostic)
+                self.assertEqual(
+                    diagnostic.startswith("::error title=Web track incomplete::"),
+                    exit_code == 1,
+                )
 
 
 if __name__ == "__main__":

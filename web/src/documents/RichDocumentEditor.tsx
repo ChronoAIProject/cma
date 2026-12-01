@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import type { EditorView } from '@tiptap/pm/view';
 import { documentExtensions, safeDocumentImage } from './DocumentExtensions';
@@ -54,6 +54,10 @@ export default function RichDocumentEditor({
   const [imageAlt, setImageAlt] = useState('');
   const [error, setError] = useState<string>();
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const imageUrlId = useId();
+  const imageSrc = safeDocumentImage(imageUrl.trim());
+  const invalidImageUrl = imageUrl.trim() !== '' && !imageSrc;
+  const insertTrigger = useRef<HTMLButtonElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const editorRef = useRef<Editor | null>(null);
   const editor = useEditor({
@@ -135,13 +139,18 @@ export default function RichDocumentEditor({
   const insert = (kind: string) => {
     setInsertOpen(false);
     if (!editor || !editable) return;
+    if (kind === 'image') {
+      // The dialog should return focus to the toolbar, even when opened from a menu item.
+      insertTrigger.current?.focus();
+      setImageUrl('');
+      setImageAlt('');
+      setImageOpen(true);
+      return;
+    }
     const chain = editor.chain().focus();
     switch (kind) {
       case 'table':
         chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
-        break;
-      case 'image':
-        setImageOpen(true);
         break;
       case 'bullet':
         chain.toggleBulletList().run();
@@ -279,6 +288,7 @@ export default function RichDocumentEditor({
               label="Insert content"
               anchor={
                 <Button
+                  ref={insertTrigger}
                   size="sm"
                   variant="ghost"
                   icon={<IconPlusOutline16 />}
@@ -358,11 +368,14 @@ export default function RichDocumentEditor({
             <Button onClick={() => upload.current?.click()}>Upload image</Button>
             <Button
               variant="primary"
-              disabled={!safeDocumentImage(imageUrl)}
+              disabled={!imageSrc}
               onClick={() => {
-                if (safeDocumentImage(imageUrl))
-                  editor?.chain().focus().setImage({ src: imageUrl, alt: imageAlt }).run();
-                setImageOpen(false);
+                if (
+                  imageSrc &&
+                  editable &&
+                  editor?.commands.setImage({ src: imageSrc, alt: imageAlt })
+                )
+                  setImageOpen(false);
               }}
             >
               Insert image
@@ -370,14 +383,23 @@ export default function RichDocumentEditor({
           </>
         }
       >
-        <label className="document-field">
-          Image URL
+        <div className="document-field">
+          <label htmlFor={imageUrlId}>Image URL</label>
           <Input
+            id={imageUrlId}
             value={imageUrl}
             onChange={(event) => setImageUrl(event.target.value)}
             placeholder="https://…"
+            data-initial-focus="true"
+            aria-invalid={invalidImageUrl || undefined}
+            aria-describedby={invalidImageUrl ? `${imageUrlId}-error` : undefined}
           />
-        </label>
+          {invalidImageUrl && (
+            <span id={`${imageUrlId}-error`} className="field__error" role="alert">
+              Enter a full HTTP or HTTPS URL, or a supported PNG, JPEG, GIF or WebP data URL.
+            </span>
+          )}
+        </div>
         <label className="document-field">
           Description
           <Input value={imageAlt} onChange={(event) => setImageAlt(event.target.value)} />

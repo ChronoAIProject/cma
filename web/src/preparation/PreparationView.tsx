@@ -4,6 +4,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { AgentProvisioningProgress } from '../create/AgentProvisioningProgress';
 import { formatProvisioningDuration, provisioningDurationMs } from '../create/agentProvisioning';
 import { Badge } from '../ui/Badge';
+import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import type { PreparationPresentation } from './preparationPresentation';
 import { PreparationMessage } from './PreparationMessage';
 import { usePreparationClock } from './usePreparationClock';
@@ -42,6 +43,7 @@ export function PreparationView({
   notices,
   draft,
   titleId,
+  focusHeading = false,
 }: {
   readonly model: PreparationPresentation;
   readonly motion?: PreparationMotion;
@@ -52,6 +54,7 @@ export function PreparationView({
   readonly notices?: ReactNode;
   readonly draft?: ReactNode;
   readonly titleId?: string;
+  readonly focusHeading?: boolean;
 }) {
   const { client, viewerId, authEpoch, requestKey, agentId, incarnation, visible } = motion ?? {};
   const scope = useMemo(
@@ -63,7 +66,13 @@ export function PreparationView({
   return (
     <section className="preparation" aria-label="Task preparation">
       <header className="preparation__header">
-        <h1 id={titleId}>{model.title}</h1>
+        <h1
+          id={titleId}
+          tabIndex={focusHeading ? -1 : undefined}
+          ref={focusHeading ? focusWhenUnclaimed : undefined}
+        >
+          {model.title}
+        </h1>
         <Badge tone={model.stage === 'failed' ? 'warning' : 'neutral'} wrap>
           {model.label}
         </Badge>

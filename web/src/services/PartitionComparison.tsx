@@ -1,0 +1,215 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError } from '../api-client/errors';
+import type { PartitionInspection } from '../api-client/cmaeg/types';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import type { Denied } from './client';
+import { gateway } from './useChannelProfileRevision';
+
+type Check =
+  | { kind: 'idle' | 'unavailable' | 'failed' | 'stale' }
+  | { kind: 'loading'; version: number; consumer: string }
+  | { kind: 'observed'; inspection: PartitionInspection; version: number; key: string };
+
+type Consumer = { id: string; label: string };
+
+const drift = (value?: boolean) =>
+  value === undefined ? 'Not observed' : value ? 'Different' : 'Consistent';
+
+function observations(value: PartitionInspection, key: string) {
+  const mapping = value.mapping;
+  const assigned = value.assigned_profile_digest ?? mapping.profile_drift?.assigned_profile_digest;
+  const actual = mapping.profile_drift;
+  const desired = value.desired_profile_drift;
+  const consistentAssignment =
+    !actual ||
+    !value.assigned_profile_digest ||
+    value.assigned_profile_digest === actual.assigned_profile_digest;
+  return (
+    <div>
+      <p role="status">
+        Partition <strong>{key}</strong> · {mapping.state} · Agent{' '}
+        {mapping.agent_status ?? 'status not observed'}.
+        {' Independent observation. Channel version and observation time were not reported.'}
+      </p>
+      {!consistentAssignment ? (
+        <p role="alert">
+          The comparison could not be matched to the current configuration. Check the partition
+          again after refreshing the channel.
+        </p>
+      ) : (
+        <div className="profile-revision-grid profile-revision-grid--comparison">
+          <section>
+            <h4>Assigned configuration</h4>
+            <p>{assigned || 'Digest unknown'}</p>
+          </section>
+          <section>
+            <h4>Agent vs assigned</h4>
+            <DriftFields prompt={actual?.prompt} skills={actual?.skills} model={actual?.model} />
+          </section>
+          <section>
+            <h4>Agent vs future default</h4>
+            {desired ? <p>{desired.profile_digest}</p> : null}
+            <DriftFields prompt={desired?.prompt} skills={desired?.skills} model={desired?.model} />
+            <dl className="profile-revision-facts">
+              <div>
+                <dt>Service scope</dt>
+                <dd>{drift(desired?.service_scope)}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DriftFields({
+  prompt,
+  skills,
+  model,
+}: {
+  prompt?: boolean;
+  skills?: boolean;
+  model?: boolean;
+}) {
+  return (
+    <dl className="profile-revision-facts">
+      <div>
+        <dt>Prompt</dt>
+        <dd>{drift(prompt)}</dd>
+      </div>
+      <div>
+        <dt>Skills</dt>
+        <dd>{drift(skills)}</dd>
+      </div>
+      <div>
+        <dt>Model</dt>
+        <dd>{drift(model)}</dd>
+      </div>
+    </dl>
+  );
+}
+
+export function PartitionComparison({
+  channelId,
+  version,
+  consumers,
+  denied,
+}: {
+  channelId: string;
+  version: number;
+  consumers: readonly Consumer[];
+  denied: Denied;
+}) {
+  const headingId = useId();
+  const [partitionKey, setPartitionKey] = useState('');
+  const [selection, setSelection] = useState('default');
+  const [check, setCheck] = useState<Check>({ kind: 'idle' });
+  const request = useRef<AbortController | null>(null);
+  const consumer = consumers.some(({ id }) => id === selection) ? selection : 'default';
+  useLayoutEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [channelId, version, consumer],
+  );
+  const checking =
+    check.kind === 'loading' && check.version === version && check.consumer === consumer;
+  const validKey = partitionKey.length > 0 && new TextEncoder().encode(partitionKey).length <= 8192;
+
+  async function inspect() {
+    if (request.current || !validKey) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setCheck({ kind: 'loading', version, consumer });
+    try {
+      const inspection = await gateway.inspectChannelPartition(channelId, partitionKey, {
+        consumerId: consumer,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      setCheck(
+        inspection.consumer_id !== consumer
+          ? { kind: 'failed' }
+          : { kind: 'observed', inspection, version, key: partitionKey },
+      );
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const status = error instanceof ApiError ? error.status : undefined;
+      if (status === 401 || status === 403) denied(status);
+      setCheck({
+        kind: status === 404 ? 'unavailable' : status === 409 ? 'stale' : 'failed',
+      });
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  return (
+    <section className="profile-revision-comparison" aria-labelledby={headingId}>
+      <h3 id={headingId}>Check a partition</h3>
+      <form
+        className="profile-revision-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void inspect();
+        }}
+      >
+        <label>
+          Partition key
+          <Input
+            value={partitionKey}
+            readOnly={checking}
+            onChange={(event) => {
+              setPartitionKey(event.target.value);
+              setCheck({ kind: 'idle' });
+            }}
+          />
+        </label>
+        <label>
+          Consumer
+          <select
+            value={consumer}
+            aria-disabled={checking}
+            onChange={(event) => {
+              if (request.current) return;
+              setSelection(event.target.value);
+              setCheck({ kind: 'idle' });
+            }}
+          >
+            {consumers.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button type="submit" variant="outline" aria-disabled={checking || !validKey}>
+          Check partition
+        </Button>
+      </form>
+      {checking ? <p role="status">Checking partition…</p> : null}
+      {check.kind === 'observed' ? (
+        check.version === version && check.inspection.consumer_id === consumer ? (
+          observations(check.inspection, check.key)
+        ) : (
+          <p role="status">
+            The channel version changed. Check the partition again for a fresh comparison.
+          </p>
+        )
+      ) : null}
+      {check.kind === 'unavailable' ? (
+        <p role="alert">
+          No mapping was returned. The partition’s assignment and Agent state are unknown.
+        </p>
+      ) : null}
+      {check.kind === 'failed' || check.kind === 'stale' ? (
+        <p role="alert">
+          The partition could not be verified. Check it again for a fresh observation.
+        </p>
+      ) : null}
+    </section>
+  );
+}
