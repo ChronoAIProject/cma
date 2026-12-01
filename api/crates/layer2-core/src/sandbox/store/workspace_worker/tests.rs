@@ -88,6 +88,16 @@ fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime()
     let binding = parent.runtime.as_mut().unwrap();
     binding.provision_generation = Some(1);
     binding.boot_id = Some("b".repeat(32));
+    assert!(!workspace.profile_bootstrap_is_ready(&parent));
+    let provision = ActiveOpLease::successor(
+        None,
+        format!("create:{}", parent.id),
+        MajorOpKind::ProvisionSandbox,
+        "workspace-bootstrap-fixture".into(),
+        0,
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(provision));
     assert!(workspace.profile_bootstrap_is_ready(&parent));
     let mut ordinary = parent.clone();
     ordinary.origin = SandboxOrigin::Manual;

@@ -5,6 +5,25 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::RuntimeObservation;
 use std::collections::VecDeque;
 
+pub(super) async fn admit_ready_agent(harness: &Harness, key: &str) -> Agent {
+    use super::super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
+    use layer2_core::sandbox::store::AgentStartupPublication;
+
+    let agent = harness.admit(key, Vec::new()).await;
+    let claim = claim_memory_startup(harness, &agent).await;
+    let receipt = memory_startup_receipt(harness, &claim).await;
+    let published = harness
+        .store
+        .publish_startup_ready(&claim, &receipt, &rfc3339_at(SystemTime::now()))
+        .await
+        .unwrap();
+    assert_eq!(published, AgentStartupPublication::Committed);
+    let ready = harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    assert!(ready.operation_lease().is_none());
+    ready
+}
+
 pub(super) async fn assert_new_child_refused(harness: &Harness, agent: &Agent) {
     let result = harness
         .store
@@ -177,9 +196,13 @@ async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
 
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let store = &harness.store;
-    let original = &harness.workspace;
     let at = rfc3339_at(harness.now);
     let mut agent = harness.admit("offline-removal", Vec::new()).await;
+    let original = store
+        .get_workspace(&harness.workspace.id)
+        .await
+        .unwrap()
+        .unwrap();
     let mut tree = store
         .get_worktree(&agent.worktree_id)
         .await
@@ -224,7 +247,7 @@ async fn workspace_paused_memory_removal_keeps_exact_incarnation_tombstones() {
     ));
     assert_eq!(
         store.get_workspace(&original.id).await.unwrap().as_ref(),
-        Some(original)
+        Some(&original)
     );
     assert!(store
         .pending_workspace_removal_paths(&paused)

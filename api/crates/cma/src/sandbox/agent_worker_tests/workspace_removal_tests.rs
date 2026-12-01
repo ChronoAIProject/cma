@@ -411,9 +411,8 @@ async fn removing_workspace_fences_new_agent_admission_without_requiring_an_owne
 
 #[tokio::test]
 async fn workspace_removal_rejects_foreign_owner_and_does_not_stop_agents_elsewhere() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-    let agent = harness.admit("retained", Vec::new()).await;
-    harness.drive_ready(&agent.id).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = settlement_fixture::admit_ready_agent(&harness, "retained").await;
     assert_eq!(
         harness
             .store
