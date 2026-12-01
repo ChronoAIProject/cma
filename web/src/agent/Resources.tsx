@@ -84,8 +84,14 @@ export function BoundedReading({
   );
 }
 
-const cores = (value: number) =>
-  `${new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(value / 1000)} cores`;
+const cpuPrecision = { maximumFractionDigits: 2 };
+const cpuNumber = new Intl.NumberFormat('en', cpuPrecision);
+const cpuPlural = new Intl.PluralRules('en', cpuPrecision);
+
+function formatCores(millicores: number): string {
+  const cores = millicores / 1000;
+  return `${cpuNumber.format(cores)} ${cpuPlural.select(cores) === 'one' ? 'core' : 'cores'}`;
+}
 
 export function Resources({
   agentId,
@@ -206,7 +212,7 @@ export function Resources({
           value={current?.cpu}
           limit={cpuObserved ? reading?.cpu_millis_limit : capacity?.cpuMillis}
           configured={!cpuObserved && capacity !== undefined}
-          format={cores}
+          format={formatCores}
           missing={
             inactive
               ? missing

@@ -3,14 +3,14 @@ import { Button } from '../ui/Button';
 import { OwnerPolicyFields } from './OwnerPolicyFields';
 import { SpendField } from './SpendField';
 import { blankOwner, exactAmount, type SpendBudget } from './spendBudget';
-import type { SpendErrors } from './spendValidation';
+import type { ChangeSpendBudget, SpendErrors } from './spendValidation';
 
 type Props = {
   readonly budget: SpendBudget;
   readonly disabled: boolean;
   readonly requestWritesAvailable: boolean;
   readonly errors: SpendErrors;
-  readonly onChange: (budget: SpendBudget) => void;
+  readonly onChange: ChangeSpendBudget;
 };
 
 type PendingFocus = { readonly kind: 'row'; readonly index: number } | { readonly kind: 'add' };
@@ -73,11 +73,11 @@ export function OwnerOverridesEditor({
       ) : null}
       {budget.owners.map((entry, index) => {
         const path = `owners.${index}`;
-        const replace = (updated: typeof entry) =>
-          onChange({
-            ...budget,
-            owners: budget.owners.map((row, i) => (i === index ? updated : row)),
-          });
+        const replace = (updated: typeof entry, field: string) =>
+          onChange(
+            { ...budget, owners: budget.owners.map((row, i) => (i === index ? updated : row)) },
+            field,
+          );
         return (
           <div key={index} role="group" aria-label={`Owner override ${index + 1}`}>
             <h4>Owner override {index + 1}</h4>
@@ -86,7 +86,7 @@ export function OwnerOverridesEditor({
               value={entry.owner}
               disabled={disabled}
               error={errors[`${path}.owner`]}
-              onChange={(owner) => replace({ ...entry, owner })}
+              onChange={(owner) => replace({ ...entry, owner }, `${path}.owner`)}
             />
             <OwnerPolicyFields
               value={entry.policy}
@@ -94,13 +94,16 @@ export function OwnerOverridesEditor({
               labelPrefix={`Owner override ${index + 1}: `}
               disabled={disabled}
               errors={errors}
-              onChange={(policy) => replace({ ...entry, policy })}
+              onChange={(policy, field) => replace({ ...entry, policy }, field)}
             />
             <Button
               disabled={disabled}
               onClick={() => {
                 focusAfterRemove(index);
-                onChange({ ...budget, owners: budget.owners.filter((_, i) => i !== index) });
+                onChange(
+                  { ...budget, owners: budget.owners.filter((_, i) => i !== index) },
+                  { list: 'owners', removedIndex: index },
+                );
               }}
             >
               Remove owner override {index + 1}
@@ -143,11 +146,11 @@ export function RequestModelsEditor({
       ) : null}
       {models.map((entry, index) => {
         const path = `request_models.${index}`;
-        const replace = (updated: typeof entry) =>
-          onChange({
-            ...budget,
-            request_models: models.map((row, i) => (i === index ? updated : row)),
-          });
+        const replace = (updated: typeof entry, field: string) =>
+          onChange(
+            { ...budget, request_models: models.map((row, i) => (i === index ? updated : row)) },
+            `${path}.${field}`,
+          );
         return (
           <div key={index} role="group" aria-label={`Request model ${index + 1}`}>
             <div className="operator-settings-grid">
@@ -156,7 +159,7 @@ export function RequestModelsEditor({
                 value={entry.model}
                 disabled={requestDisabled}
                 error={errors[`${path}.model`]}
-                onChange={(model) => replace({ ...entry, model })}
+                onChange={(model) => replace({ ...entry, model }, 'model')}
               />
               <SpendField
                 label={`Request model ${index + 1}: input overhead (tokens)`}
@@ -164,14 +167,22 @@ export function RequestModelsEditor({
                 disabled={requestDisabled}
                 error={errors[`${path}.input_overhead_tokens`]}
                 numeric
-                onChange={(text) => replace({ ...entry, input_overhead_tokens: exactAmount(text) })}
+                onChange={(text) =>
+                  replace(
+                    { ...entry, input_overhead_tokens: exactAmount(text) },
+                    'input_overhead_tokens',
+                  )
+                }
               />
             </div>
             <Button
               disabled={requestDisabled}
               onClick={() => {
                 focusAfterRemove(index);
-                onChange({ ...budget, request_models: models.filter((_, i) => i !== index) });
+                onChange(
+                  { ...budget, request_models: models.filter((_, i) => i !== index) },
+                  { list: 'request_models', removedIndex: index },
+                );
               }}
             >
               Remove request model {index + 1}

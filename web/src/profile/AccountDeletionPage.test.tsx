@@ -57,6 +57,8 @@ it('explains the scope and renders only the request progress reported by the ser
   const { status, onBack } = setup();
   expect(screen.getByRole('heading', { name: 'Account deletion' })).toHaveFocus();
   const scope = screen.getByRole('region', { name: 'What account deletion covers' });
+  const scopeList = within(scope).getByRole('list');
+  expect(within(scopeList).getAllByRole('listitem')).toHaveLength(3);
   expect(within(scope).getByText(/stored Workspace files/)).toBeVisible();
   expect(within(scope).getByText(/separate retention periods/)).toBeVisible();
   const stages = await screen.findByRole('region', { name: 'Cleanup steps' });

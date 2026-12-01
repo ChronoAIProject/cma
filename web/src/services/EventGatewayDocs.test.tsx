@@ -61,6 +61,14 @@ it('renders all three canonical documents with complete navigation and all revie
   expect(download).toBeVisible();
   expect(download).toHaveAttribute('download', 'agent-event-gateway.md');
   const markdown = decodeURIComponent(download.getAttribute('href')!.split(',').slice(1).join(','));
+  const bindingAnchor = 'protocol-cma-binding-api-verified-sender-line-and-replay';
+  const bindingLink = within(article).getByText('the CMA binding API', { selector: 'a[href]' });
+  expect(bindingLink).toHaveAttribute('href', `#${bindingAnchor}`);
+  expect(article.querySelector(`#${bindingAnchor}`)).toHaveTextContent(
+    'CMA binding API verified sender line and replay',
+  );
+  expect(markdown).toContain(`[the CMA binding API](#${bindingAnchor})`);
+  expect(markdown).not.toContain('](API_REST.md)');
   expect(markdown).not.toContain('](CMAEG_Protocol.md');
   for (const id of ids) expect(markdown).toContain(`<a id="${id}"></a>`);
   expect(markdown).toContain('```mermaid');

@@ -1,5 +1,8 @@
 import { useFieldValidity } from './useFieldValidity';
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { usePresenceExiting } from '../../ui/Presence';
+import { useEditableList } from '../../ui/focus/useEditableList';
+import { useFocusRecovery } from '../../ui/focus/useFocusRecovery';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
@@ -13,22 +16,31 @@ export function Section({
   description,
   children,
   navigation,
+  focusRootRef,
 }: {
   path?: string;
   title: string;
   description?: string;
   children: ReactNode;
   navigation?: boolean;
+  focusRootRef?: RefObject<HTMLFieldSetElement | null>;
 }) {
   const validationPath = useValidationPath(path);
   const { id, ref, navigable, depth } = useConfigurationSection(title, navigation);
+  const attach = useCallback(
+    (element: HTMLFieldSetElement | null) => {
+      ref.current = element;
+      if (focusRootRef) focusRootRef.current = element;
+    },
+    [ref, focusRootRef],
+  );
   return (
     <fieldset
       data-validation-path={validationPath}
       className="channel-form-section"
       id={id}
-      ref={ref}
-      tabIndex={navigable ? -1 : undefined}
+      ref={attach}
+      tabIndex={navigable || focusRootRef ? -1 : undefined}
       data-config-section={navigable || undefined}
     >
       <legend>{title}</legend>
@@ -303,58 +315,48 @@ export function StringList({
   itemMaxLength?: number;
 }) {
   const errorId = useId();
-  const removeButtons = useRef(new Map<number, HTMLButtonElement>());
-  const addButton = useRef<HTMLButtonElement>(null);
-  const removedIndex = useRef<number>(undefined);
-  const atLimit = value.length >= max;
-  useLayoutEffect(() => {
-    if (removedIndex.current === undefined) return;
-    // The next row takes over the removed row’s index once the draft is rendered.
-    const neighbor = Math.min(removedIndex.current, value.length - 1);
-    removedIndex.current = undefined;
-    (removeButtons.current.get(neighbor) ?? addButton.current)?.focus();
-  }, [value.length]);
   const serverError = useServerFieldError(useValidationPath(path));
   const error = validationMessage ?? serverError;
+  const rootRef = useRef<HTMLFieldSetElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const exiting = usePresenceExiting();
+  const list = useEditableList(value, onChange);
+  const atLimit = value.length >= max;
+  const { itemRef } = useFocusRecovery({
+    rootRef,
+    keys: list.keys,
+    fallbackRef: addButton,
+    active: !exiting,
+  });
   return (
-    <Section title={label} path={path}>
+    <Section key={list.scope} title={label} path={path} focusRootRef={rootRef}>
       {error ? (
         <p id={errorId} className="channel-field-error">
           {error}
         </p>
       ) : null}
-      {value.map((item, index) => (
-        <div className="channel-form-row" key={index}>
+      {list.keys.map((key, index) => (
+        <div className="channel-form-row" key={key} ref={itemRef(key)}>
           <TextField
             path={path ? `${path}/${index}` : undefined}
             required={requiredItems}
             label={`${label} ${index + 1}`}
-            value={item}
+            value={value[index] ?? ''}
             maxLength={itemMaxLength}
-            validationMessage={itemValidationMessage?.(item, index)}
-            onChange={(next) => onChange(value.map((v, i) => (i === index ? next : v)))}
+            validationMessage={itemValidationMessage?.(value[index] ?? '', index)}
+            onChange={(next) => list.update(index, next)}
           />
-          <Button
-            ref={(element) => {
-              if (element) removeButtons.current.set(index, element);
-              else removeButtons.current.delete(index);
-            }}
-            onClick={() => {
-              removedIndex.current = index;
-              onChange(value.filter((_, i) => i !== index));
-            }}
-            aria-label={`Remove ${label} ${index + 1}`}
-          >
+          <Button onClick={() => list.remove(index)} aria-label={`Remove ${label} ${index + 1}`}>
             Remove
           </Button>
         </div>
       ))}
       <Button
-        aria-describedby={error ? errorId : undefined}
         ref={addButton}
+        aria-describedby={error ? errorId : undefined}
         aria-disabled={atLimit}
         onClick={() => {
-          if (!atLimit) onChange([...value, '']);
+          if (!atLimit) list.add('');
         }}
       >
         Add {label}

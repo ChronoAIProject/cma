@@ -1119,6 +1119,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -1145,6 +1146,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -1278,6 +1280,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -1544,6 +1547,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -2155,6 +2159,90 @@
           }
         ],
         "bodyKind": "sse"
+      },
+      "captures": {}
+    },
+    {
+      "id": "responses-v2-retrieve-read-unavailable",
+      "operation": "GET /api/v2/responses/{response_id}",
+      "scenario": "responses_v2_standing_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/responses/resp_contract",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "retry-after": "1"
+        },
+        "body": {
+          "error": {
+            "type": "server_error",
+            "code": "response_unavailable",
+            "message": "The response cannot be observed right now. Retry with the same idempotency key or retrieve the admitted response.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "responses-v2-replay-read-unavailable",
+      "operation": "GET /api/v2/responses/{response_id}/events",
+      "scenario": "responses_v2_standing_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/responses/resp_contract/events",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "retry-after": "1"
+        },
+        "body": {
+          "error": {
+            "type": "server_error",
+            "code": "response_unavailable",
+            "message": "The response cannot be observed right now. Retry with the same idempotency key or retrieve the admitted response.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "responses-v2-output-read-unavailable",
+      "operation": "GET /api/v2/responses/{response_id}/output",
+      "scenario": "responses_v2_standing_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/responses/resp_contract/output",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json",
+          "retry-after": "1"
+        },
+        "body": {
+          "error": {
+            "type": "server_error",
+            "code": "response_unavailable",
+            "message": "The response cannot be observed right now. Retry with the same idempotency key or retrieve the admitted response.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
       },
       "captures": {}
     }

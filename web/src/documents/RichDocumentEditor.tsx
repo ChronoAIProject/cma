@@ -10,6 +10,7 @@ import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
 import { IconPlusOutline16 } from '../ui/icons';
 import { DocumentOutline } from './DocumentOutline';
+import { handleDocumentSaveShortcut } from './documentSaveShortcut';
 
 function preventEditableLinkNavigation(view: EditorView, event: MouseEvent) {
   if (!view.editable || event.button > 1) return false;
@@ -66,12 +67,14 @@ export default function RichDocumentEditor({
     contentType: 'markdown',
     editable,
     editorProps: {
-      attributes: {
+      attributes: () => ({
         class: 'document-rich-text',
         role: 'textbox',
         'aria-label': 'Document content',
         'aria-multiline': 'true',
-      },
+        // The browser can blur a focused editor when saving turns off contenteditable.
+        tabindex: (editorRef.current?.options.editable ?? editable) ? '0' : '-1',
+      }),
       handleClick: (view, _pos, event) => preventEditableLinkNavigation(view, event),
       handleDOMEvents: {
         click: preventEditableLinkNavigation,
@@ -95,14 +98,7 @@ export default function RichDocumentEditor({
         files.forEach((file) => uploadImage(file, editorRef.current!, setError));
         return true;
       },
-      handleKeyDown: (_view, event) => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
-          event.preventDefault();
-          onSave();
-          return true;
-        }
-        return false;
-      },
+      handleKeyDown: (_view, event) => handleDocumentSaveShortcut(event, onSave),
     },
     onUpdate: ({ editor: current }) => {
       const value = current.getMarkdown();
@@ -134,6 +130,8 @@ export default function RichDocumentEditor({
             : 'paragraph',
       font: String(context.editor?.getAttributes('documentFont').family ?? 'sans'),
       table: context.editor?.isActive('table') ?? false,
+      undo: context.editor?.can().undo() ?? false,
+      redo: context.editor?.can().redo() ?? false,
     }),
   });
   const insert = (kind: string) => {
@@ -322,10 +320,26 @@ export default function RichDocumentEditor({
                   : []),
               ]}
             />
-            <Button size="sm" variant="ghost" onClick={() => editor?.chain().focus().undo().run()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={!selected?.undo}
+              tabIndex={selected?.undo ? undefined : -1}
+              onClick={() => {
+                if (selected?.undo) editor?.commands.undo();
+              }}
+            >
               Undo
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => editor?.chain().focus().redo().run()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-disabled={!selected?.redo}
+              tabIndex={selected?.redo ? undefined : -1}
+              onClick={() => {
+                if (selected?.redo) editor?.commands.redo();
+              }}
+            >
               Redo
             </Button>
           </>

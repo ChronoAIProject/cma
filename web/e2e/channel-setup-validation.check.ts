@@ -361,7 +361,7 @@ async function exerciseListDeletion(page: Page, label: string) {
   ] as const) {
     await remove(row).focus();
     await page.keyboard.press('Enter');
-    await expect(focus === 0 ? add : remove(focus)).toBeFocused();
+    await expect(focus === 0 ? add : value(focus)).toBeFocused();
     for (const [index, entry] of remaining.entries()) {
       await expect(value(index + 1)).toHaveValue(entry);
     }

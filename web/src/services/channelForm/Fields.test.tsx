@@ -24,9 +24,9 @@ it.each([
     remaining,
   );
   expect(
-    screen.getByRole('button', {
-      name: focus === null ? 'Add Route IDs' : `Remove Route IDs ${focus}`,
-    }),
+    focus === null
+      ? screen.getByRole('button', { name: 'Add Route IDs' })
+      : screen.getByRole('textbox', { name: `Route IDs ${focus}` }),
   ).toHaveFocus();
 });
 

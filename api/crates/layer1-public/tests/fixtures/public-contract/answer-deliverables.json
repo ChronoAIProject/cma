@@ -2,6 +2,34 @@
   "version": 1,
   "cases": [
     {
+      "id": "deliverables-legacy-preparation-required",
+      "operation": "GET /api/v1/agents/{id}/answers/{answer_id}/deliverables",
+      "scenario": "deliverable_preparation_required",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/agents/agt_shared_read/answers/event:12/deliverables",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json",
+          "referrer-policy": "no-referrer",
+          "x-content-type-options": "nosniff"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/answer_preparation_required",
+          "title": "answer_preparation_required",
+          "status": 503,
+          "detail": "This legacy answer requires preparation before its attachments can be read.",
+          "code": "answer_preparation_required"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
       "id": "deliverables-owner-list",
       "operation": "GET /api/v1/agents/{id}/answers/{answer_id}/deliverables",
       "scenario": "deliverable_owner",
