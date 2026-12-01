@@ -47,8 +47,12 @@ async fn real_browser_enablement_survives_cancelled_http_observation_without_res
     );
     let bootstrapped: BootstrapRuntimeResponse =
         receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await);
-    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt(&bootstrap, &bootstrapped)
-        .unwrap();
+    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+        &bootstrap,
+        &bootstrapped,
+        &supervisor.config.home,
+    )
+    .unwrap();
     let workspace = bootstrapped.receipt.default_workspace;
     let open = fenced_v4(
         &supervisor,

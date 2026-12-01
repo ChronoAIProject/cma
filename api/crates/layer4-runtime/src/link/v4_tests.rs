@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 #[cfg(target_os = "linux")]
 use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
 use layer3_adapter::{
-    owner_protocol::*, runtime_bootstrap::validate_bootstrap_receipt, wire::v4::*,
+    owner_protocol::*, runtime_bootstrap::validate_bootstrap_receipt_for_home, wire::v4::*,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
@@ -174,7 +174,7 @@ impl Fixture {
         ))
         .unwrap();
         let response = self.receipt(BOOTSTRAP_RUNTIME_PATH, &request, None).await;
-        validate_bootstrap_receipt(&request, &response).unwrap();
+        validate_bootstrap_receipt_for_home(&request, &response, &self.root.join("home")).unwrap();
         response
     }
 }
