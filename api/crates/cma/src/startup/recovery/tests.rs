@@ -305,11 +305,19 @@ pub(super) mod mongo {
         started: Instant,
     ) -> Duration {
         timeout_at(Clock::from_std(started) + Duration::from_secs(2), async {
+            use tokio::io::AsyncReadExt as _;
+
             loop {
-                assert!(
-                    child.try_wait().unwrap().is_none(),
-                    "execution process exited before readiness"
-                );
+                if let Some(status) = child.try_wait().unwrap() {
+                    let mut stderr = Vec::new();
+                    if let Some(stream) = child.stderr.as_mut() {
+                        stream.read_to_end(&mut stderr).await.unwrap();
+                    }
+                    panic!(
+                        "execution process exited before readiness ({status}): {}",
+                        String::from_utf8_lossy(&stderr)
+                    );
+                }
                 if let Ok(response) = http.get(format!("{origin}{path}")).send().await {
                     if response.status() == StatusCode::OK {
                         assert_eq!(
