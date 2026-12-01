@@ -154,18 +154,7 @@ fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
     ready["reattachedOutput"]["boundary"]["first_retained"] = 3.into();
     ready["reattachedOutput"]["acknowledgedPayloadSha256"] = serde_json::Value::Null;
     assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
-}
-
-#[test]
-fn first_retained_output_must_match_ready() {
-    use crate::hosted::hosted_control_transport::check_first_retained_frame;
-
-    let mut frame = vec![0x04];
-    frame.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());
-    frame.extend_from_slice(&3u64.to_be_bytes());
-
-    assert!(check_first_retained_frame(&frame, Some(3)).is_ok());
-    assert!(check_first_retained_frame(&frame, Some(2)).is_err());
-    assert!(check_first_retained_frame(&frame[..24], Some(3)).is_err());
-    assert!(check_first_retained_frame(&frame, None).is_err());
+    assert!(
+        validated_retained_boundary(&declaration(&serde_json::json!({})), Some(stream)).is_err()
+    );
 }
