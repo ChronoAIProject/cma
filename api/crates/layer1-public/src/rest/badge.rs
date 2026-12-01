@@ -329,7 +329,7 @@ pub(super) fn render_badge(spec: BadgeSpec) -> String {
 <title id="cma-title">{title}</title>
 <style>{style}</style>
 <rect x="0.5" y="0.5" width="{inner_width}" height="31" rx="6" fill="var(--badge-bg)" stroke="var(--badge-border)"/>
-<g shape-rendering="crispEdges" transform="translate(4 4) scale(0.75)">
+<g shape-rendering="crispEdges" transform="translate(4 4) scale(0.6)">
 {CMA_MARK}
 </g>
 <text x="38" y="21" fill="var(--badge-text)" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" font-size="13" font-weight="600" textLength="{text_length}" lengthAdjust="spacingAndGlyphs">{label}</text>
@@ -347,13 +347,13 @@ fn palette_style(theme: Theme, availability: BadgeAvailability) -> &'static str 
     let unavailable = availability == BadgeAvailability::Unavailable;
     match (theme, unavailable) {
         (Theme::Auto, false) => {
-            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d1f964;--badge-mark-edge:#18181b}@media (prefers-color-scheme:dark){:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark-edge:var(--badge-mark)}}"
+            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d3f56a;--badge-mark-edge:#1b1a1f}@media (prefers-color-scheme:dark){:root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f46c;--badge-mark-edge:var(--badge-mark)}}"
         }
         (Theme::Light, false) => {
-            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d1f964;--badge-mark-edge:#18181b}"
+            ":root{--badge-bg:#ffffff;--badge-border:#d0d7de;--badge-text:#1f2328;--badge-mark:#d3f56a;--badge-mark-edge:#1b1a1f}"
         }
         (Theme::Dark, false) => {
-            ":root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f964}"
+            ":root{--badge-bg:#0d1117;--badge-border:#30363d;--badge-text:#f0f6fc;--badge-mark:#d1f46c}"
         }
         (Theme::Auto, true) => {
             ":root{--badge-bg:#f6f8fa;--badge-border:#d8dee4;--badge-text:#6e7781;--badge-mark:#8c959f;--badge-mark-eyes:var(--badge-bg)}@media (prefers-color-scheme:dark){:root{--badge-bg:#21262d;--badge-border:#30363d;--badge-text:#8b949e;--badge-mark:#6e7681}}"

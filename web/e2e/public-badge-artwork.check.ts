@@ -29,7 +29,7 @@ for (const width of [390, 1600]) {
         await expect(badge.locator('path[d^="M71 71 A30 30"]')).toHaveCount(0);
         const outline = badge.locator(`path[d="${silhouette}"]`);
         const dark = theme === 'dark' || (theme === 'auto' && colorScheme === 'dark');
-        await expect(outline).toHaveCSS('fill', dark ? 'rgb(209, 249, 100)' : 'rgb(24, 24, 27)');
+        await expect(outline).toHaveCSS('fill', dark ? 'rgb(209, 244, 108)' : 'rgb(27, 26, 31)');
         await expect(badge.locator('rect').first()).toHaveCSS(
           'fill',
           dark ? 'rgb(13, 17, 23)' : 'rgb(255, 255, 255)',
