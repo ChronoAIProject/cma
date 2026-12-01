@@ -178,12 +178,27 @@ impl MongoSandboxStore {
                     &snapshot,
                     parent_operation.as_ref(),
                 )?;
+                let delivered_conversation_generation = if expected != AgentAccessPhase::Notifying
+                    && next == AgentAccessPhase::Notifying
+                {
+                    Some(
+                        super::lineage::read_current_conversation_generation(
+                            self, &snapshot, session,
+                        )
+                        .await?
+                        .ok_or(AgentAccessError::Conflict)?,
+                    )
+                } else {
+                    progress.delivered_conversation_generation
+                };
                 if next.applying() && self.agent_access_requests.count_documents(doc! {
                     "_id":{"$ne":&record.id},"record.requester.sandbox_id":record.requester.sandbox_id.as_str(),
                     "record.phase":{"$in":APPLYING},
                 }).session(&mut *session).await? > 0 { return Err(AgentAccessError::Conflict.into()); }
                 record.phase = next;
                 record.progress = progress.clone();
+                record.progress.delivered_conversation_generation =
+                    delivered_conversation_generation;
                 if expected == AgentAccessPhase::Reviving && next == AgentAccessPhase::Notifying {
                     // validate_progress proved the exact completed Revive above.
                     record.progress.sandbox_operation_fence =

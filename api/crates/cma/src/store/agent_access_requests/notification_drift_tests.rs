@@ -483,3 +483,131 @@ async fn mongo_notification_ordinary_rotation_remains_retryable() {
     assert!(selected.progress.notification_intent.is_some());
     client.database(&name).drop().await.unwrap();
 }
+
+struct AdvanceFenceOnLookup {
+    store: std::sync::Arc<MongoSandboxStore>,
+    record: AgentAccessRecord,
+    drift: bool,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl layer2_core::sandbox::agent_io::AgentCommandAdmissionAuthority for AdvanceFenceOnLookup {
+    async fn command_admission_authority(
+        &self,
+        _: &layer2_core::resource_access::CallerContext,
+        _: &str,
+        _: &layer2_core::resource_access::ResourceOwner,
+    ) -> Result<AgentAuthorizationRevision, layer2_core::sandbox::agent_io::CommandAuthorizationError>
+    {
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 && self.drift {
+            // Lookup runs after the worker's notification preparation. Fresh
+            // command authorization now sees the newer Sandbox fence.
+            install_new_operation_fence(&self.store, &self.record).await;
+        }
+        let AgentAccessDecision::Approved { authorization, .. } =
+            self.record.decision.as_ref().unwrap()
+        else {
+            panic!("fixture grant is approved");
+        };
+        Ok(authorization.clone())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_worker_uses_prepared_fence_at_command_reservation() {
+    use crate::agent_access_worker::AgentAccessWorker;
+    use crate::auth::{AuthMode, AuthState};
+    use crate::trigger::CmaServiceConnectionBroker;
+    use layer2_core::resource_access::{
+        CallerContext, CredentialContext, CredentialSource, ResourceAccessService, ResourceActor,
+    };
+    use layer2_core::sandbox::agent_io::AgentCommandService;
+    use layer2_core::{Authorization, Caller, Capability};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    for drift in [false, true] {
+        let (client, name, store, record) = hot_notifying_fixture().await;
+        let lease = record.lease.as_ref().unwrap();
+        let prepared = store.prepare_access_notification(lease).await.unwrap();
+        assert!(prepared.progress.notification_intent.is_some());
+        assert_eq!(prepared.progress.sandbox_operation_fence, Some(0));
+        let (agent, sandbox) = store
+            .verify_access_request_lineage(&prepared)
+            .await
+            .unwrap();
+
+        let subject = record.requester.owner.clone();
+        let mode = AuthMode::Trusted {
+            subject: subject.to_string(),
+        };
+        let auth = AuthState::in_memory(mode.clone(), None);
+        let broker = Arc::new(
+            CmaServiceConnectionBroker::from_auth_config(&mode, None, auth.clone()).unwrap(),
+        );
+        let access = Arc::new(ResourceAccessService::new(store.clone(), auth.clone()));
+        let authority = Arc::new(AdvanceFenceOnLookup {
+            store: store.clone(),
+            record: prepared.clone(),
+            drift,
+            calls: AtomicUsize::new(0),
+        });
+        let commands = AgentCommandService::new(store.clone(), access, authority.clone());
+        let worker =
+            AgentAccessWorker::new(store.clone(), auth, broker, commands, lease.holder.clone());
+        let context = CallerContext {
+            caller: Caller::new(
+                subject.clone(),
+                Authorization::new([Capability::UseOwnSandboxes]),
+            ),
+            actor: ResourceActor::Human {
+                subject: subject.clone(),
+            },
+            credential_source: CredentialSource::Retained,
+            credential: CredentialContext {
+                issuer: "synthetic".into(),
+                subject,
+                credential_id: "notification-worker-fixture".into(),
+            },
+            memberships: Vec::new(),
+        };
+
+        worker
+            .notify(&prepared, &context, "fixture-caller", &agent, &sandbox)
+            .await
+            .unwrap();
+        assert_eq!(authority.calls.load(Ordering::SeqCst), 2);
+        let result = store
+            .agent_access_request(&record.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.notification_key(), prepared.notification_key());
+        assert_eq!(
+            store.agent_commands.count_documents(doc! {}).await.unwrap(),
+            u64::from(!drift)
+        );
+        if drift {
+            assert_eq!(result.phase, AgentAccessPhase::Failed);
+            assert_eq!(
+                result.error.as_deref(),
+                Some("agent_notification_runtime_changed")
+            );
+            assert!(result.lease.is_none());
+            assert!(result.progress.notification_command_id.is_none());
+        } else {
+            assert_eq!(result.phase, AgentAccessPhase::Notifying);
+            let id = result.progress.notification_command_id.as_ref().unwrap();
+            let command = store.get_command(id).await.unwrap().unwrap();
+            assert_eq!(
+                command.receipt.envelope.command,
+                prepared.notification_command().unwrap()
+            );
+        }
+        client.database(&name).drop().await.unwrap();
+    }
+}
