@@ -2,7 +2,7 @@ use super::*;
 use crate::store::agent_log_segments::mongo_tests::fixtures;
 use layer2_core::sandbox::{
     store::{AgentRuntimeLineage, AgentStopReceipt},
-    WorktreeStatus,
+    AgentStatus, WorktreeStatus,
 };
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, ReopenAgent, Reopened, RestartAgentPayload, RestartAgentReceipt,
@@ -37,6 +37,8 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
         .take_over("replacement-member".into(), initial_restart.lease_until_ms)
         .unwrap();
     assert!(lease.op_fence > lease.originating_fence());
+    agent.status = AgentStatus::Restarting;
+    agent.hydrate_operation_lease(Some(lease.clone()));
     let runtime = RuntimeIdentity {
         sandbox_id: agent.sandbox_id.to_string(),
         generation: 1,
@@ -140,6 +142,11 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
         row
     };
     assert!(dispatch.matches(&agent, &lease));
+    assert_eq!(
+        crate::store::agents::read_agent(&stored_row(&dispatch, &acceptance, &predecessor))
+            .unwrap(),
+        agent
+    );
     assert_eq!(
         read_relay_predecessor(
             &stored_row(&dispatch, &acceptance, &predecessor),
