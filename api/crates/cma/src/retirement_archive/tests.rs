@@ -4,6 +4,40 @@ use std::{collections::BTreeMap, sync::Mutex};
 #[path = "socket_tests.rs"]
 mod sockets;
 pub(crate) const OP: &str = "de98646f-1234-4234-8234-0123456789ab";
+
+#[tokio::test]
+async fn d5_retirement_archive_rejects_retired_writes_before_db_or_custody_access() {
+    let temp = Temp::new();
+    let invocation = temp.write(
+        "invocation.json",
+        &serde_json::to_vec(&serde_json::json!({
+            "enabled": true,
+            "request_file": temp.0.join("missing-request.json"),
+            "output_file": temp.0.join("output.json"),
+            "custody": {
+                "bucket": "fixture",
+                "create_token_file": temp.0.join("missing-writer-token"),
+                "verify_token_file": temp.0.join("missing-reader-token")
+            }
+        }))
+        .unwrap(),
+    );
+
+    for action in ["hold", "capture", "restore-check"] {
+        assert_eq!(
+            command(&[
+                "--retirement-archive".to_owned(),
+                action.to_owned(),
+                invocation.to_str().unwrap().to_owned(),
+            ])
+            .await,
+            Err(REFUSED),
+            "retired operation {action} must be refused"
+        );
+    }
+    assert!(!temp.0.join("output.json").exists());
+}
+
 #[derive(Default)]
 pub(crate) struct Custody(pub Mutex<BTreeMap<String, Vec<u8>>>);
 #[async_trait::async_trait]

@@ -170,6 +170,53 @@ async fn socket_restore_verification_retains_the_original_manifest_and_complete_
 }
 
 #[tokio::test]
+async fn d5_retirement_archive_historical_readback_does_not_reactivate_debts() {
+    let fixture = fixture().await;
+    let outbox = cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+    let before = fixture.custody.inner.0.lock().unwrap().clone();
+    let destination = fixture.temp.0.join("history");
+    verify::restore(
+        &fixture.custody,
+        &fixture.receipt,
+        &fixture.request,
+        &fixture.bytes,
+        &destination,
+    )
+    .await
+    .unwrap();
+    assert!(!destination
+        .join("database")
+        .join(format!("{outbox}.bson"))
+        .exists());
+    assert_eq!(*fixture.custody.inner.0.lock().unwrap(), before);
+
+    let mut altered = fixture.manifest;
+    altered.database.push(DatabaseRecord {
+        collection: outbox.into(),
+        documents: 0,
+        bytes: 0,
+        sha256: digest(&[]),
+        objects: vec![],
+    });
+    let receipt = fixture
+        .custody
+        .retain(OP, serde_json::to_vec(&altered).unwrap())
+        .await
+        .unwrap();
+    let refused = fixture.temp.0.join("refused-history");
+    assert!(verify::restore(
+        &fixture.custody,
+        &receipt,
+        &fixture.request,
+        &fixture.bytes,
+        &refused,
+    )
+    .await
+    .is_err());
+    assert!(!refused.exists());
+}
+
+#[tokio::test]
 async fn socket_placement_and_final_census_failures_never_return_verification() {
     for remove in [false, true] {
         let fixture = fixture().await;

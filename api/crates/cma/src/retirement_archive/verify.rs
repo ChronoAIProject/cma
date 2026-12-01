@@ -1,15 +1,23 @@
 use super::*;
 use layer3_adapter::{
     archive_source::{Kind, RestoreTree},
-    permanent_custody::{digest, ObjectReceipt, PermanentCustody},
+    permanent_custody::{digest, GcsCustody, ObjectReceipt, PermanentCustody},
 };
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+pub(crate) fn historical_custody(
+    bucket: String,
+    operation: String,
+    verifier_file: PathBuf,
+) -> Result<GcsCustody> {
+    GcsCustody::new(bucket, operation, None, verifier_file)
+}
 
 pub(crate) async fn load(
     custody: &dyn PermanentCustody,
