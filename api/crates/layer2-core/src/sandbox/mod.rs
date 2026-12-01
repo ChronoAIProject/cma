@@ -428,7 +428,7 @@ pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,
 };
-pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
+pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
 pub use worktree::Worktree;
 pub use {error::SandboxModelError, execution::ProvisioningExecution};
 pub use {pending_approvals::PendingAgentApprovals, provision::*};
