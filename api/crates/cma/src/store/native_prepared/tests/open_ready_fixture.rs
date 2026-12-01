@@ -92,7 +92,11 @@ async fn admit_hierarchy(
         panic!("fresh workspace")
     };
     let previous = parent.revision;
-    parent.status = SandboxStatus::Installing;
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
+    parent.lifecycle.home = record.payload.home.clone();
+    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
+    parent.credential.reaches = record.payload.plan.reaches.clone();
+    parent.work.execution = Some(record.payload.plan.execution);
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     workspace.status = WorkspaceStatus::Ready;
@@ -107,11 +111,7 @@ async fn admit_hierarchy(
     parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.lifecycle.home = record.payload.home.clone();
-    parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-    parent.credential.reaches = record.payload.plan.reaches.clone();
-    parent.work.execution = Some(record.payload.plan.execution);
-    parent.work.step = SandboxWorkStep::WaitForCredentialRotation;
+    parent.work.schedule(SandboxWorkStep::None, NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     let mut input = crate::store::agent_access_fixtures::admission(&workspace, "prepared");
