@@ -42,11 +42,11 @@ pub(super) async fn serve(
         Some(&dependency),
         observe(
             "composition",
-            StartupComposition::build(
+            Box::pin(StartupComposition::build(
                 config,
                 #[cfg(feature = "qualification-hooks")]
                 qualification.as_ref().map(|(_, registry)| registry.clone()),
-            ),
+            )),
             |_| None,
         ),
     );
