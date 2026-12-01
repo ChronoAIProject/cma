@@ -438,26 +438,24 @@ pub(super) async fn apply(
         predicate.clone(),
     )
     .map_err(ApplyError::Domain)?;
+    use super::launch_repair_receipt::{LaunchRepairReceipt, CLEARED_FIELDS};
     let repair_receipt = if repair.is_some() {
-        Some(
-            super::readback::qualify_launch_workspace(
-                store,
-                session,
-                &aggregate,
-                &current,
-                sandbox,
-                &mut fields,
-            )
-            .await?,
+        super::readback::qualify_launch_workspace(
+            store,
+            session,
+            &aggregate,
+            &current,
+            sandbox,
+            &mut fields,
         )
+        .await?;
+        Some(LaunchRepairReceipt::capture(&fields)?)
     } else {
         None
     };
     let mut update = crate::store::work_lease_update::replacement(fields);
     if repair_receipt.is_some() {
-        update.push(doc! { "$unset": [
-            "op_retry_at_ms", "op_rollback_cause", "op_committed_phase", "op_terminal_result",
-        ] });
+        update.push(doc! { "$unset": CLEARED_FIELDS.to_vec() });
     }
     let advanced = store
         .sandboxes
@@ -471,9 +469,12 @@ pub(super) async fn apply(
     if advanced.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    if repair_receipt.is_some() {
-        store.put_launch_repair_mint_guard(session, sandbox).await?;
-    }
+    let repair_receipt = match repair_receipt {
+        Some(receipt) => {
+            Some(receipt.with_guard(store.put_launch_repair_mint_guard(session, sandbox).await?))
+        }
+        None => None,
+    };
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq,

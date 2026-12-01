@@ -6,7 +6,7 @@ use layer2_core::sandbox::Sandbox;
 use layer2_core::{DeterministicKeyTree, WorkspaceId};
 use mongodb::bson::{self, Bson, Document};
 
-const LAUNCH_WORKSPACE_PIN: &str = "op_create_workspace";
+pub(super) const LAUNCH_WORKSPACE_PIN: &str = "op_create_workspace";
 
 pub(super) fn launch_repair_epoch(
     stored: Option<&Bson>,
@@ -25,8 +25,8 @@ pub(super) fn launch_repair_epoch(
     previous.checked_add(1).ok_or(SandboxStoreError::Conflict)
 }
 
-const LAUNCH_WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
-const LAUNCH_ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
+pub(super) const LAUNCH_WORKSPACE_LINEAGE: &str = "op_create_workspace_lineage";
+pub(super) const LAUNCH_ADDITIONAL_WORKSPACES: &str = "op_create_additional_workspaces";
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -69,7 +69,7 @@ pub(super) async fn qualify_launch_workspace(
     current: &Sandbox,
     next: &Sandbox,
     fields: &mut Document,
-) -> Result<Document, ApplyError> {
+) -> Result<(), ApplyError> {
     let predecessor = current.operation_lease();
     let successor = next.operation_lease().ok_or_else(workspace_conflict)?;
     // B2's initial cold admission owns the default ID throughout Launch repair.
@@ -181,18 +181,12 @@ pub(super) async fn qualify_launch_workspace(
     {
         return Err(workspace_conflict());
     }
-    let receipt = doc! {
+    fields.extend(doc! {
         LAUNCH_WORKSPACE_PIN: bson::serialize_to_document(&pin).map_err(workspace_corrupt)?,
         LAUNCH_WORKSPACE_LINEAGE: bson::serialize_to_document(&lineage).map_err(workspace_corrupt)?,
         LAUNCH_ADDITIONAL_WORKSPACES: bson::serialize_to_bson(&reservations).map_err(workspace_corrupt)?,
-        "op_lease": fields.get("op_lease").cloned().ok_or_else(workspace_conflict)?,
-        "owner_epoch": fields.get("owner_epoch").cloned().ok_or_else(workspace_conflict)?,
-        "runtime_generation": fields.get("runtime_generation").cloned().ok_or_else(workspace_conflict)?,
-        "op_quiescence_target": fields.get("op_quiescence_target").cloned().ok_or_else(workspace_conflict)?,
-        "op_attempt": fields.get("op_attempt").cloned().ok_or_else(workspace_conflict)?,
-    };
-    fields.extend(receipt.clone());
-    Ok(receipt)
+    });
+    Ok(())
 }
 
 pub(super) fn launch_repair_target(
@@ -420,18 +414,22 @@ pub(super) async fn reconcile(
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
             Receipt::SaveSandbox(event, revival, repair),
         ) => {
-            let mut predicate = repair.clone().unwrap_or_default();
-            predicate.insert("_id", sandbox.id.as_str());
-            let stored = store
+            let row = store
                 .sandboxes
-                .find_one(predicate)
+                .find_one(doc! { "_id": sandbox.id.as_str() })
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut session)
                 .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read_sandbox)
-                .transpose()?;
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            if let Some(repair) = repair {
+                if !repair
+                    .matches(store, &mut session, row.as_ref(), sandbox)
+                    .await?
+                {
+                    return Ok(false);
+                }
+            }
+            let stored = row.as_ref().map(read_sandbox).transpose()?;
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?
                     && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), sandbox)
