@@ -1,5 +1,6 @@
 //! Explicit test selection; production format selection is a separate boundary.
 use super::*;
+use crate::install::InstallIntent;
 use crate::mutation_journal::Operation;
 use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use layer3_adapter::{
@@ -37,7 +38,7 @@ async fn indexed(config: &RuntimeConfig, pages: u32) -> (Arc<Supervisor>, Arc<Le
     if create {
         crate::install::run(
             config,
-            &InstallRequest::new("install-indexed-test", Vec::new()),
+            &InstallIntent::new("install-indexed-test", Vec::new()),
         )
         .await
         .unwrap();

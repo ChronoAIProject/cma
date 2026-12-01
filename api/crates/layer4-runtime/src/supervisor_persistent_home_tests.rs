@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::install::InstallIntent;
 use layer3_adapter::runtime_bootstrap::{
     validate_bootstrap_receipt, validate_reopen_batch_receipt,
 };
@@ -13,8 +14,8 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    CredentialFrame, InstallRequest, RuntimeCredential, RuntimeStatus, RuntimeStatusRequest,
-    WorkspaceRequest, WorkspaceSource,
+    CredentialFrame, RuntimeCredential, RuntimeStatus, RuntimeStatusRequest, WorkspaceRequest,
+    WorkspaceSource,
 };
 
 use super::indexed_tests::fixture::{
@@ -331,7 +332,7 @@ async fn invalid_reopen_request_cannot_publish_credential_or_touch_foreign_files
 async fn observation_does_not_wait_for_operation_gate_or_recover_journals() {
     let fixture = Fixture::new();
     let supervisor = fixture.supervisor();
-    let install = InstallRequest::new("interrupted-install", vec![]);
+    let install = InstallIntent::new("interrupted-install", vec![]);
     let record = crate::install_state::InstallRecord::started(&fixture.config, &install);
     assert!(crate::install_state::write_initial(&fixture.config, &record).unwrap());
     let workspace_journal = fixture.config.state_root.join("workspace-operations");
@@ -397,7 +398,7 @@ fn missing_mounted_home_is_never_recreated_as_an_empty_directory() {
 async fn durable_installation_recovers_while_credential_authority_remains_boot_local() {
     let fixture = Fixture::new();
     let supervisor = fixture.supervisor();
-    let install = InstallRequest::new(
+    let install = InstallIntent::new(
         "published-install",
         vec!["printf 'installed\n' >> install-count".into()],
     );
