@@ -30,10 +30,13 @@ pub(super) async fn route(
 
 async fn route_request(
     relay: Arc<Relay>,
-    request: Request,
+    mut request: Request,
     next: Next,
     settings: bool,
 ) -> Response {
+    if let Some(ingress::RefusedBody(observer)) = request.extensions().get() {
+        return capacity::refused(*observer);
+    }
     if relay.observation.get().is_some() && observation::eligible(&request) {
         return observation::route(&relay, request, next).await;
     }
@@ -112,12 +115,7 @@ async fn route_request(
             body_limit = exact.min(body_limit as u64) as usize;
         }
     }
-    let budget = if class == capacity::Class::Control {
-        &relay.control_body_budget
-    } else {
-        &relay.body_budget
-    };
-    let Ok(_body_budget) = budget.clone().try_acquire_many_owned(body_limit as u32) else {
+    let Ok(_body_budget) = ingress::take_body_budget(&relay, &mut request, body_limit) else {
         metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "body_budget").increment(1);
         return peer_live_refusal(
             diagnostic.as_ref(),

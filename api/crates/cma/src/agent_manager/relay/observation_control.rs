@@ -2,16 +2,34 @@
 use super::*;
 
 pub(super) fn approval_reply(request: &Request, body: &[u8]) -> bool {
-    request.method() == Method::POST
-        && request.uri().path() == "/api/v1/agui/run"
-        && serde_json::from_slice::<serde_json::Value>(body)
-            .ok()
-            .and_then(|body| {
-                body.get("resume")
-                    .and_then(|value| value.as_array())
-                    .cloned()
-            })
-            .is_some_and(|resume| !resume.is_empty())
+    capacity::mixed_run(request.uri().path(), request.method())
+        && serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|body| {
+            body.get("resume")
+                .and_then(|value| value.as_array())
+                .is_some_and(|resume| !resume.is_empty())
+        })
+}
+
+pub(super) fn retain_body(
+    relay: &Relay,
+    request: &Request,
+    approval: bool,
+    size: usize,
+    intake: Arc<tokio::sync::OwnedSemaphorePermit>,
+) -> Result<Arc<tokio::sync::OwnedSemaphorePermit>, ()> {
+    if !capacity::mixed_run(request.uri().path(), request.method()) {
+        return Ok(intake);
+    }
+    let budget = if approval {
+        &relay.control_body_budget
+    } else {
+        &relay.body_budget
+    };
+    budget
+        .clone()
+        .try_acquire_many_owned(size as u32)
+        .map(Arc::new)
+        .map_err(|_| ())
 }
 
 pub(super) async fn durable(next: Next, request: Request) -> Response {

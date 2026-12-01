@@ -25,14 +25,14 @@ pub(super) async fn servers(f: &Fixture) -> Vec<Server> {
     servers_mode(f, true).await
 }
 pub(super) async fn servers_mode(f: &Fixture, enabled: bool) -> Vec<Server> {
-    servers_with_capacity(f, enabled, Default::default()).await
+    start_servers(f, enabled, enabled, Default::default(), None, None).await
 }
 pub(super) async fn servers_with_capacity(
     f: &Fixture,
-    enabled: bool,
     capacity: crate::config::RelayCapacityConfig,
+    run: super::observation_capacity::RunBarrier,
 ) -> Vec<Server> {
-    start_servers(f, enabled, enabled, capacity, None, None).await
+    start_servers(f, true, true, capacity, Some(PollBarrier::Run(run)), None).await
 }
 
 pub(super) async fn traced_servers(f: &Fixture, dispatch: tracing::Dispatch) -> Vec<Server> {
@@ -77,6 +77,7 @@ pub(super) async fn response_budget_servers(
 enum PollBarrier {
     AgentEvents(watch::Receiver<bool>),
     ResponseReplay(watch::Receiver<bool>),
+    Run(super::observation_capacity::RunBarrier),
 }
 
 async fn start_servers(
@@ -188,7 +189,10 @@ async fn start_servers(
                 .with_updates(updates.clone())
                 .with_event_wake(false, Duration::from_secs(1)),
         );
-        let agui = super::agui_budget_tests::app_with_reads(f, reads.clone(), updates.clone());
+        let mut agui = super::agui_budget_tests::app_with_reads(f, reads.clone(), updates.clone());
+        if let Some(PollBarrier::Run(barrier)) = &idle_start {
+            agui = barrier.layer(agui, index);
+        }
         let mut events = v2.merge(agui).route(
             "/api/v1/agents/{agent}/files/observer-isolation",
             axum::routing::get(|| async {
@@ -211,6 +215,13 @@ async fn start_servers(
             ));
         }
         let router = relay.authenticated_routes(events.merge(responses), replica_auth);
+        let router = if matches!(&idle_start, Some(PollBarrier::Run(_))) {
+            crate::with_request_context(
+                crate::agent_manager::relay::tests::with_fixture_ingress_audit(router, &relay),
+            )
+        } else {
+            router
+        };
         let router = if let Some(dispatch) = dispatch.clone() {
             use tracing::instrument::WithSubscriber;
             router.layer(axum::middleware::from_fn(

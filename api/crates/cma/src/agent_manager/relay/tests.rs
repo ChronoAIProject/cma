@@ -24,9 +24,9 @@ pub(crate) use cluster_fixture::{
 };
 use cluster_fixture::{cluster_with_capacity, cluster_with_middleware};
 use tokio::task::JoinHandle;
-pub(crate) use transport_auth::install_fixture_policy;
 pub(in crate::agent_manager::relay) use transport_auth::poke_contracts;
 use transport_auth::test_auth;
+pub(crate) use transport_auth::{install_fixture_policy, with_fixture_ingress_audit};
 
 /// A canonical request ID, which the request context preserves end to end.
 const SAME_REQUEST: &str = "00000000-0000-4000-8000-000000000001";

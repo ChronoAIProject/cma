@@ -24,6 +24,22 @@ pub(super) fn class(path: &str, method: &axum::http::Method) -> Class {
         Class::Ordinary
     }
 }
+pub(super) fn mixed_run(path: &str, method: &axum::http::Method) -> bool {
+    *method == axum::http::Method::POST && path == "/api/v1/agui/run"
+}
+
+impl Relay {
+    pub(super) fn body_intake(&self, path: &str, method: &axum::http::Method) -> &Arc<Semaphore> {
+        if mixed_run(path, method) {
+            &self.run_classification_budget
+        } else if class(path, method) == Class::Control {
+            &self.control_body_budget
+        } else {
+            &self.body_budget
+        }
+    }
+}
+
 pub(super) fn local_stop(path: &str, method: &axum::http::Method) -> bool {
     *method == axum::http::Method::POST
         && path
@@ -109,8 +125,23 @@ impl Relay {
     pub(crate) fn hold_fixture_ordinary_body_budget(&self) -> OwnedSemaphorePermit {
         self.body_budget
             .clone()
+            .try_acquire_many_owned(self.body_budget.available_permits() as u32)
+            .unwrap()
+    }
+
+    pub(crate) fn hold_fixture_control_body_budget(&self) -> OwnedSemaphorePermit {
+        self.control_body_budget
+            .clone()
             .try_acquire_many_owned(MAX_BUFFERED_BODY_BYTES as u32)
             .unwrap()
+    }
+
+    pub(crate) fn fixture_body_capacity(&self) -> [usize; 3] {
+        [
+            self.body_budget.available_permits(),
+            self.control_body_budget.available_permits(),
+            self.run_classification_budget.available_permits(),
+        ]
     }
 
     pub(crate) fn available_test_ordinary_slots(&self) -> usize {

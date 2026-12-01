@@ -60,6 +60,47 @@ pub(crate) fn install_fixture_policy(relay: &Relay, subject: layer2_core::Subjec
         .is_ok());
 }
 
+pub(crate) fn with_fixture_ingress_audit(router: Router, relay: &Arc<Relay>) -> Router {
+    use crate::activity::{
+        ingress::{audit, Admission},
+        ActivityRecorder,
+    };
+    use layer2_core::{
+        ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Page, StoreError,
+    };
+
+    struct AuditStore;
+    #[async_trait::async_trait]
+    impl ActivityStore for AuditStore {
+        async fn append(&self, _: &ActivityRecord) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn identify_attempt(&self, _: &ActivityRecord) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn finish_attempt(
+            &self,
+            _: &layer2_core::ActivityId,
+            _: &layer2_core::ActivityOutcome,
+            _: u16,
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+            Ok(Page::new(Vec::new(), None))
+        }
+    }
+
+    let recorder = ActivityRecorder::new(ActivityService::new(Arc::new(AuditStore)));
+    router.layer(axum::middleware::from_fn_with_state(
+        Admission::new(&recorder, Some(relay)),
+        audit,
+    ))
+}
+
 pub(in crate::agent_manager::relay) mod poke_contracts {
     use super::*;
     use crate::agent_manager::relay::poke::{recipient, Hint, PATH};

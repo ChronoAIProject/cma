@@ -30,7 +30,7 @@ pub(super) async fn cluster_with_middleware(
     wrap: impl Fn(Router) -> Router,
 ) -> (Arc<MemoryOwnershipStore>, Vec<Instance>) {
     let store = Arc::new(MemoryOwnershipStore::default());
-    let instances = spawn_cluster(count, capacity, wrap, || store.client()).await;
+    let instances = spawn_cluster(count, capacity, false, wrap, || store.client()).await;
     (store, instances)
 }
 
@@ -39,12 +39,22 @@ pub(crate) async fn cluster_with_store(
     store: Arc<dyn OwnershipStore>,
     wrap: impl Fn(Router) -> Router,
 ) -> Vec<Instance> {
-    spawn_cluster(count, Default::default(), wrap, || store.clone()).await
+    spawn_cluster(count, Default::default(), false, wrap, || store.clone()).await
+}
+
+pub(super) async fn audited_cluster(
+    count: usize,
+    capacity: crate::config::RelayCapacityConfig,
+) -> (Arc<MemoryOwnershipStore>, Vec<Instance>) {
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let instances = spawn_cluster(count, capacity, true, |router| router, || store.client()).await;
+    (store, instances)
 }
 
 async fn spawn_cluster(
     count: usize,
     capacity: crate::config::RelayCapacityConfig,
+    audited: bool,
     wrap: impl Fn(Router) -> Router,
     store: impl Fn() -> Arc<dyn OwnershipStore>,
 ) -> Vec<Instance> {
@@ -110,12 +120,15 @@ async fn spawn_cluster(
                 )
                 .route(
                     "/api/v2/agents/{agent}/responses/{response}/queued-cancellation",
-                    axum::routing::post(|charged: Option<axum::Extension<ChargedQueuedCancellation>>, body: axum::body::Bytes| async move {
+                    axum::routing::post(|axum::extract::Path((_, response)): axum::extract::Path<(String, String)>, charged: Option<axum::Extension<ChargedQueuedCancellation>>, body: axum::body::Bytes| async move {
+                        if response == "resp_unclaimed" {
+                            return StatusCode::NO_CONTENT.into_response();
+                        }
                         if charged.is_some() {
                             assert_eq!(body.as_ref(), b"{}");
                             fixture_control_body()
                         } else {
-                            let mut response = StatusCode::CONFLICT.into_response();
+                            let mut response = StatusCode::SERVICE_UNAVAILABLE.into_response();
                             response.extensions_mut().insert(layer1_public::responses::v2::QueuedCancellationNeedsOwner);
                             response
                         }
@@ -135,6 +148,11 @@ async fn spawn_cluster(
         ).layer(axum::middleware::from_fn(test_auth));
         // Production serves the relay behind the request context, which
         // normalizes or assigns the signed request ID before verification.
+        let router = if audited {
+            with_fixture_ingress_audit(router, &relay)
+        } else {
+            router
+        };
         let router = crate::with_request_context(wrap(router));
         let server = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();

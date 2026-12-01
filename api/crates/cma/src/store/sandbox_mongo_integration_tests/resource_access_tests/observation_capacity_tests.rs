@@ -1,5 +1,50 @@
 use super::*;
 use layer2_core::sandbox::agent_observation::observation_scope;
+use tokio::sync::{watch, Notify};
+
+const HELD_RUN: &str = "fixture-hold-ordinary-run";
+const RUN_REPLICA: &str = "x-fixture-run-replica";
+
+#[derive(Clone)]
+pub(super) struct RunBarrier {
+    entered: Arc<Notify>,
+    release: watch::Receiver<bool>,
+}
+
+impl RunBarrier {
+    pub(super) fn layer(&self, router: axum::Router, index: usize) -> axum::Router {
+        use axum::{extract::Request, middleware::Next};
+
+        let barrier = self.clone();
+        router.layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let mut barrier = barrier.clone();
+                async move {
+                    if request.uri().path() != "/api/v1/agui/run" {
+                        return next.run(request).await;
+                    }
+                    if request
+                        .headers()
+                        .get("idempotency-key")
+                        .is_some_and(|key| key == HELD_RUN)
+                    {
+                        barrier.entered.notify_one();
+                        barrier
+                            .release
+                            .wait_for(|released| *released)
+                            .await
+                            .unwrap();
+                    }
+                    let mut response = next.run(request).await;
+                    response
+                        .headers_mut()
+                        .insert(RUN_REPLICA, index.to_string().parse().unwrap());
+                    response
+                }
+            },
+        ))
+    }
+}
 
 pub(super) async fn available(replicas: &[Server], expected: &[usize]) {
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -23,13 +68,18 @@ pub(super) async fn available(replicas: &[Server], expected: &[usize]) {
 async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
     let mut f = Fixture::semantic(100).await;
     agents(&mut f, false, false).await;
+    let entered = Arc::new(Notify::new());
+    let (release, released) = watch::channel(false);
     let replicas = servers_with_capacity(
         &f,
-        true,
         crate::config::RelayCapacityConfig {
-            observer_limit: 1,
+            observer_limit: 2,
             ordinary_limit: 1,
             ..Default::default()
+        },
+        RunBarrier {
+            entered: entered.clone(),
+            release: released,
         },
     )
     .await;
@@ -56,8 +106,8 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
     };
     let local = request(owner).send().await.unwrap();
     assert_eq!(local.status(), reqwest::StatusCode::OK);
-    let mut expected = [1, 1];
-    expected[owner] = 0;
+    let mut expected = [2, 2];
+    expected[owner] = 1;
     available(&replicas, &expected).await;
 
     // The local hint subscription is immediately ready and consumes no second
@@ -77,6 +127,30 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
         drop(live);
     }
     available(&replicas, &expected).await;
+    let run = |index: usize| {
+        client
+            .post(format!("{}/api/v1/agui/run", replicas[index].address))
+            .bearer_auth(format!("observer:{}", f.agent.owner))
+            .header("content-type", "application/json")
+    };
+    let run_body =
+        serde_json::json!({"threadId":f.agent.id,"messages":[{"role":"user","content":"hold"}]})
+            .to_string();
+    let baseline = replicas[owner].relay.fixture_body_capacity();
+    let held = tokio::spawn(
+        run(owner)
+            .header("idempotency-key", HELD_RUN)
+            .body(run_body.clone())
+            .send(),
+    );
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        replicas[owner].relay.fixture_body_capacity(),
+        [baseline[0] - run_body.len(), baseline[1], baseline[2]]
+    );
+    expected[owner] = 0;
     for index in [owner, peer] {
         let refused = request(index).send().await.unwrap();
         assert_eq!(refused.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
@@ -110,20 +184,43 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
         .iter()
         .map(|replica| replica.relay.hold_fixture_ordinary_body_budget())
         .collect();
+    let approval = |index: usize| {
+        run(index).json(&serde_json::json!({"threadId":f.agent.id,"resume":[{"interruptId":"one"},{"interruptId":"two"}]}))
+    };
     for index in [owner, peer] {
-        let control = client
-        .post(format!("{}/api/v1/agui/run", replicas[index].address))
-        .bearer_auth(format!("observer:{}", f.agent.owner))
-        .json(&serde_json::json!({"threadId":f.agent.id,"resume":[{"interruptId":"one"},{"interruptId":"two"}]}))
-        .send().await.unwrap();
-        assert_eq!(control.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(control
-            .text()
-            .await
-            .unwrap()
-            .contains("invalid_run_request"));
+        let refusal = run(index).body(run_body.clone()).send().await.unwrap();
+        assert_body_refusal(refusal, "relay_observer_capacity_exhausted").await;
+        assert_approval_validator(approval(index).send().await.unwrap(), owner).await;
+        let valid = run(index)
+            .json(&serde_json::json!({
+                "threadId": f.agent.id,
+                "resume": [{"interruptId": "fixture-interrupt", "status": "resolved", "payload": {"decision": "allow"}}],
+            }))
+            .send().await.unwrap();
+        assert_eq!(
+            valid.headers()[RUN_REPLICA].to_str().unwrap(),
+            owner.to_string()
+        );
+        // This observation fixture has no AG-UI command executor.
+        assert_eq!(valid.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            valid.json::<serde_json::Value>().await.unwrap()["code"],
+            "instance_service_unavailable"
+        );
     }
+    let control_pressure = replicas[owner].relay.hold_fixture_control_body_budget();
+    for index in [owner, peer] {
+        let refusal = approval(index).send().await.unwrap();
+        assert_body_refusal(refusal, "relay_capacity_exhausted").await;
+    }
+    drop(control_pressure);
+    assert_approval_validator(approval(peer).send().await.unwrap(), owner).await;
     drop(body_pressure);
+    release.send(true).unwrap();
+    drop(held.await.unwrap().unwrap());
+    expected[owner] = 1;
+    available(&replicas, &expected).await;
+    assert_eq!(replicas[owner].relay.fixture_body_capacity(), baseline);
     assert!(replicas
         .iter()
         .all(|replica| replica.relay.available_test_ordinary_slots() == 0));
@@ -140,12 +237,12 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
     .unwrap();
     available(&replicas, &expected).await;
     drop(local);
-    available(&replicas, &[1, 1]).await;
+    available(&replicas, &[2, 2]).await;
     let remote = request(peer).send().await.unwrap();
     assert_eq!(remote.status(), reqwest::StatusCode::OK);
-    available(&replicas, &[0, 0]).await;
-    drop(remote);
     available(&replicas, &[1, 1]).await;
+    drop(remote);
+    available(&replicas, &[2, 2]).await;
     assert_eq!(
         f.client
             .database(&f.name)
@@ -158,6 +255,29 @@ async fn observer_pool_exhaustion_preserves_control_and_ordinary_ingress() {
     );
     drop(replicas);
     f.close().await;
+}
+
+async fn assert_body_refusal(response: reqwest::Response, code: &str) {
+    assert_eq!(response.status(), reqwest::StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["retry-after"], "1");
+    assert!(!response.headers().contains_key(RUN_REPLICA));
+    assert_eq!(
+        response.json::<serde_json::Value>().await.unwrap()["code"],
+        code
+    );
+}
+
+async fn assert_approval_validator(response: reqwest::Response, owner: usize) {
+    assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        response.headers()[RUN_REPLICA].to_str().unwrap(),
+        owner.to_string()
+    );
+    assert!(response
+        .text()
+        .await
+        .unwrap()
+        .contains("invalid_run_request"));
 }
 
 #[tokio::test]

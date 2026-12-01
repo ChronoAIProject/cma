@@ -66,6 +66,7 @@ pub(crate) struct Relay {
     poke_wake: std::sync::OnceLock<WakeAfterCommit>,
     body_budget: Arc<Semaphore>,
     control_body_budget: Arc<Semaphore>,
+    run_classification_budget: Arc<Semaphore>,
     generation_tasks: crate::agent_lifecycle::LifecycleDrain,
 }
 
@@ -110,6 +111,7 @@ impl Relay {
             generation_tasks: crate::agent_lifecycle::LifecycleDrain::new(capacity.observer_limit),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
             control_body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
+            run_classification_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES / 4)),
         }))
     }
 

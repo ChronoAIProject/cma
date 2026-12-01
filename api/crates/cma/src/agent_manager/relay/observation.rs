@@ -169,7 +169,7 @@ fn agent(request: &Request, body: &[u8]) -> Result<AgentId, ()> {
     Ok(AgentId(id))
 }
 
-pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Response {
+pub(super) async fn route(relay: &Relay, mut request: Request, next: Next) -> Response {
     // The dispatcher admits only eligible observation routes here.
     let path = request.uri().path();
     let responses_v2 = path.starts_with("/api/v2/responses") || path.ends_with("/responses");
@@ -188,14 +188,9 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     } else {
         crate::REQUEST_BODY_LIMIT_BYTES
     };
-    // The run route can contain an Approval, which is classified after decoding.
-    let intake = if request.method() == Method::POST && path == "/api/v1/agui/run" {
-        &relay.control_body_budget
-    } else {
-        &relay.body_budget
-    };
-    let Ok(_budget) = intake.clone().try_acquire_many_owned(limit as u32) else {
-        return trace::refuse(trace.as_ref(), Decision::BodyBudget, None, None);
+    let mixed = capacity::mixed_run(path, request.method());
+    let Ok(classifying) = ingress::take_body_budget(relay, &mut request, limit) else {
+        return trace::body_capacity(trace.as_ref(), !mixed);
     };
     let (parts, body) = request.into_parts();
     let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, limit)).await {
@@ -204,8 +199,12 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     let snapshot_fallback = public_response_snapshot(&request);
-    let control_fallback =
-        request.headers().get(PROOF).is_none() && control::approval_reply(&request, &bytes);
+    let approval = control::approval_reply(&request, &bytes);
+    let control_fallback = request.headers().get(PROOF).is_none() && approval;
+    let Ok(body_budget) = control::retain_body(relay, &request, approval, bytes.len(), classifying)
+    else {
+        return trace::body_capacity(trace.as_ref(), !approval);
+    };
     let Some(context) = request.extensions().get::<CallerContext>() else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -273,7 +272,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     } else {
         None
     };
-    let class = if control::approval_reply(&request, &bytes) {
+    let class = if approval {
         capacity::Class::Control
     } else {
         capacity::Class::Observer
@@ -349,7 +348,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
         let envelope = peer.is_some() && admission::requested(ingress::headers(&request));
         request.headers_mut().remove(admission::HEADER);
         let response = async move {
-            let _budget = _budget;
+            let _body_budget = body_budget;
             let response = live::admitted_observation(
                 id,
                 observation_scope(destination.authority, next.run(request)),

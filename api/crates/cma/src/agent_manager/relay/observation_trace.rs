@@ -195,6 +195,20 @@ fn alias(instance: &str) -> Option<&str> {
 }
 
 #[track_caller]
+pub(super) fn body_capacity(trace: Option<&OpenTrace>, observer: bool) -> Response {
+    if let Some(trace) = trace {
+        trace.record(
+            "refused",
+            Decision::BodyBudget.label(),
+            StatusCode::TOO_MANY_REQUESTS,
+            None,
+            None,
+        );
+    }
+    super::capacity::refused(observer)
+}
+
+#[track_caller]
 pub(super) fn refuse(
     trace: Option<&OpenTrace>,
     decision: Decision,
