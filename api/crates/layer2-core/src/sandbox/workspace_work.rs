@@ -65,6 +65,11 @@ impl WorkspaceWorkState {
         Self::new(WorkspaceWorkStep::Prepare, ready_at)
     }
 
+    /// Seed a settled Workspace at the recorded timestamp.
+    pub fn settled(ready_at: String) -> Self {
+        Self::new(WorkspaceWorkStep::None, ready_at)
+    }
+
     /// Retained work is settled once the operation and its holder have cleared.
     pub fn is_settled(&self) -> bool {
         !self.step.is_pending() && self.lease.is_none()
