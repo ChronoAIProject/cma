@@ -308,7 +308,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn resumes_slow_fleet_invent
     use layer2_core::sandbox::SandboxPolicy;
     use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
     use mongodb::bson::{doc, DateTime, Document};
-    use std::sync::atomic::Ordering;
+    use std::sync::{atomic::Ordering, Arc};
 
     let (db, store, _) = super::fixtures::mongo::traced_mongo().await;
     let store = Arc::new(store);
