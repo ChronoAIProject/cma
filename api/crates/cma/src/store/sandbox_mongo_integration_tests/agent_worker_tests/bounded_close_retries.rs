@@ -110,7 +110,8 @@ async fn scoped_close_claim_refuses_foreign_and_stale_owners_before_takeover() {
     use layer2_core::agent_ownership::{OwnershipStore, WorkScope, PROTOCOL_VERSION};
     use layer2_core::seconds_from_rfc3339;
 
-    let f = Fixture::new(100).await;
+    let mut f = Fixture::new(100).await;
+    f.stop_maintenance().await;
     let id = &f.agent.id;
     let owner = f.coordinator.acquire(id).await.unwrap().unwrap();
     let buckets = [layer2_core::sandbox_shard_id(f.agent.sandbox_id.as_str())];
@@ -169,13 +170,9 @@ async fn scoped_close_claim_refuses_foreign_and_stale_owners_before_takeover() {
         .unwrap();
     let replacement_coordinator = fixture::register_member(&replacement_store, "replacement").await;
     assert!(replacement_coordinator.acquire(id).await.unwrap().is_none());
-    f.scoped
-        .agent_ownership
-        .as_ref()
-        .unwrap()
-        .release(&owner.token)
-        .await
-        .unwrap();
+    let ownership = f.scoped.agent_ownership.as_ref().unwrap();
+    ownership.heartbeat("worker", true).await.unwrap();
+    ownership.release(&owner.token).await.unwrap();
     let replacement = replacement_coordinator.acquire(id).await.unwrap().unwrap();
     assert!(replacement.token.epoch > epoch);
     let new_scope = WorkScope {

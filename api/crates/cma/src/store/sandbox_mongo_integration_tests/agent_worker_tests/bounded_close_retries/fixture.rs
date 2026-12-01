@@ -1,7 +1,8 @@
 use super::*;
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use layer2_core::agent_ownership::{
-    Member, OwnershipCoordinator, WorkScope, DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
+    Member, OwnershipCoordinator, WorkScope, DEFAULT_MAX_OWNED_AGENTS, HEARTBEAT_INTERVAL_MS,
+    PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, AgentEffect};
 use layer2_core::seconds_from_rfc3339;
@@ -23,6 +24,7 @@ pub(super) struct Fixture {
     pub(super) scoped: MongoSandboxStore,
     pub(super) readback: MongoSandboxStore,
     pub(super) coordinator: Arc<OwnershipCoordinator>,
+    maintenance: tokio::task::JoinHandle<()>,
 }
 
 impl Fixture {
@@ -168,16 +170,30 @@ impl Fixture {
             .await
             .unwrap()
             .with_bounded_close_retries(true);
-        let scoped = store
+        let independent = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap();
+        let readback = MongoSandboxStore::open(&independent, &name).await.unwrap();
+        // Keep ownership traffic out of the legacy writer's command counters.
+        let scoped = readback
             .clone()
             .enable_agent_ownership("worker".into())
             .await
             .unwrap();
         let coordinator = register_member(&scoped, "worker").await;
-        let independent = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
-            .await
-            .unwrap();
-        let readback = MongoSandboxStore::open(&independent, &name).await.unwrap();
+        let maintainer = coordinator.clone();
+        let maintenance = tokio::spawn(async move {
+            let interval = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+            let mut ticks =
+                tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticks.tick().await;
+                if maintainer.maintain().await.is_err() {
+                    break;
+                }
+            }
+        });
         let mut fixture = Self {
             client,
             name,
@@ -193,6 +209,7 @@ impl Fixture {
             scoped,
             readback,
             coordinator,
+            maintenance,
         };
         fixture.agent = fixture.claim(MINUTE).await;
         assert_eq!(fixture.agent.conversation.last_seq, history);
@@ -311,7 +328,15 @@ impl Fixture {
             .unwrap();
     }
 
-    pub async fn cleanup(self) {
+    pub(super) async fn stop_maintenance(&mut self) {
+        self.maintenance.abort();
+        let _ = (&mut self.maintenance).await;
+    }
+
+    pub async fn cleanup(mut self) {
+        if !self.maintenance.is_finished() {
+            self.stop_maintenance().await;
+        }
         self.client.database(&self.name).drop().await.unwrap();
     }
 }
