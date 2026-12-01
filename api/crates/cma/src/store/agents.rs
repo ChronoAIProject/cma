@@ -5,7 +5,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::{Agent, AgentOrigin};
+use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus};
 use layer2_core::sandbox_shard_id;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
@@ -172,6 +172,20 @@ pub(super) fn insert_startup_lease(
     Ok(())
 }
 
+fn work_pending(agent: &Agent) -> bool {
+    match agent.status {
+        AgentStatus::Starting
+        | AgentStatus::Stopping
+        | AgentStatus::Restarting
+        | AgentStatus::Deleting => true,
+        AgentStatus::Ready => agent
+            .work
+            .pending_skill()
+            .is_some_and(|skill| skill.origin.is_some()),
+        _ => false,
+    }
+}
+
 pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreError> {
     agent
         .validate_worktree_recoveries()
@@ -200,7 +214,7 @@ pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreErro
         "status": record_bson(&agent.status).map_err(SandboxStoreError::Corrupt)?,
         "runtime_generation": runtime_generation,
         "updated_at": agent_updated_at(agent),
-        "work_pending": agent.work.step.is_pending(),
+        "work_pending": work_pending(agent),
         "work_ready_at": &agent.work.ready_at,
         "work_lease_holder": lease
             .map(|lease| Bson::String(lease.holder.clone()))
@@ -303,7 +317,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
             .get("runtime_generation")
             .is_some_and(|stored| stored != &runtime_generation)
         || !string_field_matches(document, "updated_at", agent_updated_at(&agent))
-        || document.get_bool("work_pending").ok() != Some(agent.work.step.is_pending())
+        || document.get_bool("work_pending").ok() != Some(work_pending(&agent))
         || !string_field_matches(document, "work_ready_at", &agent.work.ready_at)
         || document.get("work_lease_holder") != Some(&lease_holder)
         || document.get("work_lease_fence") != Some(&lease_fence)
