@@ -59,9 +59,7 @@ mod prepared_open_ready;
 #[cfg(test)]
 mod prepared_replay;
 mod reconcile;
-#[cfg(test)]
 mod restart;
-#[cfg(test)]
 mod restart_teardown;
 pub(crate) use reconcile::ConnectionSweep;
 #[cfg(test)]
