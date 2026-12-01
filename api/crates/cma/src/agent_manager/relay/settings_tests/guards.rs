@@ -5,19 +5,12 @@ use std::sync::atomic::Ordering;
 fn pause(parent: &mut Sandbox) {
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
-    parent.lifecycle.checkpoints.latest = Some(
-        SandboxCheckpointRef::seal(
-            &layer3_adapter::CheckpointReceipt {
-                epoch: 1,
-                object_reference: "settings-fixture-checkpoint".into(),
-                sha256: "a".repeat(64),
-                writers: layer3_adapter::WriterState::Resumed,
-            },
-            &[],
-            parent.created_at.clone(),
-        )
-        .unwrap(),
-    );
+    assert!(parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .is_some());
 }
 
 async fn queue_message(store: &MongoSandboxStore, agent: &Agent) {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::install::InstallIntent;
-use layer3_adapter::{CredentialFrame, RuntimeCredential, ToolProxyRequest};
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential, ToolProxyRequest};
 
 #[tokio::test]
 async fn tool_proxy_proof_requires_the_live_endpoint_and_current_custody_generation() {
@@ -30,12 +30,14 @@ async fn tool_proxy_proof_requires_the_live_endpoint_and_current_custody_generat
         .unwrap();
     for generation in [1, 2] {
         supervisor
-            .install_credential(&CredentialFrame {
-                operation_id: format!("tool-proof-credential-{generation}"),
-                value: RuntimeCredential::new(format!("fixture-credential-{generation}")),
-                custody_generation: Some(generation),
-                github_route: None,
-            })
+            .install_credential(
+                &format!("tool-proof-credential-{generation}"),
+                &CredentialPlan {
+                    value: RuntimeCredential::new(format!("fixture-credential-{generation}")),
+                    custody_generation: Some(generation),
+                    github_route: None,
+                },
+            )
             .await
             .unwrap();
         if generation == 2 {

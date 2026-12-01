@@ -438,9 +438,8 @@ async fn pinned_archive_refusal_never_resolves_a_new_ref_and_references_are_oper
 
 #[tokio::test]
 async fn github_scope_refuses_revoked_push_and_archived_repositories_before_archive_read() {
-    use layer3_adapter::{
-        CredentialFrame, GithubCredentialRoute, GithubRepositoryScope, GithubRepositoryScopeNeed,
-    };
+    use layer3_adapter::wire::v4::CredentialPlan;
+    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope, GithubRepositoryScopeNeed};
     let repository = "example/project";
     for (push, archived) in [(false, false), (true, true)] {
         let mut f = Fixture::new();
@@ -488,8 +487,7 @@ async fn github_scope_refuses_revoked_push_and_archived_repositories_before_arch
         .unwrap();
         let holder = crate::upstream::CredentialHolder::new();
         holder
-            .install(&CredentialFrame {
-                operation_id: "scope-generation-2".into(),
+            .install(&CredentialPlan {
                 value: "synthetic-scoped-value".into(),
                 custody_generation: Some(2),
                 github_route: Some(GithubCredentialRoute {
