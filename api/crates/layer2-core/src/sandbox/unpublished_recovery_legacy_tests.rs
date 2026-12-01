@@ -9,6 +9,7 @@ fn legacy() -> SandboxUnpublishedRecoverySnapshot {
     held.sandbox.lifecycle.runtime_provision = None;
     held.sandbox.lifecycle.home_recovery = None;
     held.sandbox.lifecycle.failed_provision = None;
+    held.sandbox.lifecycle.next_authority = 2;
     held.sandbox.hydrate_operation_lease(None);
     held.sandbox.work.settle(NOW.into());
     held.sandbox
