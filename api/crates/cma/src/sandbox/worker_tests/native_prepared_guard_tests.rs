@@ -247,10 +247,9 @@ async fn native_prepared_claim_guard_success_keeps_completed_effect_and_schedule
     }
 }
 
-pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transactions(
-    client: &mongodb::Client,
-    prefix: &str,
-) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn prepared_terminal_replays_only_the_original_child_operations() {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
@@ -264,10 +263,12 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
     };
     use mongodb::bson::{doc, Document};
 
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     for rollback in [false, true] {
-        let name = format!("{prefix}_prepared_{rollback}");
+        let name = format!("cma_b2_prepared_{}", uuid::Uuid::new_v4().simple());
         let database = client.database(&name);
-        let store = MongoSandboxStore::open(client, &name).await.unwrap();
+        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
         store.install_sandbox_admission_routing_fixture().unwrap();
         let custody = Arc::new(store.create_credential_custody_fixture().await);
         let provider = RoutedCredentialProvider::new(custody.clone()).await;
@@ -451,7 +452,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
             )
         };
         let committed = snapshot().await;
-        let fresh = MongoSandboxStore::open(client, &name).await.unwrap();
+        let fresh = MongoSandboxStore::open(&client, &name).await.unwrap();
         let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(60));
         let replay = if rollback {
             fresh

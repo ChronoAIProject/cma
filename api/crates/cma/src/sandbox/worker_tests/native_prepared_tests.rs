@@ -17,7 +17,6 @@ mod workspace_transfer_tests;
 
 #[path = "native_prepared_guard_tests.rs"]
 mod native_prepared_guard_tests;
-pub(super) use native_prepared_guard_tests::assert_prepared_terminal_transactions;
 #[path = "native_prepared_guidance_tests.rs"]
 mod native_prepared_guidance_tests;
 #[path = "native_prepared_health_tests.rs"]
