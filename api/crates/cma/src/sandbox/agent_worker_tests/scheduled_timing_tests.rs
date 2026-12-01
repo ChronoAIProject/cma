@@ -2,38 +2,94 @@ use super::*;
 
 #[tokio::test(start_paused = true)]
 async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
     use crate::sandbox::agent_scheduler::DiagnosticOutput;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::agent_worker_tests::startup_scheduling_tests::install_memory_startup;
+
+    fn route(
+        owner: &Arc<OwnershipCoordinator>,
+        agent: &Agent,
+    ) -> (DispatchRouting, ScopedCandidate<AgentId>) {
+        let router = Arc::new(ShardRouter::new(owner.instance_id.clone()));
+        let now = tokio::time::Instant::now();
+        router
+            .replace_membership(&owner.subscribe_membership().borrow(), now)
+            .unwrap();
+        let routing = DispatchRouting::new(owner.clone(), router);
+        let candidate = {
+            let view = routing.snapshot(now).unwrap();
+            let scope = view.work_scope().unwrap();
+            ScopedCandidate {
+                id: agent.id.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+                shard_id: layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()),
+                placement_revision: scope.placement_revision,
+            }
+        };
+        (routing, candidate)
+    }
 
     let logs = DiagnosticOutput::default();
     let _subscriber =
         tracing::subscriber::set_default(logs.subscriber(true, "agent_scheduler_failure=debug"));
-    let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
+    h.now = SystemTime::now();
     let agent = h.admit("scheduled-observation", vec![]).await;
     let store = fixture::Store::new(h.store.clone());
-    let (_, coordinator) = owner().await;
-    store.delay_read("get_agent", 1, Duration::from_millis(125));
-    store.delay_read("get_agent", 2, Duration::from_millis(600));
+    let (ownership, coordinator) = owner().await;
+    ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
+    let (routing, candidate) = route(&coordinator, &agent);
+    store.delay_read("get_agent", 2, Duration::from_millis(125));
+    store.delay_read("get_agent", 3, Duration::from_millis(600));
     let worker = runner(&h, store, Some(coordinator));
+    install_memory_startup(&worker, h.store.clone());
     let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
-    assert!(worker
-        .run_scheduled_observed(&agent.id, h.now, &attempt)
-        .await
-        .unwrap());
+    assert_eq!(
+        worker
+            .run_scheduled_outcome_in(&candidate, h.now, &attempt, &routing)
+            .await
+            .unwrap(),
+        ScheduleOutcome::Completed
+    );
+    assert_eq!(h.stored(&agent.id).await.status, AgentStatus::Ready);
+    let continuation = LifecycleAttempt::new(Phase::Execution, Some(&agent.id))
+        .with_workspace_wait_revision(agent.revision);
+    assert_eq!(
+        worker
+            .run_scheduled_outcome_in(&candidate, h.now, &continuation, &routing)
+            .await
+            .unwrap(),
+        ScheduleOutcome::WorkspaceWaitRetrySuperseded
+    );
 
     let held_agent = h.admit("scheduled-pacing-hold", vec![]).await;
-    let (_, coordinator) = owner_with_pacing(true).await;
-    let authority = coordinator.acquire(&held_agent.id).await.unwrap().unwrap();
+    let (ownership, coordinator) = owner_with_pacing(true).await;
+    ownership.set_parent(held_agent.id.clone(), held_agent.sandbox_id.clone());
+    let (routing, candidate) = route(&coordinator, &held_agent);
+    let authority = coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: held_agent.id.clone(),
+            sandbox_id: held_agent.sandbox_id.clone(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
     authority.register_receiver(Arc::new(Receiver)).unwrap();
     TransportAuthority::revoke(authority.as_ref());
     assert!(coordinator.handoff_background(&authority).await.is_err());
     let store = fixture::Store::new(h.store.clone());
     store.delay_read("get_agent", 1, Duration::from_millis(150));
     let worker = runner(&h, store.clone(), Some(coordinator));
+    install_memory_startup(&worker, h.store.clone());
     let held_attempt = LifecycleAttempt::new(Phase::Execution, Some(&held_agent.id));
-    assert!(!worker
-        .run_scheduled_observed(&held_agent.id, h.now, &held_attempt)
-        .await
-        .unwrap());
+    assert_eq!(
+        worker
+            .run_scheduled_outcome_in(&candidate, h.now, &held_attempt, &routing)
+            .await
+            .unwrap(),
+        ScheduleOutcome::Idle
+    );
     assert_eq!(store.calls.lock().unwrap().get("claim_agent_work"), None);
 
     let events = logs.events();
@@ -46,7 +102,10 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
             })
             .unwrap()
     };
-    let read = fields(attempt.id(), "Agent scheduled continuation read completed");
+    let read = fields(
+        continuation.id(),
+        "Agent scheduled continuation read completed",
+    );
     assert_eq!(read["continuation_index"], 1);
     assert_eq!(read["read_ms"], 600);
     let round = fields(attempt.id(), "Agent work attempt completed");
@@ -54,8 +113,12 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     assert_eq!(round["total_ms"], 125);
     let completed = fields(attempt.id(), "Agent scheduled work completed");
     assert_eq!(completed["outcome"], "completed");
-    assert_eq!(completed["continuation_ms"], 600);
-    assert_eq!(completed["scheduled_ms"], 725);
+    assert_eq!(completed["continuation_ms"], 0);
+    assert_eq!(completed["scheduled_ms"], 125);
+    let continued = fields(continuation.id(), "Agent scheduled work completed");
+    assert_eq!(continued["outcome"], "workspace_wait_retry_superseded");
+    assert_eq!(continued["continuation_ms"], 600);
+    assert_eq!(continued["scheduled_ms"], 600);
     let held = fields(held_attempt.id(), "Agent scheduled work completed");
     assert_eq!(held["outcome"], "pacing_hold");
     assert_eq!(held["pacing_ms"], 150);

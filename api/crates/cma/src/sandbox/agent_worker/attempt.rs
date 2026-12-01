@@ -7,6 +7,7 @@ use layer2_core::sandbox::AgentStatus;
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
+use super::attempt_timing::{elapsed_ms, AttemptTiming, ScheduledTiming};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 
@@ -36,6 +37,39 @@ impl AgentWorker {
         attempt: &LifecycleAttempt,
         routing: &DispatchRouting,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
+        let mut scheduled = ScheduledTiming::new();
+        let mut timing = AttemptTiming::new();
+        let result = self
+            .run_scoped_attempt(
+                candidate,
+                now,
+                attempt,
+                routing,
+                &mut scheduled,
+                &mut timing,
+            )
+            .await;
+        timing.outcome = match &result {
+            Ok(ScheduleOutcome::Idle) => "idle",
+            Ok(ScheduleOutcome::Completed) => "completed",
+            Ok(ScheduleOutcome::RediscoverDueWait) => "rediscover_due_wait",
+            Ok(ScheduleOutcome::WorkspaceWaitRetrySuperseded) => "workspace_wait_retry_superseded",
+            Err(_) => "error",
+        };
+        timing.emit(attempt, result.is_ok());
+        scheduled.emit(attempt, result.as_ref().ok().copied());
+        result
+    }
+
+    async fn run_scoped_attempt(
+        &self,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+        routing: &DispatchRouting,
+        scheduled: &mut ScheduledTiming,
+        timing: &mut AttemptTiming,
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         let current = routing.snapshot(tokio::time::Instant::now());
         let Some(scope) = current
             .as_ref()
@@ -44,6 +78,11 @@ impl AgentWorker {
         else {
             return Ok(ScheduleOutcome::Idle);
         };
+        let hold = self.defer_ownership_retry(&candidate.id).await;
+        scheduled.record_pacing(hold);
+        if hold {
+            return Ok(ScheduleOutcome::Idle);
+        }
         let operations = self
             .scoped_operations
             .get()
@@ -58,10 +97,11 @@ impl AgentWorker {
             agent_id: candidate.id.clone(),
             sandbox_id: candidate.sandbox_id.clone(),
         };
-        let Some(authority) = ownership
-            .acquire_target(&target)
-            .await
-            .map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
+        let acquiring = tokio::time::Instant::now();
+        let acquired = ownership.acquire_target(&target).await;
+        timing.ownership_acquire_ms = Some(elapsed_ms(acquiring));
+        let Some(authority) =
+            acquired.map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
         else {
             return Ok(ScheduleOutcome::Idle);
         };
@@ -114,6 +154,7 @@ impl AgentWorker {
                     let claim_startup = || {
                         store.claim_in(&scope, candidate, now, attempt.workspace_wait_revision())
                     };
+                    let claiming = timing.start_claim();
                     let mut startup = claim_startup()
                         .await
                         .map_err(|error| attempt.claim(error))?;
@@ -145,12 +186,15 @@ impl AgentWorker {
                             .map_err(|error| attempt.store(Origin::Claim, error))?,
                         None => return Ok(ScheduleOutcome::Idle),
                     };
+                    timing.claim_ms = Some(elapsed_ms(claiming));
                     let Some(claim) = claim else {
                         if let Some(revision) = attempt.workspace_wait_revision() {
+                            attempt.continuation(1);
+                            let reading = tokio::time::Instant::now();
+                            let current = self.workspace_wait_retry_observation(&candidate.id).await;
+                            scheduled.record_continuation(attempt, reading, &current);
                             return Ok(
-                                if self
-                                    .workspace_wait_retry_superseded(&candidate.id, revision)
-                                    .await
+                                if matches!(current, Ok(agent) if agent.is_none_or(|agent| agent.revision > revision))
                                 {
                                     ScheduleOutcome::WorkspaceWaitRetrySuperseded
                                 } else {
@@ -182,10 +226,11 @@ impl AgentWorker {
                         return Ok(ScheduleOutcome::Idle);
                     }
                     use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
-                    let outcome = claim
-                        .execute(self, operations, &scope_is_current)
-                        .await
-                        .map_err(|error| {
+                    timing.operation = Some(claim.context.lease.op_kind);
+                    let executing = tokio::time::Instant::now();
+                    let outcome = claim.execute(self, operations, &scope_is_current).await;
+                    timing.execution_ms = Some(elapsed_ms(executing));
+                    let outcome = outcome.map_err(|error| {
                             let error = match error {
                                 ExecError::Store(error) => error,
                                 other => SandboxStoreError::Corrupt(other.to_string()),
@@ -209,7 +254,16 @@ impl AgentWorker {
                 return Ok(ScheduleOutcome::Idle);
             }
         }
-        result.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?
+        let result = result.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))??;
+        if result == ScheduleOutcome::Completed {
+            let finishing = tokio::time::Instant::now();
+            let finished = self
+                .finish_ownership_attempt(&candidate.id, ownership, &authority, attempt)
+                .await;
+            timing.ownership_finish_ms = Some(elapsed_ms(finishing));
+            finished?;
+        }
+        Ok(result)
     }
 
     async fn run_pending_skill_in(
@@ -355,12 +409,21 @@ impl AgentWorker {
         id: &AgentId,
         revision: u64,
     ) -> bool {
-        let observed = tokio::time::timeout(
+        matches!(self.workspace_wait_retry_observation(id).await, Ok(agent) if agent.is_none_or(|agent| agent.revision > revision))
+    }
+
+    async fn workspace_wait_retry_observation(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        tokio::time::timeout(
             Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
             self.dependencies.store.get_agent(id),
         )
-        .await;
-        matches!(observed, Ok(Ok(agent)) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
+        .await
+        .map_err(|_| {
+            SandboxStoreError::Unavailable("Workspace wait retry observation timed out".into())
+        })?
     }
 }
 

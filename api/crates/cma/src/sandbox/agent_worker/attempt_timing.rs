@@ -3,6 +3,7 @@ use super::super::ownership_retry_hint::AdvisoryDecision;
 use super::ScheduleOutcome;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+#[cfg(test)]
 use std::future::Future;
 use tokio::time::Instant;
 
@@ -48,6 +49,7 @@ impl AttemptTiming {
         Instant::now()
     }
 
+    #[cfg(test)]
     pub(super) async fn capture<T>(
         &mut self,
         capture: impl Future<Output = Option<T>>,

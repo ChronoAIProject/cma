@@ -19,7 +19,6 @@ use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 mod acquisition_backoff;
 mod attempt;
 pub(super) use attempt::ScheduleOutcome;
-#[cfg(test)]
 mod attempt_timing;
 mod capacity;
 #[cfg(test)]
