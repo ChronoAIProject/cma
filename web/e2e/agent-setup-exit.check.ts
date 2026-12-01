@@ -1,5 +1,93 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { choose } from './sandbox-status-filter.fixture';
+
+for (const scenario of [
+  {
+    initial: 'stopping',
+    final: 'stopped',
+    before: 'Stopping',
+    after: 'Agent stopped',
+    filter: 'Stopped',
+  },
+  {
+    initial: 'restarting',
+    final: 'ready',
+    before: 'Restarting',
+    after: 'Ready',
+    filter: 'Ready to start',
+  },
+  { initial: 'deleting', final: 'deleted', before: 'Deleting', after: 'Agent deleted' },
+] as const) {
+  test(`LOCAL Agent polling observes ${scenario.initial} to ${scenario.final} in place`, async ({
+    page,
+    baseURL,
+  }) => {
+    const boundary = new LocalStartup();
+    const title = 'Lifecycle polling task';
+    const updatedAt = boundary.agent.updated_at;
+    const publish = (status: typeof scenario.initial | typeof scenario.final, at: string) => {
+      boundary.agent = { ...boundary.agent, status, title, updated_at: at };
+      boundary.workspace = {
+        ...boundary.workspace,
+        agents: boundary.workspace.agents.map((agent) =>
+          agent.id === boundary.agent.id
+            ? {
+                ...agent,
+                status,
+                title,
+                updated_at: at,
+                task_status: status === 'ready' ? 'not_started' : undefined,
+              }
+            : agent,
+        ),
+      };
+    };
+    publish(scenario.initial, updatedAt);
+    await page.clock.install();
+    await boundary.route(page, baseURL!);
+    const path = `/agents/${boundary.agent.id}`;
+    const initialRead = boundary.waitForReadBody(page, new URL(`/api/v1${path}`, baseURL));
+    await page.goto(path);
+    expect(await initialRead).toMatchObject({ id: boundary.agent.id, status: scenario.initial });
+    const toolbarStatus = page.locator('.agent-toolbar__status');
+    await expect(toolbarStatus).toHaveText(scenario.before);
+    const taskRow = page
+      .locator(`[data-node-id="agent:${boundary.agent.id}"]`)
+      .filter({ visible: true });
+    await expect(taskRow).toBeVisible();
+    const surface = page.locator('.agent-surface');
+    const mounted = await surface.elementHandle();
+    if (!mounted) throw new Error('Missing mounted Agent surface');
+
+    const read = boundary.waitForReadBody(
+      page,
+      new URL(`/api/v1/workspaces/${boundary.workspace.id}`, baseURL),
+    );
+    publish(scenario.final, new Date(Date.parse(updatedAt) + 60_000).toISOString());
+    await page.clock.runFor(15_100);
+    expect(await read).toMatchObject({
+      agents: expect.arrayContaining([
+        expect.objectContaining({ id: boundary.agent.id, status: scenario.final }),
+      ]),
+    });
+    await expect(toolbarStatus).toContainText(scenario.after);
+    if (scenario.filter !== undefined) {
+      await expect(taskRow).toContainText(scenario.filter);
+      const filterToggle = page.getByRole('button', { name: 'Filter', exact: true });
+      if ((await filterToggle.getAttribute('aria-expanded')) !== 'true') await filterToggle.click();
+      await choose(page, 'Agent status filter', scenario.filter);
+      await expect(taskRow).toBeVisible();
+    } else {
+      await expect(taskRow).toHaveCount(0);
+    }
+    expect(await surface.evaluate((node, original) => node === original, mounted)).toBe(true);
+    await expect(page).toHaveURL(path);
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+  });
+}
 
 for (const scenario of [
   { status: 'provisioning', entry: 'panel', width: 1440, uncertain: true },
