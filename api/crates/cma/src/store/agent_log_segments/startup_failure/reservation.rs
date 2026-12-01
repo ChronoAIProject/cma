@@ -113,7 +113,9 @@ impl Rollback<'_> {
         };
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
-        if current != self.claim.agent || !self.pin_hierarchy(store, scope, &current).await? {
+        if !self.matches_agent_record(&current)?
+            || !self.pin_hierarchy(store, scope, &current).await?
+        {
             return Ok(TransitionOutcome::Superseded);
         }
         // Allow an incumbent to reuse the exact reservation and a successor
