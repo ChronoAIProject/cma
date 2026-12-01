@@ -98,12 +98,13 @@ impl Pending {
 
 pub(crate) struct Bridge {
     input: mpsc::Sender<BridgeInput>,
+    writer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     output: tokio::sync::broadcast::Sender<Outbound>,
     pending: Arc<Mutex<Pending>>,
     pub(crate) retained_output: Arc<OutputRetention>,
     output_mode: AtomicU8,
     reader: tokio::task::AbortHandle,
-    ended: tokio::sync::watch::Sender<bool>,
+    reaped: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
     writer_session_root: Option<i32>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
     startup: Arc<observation::Startup>,
@@ -162,7 +163,7 @@ impl Bridge {
         let (output, _) = tokio::sync::broadcast::channel(INPUT_BUFFER);
         let pending = Arc::new(Mutex::new(Pending::default()));
         let retained_output = Arc::new(OutputRetention::default());
-        let (ended, _) = tokio::sync::watch::channel(false);
+        let (reap_result, reaped) = tokio::sync::watch::channel(None);
         let stale_turn = environment
             .get(stale_turn::FLAG)
             .is_some_and(|value| value == "1")
@@ -170,7 +171,8 @@ impl Bridge {
         let observation = (recovery_enabled || stale_turn.is_some())
             .then(|| Arc::new(Mutex::new(observation::NativeObservation::default())));
         let startup = Arc::new(observation::Startup::default());
-        input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
+        let writer =
+            input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
         let reader = observation::spawn_reader(
             stdout,
             output.clone(),
@@ -184,16 +186,17 @@ impl Bridge {
             },
         );
         observation::spawn_diagnostics(stderr, open_diagnostics);
-        observation::spawn_reaper(child, managed, ended.clone());
+        observation::spawn_reaper(child, managed, reap_result);
         tracing::info!(agent = %launch.agent_id.as_str(), program = %launch.program, "agent bridge started");
         Ok(Self {
             input,
+            writer: Mutex::new(Some(writer)),
             output,
             pending,
             retained_output,
             output_mode: AtomicU8::new(OUTPUT_UNSELECTED),
             reader,
-            ended,
+            reaped,
             writer_session_root,
             observation,
             startup,
@@ -287,7 +290,7 @@ impl Bridge {
     }
 
     pub(crate) fn is_ended(&self) -> bool {
-        *self.ended.subscribe().borrow()
+        self.reaped.borrow().is_some() || self.reaped.has_changed().is_err()
     }
 
     pub(crate) fn writer_session_root(&self) -> Option<i32> {
@@ -295,14 +298,34 @@ impl Bridge {
     }
 
     pub(crate) async fn ended(&self) {
-        let mut ended = self.ended.subscribe();
-        if *ended.borrow() {
-            return;
+        let _ = self.wait_reaped().await;
+    }
+
+    pub(crate) async fn wait_reaped(&self) -> Result<(), String> {
+        let mut reaped = self.reaped.clone();
+        let result = reaped
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| "agent bridge reaper ended without a wait result".to_owned())?;
+        result.as_ref().expect("reaper published a result").clone()
+    }
+
+    /// Cancel the writer so no queued input can reach a closing slot.
+    pub(crate) async fn seal_slot_ingress(&self) {
+        let mut writer = self.writer.lock().await;
+        if let Some(task) = writer.as_mut() {
+            task.abort();
+            if let Err(error) = task.await {
+                if !error.is_cancelled() {
+                    tracing::warn!(%error, "agent bridge writer failed");
+                }
+            }
+            *writer = None;
         }
-        let _ = ended.changed().await;
     }
 
     pub(crate) async fn terminate(&self) -> Result<(), String> {
+        self.seal_slot_ingress().await;
         terminate_process_session(self.writer_session_root, self).await
     }
 }

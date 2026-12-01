@@ -85,15 +85,21 @@ pub(super) fn spawn_diagnostics(
 pub(super) fn spawn_reaper(
     mut child: tokio::process::Child,
     managed: crate::writer_fence::ManagedChild,
-    ended: tokio::sync::watch::Sender<bool>,
+    reaped: tokio::sync::watch::Sender<Option<Result<(), String>>>,
 ) {
     tokio::spawn(async move {
-        match child.wait().await {
-            Ok(status) => tracing::info!(%status, "agent bridge exited"),
-            Err(error) => tracing::warn!(%error, "agent bridge wait failed"),
-        }
+        let result = match child.wait().await {
+            Ok(status) => {
+                tracing::info!(%status, "agent bridge exited");
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(%error, "agent bridge wait failed");
+                Err(format!("agent bridge wait failed: {error}"))
+            }
+        };
         drop(managed);
-        ended.send_replace(true);
+        reaped.send_replace(Some(result));
     });
 }
 

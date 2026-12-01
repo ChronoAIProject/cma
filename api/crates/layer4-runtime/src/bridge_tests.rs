@@ -88,6 +88,23 @@ async fn separate_bridges_have_independent_streams() {
     second.terminate().await.unwrap();
 }
 
+#[tokio::test]
+async fn sealing_slot_ingress_joins_the_writer_and_reaps_the_child() {
+    let bridge = Bridge::start(&launch(), &BTreeMap::new()).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), bridge.wait_reaped())
+            .await
+            .is_err()
+    );
+    tokio::join!(bridge.seal_slot_ingress(), bridge.seal_slot_ingress());
+    assert!(!bridge.send(b"after seal".to_vec()).await);
+    tokio::time::timeout(Duration::from_secs(2), bridge.wait_reaped())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(bridge.wait_reaped().await, Ok(()));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn verified_startup_correlates_the_native_reply_without_recording_control_frames() {
