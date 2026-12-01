@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
@@ -7,7 +7,8 @@ use super::super::deployment::provider_request_identity;
 use super::{InMemoryHostedBackend, MemoryRuntime};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4::{
-    BootstrapRuntimeRequest, PreparedAgentResources, PublishedWorkspace, RotateCredentialRequest,
+    BootstrapRuntimeRequest, InstallSkillRequest, PreparedAgentResources, PublishedWorkspace,
+    RotateCredentialRequest,
 };
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::{
@@ -43,6 +44,31 @@ impl CredentialRequests {
             .lock()
             .unwrap()
             .push((handle.clone(), request.clone()));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct InstallSkillRequests(Mutex<Vec<(RuntimeHandle, InstallSkillRequest)>>);
+
+impl InstallSkillRequests {
+    pub(super) fn record(&self, handle: &RuntimeHandle, request: &InstallSkillRequest) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((handle.clone(), request.clone()));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LostLifecycleResponses(Mutex<BTreeMap<RuntimeHandle, BTreeSet<String>>>);
+
+impl LostLifecycleResponses {
+    pub(super) fn take(&self, handle: &RuntimeHandle, rt_op_id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get_mut(handle)
+            .is_some_and(|operations| operations.remove(rt_op_id))
     }
 }
 
@@ -98,6 +124,34 @@ impl InMemoryHostedBackend {
             .get()
             .map(|requests| requests.rotations.lock().unwrap().clone())
             .unwrap_or_default()
+    }
+
+    /// Record subsequent typed skill-install requests for fixture assertions.
+    #[doc(hidden)]
+    pub fn record_install_skill_requests(&self) {
+        self.install_skill_requests
+            .get_or_init(InstallSkillRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn install_skill_requests(&self) -> Vec<(RuntimeHandle, InstallSkillRequest)> {
+        self.install_skill_requests
+            .get()
+            .map(|requests| requests.0.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    /// Suppress delivery once when this runtime successfully applies the mutation.
+    #[doc(hidden)]
+    pub fn lose_next_lifecycle_response(&self, handle: &RuntimeHandle, rt_op_id: &str) {
+        self.lost_lifecycle_responses
+            .get_or_init(LostLifecycleResponses::default)
+            .0
+            .lock()
+            .unwrap()
+            .entry(handle.clone())
+            .or_default()
+            .insert(rt_op_id.to_owned());
     }
 
     pub(super) fn queued_failure(&self, operation: WireOperation) -> Option<WireFailure> {
