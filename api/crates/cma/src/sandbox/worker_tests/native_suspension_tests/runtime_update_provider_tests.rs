@@ -141,6 +141,17 @@ impl SandboxAdapter for UpdateRuntime {
         panic!("Op 8 must preserve the retained provider object")
     }
 
+    async fn reconnect_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: u64,
+        _: &layer3_adapter::AgentOpenRequest,
+        _: &str,
+        _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+    ) -> Result<layer3_adapter::ConversationChannel> {
+        panic!("Batch reopen must not reconnect conversations individually")
+    }
+
     async fn teardown_retained_runtime(&self, _: &RuntimeHandle) -> Result<()> {
         panic!("Op 8 must preserve the retained Home")
     }
