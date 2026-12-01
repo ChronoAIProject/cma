@@ -20,6 +20,7 @@ async fn paused_create_survives_each_revive_restart_and_starts_after_checkpoint_
 
 async fn paused_create_scenario() {
     let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -203,16 +204,9 @@ async fn paused_create_scenario() {
             .count(),
         1
     );
-    assert_eq!(
-        harness
-            .backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        1
-    );
+    let bootstraps = harness.backend.bootstrap_requests();
+    assert_eq!(bootstraps.len(), 1);
+    assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
 }
 
 pub(super) fn workspace_for(agent: &Agent, now: SystemTime) -> Workspace {
@@ -257,6 +251,7 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
     };
 
     let harness = Harness::new(vec!["install-once".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
@@ -345,11 +340,7 @@ async fn paused_workspace_create_restores_before_prepare_and_setup() {
         .position(|(_, request)| matches!(request, RequestFrame::PrepareWorkspace(_)))
         .unwrap();
     assert!(restore < prepare);
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        1
-    );
+    let bootstraps = harness.backend.bootstrap_requests();
+    assert_eq!(bootstraps.len(), 1);
+    assert_eq!(bootstraps[0].1.request.install.commands, ["install-once"]);
 }
