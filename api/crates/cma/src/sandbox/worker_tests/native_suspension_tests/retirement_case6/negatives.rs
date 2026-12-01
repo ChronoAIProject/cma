@@ -15,7 +15,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::{SandboxLifecycleAction, SandboxLifecycleResult, TypedFailure};
-    use mongodb::bson::DateTime;
+    use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
 
     let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let fixture = Fixture::new().await;
@@ -97,8 +97,29 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
         } else {
             store.create_sandbox(source.clone()).await.unwrap();
         }
+        if let Some(lease) = &lease {
+            // The numbered lease is persisted beside the aggregate record.
+            let update = database
+                .collection::<Document>("sandboxes")
+                .update_one(
+                    doc! {
+                        "_id": source.id.as_str(), "status": status.as_str(),
+                        "revision": i64::try_from(source.revision).unwrap(),
+                        "op_lease": {"$exists": false},
+                    },
+                    doc! {"$set": {"op_lease": serialize_to_document(lease).unwrap()}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(update.modified_count, 1);
+        }
         let current = store.get_sandbox(&source.id).await.unwrap().unwrap();
         assert_eq!(current.status, status);
+        assert_eq!(
+            current.operation_lease(),
+            lease.as_ref(),
+            "{status:?}/{kind:?}"
+        );
         let has_action = |parent: &Sandbox, owner| {
             let result = SandboxLifecycleResult::observe(parent, None, now, owner);
             (

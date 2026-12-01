@@ -70,10 +70,30 @@ pub(super) async fn seed_accepted_mint_at_issuer(
 ) {
     use mongodb::bson::{doc, Document};
 
+    let mut session = database.client().start_session().await.unwrap();
+    session
+        .start_transaction()
+        .write_concern(mongodb::options::WriteConcern::majority())
+        .await
+        .unwrap();
+    // Seed the retained writer floor together with the accepted mint so a
+    // freshly started Manager applies the same startup checks as production.
+    let floor = doc! {
+        "_id": "ordinary-work-writer-floor-v1",
+        "document_schema_version": 3_i64,
+        "protocol": "ordinary-work-renewed-v1",
+    };
+    database
+        .collection::<Document>("sandbox_credentials")
+        .update_one(floor.clone(), doc! {"$setOnInsert": floor})
+        .upsert(true)
+        .session(&mut session)
+        .await
+        .unwrap();
     database
         .collection::<Document>("sandbox_credential_issuance")
         .insert_one(doc! {
-            "_id": sandbox.id.as_str(), "record": {
+            "_id": sandbox.id.as_str(), "document_schema_version": 1_i64, "record": {
                 "operation_id": op_id, "sandbox_id": sandbox.id.as_str(),
                 "owner": sandbox.owner.as_str(), "generation": 1_i64,
                 "identity": { "kind": "prepared", "provider_identity": issuer,
@@ -83,6 +103,8 @@ pub(super) async fn seed_accepted_mint_at_issuer(
                 "state": "accepted",
             },
         })
+        .session(&mut session)
         .await
         .unwrap();
+    session.commit_transaction().await.unwrap();
 }
