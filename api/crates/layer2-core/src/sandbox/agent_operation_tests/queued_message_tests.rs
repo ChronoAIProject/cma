@@ -4,7 +4,7 @@ use layer3_adapter::{ConversationInput, ConversationUpdate, PromptResponse, Turn
 
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_tests::lease;
-use crate::sandbox::runtime_update_lifecycle_tests::{image, pause};
+use crate::sandbox::runtime_update_lifecycle_tests::image;
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use crate::sandbox::{
@@ -336,9 +336,30 @@ async fn seed_transition(store: &InMemorySandboxStore, kind: MajorOpKind) -> (Sa
     let mut sandbox = native();
     let mut agent = test_agent(AgentStatus::Ready, None);
     agent.sandbox_id = sandbox.id.clone();
+    sandbox.updated_at = NOW.into();
+    sandbox.last_activity_at = NOW.into();
+    let agent_generation = agent.conversation.runtime_generation.unwrap();
+    let source_generation = if kind == MajorOpKind::ReviveSandbox {
+        agent_generation - 1
+    } else {
+        agent_generation
+    };
+    sandbox.lifecycle.runtime_generation_high_water = source_generation;
+    sandbox.runtime.as_mut().unwrap().provision_generation = Some(source_generation);
     let admitted = match kind {
         MajorOpKind::ReviveSandbox => {
-            pause(&mut sandbox);
+            let pause = lease(
+                sandbox.operation_lease(),
+                "queue-pause",
+                MajorOpKind::PauseSandbox,
+                NOW,
+            );
+            sandbox.begin_pause(NOW.into(), None, pause).unwrap();
+            sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+            sandbox
+                .transition(SandboxStatus::Paused, NOW.into(), None)
+                .unwrap();
+            sandbox.validate().unwrap();
             let admitted = lease(sandbox.operation_lease(), "queue-revive", kind, NOW);
             sandbox
                 .begin_revive(
