@@ -33,6 +33,10 @@ export function DocumentComments({
   const [next, setNext] = useState<string | null>(null);
   const [intent, setIntent] = useState<{ key: string; text: string; revision: number }>();
   const request = useRef<AbortController | undefined>(undefined);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [postError, setPostError] = useState<string>();
+  const [announcement, setAnnouncement] = useState('');
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
     const read = new AbortController();
@@ -77,9 +81,14 @@ export function DocumentComments({
     };
     const mutation = new AbortController();
     request.current = mutation;
+    // Move focus before the submit button becomes disabled. The read-only
+    // composer remains focusable while the exact comment is in flight.
+    composerRef.current?.focus();
     setBusy(true);
     setIntent(retained);
     setError(undefined);
+    setPostError(undefined);
+    setAnnouncement('Posting comment…');
     try {
       const value = await client.comment(
         document.id,
@@ -87,19 +96,31 @@ export function DocumentComments({
         { idempotencyKey: retained.key, signal: mutation.signal, shareToken },
       );
       if (mutation.signal.aborted) return;
+      if (value.document.access === 'read' && composerRef.current?.matches(':focus'))
+        closeRef.current?.focus();
       onUpdated(value.document);
       setIntent(undefined);
       setText('');
       setCursor(undefined);
       setReload((value) => value + 1);
+      setAnnouncement('Comment posted.');
     } catch (cause) {
       if (!mutation.signal.aborted) {
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
-          setIntent(undefined);
-        setError(
+        const retryable = !(
+          cause instanceof DocumentError &&
+          cause.status >= 400 &&
+          cause.status < 500
+        );
+        if (!retryable) setIntent(undefined);
+        setPostError(
           cause instanceof Error
             ? cause.message
             : 'Comment could not be confirmed. Retry the same request.',
+        );
+        setAnnouncement(
+          retryable
+            ? 'Comment could not be confirmed. Retry the same comment.'
+            : 'Comment could not be posted. You can edit your comment and try again.',
         );
       }
     } finally {
@@ -119,10 +140,14 @@ export function DocumentComments({
           size="sm"
           variant="ghost"
           icon={<IconCloseOutline16 />}
+          ref={closeRef}
           aria-label="Close comments"
           onClick={onClose}
         />
       </header>
+      <p className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </p>
       <div className="document-comments__list">
         {loading ? (
           <p role="status">Loading comments…</p>
@@ -170,13 +195,19 @@ export function DocumentComments({
           }}
         >
           <textarea
+            ref={composerRef}
             aria-label="Add a comment"
             placeholder="Add a comment…"
             value={text}
             maxLength={4000}
-            disabled={busy || intent !== undefined}
+            readOnly={busy || intent !== undefined}
             onChange={(event) => setText(event.target.value)}
           />
+          {postError ? (
+            <Alert tone="error" live={false}>
+              {postError}
+            </Alert>
+          ) : null}
           {new TextEncoder().encode(text.trim()).length > 8192 ? (
             <p role="alert">Keep your comment within 8 KiB.</p>
           ) : null}

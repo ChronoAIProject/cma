@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { DocumentError, type DocumentView } from '../api/documents';
+import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { client, editorCallbacks, id, page, view } from './DocumentPage.testFixture';
 import { documentDraft, retainDocumentDraft } from './drafts';
 
@@ -203,6 +203,79 @@ it('does not permit a comment receipt from a newer source to authorize an overwr
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   expect(documentDraft('owner', id)?.sourceRevision).toBe(1);
   expect(screen.getByRole('textbox', { name: 'Document content' })).toHaveValue('# Local work');
+});
+
+it('keeps the composer focused through a successful keyboard post', async () => {
+  const user = userEvent.setup();
+  let acknowledge!: (receipt: { document: DocumentView }) => void;
+  const receipt = new Promise<{ document: DocumentView }>((resolve) => {
+    acknowledge = resolve;
+  });
+  const api = client({ comment: vi.fn(() => receipt) });
+  page(api);
+  await screen.findByRole('textbox', { name: 'Document content' });
+  await user.click(screen.getByRole('button', { name: 'Comments' }));
+  const composer = await screen.findByRole('textbox', { name: 'Add a comment' });
+  await user.type(composer, 'A note');
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Comment' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(composer).toHaveFocus();
+  expect(composer).toHaveAttribute('readonly');
+  expect(screen.getByRole('button', { name: 'Posting…' })).toBeDisabled();
+  await act(async () => acknowledge({ document: { ...view, revision: 4 } }));
+  expect(composer).toHaveFocus();
+  expect(screen.getByText('Comment posted.')).toHaveAttribute('aria-live', 'polite');
+  expect(composer).toHaveValue('');
+  expect(composer).not.toHaveAttribute('readonly');
+  expect(screen.getByRole('button', { name: 'Comment' })).toBeDisabled();
+});
+
+it('retains focus and the exact comment through an uncertain post and retry', async () => {
+  const user = userEvent.setup();
+  const comment = vi
+    .fn<DocumentsClient['comment']>()
+    .mockRejectedValueOnce(new TypeError('Network lost'))
+    .mockResolvedValueOnce({ document: { ...view, revision: 4 } });
+  const api = client({ comment });
+  page(api);
+  await screen.findByRole('textbox', { name: 'Document content' });
+  await user.click(screen.getByRole('button', { name: 'Comments' }));
+  const composer = await screen.findByRole('textbox', { name: 'Add a comment' });
+  await user.type(composer, 'Retry this note');
+  await user.click(screen.getByRole('button', { name: 'Comment' }));
+  const retry = await screen.findByRole('button', { name: 'Retry comment' });
+  expect(composer).toHaveFocus();
+  expect(
+    screen.getByText('Comment could not be confirmed. Retry the same comment.'),
+  ).toHaveAttribute('aria-live', 'polite');
+  expect(composer).toHaveValue('Retry this note');
+  expect(composer).toHaveAttribute('readonly');
+  await user.tab();
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(composer).toHaveFocus();
+  expect(comment.mock.calls[1]?.[1]).toEqual(comment.mock.calls[0]?.[1]);
+  expect(comment.mock.calls[1]?.[2].idempotencyKey).toBe(comment.mock.calls[0]?.[2].idempotencyKey);
+  expect(await screen.findByText('Comment posted.')).toBeInTheDocument();
+});
+
+it('leaves a refused comment focused and editable for correction', async () => {
+  const user = userEvent.setup();
+  page(client({ comment: vi.fn().mockRejectedValue(new DocumentError('Revision changed', 409)) }));
+  await screen.findByRole('textbox', { name: 'Document content' });
+  await user.click(screen.getByRole('button', { name: 'Comments' }));
+  const composer = screen.getByRole('textbox', { name: 'Add a comment' });
+  await user.type(composer, 'A note to correct');
+  await user.click(screen.getByRole('button', { name: 'Comment' }));
+  const refusal = await screen.findByText(
+    'Comment could not be posted. You can edit your comment and try again.',
+  );
+  expect(refusal).toHaveAttribute('aria-live', 'polite');
+  expect(composer).toHaveFocus();
+  expect(composer).toHaveValue('A note to correct');
+  expect(composer).not.toHaveAttribute('readonly');
+  expect(screen.getByRole('button', { name: 'Comment' })).toBeEnabled();
 });
 it('preserves content after a conflict and loads the latest only after explicit discard', async () => {
   const api = client({

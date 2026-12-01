@@ -103,7 +103,7 @@ export class LocalDocuments {
       if (url.pathname.endsWith('/comments')) {
         if (method === 'POST') {
           const comment = {
-            id: 'comment_1',
+            id: `comment_${this.comments.length + 1}`,
             author_subject: 'local-owner',
             body: String(body.body),
             document_revision: this.document.source_revision,
