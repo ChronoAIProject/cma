@@ -37,7 +37,7 @@ use layer3_adapter::wire::WireOperation;
 use layer3_adapter::{
     AdapterError, AgentSkill, AgentSlot, ConversationInput, ConversationInputSender,
     ConversationUpdate, RuntimeCredential, RuntimeHandle, SandboxAdapter, SandboxCapacity,
-    SandboxSpec, WorkspaceRequest, WorkspaceSource as AdapterWorkspaceSource,
+    SandboxSpec, WorkspaceSource as AdapterWorkspaceSource,
 };
 use tokio::sync::mpsc;
 
@@ -70,43 +70,7 @@ mod runtime_attachment_tests;
 mod sdk_conformance_tests;
 mod settings_replay_tests;
 
-mod lifecycle_mongo {
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn retained_reattachment_records_over_buffer_limit_admitted_output() {
-        super::sign_in_tests::exercise_retained_output_replay().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn settings_survive_reattachment_with_original_profile_and_open_receipt() {
-        super::settings_replay_tests::exercise_settings_replay().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn c3_open_complete_lost_reply_one_session() {
-        super::settings_replay_tests::exercise_lost_open_reply().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn c3_delete_during_open_never_resurrects() {
-        super::settings_replay_tests::exercise_delete_during_open().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn c3_corrupt_attachment_does_not_starve_later_agents() {
-        super::settings_replay_tests::exercise_corrupt_attachment().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn c3_reconcile_replaces_unowned_recording_and_keeps_current_recording() {
-        super::settings_replay_tests::exercise_unowned_recording().await;
-    }
-}
+mod lifecycle_mongo;
 
 mod sign_in_tests;
 mod skill_home;
@@ -417,87 +381,6 @@ impl Harness {
 }
 
 #[derive(Default)]
-struct ScriptedSkills {
-    results: Mutex<VecDeque<Result<Vec<AgentSkill>, AgentSkillResolutionError>>>,
-    locators: Mutex<VecDeque<Vec<String>>>,
-    calls: AtomicUsize,
-}
-
-impl ScriptedSkills {
-    fn new(
-        results: impl IntoIterator<Item = Result<Vec<AgentSkill>, AgentSkillResolutionError>>,
-    ) -> Arc<Self> {
-        let results: VecDeque<_> = results.into_iter().collect();
-        let locators = results
-            .iter()
-            .filter_map(|result| result.as_ref().ok())
-            .map(|skills| {
-                skills
-                    .iter()
-                    .map(|skill| skill.source_url.clone())
-                    .collect()
-            })
-            .collect();
-        Arc::new(Self {
-            results: Mutex::new(results),
-            locators: Mutex::new(locators),
-            calls: AtomicUsize::new(0),
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentSkillResolver for ScriptedSkills {
-    async fn resolve(
-        &self,
-        _sandbox: &Sandbox,
-        _references: &[SkillRef],
-    ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        self.results
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pop_front()
-            .expect("scripted skill result")
-            .map(|skills| {
-                skills
-                    .into_iter()
-                    .map(|skill| ResolvedAgentSkill {
-                        source: SkillSource::Ornn,
-                        id: SkillId::new(skill.id),
-                        name: skill.name,
-                        version: skill.version.expect("resolved literal"),
-                        archive_sha256: skill.archive_sha256,
-                    })
-                    .collect()
-            })
-    }
-
-    fn runtime_skills(
-        &self,
-        material: &[ResolvedAgentSkill],
-    ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError> {
-        let locators = self
-            .locators
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("scripted runtime locators");
-        Ok(material
-            .iter()
-            .zip(locators)
-            .map(|(skill, source_url)| AgentSkill {
-                id: skill.id.as_str().to_owned(),
-                name: skill.name.clone(),
-                version: Some(skill.version.clone()),
-                archive_sha256: skill.archive_sha256.clone(),
-                source_url,
-            })
-            .collect())
-    }
-}
-
-#[derive(Default)]
 struct ConnectionLossProbe {
     seen: Mutex<Vec<LiveAgentAttachmentIdentity>>,
 }
@@ -545,6 +428,7 @@ mod cleanup_cases;
 mod connection_recovery_cases;
 mod first_message_cases;
 mod fixture_models;
+use fixture_models::ScriptedSkills;
 mod registry_cases;
 mod skill_resolution_cases;
 mod startup_cases;

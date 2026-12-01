@@ -10,6 +10,7 @@ use crate::store::{
     },
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
 };
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_output_index::{AgentOutputTool, AgentTurnOutputIndex};
 use layer2_core::sandbox::BoundedAgentLogFold;
 use mongodb::{
@@ -49,11 +50,8 @@ pub(in crate::store) async fn stage(
     }
     let mut head = captured.active_head().clone();
     head.revision = 1;
-    head.evidence_generation = format!(
-        "writer-{}-{}",
-        permit.fence(),
-        uuid::Uuid::new_v4().simple()
-    );
+    head.evidence_generation =
+        stage_generation(&admission.agent_id, &operation.key, permit.fence())?;
     head.validate()?;
     let mut fold = BoundedAgentLogFold::default();
     let mut batch = Batch::default();
@@ -174,6 +172,20 @@ pub(in crate::store) async fn stage(
     })
 }
 
+fn stage_generation(
+    agent_id: &str,
+    admitted_operation: &str,
+    writer_fence: i64,
+) -> Result<String, SandboxStoreError> {
+    let generation = u64::try_from(writer_fence).map_err(|_| corrupt())?;
+    if generation == 0 {
+        return Err(corrupt());
+    }
+    let key = DeterministicKeyTree::new(agent_id, admitted_operation, generation)
+        .supervisor_operation_key("stage_agent_log_writer");
+    Ok(format!("writer-{generation}-{}", key.as_str()))
+}
+
 #[derive(Default)]
 struct Batch {
     rows: BTreeMap<String, (Document, usize)>,
@@ -283,3 +295,14 @@ fn budget() -> SandboxStoreError {
 #[cfg(test)]
 #[path = "writer_bootstrap_stage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn stage_identity_reuses_admission_and_isolates_successor_writer() {
+    let first = stage_generation("agent", "startup", 7).unwrap();
+    assert_eq!(stage_generation("agent", "startup", 7).unwrap(), first);
+    assert_ne!(stage_generation("agent", "startup", 8).unwrap(), first);
+    assert_ne!(stage_generation("agent", "successor", 7).unwrap(), first);
+    assert_ne!(stage_generation("other", "startup", 7).unwrap(), first);
+    assert!(stage_generation("agent", "startup", 0).is_err());
+}
