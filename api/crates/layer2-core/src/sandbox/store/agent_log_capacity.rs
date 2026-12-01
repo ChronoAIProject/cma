@@ -124,10 +124,7 @@ pub fn plan_agent_log_capacity_failure(
         }),
         agent_logs: vec![match stage {
             Some(stage) => AgentLogKind::InitialPreparationFailed { stage, failure },
-            None => AgentLogKind::StatusChanged {
-                from: current.status,
-                to: AgentStatus::Failed,
-            },
+            None => AgentLogKind::LifecycleCapacityExhausted { failure },
         }],
     })
 }
@@ -166,7 +163,7 @@ pub(super) fn validate_failure(
         }
         let stage = match mutation.agent_logs.as_slice() {
             [AgentLogKind::InitialPreparationFailed { stage, .. }] => Some(*stage),
-            [AgentLogKind::StatusChanged { .. }] => None,
+            [AgentLogKind::LifecycleCapacityExhausted { .. }] => None,
             _ => return Err(SandboxStoreError::Conflict),
         };
         let expected = plan_agent_log_capacity_failure(

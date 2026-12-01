@@ -183,7 +183,9 @@ impl TryFrom<AgentLogEntry> for AgentEvent {
                 AgentEventKind::SkillInstallationChanged { skill_id, status }
             }
             // The replay window advances over each private retained entry.
-            AgentLogKind::Historical { .. } | AgentLogKind::InitialPreparationFailed { .. } => {
+            AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. } => {
                 return Err(());
             }
             AgentLogKind::TurnStarted { turn_sequence, .. } => {
