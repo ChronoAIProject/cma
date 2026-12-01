@@ -140,6 +140,21 @@ pub struct AgentCleanupDebt {
     pub request_sha256: String,
 }
 
+impl AgentCleanupDebt {
+    /// Track the exact unresolved Open effect until its result or cleanup is proven.
+    pub fn open(operation_id: String, request_sha256: String) -> Self {
+        Self {
+            step: AgentWorkStep::OpenConversation,
+            operation_id,
+            request_sha256,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.step == AgentWorkStep::OpenConversation
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentWorkState {
