@@ -102,13 +102,7 @@ async fn capacity_due_work_discovers_adopted_ordinary_and_paced_agents() {
             appended_at: stamp(30),
             worktree: None,
             sandbox_event: None,
-            agent_logs: vec![AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::PublishConnection,
-                failure: TypedFailure {
-                    class: PARENT.into(),
-                    detail: "fixture".into(),
-                },
-            }],
+            agent_logs: vec![super::fixture::retained_connection_failure(PARENT, "fixture")],
         },
         &AgentRetryObservation {
             agent_revision: adopted.revision - 1,

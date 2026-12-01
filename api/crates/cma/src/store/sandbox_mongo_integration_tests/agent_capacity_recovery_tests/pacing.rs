@@ -64,13 +64,7 @@ async fn failure(store: &MongoSandboxStore, id: &AgentId, seconds: u64, class: &
                 appended_at: stamp(seconds),
                 worktree: None,
                 sandbox_event: None,
-                agent_logs: vec![AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::PublishConnection,
-                    failure: TypedFailure {
-                        class: class.into(),
-                        detail: "read-only parent observation".into(),
-                    },
-                }],
+                agent_logs: vec![super::fixture::retained_connection_failure(class, "read-only parent observation")],
             },
             observed,
         )

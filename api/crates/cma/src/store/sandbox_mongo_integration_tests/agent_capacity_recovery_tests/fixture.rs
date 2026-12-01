@@ -212,3 +212,15 @@ pub(super) async fn ready_claimed(
         .unwrap();
     ready
 }
+
+// Parent pacing consumes the retained connection-failure evidence at readback.
+pub(super) fn retained_connection_failure(class: &str, detail: &str) -> AgentLogKind {
+    AgentLogKind::Historical {
+        payload: serde_json::json!({
+            "type": "work_step_failed",
+            "step": "publish_connection",
+            "failure": {"class": class, "detail": detail},
+        }),
+        preparation_failure: None,
+    }
+}
