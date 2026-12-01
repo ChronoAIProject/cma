@@ -103,7 +103,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
     let SandboxOrigin::Lifecycle { operation_id } = request.sandbox.origin.clone() else {
         unreachable!()
     };
-    let SandboxAdmissionResult::Created(mut parent) = admit_at(&store, request, NOW).await.unwrap()
+    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW).await.unwrap()
     else {
         panic!("fresh")
     };
@@ -139,10 +139,7 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
         store.admit_agent(input.clone()).await,
         Err(SandboxStoreError::SandboxNotReady)
     ));
-    let previous = parent.revision;
-    parent.status = SandboxStatus::Installing;
-    parent.revision += 1;
-    store.save_sandbox(previous, parent.clone()).await.unwrap();
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     workspace.status = WorkspaceStatus::Ready;
     workspace.resolved_commit = record.payload.workspaces[0].resolved_commit.clone();
     workspace.ready_at = Some(NOW.into());
@@ -152,11 +149,11 @@ async fn native_prepared_adoption_waits_for_parent_and_tool_marker_requires_exac
         .save_workspace(workspace.revision - 1, workspace.clone())
         .await
         .unwrap();
-    parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let mut parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     let previous = parent.revision;
     parent.status = SandboxStatus::Active;
     parent.credential = crate::store::agent_access_fixtures::sandbox("prepared").credential;
-    parent.work.step = SandboxWorkStep::WaitForCredentialRotation;
+    parent.work.schedule(SandboxWorkStep::None, NOW.into());
     parent.revision += 1;
     store.save_sandbox(previous, parent.clone()).await.unwrap();
     let admitted = store.admit_agent(input.clone()).await.unwrap();

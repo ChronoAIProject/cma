@@ -382,7 +382,11 @@ async fn bootstrap_v2_queue_survives_wait_and_first_prompt_barrier_then_dispatch
     }
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
-    assert_eq!(ready.work.step, AgentWorkStep::DispatchFirstMessage);
+    assert!(ready.operation_lease().is_none());
+    assert_eq!(
+        ready.conversation.first_message.as_ref().unwrap().state,
+        FirstMessageDelivery::Queued
+    );
     worker.run_one(id).await.unwrap();
     assert_eq!(
         h.store.get_command(id).await.unwrap().unwrap().status,

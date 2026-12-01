@@ -36,7 +36,12 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
             .await
             .unwrap());
         let (claimed, now) = fixture.claim(&waiting.id).await;
-        assert_eq!(claimed.work.step, AgentWorkStep::AddWorktree);
+        assert_eq!(claimed.status, AgentStatus::Starting);
+        assert_eq!(
+            claimed.operation_lease().map(|lease| lease.op_kind),
+            Some(MajorOpKind::StartAgent)
+        );
+        assert!(claimed.has_no_runtime_effects());
         let mut workspace = h
             .store
             .get_workspace(&claimed.workspace_id)
@@ -102,9 +107,22 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
             .unwrap()
             .unwrap();
         let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-        let failures = logs.iter().filter(|entry| matches!(&entry.kind,
-            AgentLogKind::WorkStepFailed { failure, .. } if failure.class == "agent_lineage_invalid"
-        )).count();
+        let failures = logs
+            .iter()
+            .filter(|entry| {
+                entry
+                    .kind
+                    .initial_preparation_failure()
+                    .is_some_and(|(_, failure)| failure.class == "agent_lineage_invalid")
+                    || matches!(
+                        entry.kind,
+                        AgentLogKind::StatusChanged {
+                            from: AgentStatus::Starting,
+                            to: AgentStatus::Failed
+                        }
+                    )
+            })
+            .count();
         assert_eq!(h.backend.requests().await.len(), requests);
         fixture.cleanup().await;
 
@@ -119,6 +137,10 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
         } else {
             result.unwrap();
             assert_eq!(agent.status, AgentStatus::Failed);
+            assert_eq!(
+                agent.failure.as_ref().unwrap().class,
+                "agent_lineage_invalid"
+            );
             assert_eq!(worktree.status, WorktreeStatus::Failed);
             assert_eq!(parent, workspace);
             assert_eq!(failures, 1);

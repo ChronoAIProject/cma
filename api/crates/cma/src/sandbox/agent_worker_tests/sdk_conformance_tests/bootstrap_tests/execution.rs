@@ -51,7 +51,14 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
         .await
         .unwrap()
         .iter()
-        .any(|entry| matches!(entry.kind, AgentLogKind::WorkStepFailed { .. })));
+        .any(|entry| entry.kind.initial_preparation_failure().is_some()
+            || matches!(
+                entry.kind,
+                AgentLogKind::StatusChanged {
+                    to: AgentStatus::Failed,
+                    ..
+                }
+            )));
 }
 
 #[tokio::test(start_paused = true)]
@@ -172,7 +179,7 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
     let ready = harness.stored(&agent.id).await;
     assert_eq!(
         (ready.id.clone(), ready.worktree_id.clone()),
-        (agent.id.clone(), agent.worktree_id)
+        (agent.id.clone(), agent.worktree_id.clone())
     );
     assert_eq!(
         harness.backend.snapshot(&harness.runtime).await.unwrap(),
