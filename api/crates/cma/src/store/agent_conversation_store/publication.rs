@@ -1,7 +1,6 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
 use crate::store::agent_log_integrity::trusted_summary_at_head;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 use mongodb::bson::{Bson, Document, Timestamp};
