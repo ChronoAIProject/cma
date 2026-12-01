@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
 use crate::store::sandbox_mongo_integration_tests::ready_conversation_fixture;
+use layer2_core::agent_ownership::ParentPlacement;
 use layer2_core::sandbox::{
     store::{AgentLogStore, AgentStore, AgentWorkMutation, AgentWorkerStore},
     AgentLogKind, AgentWorkStep,
@@ -28,9 +29,12 @@ async fn same_manager_resumes_retained_durable_work_under_a_strictly_newer_epoch
         let ownership = store.agent_ownership.as_ref().unwrap().clone();
         let a = manager(ownership.clone(), "member-a", pacing, 2).await;
         let b = manager(ownership.clone(), "member-b", pacing, 2).await;
+        let target = store.fixture_agent_placement(&agent).await;
         let membership = ownership.membership().await.unwrap();
-        let preferred = layer2_core::agent_ownership::candidates(&agent.id, &membership, None)
-            .unwrap()[0]
+        let preferred = ownership
+            .preferred_member(&target.sandbox_id, &membership)
+            .unwrap()
+            .unwrap()
             .instance_id
             .clone();
         let coordinator = if a.instance_id == preferred { &a } else { &b };

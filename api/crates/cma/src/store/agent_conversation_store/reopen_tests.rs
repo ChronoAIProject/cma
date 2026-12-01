@@ -407,7 +407,7 @@ async fn prove_refusal_fences(
     authority: &layer2_core::agent_ownership::Authority,
     released: Option<&ReleasedRuntime>,
 ) {
-    use layer2_core::agent_ownership::{candidates, OwnershipStore};
+    use layer2_core::agent_ownership::{OwnershipStore, ParentPlacement};
     let at = layer2_core::now_rfc3339();
     let failure = TypedFailure {
         class: "terminal_validation".into(),
@@ -461,8 +461,13 @@ async fn prove_refusal_fences(
         .heartbeat(&authority.token.instance_id, true)
         .await
         .unwrap();
+    let target = store.fixture_agent_placement(agent).await;
+    assert_eq!(target.sandbox_id, parent.id);
     let membership = owners.membership().await.unwrap();
-    let member = candidates(&agent.id, &membership, None).unwrap().remove(0);
+    let member = owners
+        .preferred_member(&target.sandbox_id, &membership)
+        .unwrap()
+        .unwrap();
     let successor = owners
         .acquire(&agent.id, &member.instance_id)
         .await
