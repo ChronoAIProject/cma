@@ -274,13 +274,14 @@ fn is_parked_failed_runtime_update(
 ) -> bool {
     if request.completed_at.is_some()
         || request.failure.is_none()
+        || sandbox.work.lease.is_some()
+        || sandbox.in_flight_operation().is_some()
         || sandbox.lifecycle.home_restore.is_some()
         || runtime_transition_pending(sandbox.status)
     {
         return false;
     }
-    if sandbox.in_flight_operation().is_none()
-        && sandbox.lifecycle.superseded_homes.is_empty()
+    if sandbox.lifecycle.superseded_homes.is_empty()
         && is_settled_status(sandbox.status)
         && is_non_native_home(sandbox)
     {
@@ -289,9 +290,7 @@ fn is_parked_failed_runtime_update(
     sandbox.lifecycle.home.as_deref().is_some_and(|home| {
         !home.released
             && home.native_pool.as_deref().is_some_and(|native| {
-                (native.cleaned
-                    && sandbox.in_flight_operation().is_none()
-                    && is_terminal_status(sandbox.status))
+                (native.cleaned && is_terminal_status(sandbox.status))
                     || (home.receipt.is_some()
                         && !native.cleaned
                         && native.cleanup.is_none()
