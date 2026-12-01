@@ -2,6 +2,8 @@ use super::*;
 use crate::sandbox::title_scheduler::AgentTitleScheduler;
 use crate::store::request_limits::MongoRequestLimits;
 
+const RUNTIME_GENERATION: u64 = 1;
+
 pub(crate) fn scheduled_title_fixture() -> (Sandbox, Agent) {
     (sandbox(), agent())
 }
@@ -39,7 +41,7 @@ pub(crate) fn start_title_scheduler(
 }
 
 pub(in crate::sandbox) fn sandbox() -> Sandbox {
-    Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId("sbx_title".into()),
         owner: SubjectId::new("owner"),
         name: "titles".into(),
@@ -67,7 +69,7 @@ pub(in crate::sandbox) fn sandbox() -> Sandbox {
         failure: None,
         runtime: Some(RuntimeBinding {
             boot_id: None,
-            provision_generation: Some(1),
+            provision_generation: Some(RUNTIME_GENERATION),
             runtime_id: "runtime-title".into(),
             runtime_version: "cma-runtime:dev".into(),
             bound_at: NOW.into(),
@@ -91,22 +93,21 @@ pub(in crate::sandbox) fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 4,
         },
-        lifecycle: SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = RUNTIME_GENERATION;
+    sandbox
 }
 
 pub(in crate::sandbox) fn agent() -> Agent {
@@ -140,14 +141,14 @@ pub(in crate::sandbox) fn agent() -> Agent {
             observations: Default::default(),
             settings: None,
             conversation_id: Some("conversation-title".into()),
-            runtime_generation: Some(1),
+            runtime_generation: Some(RUNTIME_GENERATION),
             last_seq: 0,
             first_message: None,
             active_turn: None,
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
