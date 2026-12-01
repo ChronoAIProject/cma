@@ -21,6 +21,7 @@ const root = mkdtempSync(join(realpathSync(evidence), 'runtime-'));
 const home = join(root, 'home');
 const stateRoot = join(root, 'state');
 const transfer = join(root, 'transfer');
+const runtimeIdentity = { sandbox_id: 'sbx_commands', generation: 1, home_identity: 'a'.repeat(43) };
 for (const path of [home, stateRoot, transfer]) mkdirSync(path);
 const requests = [];
 const responses = new Set();
@@ -148,8 +149,8 @@ await new Promise(resolve => reservation.close(resolve));
 const log = openSync(join(root, 'runtime.log'), 'w', 0o600);
 runtime = spawn(resolve(process.env.CMA_TEST_RUNTIME_BINARY), [], {
   env: { PATH: process.env.PATH, CHRONO_RUNTIME_HOME: home, CHRONO_RUNTIME_STATE_ROOT: stateRoot,
-    CHRONO_RUNTIME_BIND: '127.0.0.1:' + runtimePort, CHRONO_SANDBOX_ID: 'sbx_commands',
-    CHRONO_RUNTIME_GENERATION: '1', CHRONO_RUNTIME_HOME_IDENTITY: 'a'.repeat(43), TMPDIR: transfer,
+    CHRONO_RUNTIME_BIND: '127.0.0.1:' + runtimePort, CHRONO_SANDBOX_ID: runtimeIdentity.sandbox_id,
+    CHRONO_RUNTIME_GENERATION: String(runtimeIdentity.generation), CHRONO_RUNTIME_HOME_IDENTITY: runtimeIdentity.home_identity, TMPDIR: transfer,
     CODEX_PATH: binary }, stdio: ['ignore', log, log],
 });
 runtime.on('exit', (code, signal) => {
@@ -174,19 +175,31 @@ async function close() {
   stopping = true;
   modelRelease();
   writeFileSync(join(root, 'release-task'), 'cleanup');
-  // Close the owned native agent even when the Rust assertion path exits early.
-  // The digest uses the same length-prefixed wire contract as AgentCloseRequest.
   if (runtimePort && runtime?.exitCode === null) {
-    const agent = 'agt_commands';
-    const length = Buffer.alloc(8); length.writeBigUInt64BE(BigInt(Buffer.byteLength(agent)));
-    const digest = createHash('sha256').update('chrono.agent.close.request.v1\0').update(length).update(agent).digest('hex');
     try {
-      await fetch('http://127.0.0.1:' + runtimePort + '/runtime/control', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(3000),
-        body: JSON.stringify({ t: 'close_agent', authority_fence: 1, request: {
-          operation_id: 'agent:agt_commands:close:v1', request_sha256: digest, agent_id: agent } }),
+      const base = 'http://127.0.0.1:' + runtimePort;
+      const ready = await fetch(base + '/readyz', { signal: AbortSignal.timeout(3000) });
+      assert.equal(ready.status, 200);
+      const { boot_id } = await ready.json();
+      assert.match(boot_id, /^[0-9a-f]{32}$/);
+      const slot = 'agt_commands', fence = 1000;
+      // Fixed U2 supervisor key for this fixture's admitted cleanup action.
+      const rt_op_id = '03fa6e78161b7d3070b9c96185fb0983690ec300516c792dbe3a7f2c207edd87';
+      const response = await fetch(base + '/runtime/control', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(3000),
+        body: JSON.stringify({ t: 'stop_agent', d: { authority_fence: fence,
+          provenance: { originating_fence: fence, workspace_id: 'workspace_proof',
+            runtime: { ...runtimeIdentity, boot_id } },
+          request: { rt_op_id, slot } } }),
       });
-    } catch {}
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(),
+        { t: 'stop_agent', d: { authority_fence: fence, receipt: { rt_op_id, slot, live_processes: 0 } } });
+    } catch {
+      error ??= Error('fenced fixture stop could not prove process finality');
+      writeFileSync(join(root, 'fixture-stop-failed.txt'), error.message);
+    }
   }
   runtime?.kill('SIGTERM');
   const end = Date.now() + 5000;
