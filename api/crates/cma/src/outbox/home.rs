@@ -419,4 +419,4 @@ fn digest(value: &impl serde::Serialize) -> Result<String, HomeReleaseFailure> {
 
 #[cfg(test)]
 #[path = "home_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -19,6 +19,17 @@ use serde_json::{json, Value};
 
 use super::*;
 
+/// Drive the real executor for an exact claimed Mongo row with the caller's
+/// provider transport and allocator authority. The caller commits the result.
+pub(crate) async fn settle_claimed_home(
+    release: &HomeRelease,
+    debt: &DebtCandidate,
+    claim: &ClaimToken,
+    current: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<AttemptResult, HomeReleaseFailure> {
+    release.settle(debt, claim, current).await
+}
+
 const NAMESPACE: &str = "fixture";
 const ALLOCATION: &str = "original-member";
 
