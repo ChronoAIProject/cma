@@ -9,6 +9,7 @@ import {
   type Ref,
 } from 'react';
 import { RetiredAgentRow } from './PersonalAgentTree';
+import { NavigationTree } from './NavigationTree';
 import { DeletionProgressList } from './DeletionProgressList';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -365,9 +366,9 @@ function ViewerNavigation({
             </div>
           )}
           {panelView === 'agent' && navigation.status !== 'ready' && retired ? (
-            <div role="tree" aria-label="Personal Agents" className="agent-navigation">
+            <NavigationTree aria-label="Personal Agents" className="agent-navigation">
               <RetiredAgentRow detail={retired} onNavigate={onNavigate} />
-            </div>
+            </NavigationTree>
           ) : null}
         </>
       }

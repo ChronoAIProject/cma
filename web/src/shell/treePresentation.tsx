@@ -90,10 +90,12 @@ export function lineMeta(status: Parameters<typeof statusLabel>[0], updatedAt: s
   );
 }
 
-function visibleRows(tree: HTMLElement): HTMLElement[] {
-  return [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter(
-    (row) => !row.closest('details:not([open]), [hidden]'),
-  );
+export function visibleRows(tree: HTMLElement): HTMLElement[] {
+  return [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter((row) => {
+    if (row.closest('[role="tree"]') !== tree) return false;
+    const hidden = row.closest('details:not([open]), [hidden], [inert]');
+    return hidden === null || !tree.contains(hidden);
+  });
 }
 
 export function keyboardNavigation(event: KeyboardEvent<HTMLDivElement>) {

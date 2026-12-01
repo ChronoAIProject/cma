@@ -14,8 +14,9 @@ import {
 import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
+import { NavigationTree } from './NavigationTree';
 import { agentActions } from './treeActions';
-import { agentListAction, agentSignal, keyboardNavigation } from './treePresentation';
+import { agentListAction, agentSignal } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
 import { taskTitle } from './taskTitle';
@@ -250,41 +251,44 @@ export function PersonalAgentTree({
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {filterStatus}
       </p>
-      <div
-        className="agent-navigation"
-        role="tree"
-        aria-label="Personal Agents"
-        onKeyDown={keyboardNavigation}
-      >
+      <div className="agent-navigation">
         <RuntimeAttentionDisclosure
           attention={observedAttention}
           revealAgents={statusFilter === 'needs_attention'}
           selectedSandboxId={route.kind === 'sandbox' ? route.sandboxId : undefined}
           selectedAgentId={route.kind === 'agent' ? route.agentId : undefined}
           onSelect={(sandboxId) => onNavigate({ kind: 'sandbox', sandboxId })}
-          renderAgents={(sandboxId) =>
-            collapsedCards.filter((card) => card.sandbox.id === sandboxId).map(renderCard)
-          }
+          renderAgents={(sandboxId) => {
+            const rows = collapsedCards.filter((card) => card.sandbox.id === sandboxId);
+            if (rows.length === 0) return null;
+            return (
+              <NavigationTree aria-label={`Agents in ${rows[0]?.sandbox.name || 'Environment'}`}>
+                {rows.map(renderCard)}
+              </NavigationTree>
+            );
+          }}
         />
-        {TASK_GROUPS.map((heading) => {
-          const rows = normalCards.filter(
-            ({ presentation, agent }) =>
-              (presentation.group ?? taskGroup(presentation.status, agent.taskActivityAt, now)) ===
-              heading,
-          );
-          if (!rows.length) return null;
-          return (
-            <div role="group" aria-label={heading} key={heading}>
-              <p className="task-group__heading" aria-hidden="true">
-                {heading}
-              </p>
-              {rows.map(renderCard)}
-            </div>
-          );
-        })}
-        {selectedRetired ? (
-          <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
-        ) : null}
+        <NavigationTree aria-label="Personal Agents">
+          {TASK_GROUPS.map((heading) => {
+            const rows = normalCards.filter(
+              ({ presentation, agent }) =>
+                (presentation.group ??
+                  taskGroup(presentation.status, agent.taskActivityAt, now)) === heading,
+            );
+            if (!rows.length) return null;
+            return (
+              <div role="group" aria-label={heading} key={heading}>
+                <p className="task-group__heading" aria-hidden="true">
+                  {heading}
+                </p>
+                {rows.map(renderCard)}
+              </div>
+            );
+          })}
+          {selectedRetired ? (
+            <RetiredAgentRow detail={selectedRetired} onNavigate={onNavigate} />
+          ) : null}
+        </NavigationTree>
         {normalCards.length === 0 && collapsedCards.length === 0 ? (
           <p className="resource-tree__empty">
             {statusFilter && statusFilter !== 'all'

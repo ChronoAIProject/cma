@@ -12,7 +12,7 @@ import { Button } from '../ui/Button';
 import { creationLabels } from '../agent/provenance';
 import { TreeRow } from '../shell/TreeRow';
 import '../shell/Tree.css';
-import { keyboardNavigation } from '../shell/treePresentation';
+import { NavigationTree } from '../shell/NavigationTree';
 import { taskStateMeta, taskStatus, taskWords } from '../shell/taskStatus';
 import { taskTitle } from '../shell/taskTitle';
 import { IconAgentPresetOutline16 } from '../ui/icons';
@@ -134,12 +134,10 @@ export function SharedAgentNavigation({
                   Checking Agent access…
                 </p>
               ) : null}
-              <div
+              <NavigationTree
                 className="agent-navigation shared-agent-navigation"
-                role="tree"
                 aria-label={label}
                 aria-busy={accessPending || undefined}
-                onKeyDown={keyboardNavigation}
               >
                 {current.state.value.items.map((row) => (
                   <TreeRow
@@ -190,7 +188,7 @@ export function SharedAgentNavigation({
                     onNavigate={onNavigate}
                   />
                 ))}
-              </div>
+              </NavigationTree>
             </>
           )}
           <div className="scoped-navigation__pages">

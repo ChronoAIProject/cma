@@ -98,6 +98,7 @@ function verify(workflow, suite) {
     "agent-v2-composer.check.ts",
     "agent-terminal-recovery.check.ts",
     "agent-computer-close-focus.check.ts",
+    "agent-tree-keyboard.check.ts",
   ])
     assert.ok(
       matches?.includes("'" + file + "'"),
@@ -166,6 +167,7 @@ test("omitting a test family, retrying or reusing another preview fails the cont
   for (const [from, to] of [
     ["'agent-v2-queued.check.ts'", "'other.check.ts'"],
     ["'agent-computer-close-focus.check.ts'", "'other.check.ts'"],
+    ["'agent-tree-keyboard.check.ts'", "'other.check.ts'"],
     ["retries: 0", "retries: 1"],
     ["reuseExistingServer: false", "reuseExistingServer: true"],
   ])

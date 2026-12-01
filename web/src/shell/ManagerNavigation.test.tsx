@@ -288,11 +288,9 @@ it('keeps task rows and their action menus operable by keyboard', async () => {
   row.focus();
   await user.keyboard('{Enter}');
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_1' });
-  // The hidden-at-rest menu key is still the next Tab stop after its row.
-  await user.tab();
   const options = screen.getByRole('button', { name: 'Options for Agent one' });
-  expect(options).toHaveFocus();
-  await user.keyboard('{Enter}');
+  expect(options).toHaveAttribute('tabindex', '-1');
+  await user.keyboard('{Shift>}{F10}{/Shift}');
   await user.click(await screen.findByRole('menuitem', { name: 'Stop' }));
   expect(onAction).toHaveBeenCalledWith({ kind: 'stop_agent', agentId: 'agt_1' });
 });

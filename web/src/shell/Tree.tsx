@@ -21,6 +21,7 @@ import {
   IconPauseOutline16,
 } from '../ui/icons';
 import { TreeRow } from './TreeRow';
+import { NavigationTree } from './NavigationTree';
 import { agentActions, sandboxActions, workspaceActions } from './treeActions';
 import { actionTargetContext, sandboxTreeActionLabels } from './treeActionLabels';
 import { CreationBadge, useTreeCreation } from './treeCreation';
@@ -31,7 +32,6 @@ import {
   agentListAction,
   agentSignal,
   stateMeta,
-  keyboardNavigation,
   treeChildrenId,
 } from './treePresentation';
 import { PersonalAgentTree } from './PersonalAgentTree';
@@ -221,11 +221,7 @@ export function Tree({
               </button>
               <div id={`${groupId}-${group.id}`} hidden={!expanded}>
                 {expanded ? (
-                  <div
-                    role="tree"
-                    aria-label={`${group.label} sandboxes`}
-                    onKeyDown={keyboardNavigation}
-                  >
+                  <NavigationTree aria-label={`${group.label} sandboxes`}>
                     {group.items.map(({ sandbox, workspaces }) => {
                       const sandboxBusy = lifecycleBusy || busySandboxIds?.has(sandbox.id) === true;
                       const originalWorkspaces =
@@ -456,7 +452,7 @@ export function Tree({
                           : sandboxFilterEmpty(statusFilter)}
                       </p>
                     ) : null}
-                  </div>
+                  </NavigationTree>
                 ) : null}
               </div>
             </section>
