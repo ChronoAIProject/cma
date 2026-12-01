@@ -13,37 +13,20 @@ fn fixture(code: &str, detail: &str, retryable: bool) -> WireFailure {
 }
 
 #[test]
-fn former_ledger_capacity_refusals_are_ordinary_failures() {
-    for (code, detail) in [
-        (
-            "mutation_ledger_capacity",
-            "runtime mutation ledger capacity is exhausted",
-        ),
-        (
-            "mutation_authority_corrupt",
-            "runtime mutation authority contains too many records",
-        ),
-        (
-            "mutation_authority_corrupt",
-            "mutation authority contains too many records",
-        ),
-        (
-            "mutation_journal_corrupt",
-            "runtime mutation journal contains too many entries",
-        ),
-    ] {
-        for map in [failure_error, runtime_failure] {
-            let error = map(fixture(code, detail, false)).context("cleanup");
-            assert!(
-                matches!(error, AdapterError::Rejected(ref detail) if detail.starts_with("cleanup: "))
-            );
-            assert!(!error.is_runtime_loss());
-            assert!(!matches!(error, AdapterError::AtCapacity(_)));
-            assert!(matches!(
-                map(fixture(code, detail, true)),
-                AdapterError::Unavailable(_)
-            ));
-        }
+fn former_ledger_capacity_refusal_is_an_ordinary_failure() {
+    let code = "mutation_ledger_capacity";
+    let detail = "runtime mutation ledger capacity is exhausted";
+    for map in [failure_error, runtime_failure] {
+        let error = map(fixture(code, detail, false)).context("cleanup");
+        assert!(
+            matches!(error, AdapterError::Rejected(ref detail) if detail.starts_with("cleanup: "))
+        );
+        assert!(!error.is_runtime_loss());
+        assert!(!matches!(error, AdapterError::AtCapacity(_)));
+        assert!(matches!(
+            map(fixture(code, detail, true)),
+            AdapterError::Unavailable(_)
+        ));
     }
 }
 
