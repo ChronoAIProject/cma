@@ -38,7 +38,7 @@ for (const width of [390, 1600]) {
         await expect(outline).toBeVisible();
         await expect(outline).toHaveCSS('fill', dark ? 'rgb(209, 244, 108)' : 'rgb(27, 26, 31)');
         for (const path of markPaths[selected] ?? []) {
-          await expect(badge.locator(`path[d="${path}"]`)).toBeVisible();
+          await expect(badge.locator(`path[d="${path}"]:visible`)).toHaveCount(1);
         }
         await expect(badge.locator(`path[d="${markPaths[inactive]?.[0]}"]`)).toBeHidden();
         await expect(badge.locator('rect').first()).toHaveCSS(
