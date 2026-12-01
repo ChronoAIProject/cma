@@ -356,7 +356,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn two_replicas(
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_alias() {
     use super::fixtures::mongo::{contains_runtime, finish, reconciler, traced_mongo};
     use layer2_core::sandbox::store::SandboxStore;
-    use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep};
+    use layer2_core::sandbox::{SandboxCheckpointRef, SandboxStatus, SandboxWorkStep};
     use layer2_core::sandbox_shard_id;
     use mongodb::bson::{doc, Document};
 
@@ -430,6 +430,19 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_foreign_runtime_ali
     let mut settled = super::policy_tests::active(index + 128, false);
     settled.status = SandboxStatus::Paused;
     settled.runtime = None;
+    settled.lifecycle.checkpoints.latest = Some(
+        SandboxCheckpointRef::seal(
+            &layer3_adapter::CheckpointReceipt {
+                epoch: 1,
+                object_reference: "fixture-paused-checkpoint".into(),
+                sha256: "a".repeat(64),
+                writers: layer3_adapter::WriterState::Held,
+            },
+            &[],
+            settled.updated_at.clone(),
+        )
+        .unwrap(),
+    );
     settled
         .work
         .schedule(SandboxWorkStep::None, settled.updated_at.clone());
