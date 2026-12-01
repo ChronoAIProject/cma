@@ -122,12 +122,14 @@ async fn ready_agent(
     let mut agent = creation.agent;
     let mut worktree = creation.worktree;
 
-    // Recorder tests start with an already published conversation.
+    // Recorder tests start after Ready publication while connection publication is still due.
     let expected_agent_revision = agent.revision;
     let expected_worktree_revision = worktree.revision;
     agent.conversation.conversation_id = Some("conversation-1".into());
     agent.conversation.runtime_generation = Some(1);
-    agent.work.schedule(AgentWorkStep::None, NOW.into());
+    agent
+        .work
+        .schedule(AgentWorkStep::PublishConnection, NOW.into());
     agent
         .transition(AgentStatus::Ready, NOW.into(), None)
         .unwrap();
