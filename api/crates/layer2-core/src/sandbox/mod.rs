@@ -349,7 +349,8 @@ pub use credential_prerequisite::{
 };
 pub use event::{
     AgentAvailableCommand, AgentConfigOption, AgentLogEntry, AgentLogKind, AgentPlanStep,
-    ExternalApprovalResolution, RecordedToolOutput, SandboxEvent, SandboxEventKind,
+    AgentPreparationStage, ExternalApprovalResolution, RecordedToolOutput, SandboxEvent,
+    SandboxEventKind,
 };
 pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
