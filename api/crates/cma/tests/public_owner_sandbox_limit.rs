@@ -105,7 +105,7 @@ impl Fixture {
                     runtime_image: None,
                     cpu_millis: 1_000,
                     memory_mib: 2_048,
-                    nyxid_services: Vec::new(),
+                    service_scopes: Vec::new(),
                     agent_provider: Default::default(),
                     model_access: ModelAccess::ChronoaiManaged,
                     max_workspaces: 1,

@@ -183,7 +183,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
         runtime_image: image.map(str::to_owned),
         cpu_millis: 1_000,
         memory_mib: 2_048,
-        nyxid_services: vec![],
+        service_scopes: vec![],
         agent_provider: AgentProvider::Codex,
         model_access: ModelAccess::ChronoaiManaged,
         max_workspaces: 4,

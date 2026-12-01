@@ -29,7 +29,7 @@ fn retained_home_pause_skips_checkpoint_capture_and_keeps_pv_recovery_authority(
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "sandbox-home".into(),
-        storage_generation: "pvc-generation".into(),
+        storage_generation: "storage-generation".into(),
     })
     .unwrap();
     value.lifecycle.home = Some(Box::new(home));
