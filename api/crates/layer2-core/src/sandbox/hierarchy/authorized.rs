@@ -1,28 +1,32 @@
 use super::*;
 use crate::resource_access::{
-    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessStoreError,
-    ResourceCapability, ResourceLineage, ResourceOwner, ResourceTarget,
+    AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
+    ResourceAccessStoreError, ResourceCapability, ResourceLineage, ResourceOwner, ResourceTarget,
 };
+use futures_util::future::BoxFuture;
 
 impl HierarchyReadService {
-    pub async fn sandbox_authorized(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        id: &SandboxId,
-    ) -> Result<SandboxHierarchyReading, HierarchyReadError> {
-        let target = ResourceTarget::Sandbox {
-            sandbox_id: id.clone(),
-        };
-        let held = self
-            .detail_phase(SandboxDetailPhase::Auth)
-            .result(self.authorize(context, credential, &target))
-            .await?;
-        let result = self.sandbox_held(&held, id).await?;
-        Ok(if personal(&held, &context.caller) {
-            SandboxHierarchyReading::Personal(Box::new(result))
-        } else {
-            SandboxHierarchyReading::Shared(result.into())
+    pub fn sandbox_authorized<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        id: &'a SandboxId,
+    ) -> BoxFuture<'a, Result<SandboxHierarchyReading, HierarchyReadError>> {
+        // Keep authorization and hierarchy state out of the HTTP handler's polling frame.
+        Box::pin(async move {
+            let target = ResourceTarget::Sandbox {
+                sandbox_id: id.clone(),
+            };
+            let held = self
+                .detail_phase(SandboxDetailPhase::Auth)
+                .result(self.authorize(context, credential, &target))
+                .await?;
+            let result = self.sandbox_held(&held, id).await?;
+            Ok(if personal(&held, &context.caller) {
+                SandboxHierarchyReading::Personal(Box::new(result))
+            } else {
+                SandboxHierarchyReading::Shared(result.into())
+            })
         })
     }
 
@@ -110,35 +114,51 @@ impl HierarchyReadService {
             HierarchyReadError::Unavailable("resource access service is not composed".into())
         })
     }
-    async fn authorize(
-        &self,
-        context: &CallerContext,
-        credential: Option<&str>,
-        target: &ResourceTarget,
-    ) -> Result<AuthorizedResource, HierarchyReadError> {
-        if ![
-            Capability::UseOwnSandboxes,
-            Capability::ReadAllSandboxes,
-            Capability::ControlAnySandbox,
-        ]
-        .into_iter()
-        .any(|capability| context.caller.authorization.allows(capability))
-        {
-            return Err(HierarchyReadError::Forbidden);
-        }
-        tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            self.access()?.authorize(
-                context,
-                credential,
-                target,
-                ResourceCapability::ViewDetails,
-                AccessPurpose::Read,
-            ),
-        )
-        .await
-        .map_err(|_| HierarchyReadError::Unavailable("hierarchy authorization timed out".into()))?
-        .map_err(access_error)
+    fn authorize<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        target: &'a ResourceTarget,
+    ) -> BoxFuture<'a, Result<Box<AuthorizedResource>, HierarchyReadError>> {
+        Box::pin(async move {
+            if ![
+                Capability::UseOwnSandboxes,
+                Capability::ReadAllSandboxes,
+                Capability::ControlAnySandbox,
+            ]
+            .into_iter()
+            .any(|capability| context.caller.authorization.allows(capability))
+            {
+                return Err(HierarchyReadError::Forbidden);
+            }
+            tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                self.authorize_resource(context, credential, target)?,
+            )
+            .await
+            .map_err(|_| {
+                HierarchyReadError::Unavailable("hierarchy authorization timed out".into())
+            })?
+            .map(Box::new)
+            .map_err(access_error)
+        })
+    }
+
+    // Construct the resource-access future outside the timeout's polling frame.
+    fn authorize_resource<'a>(
+        &'a self,
+        context: &'a CallerContext,
+        credential: Option<&'a str>,
+        target: &'a ResourceTarget,
+    ) -> Result<BoxFuture<'a, Result<AuthorizedResource, ResourceAccessError>>, HierarchyReadError>
+    {
+        Ok(Box::pin(self.access()?.authorize(
+            context,
+            credential,
+            target,
+            ResourceCapability::ViewDetails,
+            AccessPurpose::Read,
+        )))
     }
     async fn personal(
         &self,
@@ -154,55 +174,60 @@ impl HierarchyReadService {
         .map_err(|_| HierarchyReadError::Unavailable("hierarchy authorization timed out".into()))?
         .map_err(access_error)
     }
-    async fn finish(
-        &self,
-        held: &AuthorizedResource,
-        target: &ResourceTarget,
-    ) -> Result<(), HierarchyReadError> {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            self.access()?
-                .validate_read_result(held, target, ResourceCapability::ViewDetails),
-        )
-        .await
-        .map_err(|_| HierarchyReadError::Unavailable("hierarchy validation timed out".into()))?
-        .map_err(access_error)
+    fn finish<'a>(
+        &'a self,
+        held: &'a AuthorizedResource,
+        target: &'a ResourceTarget,
+    ) -> BoxFuture<'a, Result<(), HierarchyReadError>> {
+        let validation = self.access().map(|access| {
+            Box::pin(access.validate_read_result(held, target, ResourceCapability::ViewDetails))
+        });
+        Box::pin(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(15), validation?)
+                .await
+                .map_err(|_| {
+                    HierarchyReadError::Unavailable("hierarchy validation timed out".into())
+                })?
+                .map_err(access_error)
+        })
     }
 
-    pub(super) async fn sandbox_held(
-        &self,
-        held: &AuthorizedResource,
-        id: &SandboxId,
-    ) -> Result<SandboxHierarchyView, HierarchyReadError> {
-        let timer = self.detail_phase(SandboxDetailPhase::Hierarchy);
-        let result = timer
-            .scope(tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                self.store.read_sandbox_detail(id),
-            ))
-            .await
-            .map_err(|_| HierarchyReadError::Unavailable("hierarchy read timed out".into()))
-            .and_then(|result| result.map_err(store_error));
-        let projected = (|| {
-            let record = result?.ok_or(HierarchyReadError::NotFound)?;
-            if record.sandbox().id != *id
-                || record.sandbox().owner != held.snapshot.lineage.sandbox.owner
-                || record.sandbox().created_at != held.snapshot.lineage.sandbox.created_at
-            {
-                return Err(corrupt("Sandbox hierarchy crossed its authorized root"));
-            }
-            sandbox_view(record)
-        })();
-        timer.record(&projected);
-        self.detail_phase(SandboxDetailPhase::FinalFence)
-            .result(self.finish(
-                held,
-                &ResourceTarget::Sandbox {
-                    sandbox_id: id.clone(),
-                },
-            ))
-            .await?;
-        projected
+    pub(super) fn sandbox_held<'a>(
+        &'a self,
+        held: &'a AuthorizedResource,
+        id: &'a SandboxId,
+    ) -> BoxFuture<'a, Result<SandboxHierarchyView, HierarchyReadError>> {
+        Box::pin(async move {
+            let timer = self.detail_phase(SandboxDetailPhase::Hierarchy);
+            let result = timer
+                .scope(tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    self.store.read_sandbox_detail(id),
+                ))
+                .await
+                .map_err(|_| HierarchyReadError::Unavailable("hierarchy read timed out".into()))
+                .and_then(|result| result.map_err(store_error));
+            let projected = (|| {
+                let record = result?.ok_or(HierarchyReadError::NotFound)?;
+                if record.sandbox().id != *id
+                    || record.sandbox().owner != held.snapshot.lineage.sandbox.owner
+                    || record.sandbox().created_at != held.snapshot.lineage.sandbox.created_at
+                {
+                    return Err(corrupt("Sandbox hierarchy crossed its authorized root"));
+                }
+                sandbox_view(record)
+            })();
+            timer.record(&projected);
+            self.detail_phase(SandboxDetailPhase::FinalFence)
+                .result(self.finish(
+                    held,
+                    &ResourceTarget::Sandbox {
+                        sandbox_id: id.clone(),
+                    },
+                ))
+                .await?;
+            projected
+        })
     }
 
     async fn workspace_held(
