@@ -157,7 +157,9 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_own
     let (db, store, _) = traced_mongo().await;
     let store = Arc::new(store.with_managed_runtime_version("image-v2".into()));
     store.install_sandbox_admission_routing_fixture().unwrap();
-    let queued = queue(store.as_ref(), retained(0, false), false).await;
+    let mut active = retained(0, false);
+    active.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
+    let queued = queue(store.as_ref(), active, false).await;
     let requested_at = rfc3339_at(now());
     let request = SandboxImageRotationRequest {
         sandbox_id: queued.id.clone(),
