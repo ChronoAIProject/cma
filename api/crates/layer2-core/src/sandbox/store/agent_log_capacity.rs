@@ -2,10 +2,11 @@
 //! The caller must still commit through the ordinary fenced publication store.
 
 use super::{AgentWorkMutation, SandboxStoreError, VersionedWorktree};
+use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentPreparationStage, AgentSkillInstallStatus, AgentStatus,
-    SandboxEventKind, TypedFailure, Worktree, WorktreeStatus,
+    Agent, AgentLogKind, AgentSkillInstallStatus, AgentStatus, SandboxEventKind, TypedFailure,
+    Worktree, WorktreeStatus,
 };
 use crate::seconds_from_rfc3339;
 

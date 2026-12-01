@@ -384,7 +384,7 @@ mod tests {
                 "failure": {"class": "example", "detail": "private diagnostic"}
             }),
             preparation_failure: Some((
-                crate::sandbox::AgentPreparationStage::AddWorktree,
+                crate::sandbox::event::AgentPreparationStage::AddWorktree,
                 TypedFailure {
                     class: "example".into(),
                     detail: "private diagnostic".into(),
