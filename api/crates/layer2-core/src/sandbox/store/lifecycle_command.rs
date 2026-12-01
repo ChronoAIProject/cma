@@ -5,10 +5,7 @@ use async_trait::async_trait;
 use crate::ids::{SandboxId, SubjectId};
 use crate::seconds_from_rfc3339;
 
-use super::{
-    InMemorySandboxStore, SandboxStore, SandboxStoreError, SandboxTransaction,
-    SandboxTransactionStore,
-};
+use super::{SandboxStore, SandboxStoreError, SandboxTransactionStore};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
 
@@ -96,7 +93,7 @@ pub trait SandboxLifecycleCommandStore: Send + Sync {
 }
 
 #[async_trait]
-impl SandboxLifecycleCommandStore for InMemorySandboxStore {
+impl<T: SandboxStore + SandboxTransactionStore + ?Sized> SandboxLifecycleCommandStore for T {
     async fn schedule_sandbox_lifecycle(
         &self,
         command: SandboxLifecycleCommand,
@@ -108,54 +105,20 @@ impl SandboxLifecycleCommandStore for InMemorySandboxStore {
                 .await?
                 .filter(|sandbox| sandbox.owner == command.owner)
                 .ok_or(SandboxStoreError::NotFound)?;
-            let lease = match (&command.kind, current.status) {
-                (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => {
-                    Some(memory_lifecycle_lease(
-                        &current,
-                        MajorOpKind::PauseSandbox,
-                        &command.requested_at,
-                    )?)
-                }
-                (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => {
-                    Some(memory_lifecycle_lease(
-                        &current,
-                        MajorOpKind::ReviveSandbox,
-                        &command.requested_at,
-                    )?)
-                }
-                _ => None,
-            };
+            if command
+                .expected_revision
+                .is_some_and(|revision| revision != current.revision)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
             current.validate().map_err(|error| {
                 SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
             })?;
-            let application = apply_sandbox_lifecycle_command(current, &command, lease)?;
-            let SandboxLifecycleCommandApplication::Commit {
-                expected_revision,
-                sandbox,
-                event,
-            } = application
-            else {
-                return Ok(application.result());
-            };
             match self
-                .commit(SandboxTransaction::SaveSandboxAndAppend {
-                    command_revival: None,
-                    released_runtime: None,
-                    expected_revision,
-                    sandbox: Box::new(sandbox.clone()),
-                    event_at: command.requested_at.clone(),
-                    event,
-                })
+                .commit_sandbox_lifecycle_command(&current, &command)
                 .await
             {
-                Ok(()) => {
-                    return Ok(SandboxLifecycleCommandResult::Accepted(
-                        SandboxLifecycleCommandOutcome {
-                            sandbox,
-                            disposition: SandboxLifecycleCommandDisposition::Scheduled,
-                        },
-                    ));
-                }
+                Ok(result) => return Ok(result),
                 Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => {
                     tokio::task::yield_now().await;
                 }

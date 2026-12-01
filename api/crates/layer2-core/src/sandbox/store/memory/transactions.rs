@@ -1,5 +1,7 @@
 //! Atomic in-memory aggregate/event commits share the persisted store guards.
+use super::super::lifecycle_command::memory_lifecycle_lease;
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 #[async_trait]
 impl SandboxTransactionStore for InMemorySandboxStore {
@@ -8,8 +10,6 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         sandbox: &Sandbox,
         requested_at: &str,
     ) -> Result<Sandbox, SandboxStoreError> {
-        use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-
         crate::seconds_from_rfc3339(requested_at).ok_or(SandboxStoreError::InvalidTransaction(
             "invalid retirement timestamp",
         ))?;
@@ -54,8 +54,78 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         Ok(next)
     }
 
+    async fn commit_sandbox_lifecycle_command(
+        &self,
+        current: &Sandbox,
+        command: &SandboxLifecycleCommand,
+    ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
+        let lease = match (&command.kind, current.status) {
+            (SandboxLifecycleCommandKind::Pause { .. }, SandboxStatus::Active) => Some(
+                memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &command.requested_at)?,
+            ),
+            (SandboxLifecycleCommandKind::Revive { .. }, SandboxStatus::Paused) => Some(
+                memory_lifecycle_lease(current, MajorOpKind::ReviveSandbox, &command.requested_at)?,
+            ),
+            _ => None,
+        };
+        let application = apply_sandbox_lifecycle_command(current.clone(), command, lease)?;
+        let SandboxLifecycleCommandApplication::Commit {
+            expected_revision,
+            sandbox,
+            event,
+        } = application
+        else {
+            return Ok(application.result());
+        };
+        self.commit_against(
+            SandboxTransaction::SaveSandboxAndAppend {
+                command_revival: None,
+                released_runtime: None,
+                expected_revision,
+                sandbox: Box::new(sandbox.clone()),
+                event_at: command.requested_at.clone(),
+                event,
+            },
+            Some(current),
+        )?;
+        Ok(SandboxLifecycleCommandResult::Accepted(
+            SandboxLifecycleCommandOutcome {
+                sandbox,
+                disposition: SandboxLifecycleCommandDisposition::Scheduled,
+            },
+        ))
+    }
+
+    async fn launch_grant_repair_lease(
+        &self,
+        current: &Sandbox,
+        _launch_id: &str,
+        requested_at: &str,
+    ) -> Result<ActiveOpLease, SandboxStoreError> {
+        memory_lifecycle_lease(current, MajorOpKind::ProvisionSandbox, requested_at)
+    }
+
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
+        self.commit_against(transaction, None)
+    }
+}
+
+impl InMemorySandboxStore {
+    fn commit_against(
+        &self,
+        transaction: SandboxTransaction,
+        expected_parent: Option<&Sandbox>,
+    ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
+        if let Some(expected) = expected_parent {
+            let current = state
+                .sandboxes
+                .get(&expected.id)
+                .ok_or(SandboxStoreError::NotFound)?;
+            if current != expected {
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
         let mut candidate = state.clone();
         match transaction {
             SandboxTransaction::CreateWorktreeAndAgent {
