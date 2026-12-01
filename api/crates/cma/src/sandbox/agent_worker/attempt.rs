@@ -11,6 +11,13 @@ use super::*;
 pub(in crate::sandbox) enum ScheduleOutcome {
     Idle,
     Completed,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the scoped Workspace wait claim reports rediscovery"
+        )
+    )]
     RediscoverDueWait,
     WorkspaceWaitRetrySuperseded,
 }
@@ -234,7 +241,6 @@ impl AgentWorker {
         let execution = result.map_err(|error| attempt.store(Origin::Execute, error))?;
         timing.outcome = match execution {
             WorkExecution::Completed => "completed",
-            WorkExecution::WorkspaceWait(outcome) => outcome.code(),
         };
         Ok(Some(execution))
     }
@@ -317,9 +323,12 @@ impl AgentWorker {
         timing: &mut ScheduledTiming,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         let started = tokio::time::Instant::now();
-        let Some(mut execution) = Box::pin(self.run_one_observed(id, now, attempt)).await? else {
+        if Box::pin(self.run_one_observed(id, now, attempt))
+            .await?
+            .is_none()
+        {
             return Ok(ScheduleOutcome::Idle);
-        };
+        }
         for index in 1..=6 {
             attempt.continuation(index);
             let read_started = tokio::time::Instant::now();
@@ -332,13 +341,6 @@ impl AgentWorker {
             };
             let at = now + started.elapsed();
             let stamp = rfc3339_at(at);
-            if let WorkExecution::WorkspaceWait(WorkspaceWaitOutcome::DeferredDue { next_fence }) =
-                execution
-            {
-                if still_due_workspace_wait(&agent, next_fence, &stamp) {
-                    return Ok(ScheduleOutcome::RediscoverDueWait);
-                }
-            }
             let startup = matches!(
                 agent.work.step,
                 AgentWorkStep::AddWorktree
@@ -365,23 +367,13 @@ impl AgentWorker {
             if !(startup || cleanup) || !agent.work.is_due(&stamp) {
                 break;
             }
-            let Some(next) = Box::pin(self.run_one_observed(id, at, attempt)).await? else {
+            if Box::pin(self.run_one_observed(id, at, attempt))
+                .await?
+                .is_none()
+            {
                 break;
-            };
-            execution = next;
+            }
         }
         Ok(ScheduleOutcome::Completed)
     }
-}
-
-fn still_due_workspace_wait(agent: &Agent, next_fence: u64, now: &str) -> bool {
-    // A subsequent claim advances the fence even if it has already ended.
-    agent.status == layer2_core::sandbox::AgentStatus::Starting
-        && agent.work.step == AgentWorkStep::WaitForWorkspace
-        && agent.work.next_fence == next_fence
-        && agent.requested_stop_reason.is_none()
-        && agent.deleted_at.is_none()
-        && agent.has_no_runtime_effects()
-        && agent.work.lease.is_none()
-        && agent.work.is_due(now)
 }

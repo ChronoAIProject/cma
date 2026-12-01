@@ -57,8 +57,6 @@ mod startup_open;
 mod startup_publication;
 mod startup_support;
 mod startup_timing;
-mod startup_wait;
-use startup_wait::WorkspaceWaitOutcome;
 mod support;
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
@@ -215,18 +213,11 @@ impl AgentWorkerConfig {
 #[derive(Clone, Copy)]
 enum WorkExecution {
     Completed,
-    WorkspaceWait(WorkspaceWaitOutcome),
 }
 
 impl From<()> for WorkExecution {
     fn from((): ()) -> Self {
         Self::Completed
-    }
-}
-
-impl From<WorkspaceWaitOutcome> for WorkExecution {
-    fn from(outcome: WorkspaceWaitOutcome) -> Self {
-        Self::WorkspaceWait(outcome)
     }
 }
 
@@ -410,7 +401,6 @@ impl AgentWorker {
     ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + '_>> {
         match agent.work.step {
             AgentWorkStep::InstallSkill => self.box_step(agent, now, Self::install_skill),
-            AgentWorkStep::WaitForWorkspace => self.box_step(agent, now, Self::wait_for_workspace),
             AgentWorkStep::PublishConnection => self.box_step(agent, now, Self::publish_connection),
             AgentWorkStep::FenceInteraction => self.box_step(agent, now, Self::fence_interaction),
             AgentWorkStep::CloseProcess => self.box_step(agent, now, Self::close_process),
@@ -426,6 +416,7 @@ impl AgentWorker {
             }
             AgentWorkStep::RestartTeardown => self.box_step(agent, now, Self::restart_teardown),
             AgentWorkStep::None
+            | AgentWorkStep::WaitForWorkspace
             | AgentWorkStep::AddWorktree
             | AgentWorkStep::MaterializeHome
             | AgentWorkStep::OpenConversation
