@@ -4,6 +4,7 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 use layer2_core::sandbox::{
     SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase, SandboxWorkStep,
 };
+use layer2_core::SandboxId;
 
 pub(in crate::store) async fn preserve(
     store: &MongoSandboxStore,
@@ -18,16 +19,26 @@ pub(in crate::store) async fn preserve(
     {
         return Ok(());
     }
+    if previous.id != next.id || previous.owner != next.owner {
+        return Err(mongodb::error::Error::custom(
+            "legacy issuance promotion changed sandbox lineage",
+        ));
+    }
     let rows = store
         .client
         .database(&store.sandboxes.namespace().db)
         .collection::<Document>(COLLECTION);
-    if rows
+    if let Some(row) = rows
         .find_one(doc! {"_id":previous.id.as_str()})
         .session(&mut *session)
         .await?
-        .is_some()
     {
+        let retained = decode(row).map_err(mongodb::error::Error::custom)?;
+        if retained.sandbox_id != previous.id || retained.owner != previous.owner {
+            return Err(mongodb::error::Error::custom(
+                "retained legacy issuance belongs to a different sandbox owner",
+            ));
+        }
         return Ok(());
     }
     let lease = next
@@ -36,7 +47,7 @@ pub(in crate::store) async fn preserve(
         .as_ref()
         .ok_or_else(|| mongodb::error::Error::custom("promoted mint claim is absent"))?;
     let intent = CredentialIssuance {
-        operation_id: format!("mint_{}", uuid::Uuid::new_v4().simple()),
+        operation_id: unobserved_evidence_id(&next.id, lease.fence),
         sandbox_id: next.id.clone(),
         owner: next.owner.clone(),
         generation: next.credential.next_generation().ok_or_else(|| {
@@ -67,7 +78,20 @@ pub(in crate::store) async fn preserve(
     rows.insert_one(document(&intent).map_err(mongodb::error::Error::custom)?)
         .session(session)
         .await?;
+    tracing::debug!(
+        sandbox_id = %intent.sandbox_id,
+        claim_fence = intent.original_fence,
+        "staged unresolved historical credential issuance evidence"
+    );
     Ok(())
+}
+
+fn unobserved_evidence_id(sandbox: &SandboxId, claim_fence: u64) -> String {
+    // Preserve the storage format for historical rows. This identifies local
+    // evidence only. The historical issuer operation is unknown.
+    let lineage = format!("cma:unobserved-issuance:{}:{claim_fence}", sandbox.as_str());
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, lineage.as_bytes());
+    format!("mint_{}", id.simple())
 }
 
 fn may_have_minted(sandbox: &Sandbox) -> bool {
@@ -91,4 +115,22 @@ fn may_have_minted(sandbox: &Sandbox) -> bool {
             }
             _ => false,
         }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_evidence_id_is_stable_and_scoped_to_the_claim() {
+        let sandbox = SandboxId("sbx_fixture".into());
+        let id = unobserved_evidence_id(&sandbox, 1);
+        assert_eq!(id, unobserved_evidence_id(&sandbox, 1));
+        assert_ne!(id, unobserved_evidence_id(&sandbox, 2));
+        assert_ne!(
+            id,
+            unobserved_evidence_id(&SandboxId("sbx_other".into()), 1)
+        );
+        assert!(uuid::Uuid::parse_str(id.strip_prefix("mint_").unwrap()).is_ok());
+    }
 }

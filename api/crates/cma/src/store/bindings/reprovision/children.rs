@@ -1,9 +1,12 @@
 //! Retain historical rows while proving the retired hierarchy has no work.
 use super::*;
 use layer2_core::sandbox::{
-    binding::BindingConversationState, Agent, AgentOperationDelivery, AgentWorkStep, WorktreeStatus,
+    binding::BindingConversationState, Agent, AgentOperationDelivery, AgentStatus, WorktreeStatus,
 };
+use mongodb::bson::Bson;
 use std::collections::{BTreeMap, BTreeSet};
+
+const SETTLED_COMMAND_STATES: [&str; 4] = ["completed", "failed", "cancelled", "interrupted"];
 
 impl MongoBindingCredentials {
     pub(super) async fn require_terminal_children(
@@ -113,7 +116,7 @@ impl MongoBindingCredentials {
                 || has_cleanup(&document)
                 || agent.owner != binding.owner
                 || agent.sandbox_id != binding.sandbox_id
-                || !settled_agent(&agent)
+                || !settled_agent(&agent, &document)
             {
                 return Err(conflict());
             }
@@ -185,13 +188,33 @@ impl MongoBindingCredentials {
             return Err(conflict());
         }
         let ids: Vec<_> = ids.into_iter().collect();
-        if !ids.is_empty() && self.store.agent_commands.find_one(doc! {
-            "$and":[
-                {"$or":[{"agent_id":{"$in":&ids}}, {"record.receipt.envelope.agent_id":{"$in":&ids}}]},
-                {"$or":[{"status":{"$in":["queued","in_progress","waiting_action"]}},
-                    {"record.status":{"$in":["queued","in_progress","waiting_action"]}}]},
-            ],
-        }).session(&mut *session).await.map_err(unavailable)?.is_some() { return Err(conflict()); }
+        if !ids.is_empty()
+            && self
+                .store
+                .agent_commands
+                .find_one(doc! {
+                    "$and": [
+                        {"$or": [
+                            {"agent_id": {"$in": &ids}},
+                            {"record.receipt.envelope.agent_id": {"$in": &ids}}
+                        ]},
+                        // Both projections must attest settlement for the same Agent.
+                        {"$expr": {"$not": [{"$and": [
+                            {"$in": ["$agent_id", {"$literal": &ids}]},
+                            {"$eq": ["$agent_id", "$record.receipt.envelope.agent_id"]},
+                            {"$eq": ["$status", "$record.status"]},
+                            {"$in": ["$status", SETTLED_COMMAND_STATES]}
+                        ]}]}}
+                    ]
+                })
+                .projection(doc! {"_id": 1})
+                .session(&mut *session)
+                .await
+                .map_err(unavailable)?
+                .is_some()
+        {
+            return Err(conflict());
+        }
         Ok(())
     }
 }
@@ -201,13 +224,11 @@ fn has_cleanup(document: &Document) -> bool {
         || document.contains_key("owned_workspace_cleanup_admission_v1")
 }
 
-fn settled_agent(agent: &Agent) -> bool {
+fn settled_agent(agent: &Agent, document: &Document) -> bool {
     // Owner Sandbox retirement stops Agents and retains their history; it does
     // not delete Agents, Worktrees, or binding conversation aliases.
-    !agent.status.is_live()
-        && agent.work.step == AgentWorkStep::None
-        && agent.work.lease.is_none()
-        && agent.work.cleanup_debt.is_empty()
+    matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
+        && !has_retained_agent_work(document)
         && agent.requested_stop_reason.is_none()
         && agent.conversation.active_turn.is_none()
         // Completed turns retain their successful delivery receipt after owner
@@ -218,6 +239,23 @@ fn settled_agent(agent: &Agent) -> bool {
                 && operation.validate().is_ok()
         })
         && agent.conversation.queued_messages.is_empty()
+}
+
+fn has_retained_agent_work(document: &Document) -> bool {
+    // Historical rows can still carry unsettled work under a settled status.
+    // Canonical leases can remain on a settled Agent to retain their fence.
+    document
+        .get("work_pending")
+        .is_some_and(|value| value != &Bson::Boolean(false))
+        || document
+            .get("work_lease_holder")
+            .is_some_and(|value| value != &Bson::Null)
+        || document
+            .get_document("record")
+            .and_then(|record| record.get_document("work"))
+            .ok()
+            .and_then(|work| work.get("cleanup_debt"))
+            .is_some_and(|value| !matches!(value, Bson::Array(debts) if debts.is_empty()))
 }
 
 #[cfg(test)]

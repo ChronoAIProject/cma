@@ -267,6 +267,8 @@ async fn mongo_provider_tools_retain_successful_open_and_reject_stale_authority(
         recovered.provenance_sha256(),
         attachment.provenance_sha256()
     );
+    assert_eq!(recovered.scope(), attachment.scope());
+    assert_eq!(recovered.scope().1.operation_id, request.operation_id);
     let document = reopened
         .bindings
         .tool_opens
@@ -288,6 +290,24 @@ async fn mongo_provider_tools_retain_successful_open_and_reject_stale_authority(
         Some("invented-resume".into()),
     );
     assert!(source.resolve(&runtime, &changed, fence).await.is_err());
+    assert_eq!(
+        reopened
+            .bindings
+            .tool_opens
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        reopened
+            .bindings
+            .tool_opens
+            .find_one(doc! {"_id": attachment.provenance_sha256()})
+            .await
+            .unwrap(),
+        Some(document)
+    );
     let mut retired = conversation.clone();
     retired.state = BindingConversationState::Retiring;
     retired.revision += 1;

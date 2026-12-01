@@ -125,7 +125,6 @@ pub(super) async fn renew_current_scope(
     if next.approved_services()? != scope.services
         || !matches!(&next.decision, Some(AgentAccessDecision::Approved { authorization, .. }) if authorization.authority_id.starts_with("owner-api:"))
         || !(sandbox.needs_service_access_credential()
-            || sandbox.status == SandboxStatus::CredentialRotating
             || sandbox.credential.pending.is_some()
             || !sandbox.credential.revoke_debt.is_empty())
     {
@@ -148,10 +147,7 @@ pub(super) async fn renew_current_scope(
         return Ok(());
     }
     if !previous.phase.terminal()
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::CredentialRotating
-        )
+        || sandbox.status != SandboxStatus::Active
         || sandbox.lifecycle.operation.is_some()
         || previous.requester.creation != next.requester.creation
         || previous.requester.conversation != next.requester.conversation
@@ -172,6 +168,9 @@ pub(super) async fn renew_current_scope(
     next.progress = AgentAccessProgress {
         renewed_from: Some(previous.id),
         grant_generation_floor: Some(scope.credential_generation_floor),
+        sandbox_operation_fence: Some(
+            super::grant::read_sandbox_operation_fence(store, &sandbox.id, session).await?,
+        ),
         hot_update: Some(AgentAccessHotUpdate {
             runtime: next.requester.runtime.clone(),
             lifecycle_next_authority: sandbox.lifecycle.next_authority,

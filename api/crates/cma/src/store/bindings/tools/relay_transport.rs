@@ -78,7 +78,25 @@ impl MongoProviderToolSource {
         binding: &ProviderBinding,
         session: &mut ClientSession,
     ) -> transaction::Result<()> {
-        let guarded=self.store.bindings.records.update_one(doc!{"_id":&binding.binding_id,"revision":integer(binding.revision).map_err(unavailable)?},doc!{"$inc":{"tool_open_fence":1_i64}}).session(&mut *session).await?;
+        let guarded = self
+            .store
+            .bindings
+            .records
+            .update_one(
+                doc! {
+                    "_id": &binding.binding_id,
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "revision": integer(binding.revision).map_err(unavailable)?,
+                    "generation": integer(binding.generation).map_err(unavailable)?,
+                    "record.owner": binding.owner.as_str(),
+                    "record.sandbox_id": binding.sandbox_id.as_str(),
+                    "record.workspace_id": binding.workspace_id.as_str(),
+                    "record.key_sha256": &binding.key_sha256
+                },
+                doc! {"$inc": {"tool_open_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await?;
         if guarded.matched_count != 1 {
             return Err(refused().into());
         }
@@ -168,10 +186,12 @@ impl MongoProviderToolSource {
         }
         let existing = self.relay_record(scope, session).await?;
         if let Some(previous) = &existing {
-            if previous
-                .conversation
-                .as_deref()
-                .is_some_and(|id| id != conversation)
+            if previous.request != *request
+                || previous.fence > fence
+                || previous
+                    .conversation
+                    .as_deref()
+                    .is_some_and(|id| id != conversation)
                 || previous
                     .boot_id
                     .as_deref()

@@ -2,6 +2,7 @@
 //! Ordinary binding writes never use this transition. The adapter must atomically
 //! retain the receipt/custody and fence the complete original hierarchy.
 use super::{BindingState, BindingWork, ProvidedCredential, ProviderBinding};
+use crate::operation_keys::DeterministicKeyTree;
 use crate::sandbox::{
     Sandbox, SandboxStatus, SandboxWorkStep, Workspace, WorkspaceStatus, WorkspaceWorkStep,
 };
@@ -24,7 +25,7 @@ impl BindingGenerationGuard {
     }
 }
 
-/// A manager-authenticated ordinary event, pinned in the Gateway execution
+/// A manager-authenticated ordinary event, pinned in the channel execution
 /// journal before the preparation call. Arbitrary event JSON is not authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,8 +143,8 @@ impl BindingPreparationReceipt {
 }
 
 impl ProviderBinding {
-    /// Only a dedicated transaction may persist this result. This does not
-    /// retire, mutate, recover or reclaim any original Sandbox/PV/history.
+    /// A dedicated transaction persists the reservation and archives the
+    /// original sandbox and its storage history.
     pub fn prepare_retired_hierarchy(
         &self,
         intent: &BindingPreparationIntent,
@@ -153,18 +154,14 @@ impl ProviderBinding {
         at: String,
     ) -> Result<BindingPreparationReceipt, CoreError> {
         self.require_retired_hierarchy(intent, sandbox, workspace, credential, &at)?;
+        let operation_id = intent.operation_id()?;
+        let (sandbox_id, workspace_id) = replacement_ids(self, &operation_id);
         let receipt = BindingPreparationReceipt {
             version: 1,
-            operation_id: intent.operation_id()?,
+            operation_id,
             intent: intent.clone(),
             previous: self.clone(),
-            reserved: reserve(
-                self,
-                intent,
-                SandboxId::generate(),
-                WorkspaceId::generate(),
-                at.clone(),
-            )?,
+            reserved: reserve(self, intent, sandbox_id, workspace_id, at.clone())?,
             reserved_at: at,
         };
         receipt.validate()?;
@@ -256,6 +253,20 @@ impl ProviderBinding {
         }
         Ok(())
     }
+}
+
+fn replacement_ids(current: &ProviderBinding, operation_id: &str) -> (SandboxId, WorkspaceId) {
+    // The exact prior binding revision fences this reservation transaction.
+    // Retrying the same preparation keeps the allocation targets reserved for it.
+    let keys =
+        DeterministicKeyTree::new(current.sandbox_id.as_str(), operation_id, current.revision);
+    let sandbox = keys.provider_mutation_key("reserve_sandbox", current.sandbox_id.as_str(), 0);
+    let workspace =
+        keys.provider_mutation_key("reserve_workspace", current.workspace_id.as_str(), 0);
+    (
+        SandboxId(format!("sbx_{}", &sandbox.as_str()[..32])),
+        WorkspaceId(format!("wks_{}", &workspace.as_str()[..32])),
+    )
 }
 
 fn reserve(

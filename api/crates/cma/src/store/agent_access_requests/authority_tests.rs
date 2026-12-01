@@ -57,22 +57,9 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
         .grant_live_access_request_services(claimed.lease.as_ref().unwrap())
         .await
         .unwrap();
-    let mut pending = store.get_sandbox(&before.id).await.unwrap().unwrap();
+    let pending = store.get_sandbox(&before.id).await.unwrap().unwrap();
     assert!(pending.needs_service_access_credential());
-    pending.status = SandboxStatus::CredentialRotating;
-    pending.work.schedule(
-        layer2_core::sandbox::SandboxWorkStep::MintRotatedCredential,
-        layer2_core::now_rfc3339(),
-    );
-    pending.validate().unwrap();
-    store
-        .sandboxes
-        .update_one(
-            doc! {"_id":pending.id.as_str()},
-            doc! {"$set":crate::store::sandboxes::sandbox_replacement_fields(&pending).unwrap()},
-        )
-        .await
-        .unwrap();
+    assert_eq!(pending.status, SandboxStatus::Active);
     assert_eq!(
         store
             .replace_agent_service_access(

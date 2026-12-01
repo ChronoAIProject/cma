@@ -178,6 +178,45 @@ async fn mongo_provider_relay_requires_confirmed_native_publication_and_fresh_cu
     );
     assert!(f.source.authenticate_relay(&bearer, false).await.is_err());
     f.source.confirm_open(&attachment, NATIVE).await.unwrap();
+    let relay_filter = doc! {"_id": attachment.provenance_sha256()};
+    let retained = f
+        .store
+        .bindings
+        .tool_relays
+        .find_one(relay_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let evidence = f.source.read_relay(&retained).unwrap();
+    assert_eq!(evidence.request, f.request);
+    assert_eq!(evidence.fence, attachment.scope().2);
+    assert_eq!(evidence.scope.binding_id, f.binding.binding_id);
+    assert_eq!(evidence.scope.binding_generation, f.binding.generation);
+    assert_eq!(evidence.scope.agent_id, f.conversation.agent_id);
+    assert_eq!(evidence.conversation.as_deref(), Some(NATIVE));
+    assert!(evidence.confirmed);
+    let reopened = f.open(&f.source).await;
+    assert_eq!(reopened.scope(), attachment.scope());
+    assert_eq!(f.capability(&reopened), bearer);
+    f.source.confirm_open(&reopened, NATIVE).await.unwrap();
+    assert!(f
+        .source
+        .resolve(
+            &RuntimeHandle("provider-runtime".into()),
+            &f.request,
+            evidence.fence + 1
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        f.store
+            .bindings
+            .tool_relays
+            .find_one(relay_filter)
+            .await
+            .unwrap(),
+        Some(retained)
+    );
     // Confirmed discovery can occur before PublishReady; real effects cannot.
     f.source.authenticate_relay(&bearer, true).await.unwrap();
     assert!(f.source.authenticate_relay(&bearer, false).await.is_err());

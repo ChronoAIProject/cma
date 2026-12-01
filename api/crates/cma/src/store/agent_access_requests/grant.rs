@@ -3,9 +3,12 @@ use super::*;
 use crate::store::sandbox_events::{
     append_in_transaction, validate_in_transaction, TransactionEventError,
 };
-use crate::store::sandbox_mongo::{signed, unsigned};
-use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use layer2_core::sandbox::{SandboxEventKind, SandboxStatus, SandboxWorkStep};
+use crate::store::sandbox_mongo::{record_bson, signed, unsigned};
+use crate::store::sandboxes::read_sandbox;
+use cma_am_mongo_primitives::guarded::{self, GuardedWriteError, TransitionOutcome};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::SandboxEventKind;
+use mongodb::bson::{Bson, Document};
 
 impl MongoSandboxStore {
     pub(crate) async fn grant_access_request_services(
@@ -47,19 +50,16 @@ async fn apply_at(
         .await?
         .ok_or(AgentAccessError::NotFound)?;
     let current = read_sandbox(&value).map_err(|_| AgentAccessError::Unavailable)?;
-    let operation_id = format!(
-        "sandbox-lifecycle-v1:{}:{}",
-        current.id.as_str(),
-        current.lifecycle.next_authority.saturating_sub(1)
-    );
-    if current.status != SandboxStatus::Paused
+    let pause = retained_lifecycle_lease(&value)?.ok_or(AgentAccessError::Conflict)?;
+    if value.get_str("status").ok() != Some(SandboxStatus::Paused.as_str())
+        || value.contains_key("channel_reuse_cleanup_execution")
         || current.runtime.is_some()
-        || current.work.step != SandboxWorkStep::None
-        || current.work.lease.is_some()
-        || current.lifecycle.operation.is_some()
-        || current.lifecycle.checkpoint_capture.is_some()
         || current.credential.pending.is_some()
-        || record.progress.pause_operation_id.as_deref() != Some(&operation_id)
+        || !matches_completed_operation(
+            &pause,
+            MajorOpKind::PauseSandbox,
+            record.progress.pause_operation_id.as_deref(),
+        )
         || record.progress.revive_operation_id.is_some()
     {
         return Err(AgentAccessError::Conflict.into());
@@ -99,14 +99,35 @@ async fn apply_at(
         current
             .validate_service_access_transaction(&sandbox, &event, &at)
             .map_err(|_| AgentAccessError::Conflict)?;
-        let result = store.sandboxes.update_one(crate::store::work_schema::query(doc! {
-            "_id":current.id.as_str(),"document_schema_version":DOCUMENT_SCHEMA_VERSION,
-            "channel_reuse_cleanup_execution":{"$exists":false},
-            "revision":signed(current.revision,"access grant revision").map_err(|_| AgentAccessError::Unavailable)?,
-            "last_seq":signed(last_seq,"access grant event sequence").map_err(|_| AgentAccessError::Unavailable)?,
-        }),crate::store::work_lease_update::replacement(sandbox_replacement_fields(&sandbox).map_err(|_| AgentAccessError::Unavailable)?))
-            .session(&mut *session).await?;
-        if result.matched_count != 1 {
+        let revision = signed(sandbox.revision, "access grant revision")
+            .map_err(|_| AgentAccessError::Unavailable)?;
+        let credential =
+            record_bson(&sandbox.credential).map_err(|_| AgentAccessError::Unavailable)?;
+        // Set only fields owned by the grant. The completed pause lease,
+        // publication counters and parent runtime evidence remain intact.
+        let result = guarded::transition_with_fence(
+            &store.sandboxes,
+            session,
+            current.id.as_str(),
+            pause.op_fence,
+            SandboxStatus::Paused.as_str(),
+            doc! {"$set": {
+                "revision": revision,
+                "updated_at": &sandbox.updated_at,
+                "record.revision": revision,
+                "record.updated_at": &sandbox.updated_at,
+                "record.credential": credential
+            }},
+        )
+        .await
+        .map_err(guard_error)?;
+        if result != TransitionOutcome::Applied {
+            tracing::debug!(
+                sandbox_id = %current.id,
+                op_fence = pause.op_fence,
+                outcome = ?result,
+                "access grant lost its completed pause authority"
+            );
             return Err(AgentAccessError::Conflict.into());
         }
         crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, current.revision)
@@ -124,6 +145,55 @@ async fn apply_at(
     record.updated_at = at;
     replace_leased(store, lease, revision, &record, session).await?;
     Ok(record)
+}
+
+pub(super) fn retained_lifecycle_lease(
+    row: &Document,
+) -> Result<Option<ActiveOpLease>, AgentAccessError> {
+    match row.get("op_lease") {
+        None | Some(Bson::Null) => Ok(None),
+        Some(lease) => mongodb::bson::deserialize_from_bson(lease.clone())
+            .map(Some)
+            .map_err(|_| AgentAccessError::Unavailable),
+    }
+}
+
+pub(super) async fn read_sandbox_operation_fence(
+    store: &MongoSandboxStore,
+    sandbox_id: &layer2_core::SandboxId,
+    session: &mut ClientSession,
+) -> TxResult<u64> {
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": sandbox_id.as_str()})
+        .projection(doc! {"op_lease": 1})
+        .session(&mut *session)
+        .await?
+        .ok_or(AgentAccessError::NotFound)?;
+    match retained_lifecycle_lease(&row)? {
+        None => Ok(0),
+        Some(lease) if lease.op_fence > 0 => Ok(lease.op_fence),
+        Some(_) => Err(AgentAccessError::Unavailable.into()),
+    }
+}
+
+pub(super) fn matches_completed_operation(
+    lease: &ActiveOpLease,
+    kind: MajorOpKind,
+    operation_id: Option<&str>,
+) -> bool {
+    lease.op_fence > 0
+        && !lease.op_id.is_empty()
+        && lease.op_kind == kind
+        && lease.phase == OpExecPhase::Executing
+        && operation_id == Some(lease.op_id.as_str())
+}
+
+fn guard_error(error: GuardedWriteError) -> Error {
+    match error {
+        GuardedWriteError::Mongo(error) => Error::Driver(error),
+        GuardedWriteError::Invalid(_) => AgentAccessError::Unavailable.into(),
+    }
 }
 
 fn event_error(error: TransactionEventError) -> Error {
