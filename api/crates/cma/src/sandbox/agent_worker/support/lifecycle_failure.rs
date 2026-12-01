@@ -224,7 +224,7 @@ struct ScopedTimeout<'a> {
     startup_hold: std::sync::OnceLock<i64>,
 }
 
-pub(in crate::sandbox::agent_worker) struct StartupOpenMaterial {
+pub(in crate::sandbox) struct StartupOpenMaterial {
     pub(super) originating_fence: u64,
     pub(super) payload: Option<OpenAgentCompletePayload>,
 }
