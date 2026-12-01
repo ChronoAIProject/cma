@@ -313,11 +313,18 @@ pub fn apply_retained_runtime_transition(
     agents: &[Agent],
     request: &crate::sandbox::RetainedRuntimeTransitionRequest,
     requested_at: &str,
+    issue_lease: impl FnOnce() -> Result<ActiveOpLease, SandboxStoreError>,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     validate_current(current, &request.sandbox_id)?;
-    schedule(current, SandboxStatus::Rotating, |sandbox| {
+    let lease = issue_lease()?;
+    schedule(current, SandboxStatus::Reviving, |sandbox| {
         sandbox
-            .begin_retained_runtime_transition(request.clone(), agents, requested_at.to_owned())
+            .begin_retained_runtime_transition(
+                request.clone(),
+                agents,
+                requested_at.to_owned(),
+                lease,
+            )
             .map(|_| ())
     })
 }
@@ -328,6 +335,7 @@ pub fn apply_retained_runtime_abort(
     current: &Sandbox,
     receipt: &crate::sandbox::RetainedRuntimeTransition,
     requested_at: &str,
+    lease: &ActiveOpLease,
 ) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
     validate_current(current, &receipt.request.sandbox_id)?;
     if current.admitted_retained_runtime_transition() != Some(receipt) {
@@ -336,10 +344,7 @@ pub fn apply_retained_runtime_abort(
         ));
     }
     schedule(current, SandboxStatus::Paused, |sandbox| {
-        sandbox.abort_unstarted_retained_runtime_transition(
-            &receipt.operation_id,
-            requested_at.to_owned(),
-        )
+        sandbox.abort_unstarted_retained_runtime_transition(lease, requested_at.to_owned())
     })
 }
 
