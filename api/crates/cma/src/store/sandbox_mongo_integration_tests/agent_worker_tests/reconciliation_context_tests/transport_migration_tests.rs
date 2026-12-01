@@ -3,6 +3,8 @@
 //! adapter transport_refresh_tests; this fixture supplies their receipt result.
 use super::*;
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
+use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+use layer3_adapter::hosted::InMemoryHostedBackend;
 use layer3_adapter::{ConversationInput, ConversationSettingsSupport};
 
 #[derive(Default)]

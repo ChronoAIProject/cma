@@ -1,9 +1,7 @@
 use super::certification::automatic;
 use super::*;
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentConnectionRecoveryOutcome, AgentWorkMutation,
-    AgentWorkPublicationLineage, AgentWorkPublicationParents, AgentWorkerStore, WorktreeStore,
-};
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use layer2_core::sandbox::store::WorktreeStore;
 use layer2_core::sandbox::{InactivityPauseRefusal, Worktree, WorktreeStatus};
 
 const RECOVERY_AT: &str = "2026-09-05T00:27:00Z";
@@ -16,47 +14,29 @@ pub(super) fn retained_connection_publication() -> AgentLogKind {
     }
 }
 
-async fn recover(store: &MongoSandboxStore, agent: &Agent, at: &str) -> Agent {
-    let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
-    assert_eq!(
-        store
-            .schedule_agent_connection_recovery(candidate.restart_request(at.into()))
-            .await
-            .unwrap(),
-        AgentConnectionRecoveryOutcome::Scheduled
-    );
-    let claimed = store
-        .claim_agent_work(&agent.id, "reconnect", at.into(), LATER.into())
-        .await
-        .unwrap()
-        .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut next = claimed.clone();
-    next.work.settle(at.into());
-    next.updated_at = at.into();
-    next.revision += 1;
+async fn record_historical_reconnection(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    at: &str,
+) -> Agent {
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let entry = crate::store::agent_log::append_in_transaction(
+        store,
+        &mut session,
+        &agent.id,
+        at.into(),
+        retained_connection_publication(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    let mut next = agent.clone();
     next.conversation.last_seq += 1;
-    store
-        .commit_agent_connection_work(
-            AgentWorkMutation {
-                expected_agent_revision: claimed.revision,
-                holder: "reconnect".into(),
-                fence,
-                agent: next.clone(),
-                worktree: None,
-                appended_at: at.into(),
-                sandbox_event: None,
-                agent_logs: vec![retained_connection_publication()],
-            },
-            AgentWorkPublicationParents {
-                sandbox_revision: 1,
-                workspace_revision: 1,
-                worktree_revision: 1,
-                lineage: AgentWorkPublicationLineage::Authorized,
-            },
-        )
-        .await
-        .unwrap();
+    assert_eq!(entry.seq, next.conversation.last_seq);
     let entries = store
         .agent_log(&agent.id, agent.conversation.last_seq, 2)
         .await
@@ -65,6 +45,10 @@ async fn recover(store: &MongoSandboxStore, agent: &Agent, at: &str) -> Agent {
     assert_eq!(entries[0].seq, next.conversation.last_seq);
     assert_eq!(entries[0].appended_at, at);
     assert_eq!(entries[0].kind, retained_connection_publication());
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(next.clone())
+    );
     next
 }
 
@@ -105,8 +89,8 @@ async fn quiet_connection_recovery_keeps_the_material_clock_and_exact_log_head()
             .await
             .unwrap();
 
-        let recovered = recover(&f.store, &agent, RECOVERY_AT).await;
-        let recovered = recover(&f.store, &recovered, REPEATED_AT).await;
+        let recovered = record_historical_reconnection(&f.store, &agent, RECOVERY_AT).await;
+        let recovered = record_historical_reconnection(&f.store, &recovered, REPEATED_AT).await;
         let request = f.request(&sandbox);
         if rows > MAX_LEGACY_ROWS as u64 {
             for _ in 0..3 {

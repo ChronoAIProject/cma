@@ -4,6 +4,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 #[cfg(test)]
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     validate_sandbox_runtime_loss_request, Page, PageRequest, ReconciliationHomeReservation,
     ReconciliationSandbox, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
@@ -41,12 +42,19 @@ pub(super) async fn runtime_loss_image(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
 ) -> Result<Option<String>, SandboxStoreError> {
-    let Some(operation) = &sandbox.lifecycle.operation else {
+    let Some(operation) = sandbox
+        .in_flight_operation()
+        .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+    else {
         return Ok(None);
     };
     let row = store.sandboxes.find_one(doc! {
             "_id": sandbox.id.as_str(),
             "revision": super::sandbox_mongo::signed(sandbox.revision, "runtime-loss Sandbox revision").map_err(|_| SandboxStoreError::Conflict)?,
+            "op_lease.op_id": &operation.op_id,
+            "op_lease.op_kind": "revive_sandbox",
+            "op_lease.op_fence": super::sandbox_mongo::signed(operation.op_fence, "runtime-loss Sandbox fence").map_err(|_| SandboxStoreError::Conflict)?,
+            "op_lease.phase": super::sandbox_mongo::record_bson(&operation.phase).map_err(SandboxStoreError::Corrupt)?,
         })
         .projection(doc! {RUNTIME_LOSS_IMAGE: 1})
         .await
@@ -55,7 +63,7 @@ pub(super) async fn runtime_loss_image(
     let Some(evidence) = row.get_document(RUNTIME_LOSS_IMAGE).ok() else {
         return Ok(None);
     };
-    if evidence.get_str("operation_id").ok() != Some(operation.authority().operation_id.as_str()) {
+    if evidence.get_str("operation_id").ok() != Some(operation.op_id.as_str()) {
         return Ok(None);
     }
     Ok(evidence.get_str("image").ok().map(str::to_owned))

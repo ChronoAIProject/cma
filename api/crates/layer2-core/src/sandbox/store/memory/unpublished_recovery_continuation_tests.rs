@@ -167,7 +167,8 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         automatic: false,
         requested_at: NOW.into(),
     };
-    let admitted = crate::sandbox::apply_unpublished_runtime_recovery(&snapshot, &request)
+    let lease = successor(&snapshot.sandbox, MajorOpKind::UpdateSandboxImage);
+    let admitted = crate::sandbox::apply_unpublished_runtime_recovery(&snapshot, &request, lease)
         .unwrap()
         .sandbox;
     assert!(matches!(

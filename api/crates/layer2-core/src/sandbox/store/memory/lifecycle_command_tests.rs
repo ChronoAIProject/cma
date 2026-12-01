@@ -448,7 +448,7 @@ fn operation(value: &crate::sandbox::Sandbox, kind: MajorOpKind) -> ActiveOpLeas
     .unwrap()
 }
 
-fn stored_sandbox() -> crate::sandbox::Sandbox {
+pub(super) fn stored_sandbox() -> crate::sandbox::Sandbox {
     let mut value = sandbox();
     value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
     value.lifecycle.runtime_generation_high_water = 1;
@@ -471,13 +471,13 @@ async fn funding_pause_fence_cannot_mutate_a_newer_sandbox_revision() {
         .save_sandbox(value.revision, changed.clone())
         .await
         .unwrap();
-    let command = SandboxLifecycleCommand::pause(
+    let command = SandboxLifecycleCommand::pause_for_prepaid_funding(
         value.id.clone(),
         value.owner,
         NOW.into(),
         Some("funding unavailable".into()),
-    )
-    .at_revision(value.revision);
+        value.revision,
+    );
     assert_eq!(
         store.schedule_sandbox_lifecycle(command.clone()).await,
         Err(SandboxStoreError::Conflict)

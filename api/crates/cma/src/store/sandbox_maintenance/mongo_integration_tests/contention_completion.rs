@@ -45,7 +45,7 @@ pub(super) async fn complete(store: &MongoSandboxStore, id: &SandboxId) {
                 assert_eq!(current, &pausing);
                 let mut paused = current.clone();
                 paused.lifecycle.suspended_runtime = paused.runtime.take().map(Box::new);
-                paused.lifecycle.operation = None;
+                assert_eq!(paused.operation_lease(), Some(&context.lease));
                 paused
                     .transition(SandboxStatus::Paused, at, None)
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -67,6 +67,8 @@ pub(super) async fn complete(store: &MongoSandboxStore, id: &SandboxId) {
     ));
     let paused = store.get_sandbox(id).await.unwrap().unwrap();
     assert_eq!(paused.status, SandboxStatus::Paused);
+    assert!(paused.in_flight_operation().is_none());
+    assert_eq!(paused.operation_lease(), Some(&context.lease));
     assert!(paused.runtime.is_none() && paused.work.lease.is_none());
     assert_eq!(paused.lifecycle.home, pausing.lifecycle.home);
     assert_eq!(paused.lifecycle.suspended_runtime.as_deref(), Some(runtime));

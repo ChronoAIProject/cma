@@ -329,14 +329,17 @@ async fn deleting_a_paused_native_sandbox_removes_its_crd_before_releasing_the_h
         .await
         .unwrap();
     let paused = fixture.pause(&active, &mut now).await;
-    let mut retiring = paused.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    let retiring = fixture
         .harness
         .store
-        .save_sandbox(paused.revision, retiring)
+        .admit_operator_retirement(&paused, &rfc3339_at(now))
         .await
         .unwrap();
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
     let retired = fixture
         .drive(
             &paused.id,
@@ -420,14 +423,20 @@ async fn retirement_after_lost_suspend_response_deletes_the_stopped_crd_and_sett
     assert_eq!(pending.runtime, active.runtime);
     assert!(pending.lifecycle.suspended_runtime.is_none());
     fixture.backend.lose_delete.store(true, Ordering::SeqCst);
-    let mut retiring = pending.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
+    use layer2_core::sandbox::store::SandboxTransactionStore;
+    let retiring = fixture
         .harness
         .store
-        .save_sandbox(pending.revision, retiring)
+        .admit_operator_retirement(&pending, &rfc3339_at(now))
         .await
         .unwrap();
+    assert_eq!(
+        retiring.in_flight_operation().unwrap().op_kind,
+        MajorOpKind::RetireSandbox
+    );
+    assert!(
+        retiring.operation_lease().unwrap().op_fence > pending.operation_lease().unwrap().op_fence
+    );
     let retired = fixture
         .drive(
             &active.id,
