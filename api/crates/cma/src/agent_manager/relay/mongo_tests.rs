@@ -257,44 +257,5 @@ async fn uncommitted_write_never_wakes() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_poke_is_recovered_within_three_seconds() {
-    use cma_am_auth::auth::service_authorization::RetirementWake;
-    use mongodb::bson::{doc, Document};
-    use tokio::sync::watch;
-
-    let (mongo, name, writer) =
-        crate::store::sandbox_maintenance::mongo_integration_tests::database().await;
-    let reader = Arc::new(
-        crate::store::MongoSandboxStore::open(&mongo, &name)
-            .await
-            .unwrap(),
-    );
-    let (stop, shutdown) = watch::channel(false);
-    let scanner = crate::sandbox::SandboxScheduler::for_retirement_wakes(reader).spawn(shutdown);
-    let rows = mongo
-        .database(&name)
-        .collection::<Document>("sandbox_admissions");
-
-    for owner in ["initial-scan", "lost-poke"] {
-        // These are independent store handles. The writer's Notify never
-        // reaches the reader and no peer Poke accompanies the persisted work.
-        writer
-            .wake_retirement(&layer2_core::SubjectId::new(owner))
-            .await
-            .unwrap();
-        let filter = doc! {
-            "_id": {"retirement_wake_owner": owner},
-            "retirement_wake": {"$exists": true},
-        };
-        tokio::time::timeout(Duration::from_secs(3), async {
-            while rows.find_one(filter.clone()).await.unwrap().is_some() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the periodic scheduler recovered a missed post-commit hint");
-    }
-
-    stop.send(true).unwrap();
-    scanner.await.unwrap();
-    mongo.database(&name).drop().await.unwrap();
+    crate::sandbox::exercise_scoped_sandbox_discovery_after_lost_wake().await;
 }
