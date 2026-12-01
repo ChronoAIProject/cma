@@ -38,7 +38,7 @@ pub(super) async fn seed(store: &MongoSandboxStore) -> Vec<Agent> {
         agent.creation_key = format!("cpu-retained-{n}");
         agent.owner = SubjectId(format!("owner-{}", n % 12));
         agent.conversation.active_turn = None;
-        agent.work.schedule(AgentWorkStep::None, NOW.into());
+        agent.work.settle(NOW.into());
         if n < 84 {
             agent.status = AgentStatus::Failed;
             agent

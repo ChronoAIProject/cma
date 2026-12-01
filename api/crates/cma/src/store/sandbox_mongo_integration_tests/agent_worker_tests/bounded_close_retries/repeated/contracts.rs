@@ -43,12 +43,7 @@ async fn seeded_step(step: AgentWorkStep) -> Fixture {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn repeated_failure_bounds_scans_with_conflicts_and_matches_full_snapshot() {
-    for step in [
-        AgentWorkStep::CloseProcess,
-        AgentWorkStep::EnsureProcessClosed,
-        AgentWorkStep::RemoveHome,
-        AgentWorkStep::RemoveWorktree,
-    ] {
+    for (step, operation) in CLEANUP_CASES {
         for conflict in [false, true] {
             let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
             let metrics = recorder.handle();
@@ -57,7 +52,7 @@ async fn repeated_failure_bounds_scans_with_conflicts_and_matches_full_snapshot(
             let baseline_metrics = baseline_recorder.handle();
             let mut f = seeded_step(step).await;
             let initial_head = f.agent.conversation.last_seq;
-            let caller = ScanCaller::WorkerPublication(step);
+            let caller = ScanCaller::WorkerPublication(operation);
             let marker = f
                 .store
                 .agent_log_entry(&f.agent.id, f.agent.conversation.last_seq)
