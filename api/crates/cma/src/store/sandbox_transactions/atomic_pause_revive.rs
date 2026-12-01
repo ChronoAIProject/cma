@@ -146,10 +146,34 @@ enum RetainedPermit {
     ReviveRollback,
 }
 
-enum RetainedAgentPublication<'a> {
+#[derive(Clone, Copy)]
+pub(in crate::store) enum RetainedAgentPublication<'a> {
     PauseAdmission,
     PauseCancellation,
     Revive(Option<&'a Document>),
+    UpdateTarget(Option<&'a Document>),
+    UpdateRollback(Option<&'a Document>),
+}
+
+impl<'a> RetainedAgentPublication<'a> {
+    fn effect(self) -> &'static str {
+        match self {
+            Self::PauseAdmission => "pause.park_agent",
+            Self::PauseCancellation => "pause.restore_agent",
+            Self::Revive(_) => "revive.publish_agent",
+            Self::UpdateTarget(_) => "update.publish_target_agent",
+            Self::UpdateRollback(_) => "update.publish_rollback_agent",
+        }
+    }
+
+    fn attachment(self) -> Option<Option<&'a Document>> {
+        match self {
+            Self::PauseAdmission | Self::PauseCancellation => None,
+            Self::Revive(attachment)
+            | Self::UpdateTarget(attachment)
+            | Self::UpdateRollback(attachment) => Some(attachment),
+        }
+    }
 }
 
 fn command_apply_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {

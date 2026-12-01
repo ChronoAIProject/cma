@@ -229,7 +229,10 @@ impl MongoSandboxStore {
                 }
             }
             for (row, agent, change, attachment) in legacy {
-                self.publish_legacy_retained_agent(session, row, agent, change, &mutation.appended_at, attachment)
+                self.publish_legacy_retained_agent(
+                    session, row, agent, change, &mutation.appended_at,
+                    RetainedAgentPublication::Revive(attachment),
+                )
                     .await?;
             }
             self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)

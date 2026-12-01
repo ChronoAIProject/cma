@@ -57,6 +57,97 @@ pub(super) mod b3_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c1b_paused_update_replays_pinned_two_stage_intent() {
+        super::super::lifecycle_queue_conflict_tests::verify_c1b_paused_update_replay().await;
+    }
+
+    pub(in crate::sandbox::worker_tests) async fn complete_c1b_retained_revive(
+        store: Arc<MongoSandboxStore>,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        reviving: &Sandbox,
+    ) -> Sandbox {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use crate::sandbox::worker::lifecycle::reopen_owned::{
+            ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
+        };
+        use layer3_adapter::wire::v4::{CredentialPlan, RuntimeIdentity};
+        use layer3_adapter::{RuntimeCredential, RuntimeStatus};
+
+        let source = reviving.retained_runtime_binding().unwrap();
+        let home = &reviving.retained_home_recovery().unwrap().home_identity;
+        let boot = "b".repeat(32);
+        let status: RuntimeStatus = serde_json::from_value(serde_json::json!({
+            "sandbox_id": reviving.id.as_str(),
+            "generation": ctx.runtime_generation,
+            "home_identity": home,
+            "boot_id": &boot,
+            "installation_ready": true,
+            "credential_ready": true,
+            "restore_pending": false,
+            "agent_processes": 0,
+        }))
+        .unwrap();
+        let adapter = Arc::new(RetainedRuntimeObservation {
+            reopen_runtime: Some(status),
+            expected_resume_image: Some(source.runtime_version.clone()),
+            ..Default::default()
+        });
+        let worker = retained_worker(store.clone(), adapter).await;
+        let (handle, observed) = worker
+            .resume_retained_sandbox(
+                &store,
+                ctx,
+                reviving,
+                &source.runtime_version,
+                ctx.runtime_generation,
+                None,
+            )
+            .await
+            .unwrap();
+        let now = store
+            .sandbox_phases("reviving")
+            .server_time_ms()
+            .await
+            .unwrap();
+        let batch = RetainedReopenBatch::new(
+            ReopenAuthority {
+                lease: &ctx.lease,
+                originating_fence: ctx.lease.originating_fence(),
+                owner_epoch: ctx.owner_epoch,
+                runtime: RuntimeIdentity {
+                    sandbox_id: reviving.id.to_string(),
+                    generation: ctx.runtime_generation,
+                    home_identity: home.clone(),
+                    boot_id: boot,
+                },
+                attempt: ReopenAttempt::Revive,
+                now_ms: now,
+            },
+            CredentialPlan {
+                value: RuntimeCredential::new(""),
+                custody_generation: None,
+                github_route: None,
+            },
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let receipt = worker
+            .dispatch_retained_reopen(&store, ctx, reviving, &handle, &observed, batch)
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt
+                .publish(&store, ctx, now, &layer2_core::now_rfc3339())
+                .await
+                .unwrap(),
+            Confirmed::Applied(())
+        );
+        store.get_sandbox(&reviving.id).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn op6_admission_keeps_the_running_generation_and_home() {
         crate::store::MongoSandboxStore::verify_op6_admission_keeps_the_running_generation_and_home()
             .await;
@@ -535,6 +626,7 @@ pub(super) mod b3_mongo_contracts {
             Confirmed, Outcome, RollbackCause, TimeoutPersistence,
         };
         use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+        use layer2_core::sandbox::store::AgentLogStore;
         use mongodb::bson::{doc, Document};
 
         let uri =
@@ -620,6 +712,11 @@ pub(super) mod b3_mongo_contracts {
         );
         *adapter.cancellation_boot.lock().unwrap() =
             active.runtime.as_ref().unwrap().boot_id.clone();
+        let replay_proof = restarted
+            .fence_retained_pause_for_cancellation(&readback, &rollback, &current)
+            .await
+            .unwrap()
+            .unwrap();
         let effects = RetainedSandboxEffects {
             worker: Arc::downgrade(&restarted),
             store: readback.clone(),
@@ -666,6 +763,30 @@ pub(super) mod b3_mongo_contracts {
         tokio::time::timeout(Duration::from_secs(1), command_wake.notified())
             .await
             .expect("confirmed Pause cancellation wakes the command scheduler");
+        let log = readback.agent_log(&live.id, 0, 20).await.unwrap();
+        assert_eq!(log.len() as u64, live.conversation.last_seq + 2);
+        assert_eq!(
+            restarted
+                .publish_cancelled_retained_pause(
+                    &readback,
+                    &rollback,
+                    replay_proof,
+                    cause,
+                    &restored.updated_at,
+                )
+                .await
+                .unwrap(),
+            Confirmed::Replayed(())
+        );
+        assert_eq!(readback.agent_log(&live.id, 0, 20).await.unwrap(), log);
+        assert_eq!(
+            readback.get_sandbox(&active.id).await.unwrap(),
+            Some(restored)
+        );
+        assert_eq!(
+            readback.get_command(command_id).await.unwrap(),
+            Some(released)
+        );
         for agent in terminal_agents {
             assert_eq!(readback.get_agent(&agent.id).await.unwrap(), Some(agent));
         }
@@ -1168,6 +1289,11 @@ pub(super) mod b3_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn one_bad_conversation_two_ready_same_history() {
+        verify_mixed_reopen(0).await;
+        verify_mixed_reopen(1).await;
+    }
+
+    async fn verify_mixed_reopen(failed_index: usize) {
         use crate::sandbox::worker::fenced_timeout::Confirmed;
         use crate::sandbox::worker::lifecycle::reopen_owned::{
             ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
@@ -1228,7 +1354,31 @@ pub(super) mod b3_mongo_contracts {
             doc! {"$set": {"agent_message_checkpoint": mongodb::bson::serialize_to_document(&checkpoint).unwrap()}},
         ).await.unwrap();
         assert_eq!(saved.matched_count, 1);
-        let bad = &agents[1].id;
+        for agent in &agents {
+            let prior_attachment = doc! {
+                "version": 1_i64,
+                "runtime_id": &reviving.retained_runtime_binding().unwrap().runtime_id,
+                "provision_generation": 1_i64,
+                "boot_id": "a".repeat(32),
+                "rt_op_id": "fixture-previous-reopen",
+                "authority_fence": 1_i64,
+                "conversation_id": agent.conversation.conversation_id.as_deref().unwrap(),
+                "conversation_generation": 1_i64,
+                "stream_id": mongodb::bson::Bson::Null,
+            };
+            assert_eq!(
+                agent_rows
+                    .update_one(
+                        doc! {"_id": agent.id.as_str()},
+                        doc! {"$set": {"runtime_attachment": prior_attachment}},
+                    )
+                    .await
+                    .unwrap()
+                    .matched_count,
+                1
+            );
+        }
+        let bad = &agents[failed_index].id;
         let mut original_logs = Vec::with_capacity(agents.len());
         for agent in &agents {
             let log = peer.agent_log(&agent.id, 0, 10).await.unwrap();
@@ -1244,6 +1394,7 @@ pub(super) mod b3_mongo_contracts {
             .unwrap()
             .unwrap();
         let source = reviving.retained_runtime_binding().unwrap();
+        assert_ne!(runtime_image(), source.runtime_version);
         let runtime = RuntimeIdentity {
             sandbox_id: reviving.id.to_string(),
             generation: ctx.runtime_generation,

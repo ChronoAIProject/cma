@@ -171,14 +171,48 @@ impl MongoSandboxStore {
         };
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::sandbox_transactions::ApplyError;
-        use layer2_core::sandbox::store::SandboxStore;
-        use layer2_core::sandbox::{AgentStatus, AgentStopReason};
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+        use layer2_core::sandbox::store::{AgentStore, SandboxStore};
+        use layer2_core::sandbox::{AgentStatus, AgentStopReason, AgentWorkState, AgentWorkStep};
+        use mongodb::bson::{self, doc};
 
         let active = retained_sandbox("sandbox-retained-pause");
         self.create_sandbox(active.clone()).await.unwrap();
         let at = layer2_core::now_rfc3339();
         let mut live = ready_agent(&active, "agt_paused_sandbox_live");
         self.insert_retained_history_fixture(&mut live, &at).await;
+        self.install_segmented_control_fixture(&live).await;
+        let mut starting = ready_agent(&active, "agt_paused_sandbox_starting");
+        starting.status = AgentStatus::Starting;
+        starting.conversation.conversation_id = None;
+        starting.conversation.runtime_generation = None;
+        starting.conversation.last_seq = 0;
+        starting.ready_at = None;
+        starting.work = AgentWorkState::new(AgentWorkStep::AddWorktree, at.clone());
+        self.create_agent(starting.clone()).await.unwrap();
+        let startup = ActiveOpLease::successor(
+            None,
+            "fixture-starting-agent".into(),
+            MajorOpKind::StartAgent,
+            "fixture-member".into(),
+            self.sandbox_phases("active")
+                .server_time_ms()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let startup = bson::serialize_to_document(&startup).unwrap();
+        assert_eq!(
+            self.agents
+                .update_one(
+                    doc! {"_id": starting.id.as_str()},
+                    doc! {"$set": {"op_lease": &startup}},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
         let mut stopped = ready_agent(&active, "agt_paused_sandbox_stopped");
         stopped
             .transition(
@@ -227,6 +261,13 @@ impl MongoSandboxStore {
             commit_transaction(session).await,
             CommitOutcome::Committed
         ));
+        let waiting = self
+            .agents
+            .find_one(doc! {"_id": starting.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.get_document("op_lease").unwrap(), &startup);
         let operation = self
             .read_admitted_sandbox_operation(
                 &active.id,
@@ -235,7 +276,9 @@ impl MongoSandboxStore {
             .await
             .unwrap()
             .unwrap();
-        (active, operation, live, terminal_agents)
+        let mut unchanged_agents = terminal_agents;
+        unchanged_agents.push(starting);
+        (active, operation, live, unchanged_agents)
     }
 
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {

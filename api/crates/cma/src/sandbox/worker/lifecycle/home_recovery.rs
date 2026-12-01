@@ -370,12 +370,14 @@ impl SandboxWorker {
         }
 
         let previous = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
-        if previous.spec.runtime_image.as_deref() != Some(admitted_image) {
-            return Err(AdapterError::Rejected("Op 7 adoption image changed".into()).into());
-        }
         let mut successor = RuntimeProvisionRequest::new(
             generation,
             retained_revive_successor(sandbox, &previous, generation).spec,
+        );
+        assert_eq!(
+            successor.spec.runtime_image.as_deref(),
+            Some(binding.runtime_version.as_str()),
+            "Op 7 must launch the recorded image",
         );
         successor.funded_until = funded_until;
         let adapter = &self.dependencies.adapter;

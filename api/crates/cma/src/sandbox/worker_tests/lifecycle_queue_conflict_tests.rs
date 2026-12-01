@@ -305,3 +305,161 @@ async fn queue_completion_conflict_never_releases_a_replacement_workers_lease() 
         Some(agent)
     );
 }
+
+pub(super) async fn verify_c1b_paused_update_replay() {
+    use super::lifecycle_queue_tests::b3_mongo_contracts::complete_c1b_retained_revive;
+    use crate::store::MongoOperationStore;
+    use crate::store::MongoSandboxStore;
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Method, Request, StatusCode},
+    };
+    use layer1_public::rest::{hierarchy_router, HierarchyState};
+    use layer2_core::sandbox::{
+        FixedSandboxCredentialPrerequisite, HierarchyReadService, SandboxRuntimeUpdateService,
+        WorkspaceService,
+    };
+    use serde_json::{json, Value};
+    use tower::ServiceExt as _;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("b3_c1b_pinned_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let paused = store.seed_retained_paused_sandbox("sbx_c1b_update").await;
+    let original = paused.retained_runtime_binding().unwrap();
+    let target = format!("ghcr.io/fixture/runtime@sha256:{}", "b".repeat(64));
+    let newer = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
+    let router = |store: Arc<MongoSandboxStore>, operations: MongoOperationStore, latest| {
+        let profiles = Arc::new(InMemoryProfileStore::default());
+        hierarchy_router(
+            HierarchyState::new(
+                SandboxService::new(
+                    store.clone(),
+                    profiles.clone(),
+                    SandboxPolicy::default(),
+                    Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+                ),
+                WorkspaceService::new(store.clone(), profiles),
+                HierarchyReadService::new(store.clone()),
+                Arc::new(operations),
+            )
+            .with_runtime_updates(Arc::new(SandboxRuntimeUpdateService::new(store, latest))),
+        )
+    };
+    let call = |method: Method, subject: SubjectId| {
+        let path = format!("/api/v1/sandboxes/{}", paused.id);
+        let mut request = if method == Method::POST {
+            Request::post(format!("{path}/runtime-update"))
+                .header("Idempotency-Key", "c1b-pinned-intent")
+                .header("Content-Type", "application/json")
+                .body(Body::from(json!({"target_version": &target}).to_string()))
+        } else {
+            Request::get(path).body(Body::empty())
+        }
+        .unwrap();
+        request
+            .extensions_mut()
+            .insert(layer1_public::AuthenticatedSubject(subject));
+        request
+            .extensions_mut()
+            .insert(Authorization::new([Capability::UseOwnSandboxes]));
+        request
+    };
+
+    let operations = MongoOperationStore::open_for_test(&client, &name)
+        .await
+        .unwrap();
+    let first = router(store.clone(), operations, target.clone())
+        .oneshot(call(Method::POST, paused.owner.clone()))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::ACCEPTED);
+    let first = to_bytes(first.into_body(), 64 * 1024).await.unwrap();
+    let view: Value = serde_json::from_slice(&first).unwrap();
+    assert_eq!(view["status"], "reviving");
+    assert_eq!(view["runtime_update"]["state"], "queued");
+    assert_eq!(
+        view["runtime_update"]["current_version"],
+        original.runtime_version
+    );
+    assert_eq!(view["runtime_update"]["target_version"], target);
+
+    let admitted = store.get_sandbox(&paused.id).await.unwrap().unwrap();
+    let shard = layer2_core::sandbox_shard_id(paused.id.as_str());
+    let operation = store
+        .read_admitted_sandbox_operation(&paused.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        operation.lease.op_kind,
+        layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
+    );
+    assert_eq!(admitted.status, SandboxStatus::Reviving);
+    assert_eq!(admitted.pending_followup_update(), Some(target.as_str()));
+    assert!(admitted.runtime_update_request().is_none());
+    assert_eq!(admitted.retained_runtime_binding(), Some(original));
+    assert_eq!(admitted.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(admitted.profile, paused.profile);
+
+    let restarted_client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let restarted_store = Arc::new(
+        MongoSandboxStore::open(&restarted_client, &name)
+            .await
+            .unwrap(),
+    );
+    let operations = MongoOperationStore::open_for_test(&restarted_client, &name)
+        .await
+        .unwrap();
+    let restarted = router(restarted_store.clone(), operations, newer.clone());
+    let repeated = restarted
+        .clone()
+        .oneshot(call(Method::POST, paused.owner.clone()))
+        .await
+        .unwrap();
+    assert_eq!(repeated.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        to_bytes(repeated.into_body(), 64 * 1024).await.unwrap(),
+        first
+    );
+    let replay = restarted_store
+        .read_admitted_sandbox_operation(&paused.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.lease, operation.lease);
+    assert_eq!(
+        restarted_store.get_sandbox(&paused.id).await.unwrap(),
+        Some(admitted.clone())
+    );
+
+    let observed = restarted
+        .clone()
+        .oneshot(call(Method::GET, paused.owner.clone()))
+        .await
+        .unwrap();
+    assert_eq!(observed.status(), StatusCode::OK);
+    let observed: Value =
+        serde_json::from_slice(&to_bytes(observed.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(
+        observed["runtime_update"]["current_version"],
+        original.runtime_version
+    );
+    assert_eq!(observed["runtime_update"]["target_version"], target);
+    assert_eq!(observed["runtime_update"]["latest_version"], newer);
+    let denied = restarted
+        .oneshot(call(Method::GET, SubjectId::new("other-owner")))
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    let active = complete_c1b_retained_revive(restarted_store, &replay, &admitted).await;
+    assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(
+        active.runtime.as_ref().unwrap().runtime_version,
+        original.runtime_version
+    );
+    assert_eq!(active.lifecycle.home, paused.lifecycle.home);
+    assert_eq!(active.pending_followup_update(), Some(target.as_str()));
+    client.database(&name).drop().await.unwrap();
+}

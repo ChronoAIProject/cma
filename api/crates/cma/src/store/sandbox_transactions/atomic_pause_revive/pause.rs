@@ -129,7 +129,9 @@ impl MongoSandboxStore {
             }
             let session = scope.release();
             for (row, agent, change) in legacy {
-                self.publish_legacy_retained_agent(session, row, &agent, &change, at, None).await?;
+                self.publish_legacy_retained_agent(
+                    session, row, &agent, &change, at, RetainedAgentPublication::PauseCancellation,
+                ).await?;
             }
             let released_commands = self.release_cancelled_pause(
                 session,
@@ -238,8 +240,10 @@ impl MongoSandboxStore {
             if agents.iter().any(|agent| {
                 agent.sandbox_id != current.id
                     || agent.owner != current.owner
-                    || (agent.status.is_live() && agent.status != AgentStatus::Paused)
+                    || (agent.status.is_live()
+                        && !matches!(agent.status, AgentStatus::Starting | AgentStatus::Paused))
                     || agent.conversation.active_turn.is_some()
+                    || agent.conversation.turn_timeout.is_some()
             }) {
                 return Err(conflict());
             }

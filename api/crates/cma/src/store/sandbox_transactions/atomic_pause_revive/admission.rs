@@ -170,8 +170,12 @@ impl MongoSandboxStore {
                     "Pause Agent lineage differs from the parent".into(),
                 ));
             }
-            if previous.status == AgentStatus::Paused {
-                if previous.conversation.active_turn.is_some() {
+            // Startup has its own admission and waits for an Active Sandbox.
+            // Preserve it across both Pause and cancellation.
+            if matches!(previous.status, AgentStatus::Starting | AgentStatus::Paused) {
+                if previous.conversation.active_turn.is_some()
+                    || previous.conversation.turn_timeout.is_some()
+                {
                     return Err(conflict());
                 }
                 continue;

@@ -6,7 +6,7 @@ use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
-use mongodb::bson::{self, doc};
+use mongodb::bson::{self, doc, Bson};
 
 use super::{
     command_apply_error, conflict, corrupt, db_unavailable, domain_error, guarded_error,
@@ -109,7 +109,11 @@ impl MongoSandboxStore {
             }
             let unpaused = self.agents.find_one(doc! {
                 "sandbox_id": previous.id.as_str(),
-                "status": {"$in": ["starting", "ready", "working", "waiting_approval"]},
+                "$or": [
+                    {"status": {"$in": ["ready", "working", "waiting_approval"]}},
+                    {"status": "starting", "conversation.active_turn": {"$ne": Bson::Null}},
+                    {"status": "starting", "conversation.turn_timeout": {"$ne": Bson::Null}},
+                ],
             })
             .projection(doc! {"_id": 1})
             .session(&mut session)

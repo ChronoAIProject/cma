@@ -270,7 +270,7 @@ pub(super) fn operation_id(sandbox: &Sandbox, action: &str) -> Result<String, Sa
 
 /// Prepare every slot outcome before the parent, Agent logs, command
 /// settlement, and exact tombstone acknowledgement commit together.
-pub(super) fn retained_reopen_agent_mutations(
+pub(in crate::sandbox) fn retained_reopen_agent_mutations(
     verified: &super::publish_active::VerifiedRetainedReopen,
     current_agents: &[layer2_core::sandbox::Agent],
     generation: u64,

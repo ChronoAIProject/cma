@@ -49,7 +49,7 @@ impl MongoSandboxStore {
         Ok(rows)
     }
 
-    pub(super) async fn publish_retained_agent_in_scope(
+    pub(in crate::store) async fn publish_retained_agent_in_scope(
         &self,
         scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
         lease: &ActiveOpLease,
@@ -111,8 +111,8 @@ impl MongoSandboxStore {
             })
             .collect::<Result<Vec<_>, ApplyError>>()?;
         let mut fields = agent_replacement_fields(after).map_err(ApplyError::Domain)?;
-        let (fingerprint, result) = match publication {
-            RetainedAgentPublication::Revive(attachment) => {
+        let (fingerprint, result) = match publication.attachment() {
+            Some(attachment) => {
                 if let Some(attachment) = attachment {
                     fields.insert("runtime_attachment", attachment.clone());
                 }
@@ -121,8 +121,7 @@ impl MongoSandboxStore {
                     result_digest(&(after, attachment)),
                 )
             }
-            RetainedAgentPublication::PauseAdmission
-            | RetainedAgentPublication::PauseCancellation => (
+            None => (
                 request_digest(&(current, after, &logs)),
                 result_digest(after),
             ),
@@ -130,7 +129,7 @@ impl MongoSandboxStore {
         let operation = PublicationIdentity {
             key: lease
                 .effect_keys(current.id.as_str())
-                .supervisor_operation_key("retained.publish_agent")
+                .supervisor_operation_key(publication.effect())
                 .to_string(),
             fingerprint: fingerprint.map_err(ApplyError::Domain)?,
             appended_at: at.to_owned(),
@@ -142,6 +141,19 @@ impl MongoSandboxStore {
             &mut fields,
         )
         .map_err(ApplyError::Domain)?;
+        let child_fence = child_fence.cloned().unwrap_or(Bson::Null);
+        let identity = doc! {
+            "_id": current.id.as_str(),
+            "sandbox_id": current.sandbox_id.as_str(),
+            "owner": current.owner.as_str(),
+            "op_lease.op_fence": child_fence,
+        };
+        let mut filter = identity.clone();
+        filter.insert(
+            "revision",
+            signed(current.revision, "Agent revision").map_err(corrupt)?,
+        );
+        filter.insert("status", current.status.name());
         publish_existing(
             self,
             scope,
@@ -153,34 +165,43 @@ impl MongoSandboxStore {
                 capacity: AppendCapacity::StopOrFailure,
                 result_digest: result.map_err(ApplyError::Domain)?,
             },
-            AggregateUpdate {
-                filter: doc! {
-                    "_id": current.id.as_str(),
-                    "sandbox_id": current.sandbox_id.as_str(),
-                    "owner": current.owner.as_str(),
-                    "revision": signed(current.revision, "Agent revision").map_err(corrupt)?,
-                    "status": current.status.name(),
-                    "op_lease.op_fence": child_fence.cloned().unwrap_or(Bson::Null),
-                },
-                fields,
-            },
+            AggregateUpdate { filter, fields },
         )
         .await
         .map_err(|error| match error {
             TransactionLogError::Domain(error) => ApplyError::Domain(error),
             TransactionLogError::Driver(error) => ApplyError::Driver(error),
         })?;
+        if publication.attachment() == Some(None) {
+            let mut filter = identity;
+            filter.insert(
+                "revision",
+                signed(after.revision, "Agent revision").map_err(corrupt)?,
+            );
+            filter.insert("status", after.status.name());
+            let result = scope
+                .update_one(
+                    &self.agents,
+                    filter,
+                    doc! {"$unset": {"runtime_attachment": ""}},
+                )
+                .await
+                .map_err(ApplyError::Driver)?;
+            if result.matched_count != 1 {
+                return Err(conflict());
+            }
+        }
         Ok(())
     }
 
-    pub(super) async fn publish_legacy_retained_agent(
+    pub(in crate::store) async fn publish_legacy_retained_agent(
         &self,
         session: &mut ClientSession,
         row: &Document,
         current: &layer2_core::sandbox::Agent,
         change: &layer2_core::sandbox::store::SandboxLifecycleAgentMutation,
         at: &str,
-        attachment: Option<&Document>,
+        publication: RetainedAgentPublication<'_>,
     ) -> Result<(), ApplyError> {
         use crate::store::agent_log::scan_complete_log_with_session;
         use crate::store::agent_log_integrity::{
@@ -259,7 +280,7 @@ impl MongoSandboxStore {
         )
         .map_err(ApplyError::Domain)?;
         let mut fields = agent_replacement_fields(next).map_err(ApplyError::Domain)?;
-        if let Some(attachment) = attachment {
+        if let Some(Some(attachment)) = publication.attachment() {
             fields.insert("runtime_attachment", attachment.clone());
         }
         crate::store::agent_conversation_store::carry_checkpoint_fields(
@@ -274,13 +295,17 @@ impl MongoSandboxStore {
             "last_seq",
             signed(next.conversation.last_seq, "Agent log cursor").map_err(corrupt)?,
         );
+        let mut update = doc! {"$set": fields};
+        if publication.attachment() == Some(None) {
+            update.insert("$unset", doc! {"runtime_attachment": ""});
+        }
         let result = guarded_update!(
             &self.agents,
             session,
             current.id.as_str(),
             fence,
             current.status.name(),
-            doc! {"$set": fields},
+            update,
         )
         .await
         .map_err(guarded_error)?;

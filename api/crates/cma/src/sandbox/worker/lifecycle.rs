@@ -12,6 +12,6 @@ pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;
 mod reopen_publisher;
 mod reopen_refusal;
-mod support;
+pub(in crate::sandbox) mod support;
 mod tombstones;
 mod unpublished_recovery;
