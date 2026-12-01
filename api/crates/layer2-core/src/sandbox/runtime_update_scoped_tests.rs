@@ -43,6 +43,11 @@ fn scoped() -> Sandbox {
             expected_runtime_version: image('b'),
         },
         &basis,
+        |kind| {
+            Ok(super::runtime_update_lifecycle_tests::successor(
+                &value, kind,
+            ))
+        },
     )
     .unwrap() else {
         panic!("fixture must enter through scoped admission");
