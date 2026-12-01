@@ -71,7 +71,22 @@ impl MongoAgentAccessToolSource {
             .current_record(&scope, session)
             .await?
             .ok_or(Error::Refused)?;
-        validation::retained_request(&snapshot, &record.request, fence)?;
+        if let Some(numbered) = record.numbered.as_ref() {
+            if self
+                .numbered_publication(
+                    &snapshot.resource.lineage,
+                    &record.request,
+                    (fence, numbered, Some(conversation)),
+                    session,
+                )
+                .await?
+                != Some(crate::store::agent_tool_open::OpenPublication::Published)
+            {
+                return Err(Error::Refused);
+            }
+        } else {
+            validation::retained_request(&snapshot, &record.request, fence)?;
+        }
         if record.scope != scope
             || record.fence != fence
             || record.request.request_sha256 != request_hash
