@@ -75,6 +75,7 @@ impl DurableAgentControlReceipt {
         )?;
         let target = &request.request.agent;
         if target.agent_id.0.is_empty()
+            || target.conversation_id.0.is_empty()
             || response.receipt.reopened.agent_id != target.agent_id
             || response.receipt.reopened.conversation_id != target.conversation_id
         {

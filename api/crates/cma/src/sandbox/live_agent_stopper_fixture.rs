@@ -279,7 +279,7 @@ mod receipt_tests {
 
     #[test]
     fn durable_restart_receipt_requires_the_original_operation_and_conversation() {
-        let request = FencedRequest::new_v4(
+        let mut request = FencedRequest::new_v4(
             7,
             RestartAgentPayload {
                 rt_op_id: "derived-restart".into(),
@@ -316,6 +316,9 @@ mod receipt_tests {
             .rt_op_id
             .clone_from(&request.request.rt_op_id);
         response.receipt.reopened.conversation_id = ConversationId::new("different");
+        assert!(DurableAgentControlReceipt::restart(&request, response.clone()).is_err());
+        request.request.agent.conversation_id = ConversationId::new("");
+        response.receipt.reopened.conversation_id = ConversationId::new("");
         assert!(DurableAgentControlReceipt::restart(&request, response).is_err());
     }
 }
