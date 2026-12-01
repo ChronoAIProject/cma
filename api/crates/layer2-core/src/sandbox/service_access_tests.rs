@@ -46,6 +46,58 @@ fn transaction(before: &Sandbox, next: Sandbox, grant: SandboxServiceGrant) -> S
 }
 
 #[test]
+fn revive_replacement_authority_requires_admitted_scope_and_issued_custody() {
+    let mut current = paused();
+    let old_scope = current.revive_credential_scope_digest().unwrap();
+    grant(&mut current);
+    super::lifecycle_execution_tests::seed_revive(
+        &mut current,
+        SandboxReviveCause::ExplicitRequest,
+    );
+    let admitted_scope = current.revive_credential_scope_digest().unwrap();
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000;
+    let issued = SandboxCredentialAuthority {
+        generation: current.credential.next_generation().unwrap(),
+        provider_key_id: "replacement-key".into(),
+        provider_state_version: 1,
+        issued_at: NOW.into(),
+        expires_at: "2026-09-06T00:00:00Z".into(),
+        // The issuer authenticates its own fingerprint, including node access.
+        grant_fingerprint: "c".repeat(64),
+    };
+    current
+        .validate_replacement_service_access_credential(&issued, &issued, &admitted_scope, now_ms)
+        .unwrap();
+    let before = current.clone();
+    let mut wrong_custody = issued.clone();
+    wrong_custody.grant_fingerprint = "d".repeat(64);
+    let mut expired = issued.clone();
+    expired.expires_at = NOW.into();
+    let mut malformed = issued.clone();
+    malformed.grant_fingerprint = "invalid".into();
+    let mut reused_key = issued.clone();
+    reused_key.provider_key_id = current
+        .credential
+        .current
+        .as_ref()
+        .unwrap()
+        .provider_key_id
+        .clone();
+    for (candidate, custody, scope) in [
+        (&issued, &issued, &old_scope),
+        (&wrong_custody, &issued, &admitted_scope),
+        (&expired, &expired, &admitted_scope),
+        (&malformed, &malformed, &admitted_scope),
+        (&reused_key, &reused_key, &admitted_scope),
+    ] {
+        assert!(current
+            .validate_replacement_service_access_credential(candidate, custody, scope, now_ms)
+            .is_err());
+        assert_eq!(current, before);
+    }
+}
+
+#[test]
 fn explicit_service_access_preserves_profile_creation_scope_and_admission_identity() {
     let mut original = paused();
     original.origin = SandboxOrigin::Trigger {

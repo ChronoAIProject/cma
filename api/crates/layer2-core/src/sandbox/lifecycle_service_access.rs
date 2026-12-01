@@ -66,6 +66,64 @@ impl Sandbox {
         Ok(())
     }
 
+    /// Match the credential scope recorded by numbered Revive admission.
+    pub fn revive_credential_scope_digest(&self) -> Result<String, SandboxModelError> {
+        let credential = &self.credential;
+        content_digest(&(
+            &credential.source,
+            credential.effective_reaches(),
+            credential.selected_connection(),
+            credential.service_access_generation_floor(),
+        ))
+        .map_err(|_| invalid_execution())
+    }
+
+    /// Check a managed replacement against the admission and the issued
+    /// custody record before publishing its verified receiver receipt.
+    pub fn validate_replacement_service_access_credential(
+        &self,
+        authority: &SandboxCredentialAuthority,
+        issued: &SandboxCredentialAuthority,
+        admitted_scope_sha256: &str,
+        now_ms: i64,
+    ) -> Result<(), SandboxModelError> {
+        self.validate()?;
+        let lease = self.in_flight_operation().ok_or_else(invalid_execution)?;
+        let now = u64::try_from(now_ms).map_err(|_| invalid_execution())? / 1_000;
+        let deadline =
+            u64::try_from(lease.deadline_at_ms).map_err(|_| invalid_execution())? / 1_000;
+        if self.status != SandboxStatus::Reviving
+            || lease.op_kind != MajorOpKind::ReviveSandbox
+            || lease.phase != OpExecPhase::Executing
+            || now_ms >= lease.deadline_at_ms
+            || !self.credential.source.is_managed()
+            || self.credential.pending.is_some()
+            || self.credential.next_generation() != Some(authority.generation)
+            || authority != issued
+            || self.revive_credential_scope_digest()? != admitted_scope_sha256
+            || seconds_from_rfc3339(&authority.issued_at).is_none_or(|issued| issued > now)
+            || seconds_from_rfc3339(&authority.expires_at).is_none_or(|expires| expires <= deadline)
+        {
+            return Err(invalid_execution());
+        }
+        if self
+            .credential
+            .current
+            .as_ref()
+            .is_some_and(|current| current.provider_key_id == authority.provider_key_id)
+        {
+            return Err(invalid_execution());
+        }
+        let mut next = self.credential.clone();
+        next.key_generation = authority.generation;
+        next.current = Some(authority.clone());
+        next.delivered = true;
+        if !next.validate() {
+            return Err(invalid_execution());
+        }
+        Ok(())
+    }
+
     /// Record replacement service authority for the bound runtime during Revive.
     pub fn replace_lifecycle_service_access_credential(
         &mut self,
