@@ -48,6 +48,8 @@ fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() 
         for step in [
             SandboxWorkStep::None,
             SandboxWorkStep::WaitForCredentialRotation,
+            SandboxWorkStep::MintInitialCredential,
+            SandboxWorkStep::MintRotatedCredential,
             SandboxWorkStep::Activate,
             SandboxWorkStep::RunLifecycleOperation,
         ] {
