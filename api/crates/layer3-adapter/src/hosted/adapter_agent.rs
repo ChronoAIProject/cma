@@ -1,4 +1,3 @@
-use super::access_tools::startup_access;
 use super::exchange::require_mutation_receipt;
 use super::*;
 use crate::hosted::hosted_control_transport::with_mutation_home;
@@ -7,6 +6,10 @@ use crate::wire::v4::{
     PurgeAgentSlotRequest, PurgeAgentSlotResponse, RestartAgentRequest, RestartAgentResponse,
 };
 use crate::ConversationId;
+
+#[path = "adapter_agent/startup_access.rs"]
+mod startup_access;
+use startup_access::startup_access;
 
 pub(super) async fn open_complete(
     adapter: &HostedAdapter,
