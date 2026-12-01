@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
@@ -198,6 +199,7 @@ async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_r
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     let (client, name) = database("orphan_deferral").await;
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (peer_client, _) = database("orphan_deferral_peer").await;
     let peer = MongoSandboxStore::open(&peer_client, &name).await.unwrap();
@@ -214,11 +216,32 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
         store.get_workspace(&child.id).await.unwrap(),
         Some(child.clone())
     );
+    let buckets = [layer2_core::sandbox_shard_id(parent.id.as_str())];
+    let first_scope = WorkScope {
+        member_instance_id: "first",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let peer_scope = WorkScope {
+        member_instance_id: "peer",
+        ..first_scope
+    };
+    let page = store
+        .due_workspace_work_in(&first_scope, NOW, None, 2)
+        .await
+        .unwrap();
+    let [candidate] = page.candidates.as_slice() else {
+        panic!("the repaired parent's Workspace must be discoverable");
+    };
+    assert!(page.next.is_none());
+    assert_eq!(candidate.id, child);
     let claimed = peer
-        .claim_workspace_work(&child.id, "peer", NOW.into(), work_lease_deadline())
+        .claim_workspace_work_in(&peer_scope, candidate, NOW.into(), work_lease_deadline())
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(claimed.work.lease.as_ref().unwrap().holder, "peer");
     peer.sandboxes
         .delete_one(doc! {"_id": parent.id.as_str()})
         .await
@@ -251,7 +274,7 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
     assert_eq!(store.get_workspace(&child.id).await.unwrap(), None);
     assert_eq!(
         store
-            .claim_workspace_work(&child.id, "first", NOW.into(), work_lease_deadline())
+            .claim_workspace_work_in(&first_scope, candidate, NOW.into(), work_lease_deadline())
             .await
             .unwrap(),
         None
