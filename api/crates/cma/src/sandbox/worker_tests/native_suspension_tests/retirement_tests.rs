@@ -96,6 +96,13 @@ mod b5_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retirement_replays_reserved_mints_and_settles_distinct_homes() {
+        crate::sandbox::worker_tests::base_retirement::exercise_retirement_mint_reservation().await;
+        super::super::retirement_retry_tests::exercise_distinct_home_finality().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retirement_rolls_back_payable_debt_slot_release_and_fence_on_seal_error() {
         let (database, store) = mongo().await;
         let parent = Fixture::new().await.harness.create().await;

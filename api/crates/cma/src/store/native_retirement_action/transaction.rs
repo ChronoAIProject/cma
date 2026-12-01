@@ -1,6 +1,8 @@
 use super::*;
-use crate::sandbox::native_retire::{original_home_intent, original_native_runtime_id};
-use crate::store::outbox_debts::{CredentialTarget, HomeTarget, Origin, PendingIntent};
+use crate::sandbox::native_retire::{
+    original_home_targets, original_native_runtime_id, retirement_home_payload_covers,
+};
+use crate::store::outbox_debts::{CredentialTarget, HomeReleaseTarget, Origin};
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -407,10 +409,10 @@ impl HistoricalObligations {
         Ok(())
     }
 
-    pub(super) fn unpaid_home(
+    pub(super) fn unpaid_homes(
         &self,
         sandbox: &Sandbox,
-    ) -> Result<Option<PendingIntent>, ApplyError> {
+    ) -> Result<Vec<HomeReleaseTarget>, ApplyError> {
         let invalid = || child_error("original home obligations are not fully covered");
         let lifecycle = &sandbox.lifecycle;
         let provision = lifecycle.runtime_provision.as_ref();
@@ -418,7 +420,7 @@ impl HistoricalObligations {
             .operation
             .as_ref()
             .map(|operation| &operation.authority().operation_id);
-        let mut unpaid = None;
+        let mut unpaid = Vec::new();
         let mut native = Vec::new();
         let mut covered_provision = false;
         for home in lifecycle
@@ -434,35 +436,30 @@ impl HistoricalObligations {
             .filter(|home| !home.released)
         {
             home.validate(&sandbox.id).map_err(child_error)?;
-            let target = original_home_intent(home).map_err(child_error)?;
-            let exact_prior = self.covers("legacy_home", home)
-                || match target.as_ref() {
-                    Some(PendingIntent::HomeStorageRelease(expected)) => {
-                        self.homes.iter().any(|payload| {
-                            mongodb::bson::deserialize_from_document::<HomeTarget>(payload.clone())
-                                .is_ok_and(|stored| &stored == expected.as_ref())
-                        })
-                    }
-                    Some(PendingIntent::HomeReservationRelease(expected)) => {
-                        self.covers("reservation", expected.as_ref())
-                    }
-                    _ => false,
-                };
             native.extend(original_native_runtime_id(home));
-            if let Some(PendingIntent::HomeReservationRelease(cleanup)) = &target {
-                covered_provision |= provision.is_some_and(|reservation| {
-                    reservation.generation == cleanup.request.runtime_generation
-                        && operation_id == Some(&reservation.operation_id)
-                });
-            }
-            if exact_prior {
+            if self.covers("legacy_home", home) {
                 continue;
             }
-            let target = target.ok_or_else(invalid)?;
-            if unpaid.as_ref().is_some_and(|existing| existing != &target) {
+            let targets = original_home_targets(home).map_err(child_error)?;
+            if targets.is_empty() {
                 return Err(invalid());
             }
-            unpaid = Some(target);
+            for target in targets {
+                if let HomeReleaseTarget::Reservation(cleanup) = &target {
+                    covered_provision |= provision.is_some_and(|reservation| {
+                        reservation.generation == cleanup.request.runtime_generation
+                            && operation_id == Some(&reservation.operation_id)
+                    });
+                }
+                if !self
+                    .homes
+                    .iter()
+                    .any(|payload| retirement_home_payload_covers(payload, &target))
+                    && !unpaid.contains(&target)
+                {
+                    unpaid.push(target);
+                }
+            }
         }
         for runtime in sandbox
             .runtime

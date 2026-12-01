@@ -218,6 +218,7 @@ fn historical_key_coverage_preserves_issuer_ambiguity() {
     assert!(!historical.covers_credential_key("historical-key", Some(2)));
     historical.credential.push(key("second-issuer"));
     assert!(!historical.covers_credential_key("historical-key", None));
+    assert!(!historical.covers_credential_key("unrelated-key", None));
 }
 
 #[tokio::test]
@@ -305,14 +306,13 @@ async fn seal_preserves_migrated_debt_when_the_native_counter_starts_at_its_fenc
     let ExpectedDebtGroup::Debts { debts: expected } = groups.credential else {
         panic!("expected both payable credential references");
     };
-    let keys: BTreeSet<_> = expected
-        .iter()
-        .map(|debt| (debt.key.as_str(), debt.origin_fence))
-        .collect();
-    assert_eq!(
-        keys,
-        BTreeSet::from([(key.as_str(), 1), (new_key.as_str(), 2)])
-    );
+    let exact = [(key, 1), (new_key, 2)].map(|(key, origin_fence)| DebtRef {
+        key,
+        kind,
+        origin_fence,
+    });
+    assert_eq!(expected.len(), exact.len());
+    assert!(exact.iter().all(|debt| expected.contains(debt)));
     assert_eq!(
         store.seal_retirement(&request).await.unwrap(),
         RetirementOutcome::Replayed(receipt)

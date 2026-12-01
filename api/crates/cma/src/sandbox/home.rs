@@ -1,6 +1,6 @@
 //! Each returned home change must commit before another external storage effect.
 
-use crate::store::outbox_debts::{HomeTarget, PendingIntent};
+use crate::store::outbox_debts::{HomeReleaseTarget, HomeTarget, PendingIntent};
 use layer2_core::sandbox::SandboxHome;
 use layer2_core::{DerivedOpKey, SandboxId};
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
@@ -173,9 +173,21 @@ pub(crate) fn mark_home_released(
     home.validate(sandbox_id).map_err(invalid)
 }
 
-pub(crate) fn original_home_intent(
+pub(crate) fn original_home_targets(
     home: &SandboxHome,
-) -> Result<Option<PendingIntent>, AdapterError> {
+) -> Result<Vec<HomeReleaseTarget>, AdapterError> {
+    if let (Some(attachment), Some(cleanup)) = (
+        home.attachment(),
+        home.native_pool
+            .as_ref()
+            .and_then(|native| native.cleanup.as_ref()),
+    ) {
+        if attachment.receipt.native_authority.is_some() {
+            let combined = combine_retirement_cleanup(&attachment, cleanup)?;
+            return Ok(vec![HomeReleaseTarget::Reservation(Box::new(combined))]);
+        }
+    }
+    let mut targets = Vec::new();
     if let Some(receipt) = &home.receipt {
         let (id, uid) = if let Some(native) = &receipt.native_authority {
             let name = native.claim.sandbox_name.as_ref().ok_or_else(|| {
@@ -185,31 +197,117 @@ pub(crate) fn original_home_intent(
         } else {
             (&receipt.storage_reference, &receipt.storage_generation)
         };
-        return Ok(Some(PendingIntent::HomeStorageRelease(Box::new(
-            HomeTarget {
-                allocation_id: id.clone(),
-                allocation_uid: uid.clone(),
-                home: home.request.clone(),
-                receipt: Some(receipt.clone()),
-            },
-        ))));
+        targets.push(HomeReleaseTarget::Confirmed(Box::new(HomeTarget {
+            allocation_id: id.clone(),
+            allocation_uid: uid.clone(),
+            home: home.request.clone(),
+            receipt: Some(receipt.clone()),
+        })));
     }
-    let Some(native) = &home.native_pool else {
-        return Ok(None);
-    };
-    let cleanup = native.cleanup.clone().unwrap_or_else(|| NativePoolCleanup {
-        request: native.request.clone(),
-        claim: native.claim.clone(),
-        members: Vec::new(),
-    });
+    if let Some(native) = &home.native_pool {
+        let cleanup = match &native.cleanup {
+            Some(cleanup) => Some(cleanup.clone()),
+            None if home.receipt.is_none() => Some(NativePoolCleanup {
+                request: native.request.clone(),
+                claim: native.claim.clone(),
+                members: Vec::new(),
+            }),
+            None => None,
+        };
+        if let Some(cleanup) = cleanup {
+            cleanup.validate()?;
+            targets.push(HomeReleaseTarget::Reservation(Box::new(cleanup)));
+        }
+    }
+    Ok(targets)
+}
+
+pub(crate) fn retirement_home_intent(mut targets: Vec<HomeReleaseTarget>) -> Option<PendingIntent> {
+    if targets.len() > 1 {
+        return Some(PendingIntent::HomeReleaseGroup(targets));
+    }
+    Some(match targets.pop()? {
+        HomeReleaseTarget::Confirmed(home) => PendingIntent::HomeStorageRelease(home),
+        HomeReleaseTarget::Reservation(reservation) => {
+            PendingIntent::HomeReservationRelease(reservation)
+        }
+    })
+}
+
+fn combine_retirement_cleanup(
+    attachment: &HomeVolumeAttachment,
+    retained: &NativePoolCleanup,
+) -> Result<NativePoolCleanup, AdapterError> {
+    let receipt = native_retirement_cleanup(attachment)?;
+    let invalid =
+        || AdapterError::Rejected("retirement home and cleanup authority disagree".into());
+    let mut cleanup = retained.clone();
+    if cleanup.request != receipt.request {
+        return Err(invalid());
+    }
+    let claim = receipt.claim.ok_or_else(invalid)?;
+    if let Some(original) = &mut cleanup.claim {
+        if original.name != claim.name
+            || original.uid != claim.uid
+            || original
+                .sandbox_name
+                .as_ref()
+                .is_some_and(|name| Some(name) != claim.sandbox_name.as_ref())
+        {
+            return Err(invalid());
+        }
+        original.sandbox_name = claim.sandbox_name;
+    } else {
+        cleanup.claim = Some(claim);
+    }
+    for recorded in receipt.members {
+        if let Some(member) = cleanup
+            .members
+            .iter_mut()
+            .find(|member| member.name == recorded.name)
+        {
+            if member.uid != recorded.uid
+                || member
+                    .pvc_uid
+                    .as_ref()
+                    .is_some_and(|uid| Some(uid) != recorded.pvc_uid.as_ref())
+            {
+                return Err(invalid());
+            }
+            member.pvc_uid = recorded.pvc_uid;
+        } else {
+            cleanup.members.push(recorded);
+        }
+    }
     cleanup.validate()?;
-    Ok(Some(PendingIntent::HomeReservationRelease(Box::new(
-        cleanup,
-    ))))
+    Ok(cleanup)
 }
 
 pub(crate) fn original_native_runtime_id(home: &SandboxHome) -> Option<String> {
     let authority = home.receipt.as_ref()?.native_authority.as_ref()?;
     let name = authority.claim.sandbox_name.as_ref()?;
     Some(format!("agent-sandbox:{name}:{}", authority.sandbox_uid))
+}
+
+pub(crate) fn retirement_home_payload_covers(
+    payload: &mongodb::bson::Document,
+    target: &HomeReleaseTarget,
+) -> bool {
+    use mongodb::bson;
+    if let Some(targets) = payload.get("targets") {
+        return bson::deserialize_from_bson::<Vec<HomeReleaseTarget>>(targets.clone())
+            .is_ok_and(|targets| targets.contains(target));
+    }
+    match target {
+        HomeReleaseTarget::Confirmed(expected) => {
+            bson::deserialize_from_document::<HomeTarget>(payload.clone())
+                .is_ok_and(|stored| &stored == expected.as_ref())
+        }
+        HomeReleaseTarget::Reservation(expected) => {
+            payload.get("reservation").is_some_and(|reservation| {
+                bson::deserialize_from_bson::<NativePoolCleanup>(reservation.clone())
+                    .is_ok_and(|stored| &stored == expected.as_ref())
+            })
+        }
+    }
 }
