@@ -11,7 +11,8 @@ const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_OPENING_BYTES: u64 = 64 * 1024;
 const MAX_ENTRIES: usize = 100_000;
 
-pub(crate) fn capture(agent_home: &Path) -> Result<ConversationSnapshot> {
+#[cfg(test)]
+fn capture(agent_home: &Path) -> Result<ConversationSnapshot> {
     let sessions = agent_home.join("sessions");
     let path = newest_file(&sessions)?.ok_or_else(|| {
         RuntimeError::rejected(
@@ -121,6 +122,7 @@ fn capture_file(path: &Path) -> Result<ConversationSnapshot> {
     })
 }
 
+#[cfg(test)]
 fn newest_file(root: &Path) -> Result<Option<PathBuf>> {
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for path in session_files(root)? {
