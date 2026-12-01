@@ -9,7 +9,7 @@ use mongodb::ClientSession;
 use super::super::transaction::{retained_operation_fields, validate_retained_admission};
 use super::{
     command_apply_error, conflict, corrupt, numeric_matches, RetainedAgentPublication,
-    RetainedPause, RetainedPauseCause, ReviveCredentialRenewal, SameImageRevive,
+    RetainedPause, RetainedPauseCause, SameImageRevive,
 };
 
 fn has_active_agent_operation(row: &Document) -> bool {
@@ -379,11 +379,9 @@ impl MongoSandboxStore {
             .retained_runtime_binding()
             .map(|binding| binding.runtime_version.as_str())
             .ok_or_else(conflict)?;
-        if !crate::agent_lifecycle::valid_immutable_image(image)
-            || request.pending_followup_update.is_some_and(|target| {
-                target == image || request.cause != SandboxReviveCause::ExplicitRequest
-            })
-        {
+        if request.pending_followup_update.is_some_and(|target| {
+            target == image || request.cause != SandboxReviveCause::ExplicitRequest
+        }) {
             return Err(conflict());
         }
         let saved_generation = match row.get("runtime_generation") {
@@ -404,24 +402,7 @@ impl MongoSandboxStore {
         next.lifecycle.runtime_generation_high_water = generation;
         next.hydrate_pending_followup_update(request.pending_followup_update.map(str::to_owned))
             .map_err(|_| conflict())?;
-        let mut fields = retained_operation_fields(row, &next, request.owner_epoch)?;
-        fields.insert(
-            "runtime_generation",
-            signed(generation, "runtime generation").map_err(corrupt)?,
-        );
-        fields.insert("runtime_image", image);
-        if let Some(target) = next.pending_followup_update() {
-            fields.insert("pending_followup_update", target);
-        }
-        let renewal = ReviveCredentialRenewal::capture(&next, lease.deadline_at_ms)?;
-        fields.insert(
-            "op_revive_credential_renewal",
-            bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
-        );
-        next.hydrate_operation_lease(Some(lease.clone()));
-        self.stage_retained_operation(session, expected, row, &next, lease, fields)
-            .await?;
-        self.fence_retained_agents_without_a_lease(session, &next, lease)
+        self.stage_revive_candidate(session, expected, row, &next, lease, request.owner_epoch)
             .await?;
         Ok(next)
     }
