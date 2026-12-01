@@ -15,6 +15,14 @@ use super::{
 };
 
 impl MongoSandboxStore {
+    pub(in crate::store) fn revive_credential_renewal_field(
+        sandbox: &Sandbox,
+        deadline_at_ms: i64,
+    ) -> Result<Bson, ApplyError> {
+        let renewal = ReviveCredentialRenewal::capture(sandbox, deadline_at_ms)?;
+        bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))
+    }
+
     /// Stage the parent of Op 6 in the session used to settle its children.
     /// Inactivity and SpendStop callers must fence their policy and quiet-work
     /// evidence in that same session before committing.
@@ -373,10 +381,9 @@ impl MongoSandboxStore {
                 request.owner_member,
             )
             .await?;
-        let renewal = ReviveCredentialRenewal::capture(&next, lease.deadline_at_ms)?;
         fields.insert(
             "op_revive_credential_renewal",
-            bson::serialize_to_bson(&renewal).map_err(|error| corrupt(error.to_string()))?,
+            Self::revive_credential_renewal_field(&next, lease.deadline_at_ms)?,
         );
         next.hydrate_operation_lease(Some(lease.clone()));
         self.stage_retained_operation(session, expected, &next, &lease, fields)
