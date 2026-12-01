@@ -112,7 +112,7 @@ impl MongoSandboxCredentialStore {
             )
             .await?;
         let result = async {
-            let updated = self.intents.update_one(guard, [doc! { "$set": {
+            let updated = self.intents.update_one(guard, vec![doc! { "$set": {
                 "last_observation": { "$literal": observation },
                 "observed_at": "$$NOW",
                 "record.next_check_at": { "$dateToString": {
