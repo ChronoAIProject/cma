@@ -154,7 +154,7 @@ mod b3_mongo_contracts {
         let client = mongodb::Client::with_uri_str(uri).await.unwrap();
         let database = format!("b3_pause_absence_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
-        let (active, operation) = store.admit_retained_pause_fixture().await;
+        let (active, operation, terminal_agents) = store.admit_retained_pause_fixture().await;
         let adapter = Arc::new(SuspensionObservation::default());
         let worker = retained_worker(store.clone(), adapter.clone()).await;
         let paused = worker.execute_retained_pause(&store, &operation);
@@ -179,6 +179,9 @@ mod b3_mongo_contracts {
         assert!(paused.runtime.is_none());
         assert_eq!(paused.retained_runtime_binding(), active.runtime.as_ref());
         assert_eq!(paused.lifecycle.home, active.lifecycle.home);
+        for agent in terminal_agents {
+            assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+        }
         client.database(&database).drop().await.unwrap();
     }
 

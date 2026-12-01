@@ -32,19 +32,47 @@ impl MongoSandboxStore {
     ) -> (
         layer2_core::sandbox::Sandbox,
         crate::sandbox::worker::fenced_timeout::OperationContext,
+        Vec<layer2_core::sandbox::Agent>,
     ) {
         use crate::store::sandbox_controls::atomic_pause_revive::{
             RetainedPause, RetainedPauseCause,
         };
+        use crate::store::sandbox_maintenance::mongo_integration_tests::{
+            insert_agent, ready_agent,
+        };
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::sandbox_transactions::ApplyError;
         use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::{AgentStatus, AgentStopReason};
 
         let active = retained_sandbox("sandbox-retained-pause");
         self.create_sandbox(active.clone()).await.unwrap();
+        let at = layer2_core::now_rfc3339();
+        let mut stopped = ready_agent(&active, "agt_paused_sandbox_stopped");
+        stopped
+            .transition(
+                AgentStatus::Stopped,
+                at.clone(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        let mut deleted = ready_agent(&active, "agt_paused_sandbox_deleted");
+        deleted
+            .transition(
+                AgentStatus::Stopped,
+                at.clone(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        deleted
+            .transition(AgentStatus::Deleted, at.clone(), None)
+            .unwrap();
+        let terminal_agents = vec![stopped, deleted];
+        for agent in &terminal_agents {
+            insert_agent(self, agent, &at).await;
+        }
         let mut session = self.client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
-        let at = layer2_core::now_rfc3339();
         match self
             .stage_retained_pause(
                 &mut session,
@@ -76,7 +104,7 @@ impl MongoSandboxStore {
             .await
             .unwrap()
             .unwrap();
-        (active, operation)
+        (active, operation, terminal_agents)
     }
 
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
