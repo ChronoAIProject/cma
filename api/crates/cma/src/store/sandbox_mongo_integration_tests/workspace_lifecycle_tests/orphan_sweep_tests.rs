@@ -12,6 +12,7 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::binding_lifecycle_test_support::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
+use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_wake_tests::seal_retiring_fixture;
 use crate::store::workspace_worker_store::orphan::OrphanDeferral;
 use crate::store::workspaces::workspace_document;
 
@@ -355,19 +356,27 @@ async fn orphan_workspace_deferral_rechecks_parent_and_fences_stale_child() {
 async fn orphan_workspace_sweep_preserves_parent_hold_and_propagates_corruption() {
     let (client, name) = database("orphan_parent_failures").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let mut parent = sandbox("sbx_workspace_hold");
-    parent.status = SandboxStatus::Retiring;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, NOW.into());
-    parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
+    let parent = seal_retiring_fixture(&store, sandbox("sbx_workspace_hold")).await;
+    let archive = RetirementArchiveRequirement {
         format: 1,
-        operation_id: uuid::Uuid::new_v4().to_string(),
+        operation_id: uuid::Uuid::from_u128(1).to_string(),
         plan_sha256: "a".repeat(64),
         source_sha256: "b".repeat(64),
         exclusion_sha256: "c".repeat(64),
         verified: None,
-    });
+    };
+    archive.validate().unwrap();
+    let updated = store.sandboxes.update_one(
+        doc! {"_id": parent.id.as_str(), "status": "retiring"},
+        doc! {"$set": {
+            "record.lifecycle.retirement_archive": mongodb::bson::serialize_to_bson(&archive).unwrap()
+        }},
+    ).await.unwrap();
+    assert_eq!(updated.modified_count, 1);
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(parent.lifecycle.retirement_archive, Some(archive));
+    assert!(parent.retirement_archive_pending());
     let child = workspace(&parent, "wks_parent_hold", "held");
-    store.create_sandbox(parent.clone()).await.unwrap();
     insert(&store, &child).await;
     assert_eq!(
         store
