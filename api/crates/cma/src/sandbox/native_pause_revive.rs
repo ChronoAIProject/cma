@@ -292,9 +292,9 @@ impl SandboxWorker {
         use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
 
         use super::reopen_owned::{ReopenAttempt, ReopenAuthority, RetainedReopenBatch};
-        use crate::sandbox::credential::CredentialError;
         use crate::sandbox::runtime_mapping::runtime_options;
         use crate::sandbox::worker::support::material_matches;
+        use crate::sandbox::{CredentialCustodyError, CredentialError, SandboxCredentialCustody};
 
         let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));
         let inputs = store
@@ -348,12 +348,13 @@ impl SandboxWorker {
                 .as_ref()
                 .filter(|_| sandbox.credential.pending.is_none())
                 .ok_or(PhaseBError::Fatal)?;
-            let material = self
-                .dependencies
-                .credentials
-                .material(&sandbox.id, authority.generation)
+            let material = custody
+                .get(&sandbox.id, authority.generation)
                 .await
-                .map_err(|_| retry())?
+                .map_err(|error| match error {
+                    CredentialCustodyError::Unavailable(_) => retry(),
+                    _ => PhaseBError::Fatal,
+                })?
                 .filter(|material| material_matches(sandbox, authority, material))
                 .ok_or(PhaseBError::Fatal)?;
             (material, None)
