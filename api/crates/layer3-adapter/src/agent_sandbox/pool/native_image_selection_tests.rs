@@ -2,12 +2,10 @@ use super::*;
 use crate::{
     agent_sandbox::AgentSandboxClient,
     codex::{CodexAdapter, CodexSandboxSpec},
-    hosted::{
-        AgentSandboxBackend, HostedAgentOpenSettings, HostedControlTransport, HostedDeployment,
-    },
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
-    AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle, RuntimeImage,
-    RuntimeProvisionRequest, SandboxAdapter, SandboxCapacity, SandboxSpec,
+    hosted::{AgentSandboxBackend, HostedControlTransport, HostedDeployment},
+    wire::{RequestFrame, ResponseFrame},
+    RuntimeHandle, RuntimeImage, RuntimeProvisionRequest, SandboxAdapter, SandboxCapacity,
+    SandboxSpec,
 };
 use std::sync::Arc;
 
@@ -17,14 +15,11 @@ impl HostedControlTransport for NoRuntimeTransport {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("pool selection cannot contact a runtime")
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("pool selection cannot open an Agent")
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {

@@ -326,9 +326,12 @@ pub(crate) fn provider_request_fingerprint(
         }
         None => digest.update([0]),
     }
-    let stable_metadata = metadata
-        .iter()
-        .filter(|(name, _)| name.as_str() != CONTROL_PLANE_METADATA);
+    let stable_metadata = metadata.iter().filter(|(name, _)| {
+        !matches!(
+            name.as_str(),
+            CONTROL_PLANE_METADATA | ProviderSandboxRequest::NATIVE_ALLOCATION_KEY
+        )
+    });
     hash_length(&mut digest, stable_metadata.clone().count());
     for (name, value) in stable_metadata {
         hash_string(&mut digest, name);

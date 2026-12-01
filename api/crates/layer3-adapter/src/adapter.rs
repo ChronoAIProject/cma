@@ -6,14 +6,10 @@ mod runtime_inspection;
 mod runtime_provision;
 mod validation;
 use crate::{
-    AdapterCapabilities, AgentCloseRequest, AgentHomeRemoveRequest, AgentHomeRequest,
-    AgentOpenRequest, AgentSlot, CheckpointHoldReceipt, CheckpointHoldRequest, CheckpointReceipt,
-    CheckpointRequest, CheckpointWriterResumeReceipt, CheckpointWriterResumeRequest,
-    ConversationChannel, ConversationSnapshot, ConversationUpdate, CredentialFrame, InstallReceipt,
-    InstallRequest, ResourceReading, RestoreBootstrapReceipt, RestoreBootstrapRequest,
-    RestoreRequest, Result, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation,
-    RuntimeProvisionRequest, SandboxSpec, SetupReceipt, WorkspaceReceipt, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest, WorktreeReceipt, WorktreeRef, WorktreeRequest,
+    wire::v4, AdapterCapabilities, AgentOpenRequest, AgentSlot, ConversationChannel,
+    ConversationUpdate, ResourceReading, Result, RuntimeAdoptionRequest, RuntimeHandle,
+    RuntimeObservation, RuntimeProvisionRequest, RuntimeTransitionAction, RuntimeTransitionPermit,
+    SandboxSpec,
 };
 use validation::{require_admitted_context, unsupported};
 /// Drives the complete lifecycle of one sandbox and the agents inside it.
@@ -107,6 +103,40 @@ pub trait SandboxAdapter: Send + Sync {
     async fn verify_suspended_runtime(&self, _request: &RuntimeAdoptionRequest) -> Result<()> {
         Err(unsupported("runtime suspension observation is unavailable"))
     }
+    /// Capture the provider version before persisting dispatch authority.
+    async fn prepare_runtime_transition(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _operation_id: &str,
+        _action: RuntimeTransitionAction,
+    ) -> Result<RuntimeTransitionPermit> {
+        Err(unsupported("runtime transition permits are unavailable"))
+    }
+    /// Suspend the exact runtime using the recorded dispatch permit.
+    async fn suspend_runtime_with_permit(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        Err(unsupported("permitted runtime suspension is unavailable"))
+    }
+    /// Resume the exact runtime using the recorded dispatch permit.
+    async fn resume_runtime_with_permit(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _next: &RuntimeProvisionRequest,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<RuntimeHandle> {
+        Err(unsupported("permitted runtime resumption is unavailable"))
+    }
+    /// Invalidate the recorded provider version before checking physical state.
+    async fn fence_runtime_transition(
+        &self,
+        _request: &RuntimeAdoptionRequest,
+        _permit: &RuntimeTransitionPermit,
+    ) -> Result<()> {
+        Err(unsupported("runtime transition fencing is unavailable"))
+    }
     /// Optional startup policy control for an admitted retained home.
     fn retained_startup_policy(&self) -> Option<&dyn crate::RetainedStartupPolicyControl> {
         None
@@ -171,6 +201,11 @@ pub trait SandboxAdapter: Send + Sync {
     /// Observe the complete provider inventory or refuse the whole result.
     async fn runtime_inventory(&self) -> Result<Vec<RuntimeObservation>> {
         Err(unsupported("runtime inventory is not supported"))
+    }
+    /// Return false only after an authoritative read confirms absence across every route.
+    /// Incomplete reads and unsupported routes must return an error.
+    async fn runtime_exists_for_sandbox(&self, _sandbox_id: &str) -> Result<bool> {
+        Err(unsupported("runtime existence lookup is not supported"))
     }
     /// Attach local runtime state only after proving one exact provider row.
     async fn adopt_runtime(
@@ -249,98 +284,89 @@ pub trait SandboxAdapter: Send + Sync {
         Err(unsupported("runtime filesystem access is unavailable"))
     }
 
-    /// Run sandbox-wide installation before any credential is delivered.
-    async fn run_install(
+    // The caller supplies its recorded operation identity and current authority.
+    async fn bootstrap_runtime(
         &self,
-        handle: &RuntimeHandle,
-        request: &InstallRequest,
-    ) -> Result<InstallReceipt>;
+        _handle: &RuntimeHandle,
+        _request: &v4::BootstrapRuntimeRequest,
+    ) -> Result<v4::BootstrapRuntimeResponse> {
+        Err(unsupported("runtime bootstrap is unavailable"))
+    }
 
-    /// Inherit installation from an exact checkpoint without executing commands.
-    async fn bootstrap_restore(
+    async fn initialize_workspace(
         &self,
         _handle: &RuntimeHandle,
-        _request: &RestoreBootstrapRequest,
-    ) -> Result<RestoreBootstrapReceipt> {
-        Err(unsupported("restore bootstrap is not supported"))
+        _request: &v4::InitializeWorkspaceRequest,
+    ) -> Result<v4::InitializeWorkspaceResponse> {
+        Err(unsupported("workspace initialization is unavailable"))
     }
-    async fn deliver_credential(
-        &self,
-        handle: &RuntimeHandle,
-        frame: CredentialFrame,
-    ) -> Result<()>;
-    async fn prepare_workspace(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceRequest,
-    ) -> Result<WorkspaceReceipt>;
-    async fn run_workspace_setup(
-        &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceSetupRequest,
-    ) -> Result<SetupReceipt>;
-    async fn recover_workspace_prepare(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &crate::WorkspacePrepareRecoveryRequest,
-    ) -> Result<crate::WorkspacePrepareRecoveryReceipt> {
-        Err(unsupported(
-            "preserving Workspace preparation recovery is unavailable",
-        ))
-    }
+
     async fn remove_workspace(
         &self,
-        handle: &RuntimeHandle,
-        request: &WorkspaceRemoveRequest,
-    ) -> Result<()>;
-    /// Probe the actual bound supervisor. Contract/image labels are insufficient.
-    async fn workspace_removal_support(
+        _handle: &RuntimeHandle,
+        _request: &v4::RemoveWorkspaceRequest,
+    ) -> Result<v4::RemoveWorkspaceResponse> {
+        Err(unsupported("workspace removal is unavailable"))
+    }
+
+    async fn open_agent_complete(
         &self,
         _handle: &RuntimeHandle,
-    ) -> Result<crate::WorkspaceRemovalSupport> {
-        Err(unsupported("guarded Workspace removal is unavailable"))
+        _request: &v4::OpenAgentCompleteRequest,
+    ) -> Result<v4::OpenAgentCompleteResponse> {
+        Err(unsupported("complete agent open is unavailable"))
     }
-    async fn reconcile_workspace_removal(
+
+    async fn purge_agent_slot(
         &self,
         _handle: &RuntimeHandle,
-        _expected_runtime: &crate::RuntimeStatus,
-        _request: &WorkspaceRemoveRequest,
-    ) -> Result<crate::WorkspaceRemovalObservation> {
-        Err(unsupported(
-            "current Workspace removal observation is unavailable",
-        ))
+        _request: &v4::PurgeAgentSlotRequest,
+    ) -> Result<v4::PurgeAgentSlotResponse> {
+        Err(unsupported("agent slot purge is unavailable"))
     }
-    /// Optional ordered resource creation; the caller must prove runtime support.
-    /// An error can follow a partial effect. It never authorizes an implicit retry.
+
+    async fn restore_and_reopen_batch(
+        &self,
+        _handle: &RuntimeHandle,
+        _request: &v4::RestoreAndReopenBatchRequest,
+    ) -> Result<v4::RestoreAndReopenBatchResponse> {
+        Err(unsupported("retained runtime reopen is unavailable"))
+    }
+
     async fn prepare_agent_resources(
         &self,
         _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _worktree: &WorktreeRequest,
-        _home: &AgentHomeRequest,
-    ) -> Result<WorktreeReceipt> {
-        Err(unsupported(
-            "combined Agent resource preparation is unavailable",
-        ))
+        _request: &v4::PrepareAgentResourcesRequest,
+    ) -> Result<v4::PrepareAgentResourcesResponse> {
+        Err(unsupported("prepared agent adoption is unavailable"))
     }
-    async fn add_worktree(
+
+    /// Reopen the recorded conversation and verify that the runtime retained its identity.
+    async fn restart_agent(
         &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &WorktreeRequest,
-    ) -> Result<WorktreeReceipt>;
-    async fn remove_worktree(
+        _handle: &RuntimeHandle,
+        _request: &v4::RestartAgentRequest,
+    ) -> Result<v4::RestartAgentResponse> {
+        Err(unsupported("retained agent restart is unavailable"))
+    }
+
+    /// Retain the slot's resources and require physical process-zero evidence.
+    async fn stop_agent(
         &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &WorktreeRef,
-    ) -> Result<()>;
-    async fn materialize_agent_home(
+        _handle: &RuntimeHandle,
+        _request: &v4::StopAgentRequest,
+    ) -> Result<v4::StopAgentResponse> {
+        Err(unsupported("strict agent stop is unavailable"))
+    }
+
+    /// Replace credentials on the selected live receiver under lifecycle authority.
+    async fn rotate_credential(
         &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentHomeRequest,
-    ) -> Result<()>;
+        _handle: &RuntimeHandle,
+        _request: &v4::RotateCredentialRequest,
+    ) -> Result<v4::RotateCredentialResponse> {
+        Err(unsupported("live credential rotation is unavailable"))
+    }
 
     /// Stage verified public skill bytes before user credential binding.
     async fn cache_skill_archive(
@@ -350,28 +376,13 @@ pub trait SandboxAdapter: Send + Sync {
     ) -> Result<()> {
         Err(unsupported("skill archive preparation is unavailable"))
     }
-    async fn install_agent_skill(
+    async fn install_skill(
         &self,
         _handle: &RuntimeHandle,
-        _authority_fence: u64,
-        _request: &crate::AgentSkillInstallRequest,
-    ) -> crate::Result<()> {
+        _request: &v4::InstallSkillRequest,
+    ) -> Result<v4::InstallSkillResponse> {
         Err(unsupported("live skill installation is unavailable"))
     }
-    async fn remove_agent_home(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentHomeRemoveRequest,
-    ) -> Result<()>;
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentOpenRequest,
-        updates: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<ConversationChannel>;
-
     /// Reattach only a retained native process with independent state/output proof.
     /// No ordinary reconnect, launch, input or settings fallback is permitted.
     async fn reconnect_agent_for_capacity_recovery(
@@ -386,8 +397,8 @@ pub trait SandboxAdapter: Send + Sync {
         Err(crate::agent_capacity_recovery::CapacityRecoveryError::Unsupported)
     }
 
-    /// Replay the original open operation while attaching its recorded conversation.
-    /// The connection identity does not change the durable launch fingerprint.
+    /// Attach to the recorded conversation after its fenced open or reopen.
+    /// Transport recovery preserves the existing process and output cursor.
     async fn reconnect_agent(
         &self,
         handle: &RuntimeHandle,
@@ -429,18 +440,6 @@ pub trait SandboxAdapter: Send + Sync {
             .await
     }
 
-    async fn close_agent(
-        &self,
-        handle: &RuntimeHandle,
-        authority_fence: u64,
-        request: &AgentCloseRequest,
-    ) -> Result<()>;
-    async fn capture_agent(
-        &self,
-        handle: &RuntimeHandle,
-        agent: &AgentSlot,
-    ) -> Result<ConversationSnapshot>;
-
     /// Export the agent-sandbox-owned session JSONL for one admitted Agent.
     /// Implementations preserve the runtime's bounded NDJSON payload.
     async fn export_agent_history(
@@ -451,48 +450,12 @@ pub trait SandboxAdapter: Send + Sync {
         Err(unsupported("agent history export is not supported"))
     }
 
-    /// Exact disposable paths relative to the sandbox home, in canonical order.
+    /// Exclusions for offline provider snapshot export, relative to the retained home.
     /// Callers supply every retained agent slot, including terminal agents.
     fn checkpoint_exclusions(&self, _agents: &[AgentSlot]) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
 
-    async fn checkpoint(
-        &self,
-        handle: &RuntimeHandle,
-        request: &CheckpointRequest,
-    ) -> Result<CheckpointReceipt>;
-
-    /// Capture a checkpoint while retaining the runtime's writer fence.
-    async fn checkpoint_for_teardown(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &CheckpointHoldRequest,
-    ) -> Result<CheckpointHoldReceipt> {
-        Err(unsupported("checkpoint writer hold is not supported"))
-    }
-
-    /// Revalidate the exact writer hold for an already-published checkpoint.
-    /// The caller must compare the receipt with its durable checkpoint identity.
-    /// Transports may omit archive transfer; the default replays the capture.
-    async fn verify_checkpoint_hold(
-        &self,
-        handle: &RuntimeHandle,
-        request: &CheckpointHoldRequest,
-    ) -> Result<CheckpointHoldReceipt> {
-        self.checkpoint_for_teardown(handle, request).await
-    }
-
-    /// Release a retained checkpoint writer fence after an aborted teardown.
-    async fn resume_checkpoint_writers(
-        &self,
-        _handle: &RuntimeHandle,
-        _request: &CheckpointWriterResumeRequest,
-    ) -> Result<CheckpointWriterResumeReceipt> {
-        Err(unsupported("checkpoint writer resume is not supported"))
-    }
-
-    async fn restore(&self, handle: &RuntimeHandle, request: &RestoreRequest) -> Result<()>;
     async fn resources(&self, handle: &RuntimeHandle) -> Result<ResourceReading>;
 
     async fn teardown(&self, handle: &RuntimeHandle) -> Result<()>;

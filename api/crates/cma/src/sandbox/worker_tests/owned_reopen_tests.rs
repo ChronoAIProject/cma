@@ -79,6 +79,17 @@ mod b3b_mongo_contracts {
         store.verify_export_retry_fixture().await;
         client.database(&database).drop().await.unwrap();
     }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn b3b_snapshot_export_reuses_one_archive_with_a_receipt_per_claim() {
+        let (client, database) = database("archive_reuse").await;
+        let store = crate::store::MongoCheckpointObjectStore::open(&client, &database)
+            .await
+            .unwrap();
+        store.verify_shared_archive_receipts().await;
+        client.database(&database).drop().await.unwrap();
+    }
 }
 
 impl SandboxWorker {
