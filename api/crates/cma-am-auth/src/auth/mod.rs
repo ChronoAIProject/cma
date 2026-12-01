@@ -424,10 +424,10 @@ mod tests {
         assert_eq!(
             rebase(
                 "https://public.example/oauth/token?audience=cma",
-                "http://identity.internal:9090"
+                "http://identity.example:8080"
             )
             .unwrap(),
-            "http://identity.internal:9090/oauth/token?audience=cma"
+            "http://identity.example:8080/oauth/token?audience=cma"
         );
     }
 }

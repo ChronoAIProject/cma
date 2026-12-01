@@ -2,7 +2,7 @@ use super::*;
 use async_trait::async_trait;
 use layer2_core::sandbox::{
     store::{AgentLogStore, AgentStore, SandboxStore},
-    AgentLogKind, AgentWorkStep, SandboxHome,
+    AgentLogKind, SandboxHome,
 };
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::sync::atomic::Ordering;
@@ -37,24 +37,40 @@ impl AgentCommandStore for AdmissionFailureStore {
         if attempt == 0 && matches!(self.first, AdmissionFailure::PublishConnection) {
             let id = &request.envelope.agent_id;
             let mut agent = self.inner.get_agent(id).await.unwrap().unwrap();
-            assert_eq!(agent.status, AgentStatus::Ready);
-            assert_eq!(agent.work.step, AgentWorkStep::PublishConnection);
+            assert_eq!(agent.status, AgentStatus::Starting);
+            assert_eq!(request.expected_agent_revision, agent.revision);
             let at = layer2_core::now_rfc3339();
+            let conversation_id = format!("conversation-{}", agent.id);
+            self.inner
+                .append_agent_log(
+                    id,
+                    at.clone(),
+                    AgentLogKind::ConversationOpened {
+                        conversation_id: conversation_id.clone(),
+                        runtime_generation: 1,
+                    },
+                )
+                .await
+                .unwrap();
             let event = self
                 .inner
                 .append_agent_log(
                     id,
                     at.clone(),
-                    AgentLogKind::WorkStepCompleted {
-                        step: AgentWorkStep::PublishConnection,
+                    AgentLogKind::StatusChanged {
+                        from: AgentStatus::Starting,
+                        to: AgentStatus::Ready,
                     },
                 )
                 .await
                 .unwrap();
             let revision = agent.revision;
-            agent.revision += 1;
+            agent.conversation.conversation_id = Some(conversation_id);
+            agent.conversation.runtime_generation = Some(1);
+            agent
+                .transition(AgentStatus::Ready, at, None)
+                .unwrap();
             agent.conversation.last_seq = event.seq;
-            agent.work.schedule(AgentWorkStep::None, at);
             self.inner.save_agent(revision, agent).await.unwrap();
             assert_eq!(
                 AgentCommandStore::reserve_command(&*self.inner, request)
@@ -112,15 +128,11 @@ async fn admission_fixture(
 ) {
     let (state, store) = fixtures::conversation_fixture().await;
     let (agent, logs) = if matches!(first, AdmissionFailure::PublishConnection) {
-        let mut agent = fixtures::seeded_agent("agt_fixture", AgentStatus::Ready, 3, None);
-        agent.work.step = AgentWorkStep::PublishConnection;
-        (
-            agent,
-            vec![AgentLogKind::StatusChanged {
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            }],
-        )
+        let mut agent = fixtures::seeded_agent("agt_fixture", AgentStatus::Starting, 1, None);
+        agent.ready_at = None;
+        agent.conversation.conversation_id = None;
+        agent.conversation.runtime_generation = None;
+        (agent, vec![])
     } else {
         (
             fixtures::seeded_agent("agt_fixture", AgentStatus::Working, 3, Some(1)),
@@ -285,7 +297,8 @@ async fn first_responses_post_refreshes_after_connection_publication() {
         ))
         .await
         .unwrap();
-    assert_eq!(changed.status(), StatusCode::CONFLICT);
+    // The Responses contract returns 422 when a key is reused for different message input.
+    assert_eq!(changed.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         store
             .command_work_page(&PageRequest::default())

@@ -2,15 +2,14 @@ use std::sync::Arc;
 
 use layer2_core::profiles::InMemoryProfileStore;
 use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleAgentScope,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
-    WorktreeStore,
+    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleCommand,
+    SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore, WorktreeStore,
 };
 use layer2_core::sandbox::{
     Agent, AgentContextDefaults, AgentContextError, AgentContextService, AgentLogKind,
     AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
-    AgentService, AgentStatus, AgentStopReason, SandboxEventKind, SandboxPolicy, SandboxService,
-    SandboxWorkStep, TypedFailure, WorkspaceService, WorktreeStatus,
+    AgentService, AgentStatus, AgentStopReason, SandboxPolicy, SandboxService, SandboxStatus,
+    TypedFailure, WorkspaceService, WorktreeStatus,
 };
 use layer2_core::{
     Authorization, Capability, PlatformDefaults, RuntimeCapabilities, RuntimeCapability,
@@ -212,7 +211,7 @@ async fn composition(name: &str) -> (crate::AgentConversationState, Arc<InMemory
     }
     let agent = insert_agent(&store, agent, logs).await;
     if name == "experience_checkpoint" {
-        begin_checkpoint(&store, &agent.sandbox_id).await;
+        admit_sandbox_pause(&store, &agent.sandbox_id).await;
     }
     if name == "experience_response_unavailable" {
         state.reads = super::agent_cases::unavailable_log_reads(store.clone());
@@ -281,24 +280,22 @@ async fn composition(name: &str) -> (crate::AgentConversationState, Arc<InMemory
     (state, store)
 }
 
-pub(super) async fn begin_checkpoint(store: &InMemorySandboxStore, id: &layer2_core::SandboxId) {
-    const CAPTURE_AT: &str = "2026-09-05T00:02:00Z";
+pub(super) async fn admit_sandbox_pause(store: &InMemorySandboxStore, id: &layer2_core::SandboxId) {
+    const PAUSE_AT: &str = "2026-09-05T00:02:00Z";
     let parent = store.get_sandbox(id).await.unwrap().unwrap();
-    let mut sandbox = parent.clone();
-    sandbox.begin_checkpoint_capture(CAPTURE_AT.into()).unwrap();
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(&parent),
-            sandbox,
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: CAPTURE_AT.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
-        })
+    let outcome = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            id.clone(),
+            parent.owner,
+            PAUSE_AT.into(),
+            None,
+        ))
         .await
         .unwrap();
+    let SandboxLifecycleCommandResult::Accepted(receipt) = outcome else {
+        panic!("expected Pause admission for the idle fixture Sandbox");
+    };
+    assert_eq!(receipt.sandbox.status, SandboxStatus::Pausing);
 }
 
 fn stop_reason(reason: &str) -> Option<AgentStopReason> {

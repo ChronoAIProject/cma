@@ -284,6 +284,30 @@ async fn upgrade_routes_keep_one_effective_row_replay_keys_and_name_runtime_and_
     assert_eq!(stored.work.live_skills[0], original.work.live_skills[0]);
 }
 #[test]
+fn initial_profile_skills_are_installed_only_after_ready_publication() {
+    let mut agent = seeded_agent("agt_initial_skill", AgentStatus::Starting, 0, None);
+    agent.ready_at = None;
+    agent.work.resolved_skills = Some(vec![ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: SkillId::new("research"),
+        name: None,
+        version: "1.0".into(),
+        archive_sha256: "a".repeat(64),
+    }]);
+    let pending = crate::rest::agent_skills::AgentSkillsView::from(agent.clone());
+    assert_eq!(pending.items.len(), 1);
+    assert_eq!(pending.items[0].status, "pending");
+    assert!(pending.pending);
+
+    agent.status = AgentStatus::Ready;
+    agent.ready_at = Some(NOW.into());
+    let ready = crate::rest::agent_skills::AgentSkillsView::from(agent);
+    assert_eq!(ready.items.len(), 1);
+    assert_eq!(ready.items[0].status, "installed");
+    assert!(!ready.pending);
+}
+
+#[test]
 fn profile_overlay_has_one_row_and_keeps_the_installed_version_until_confirmation() {
     let mut agent = seeded_agent("agt_profile", AgentStatus::Ready, 0, None);
     let previous = ResolvedAgentSkill {

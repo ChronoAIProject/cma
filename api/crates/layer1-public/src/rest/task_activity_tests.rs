@@ -7,11 +7,9 @@ async fn task_activity_separates_maintenance_and_later_owner_turns() {
     let sandbox = stored_sandbox("sbx_activity", "owner", SandboxStatus::Active, 4);
     let workspace = stored_workspace(&sandbox, "wks_activity");
     let tree = stored_worktree(&workspace, "wkt_activity", "agt_activity");
-    let mut agent = stored_agent(&workspace, &tree, "agt_activity");
-    agent.status = AgentStatus::Ready;
+    let mut agent = stored_agent(&workspace, &tree, "agt_activity", AgentStatus::Ready);
     agent.conversation.conversation_id = Some("activity-conversation".into());
     agent.conversation.runtime_generation = Some(1);
-    agent.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
     insert_hierarchy(
         &fixture.store,
         &sandbox,
@@ -45,8 +43,8 @@ async fn task_activity_separates_maintenance_and_later_owner_turns() {
             .append_agent_log(
                 &agent.id,
                 today.into(),
-                AgentLogKind::WorkStepCompleted {
-                    step: AgentWorkStep::PublishConnection,
+                AgentLogKind::RuntimeMetadataChanged {
+                    metadata: Default::default(),
                 },
             )
             .await
@@ -115,7 +113,7 @@ fn task_activity_memory_allowlist_head_and_gap_contract() {
     let sandbox = stored_sandbox("sbx_evidence", "owner", SandboxStatus::Active, 4);
     let workspace = stored_workspace(&sandbox, "wks_evidence");
     let tree = stored_worktree(&workspace, "wkt_evidence", "agt_evidence");
-    let mut agent = stored_agent(&workspace, &tree, "agt_evidence");
+    let mut agent = stored_agent(&workspace, &tree, "agt_evidence", AgentStatus::Starting);
     agent.conversation.last_seq = 20;
     let yesterday = "2026-09-04T17:00:00Z";
     let kinds = [
@@ -181,8 +179,9 @@ fn task_activity_memory_allowlist_head_and_gap_contract() {
         assert_eq!(from_log(&agent, &entries).as_deref(), Some(yesterday));
     }
     for (index, kind) in [
-        AgentLogKind::WorkStepCompleted {
-            step: AgentWorkStep::PublishConnection,
+        AgentLogKind::ConversationOpened {
+            conversation_id: "activity-conversation".into(),
+            runtime_generation: 1,
         },
         AgentLogKind::Usage {
             input_tokens: 1,

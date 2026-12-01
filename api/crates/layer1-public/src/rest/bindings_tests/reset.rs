@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::store::{AgentStore, WorkspaceStore};
+use layer2_core::sandbox::store::AgentStore;
 
 pub(in crate::rest) async fn fixture() -> (
     Router,
@@ -27,15 +27,6 @@ pub(in crate::rest) async fn fixture() -> (
         .save_binding(Some(revision), binding.clone())
         .await
         .unwrap();
-    let mut workspace = store
-        .get_workspace(&binding.workspace_id)
-        .await
-        .unwrap()
-        .unwrap();
-    let revision = workspace.revision;
-    workspace.work = WorkspaceWorkState::new(WorkspaceWorkStep::None, layer2_core::now_rfc3339());
-    workspace.revision += 1;
-    store.save_workspace(revision, workspace).await.unwrap();
     let mut mapping = BindingConversation::new(
         &binding,
         "oracle-partition".into(),
@@ -58,7 +49,6 @@ pub(in crate::rest) async fn fixture() -> (
     agent.deleted_at = Some(layer2_core::now_rfc3339());
     agent.conversation.last_seq = 0;
     agent.conversation.active_turn = None;
-    agent.work = AgentWorkState::new(AgentWorkStep::None, layer2_core::now_rfc3339());
     store.create_agent(agent).await.unwrap();
     (app, store, binding, mapping)
 }

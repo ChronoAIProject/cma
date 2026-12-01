@@ -1,4 +1,9 @@
 use super::*;
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentCommandExecution, AgentCommandStore, AgentCommandWorker,
+    AgentCommandWorkerStore, CommandAttempt, CommandClaimRequest, CommandPreparationError,
+    CommandReadiness,
+};
 use layer2_core::sandbox::{
     AgentMessageAssembly, AgentRuntimeInputSender, AgentRuntimeUpdate, AgentUpdateRecorder,
     DurableAgentUpdateRecorder,
@@ -6,6 +11,28 @@ use layer2_core::sandbox::{
 use layer2_core::Caller;
 
 struct TitleRuntime;
+
+struct InitialTitleCommand(Arc<AgentOperationService>);
+
+#[async_trait]
+impl AgentCommandExecution for InitialTitleCommand {
+    async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
+        self.0.trigger_ready_for_claim(command).await.unwrap();
+        CommandReadiness::Ready
+    }
+
+    async fn prepare_queued(
+        &self,
+        _: &AdmittedAgentCommand,
+    ) -> Result<(), CommandPreparationError> {
+        Ok(())
+    }
+
+    async fn execute(&self, command: &AdmittedAgentCommand) -> CommandAttempt {
+        self.0.execute_trigger_claim(command).await.unwrap();
+        CommandAttempt::Finished
+    }
+}
 
 #[async_trait]
 impl AgentRuntimeRegistry for TitleRuntime {
@@ -171,39 +198,137 @@ async fn task_titles_keep_real_task_on_reconnect_and_owner_override_after_late_p
 
 #[tokio::test]
 async fn task_titles_initial_task_uses_explicit_purpose_and_never_names_setup() {
-    use layer2_core::sandbox::{
-        AgentWorkAuthority, AgentWorkLease, FirstMessagePurpose, FirstMessageRecord,
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::profiles::AgentProfileRef;
+    use layer2_core::resource_access::ResourceActor;
+    use layer2_core::sandbox::store::{
+        AgentStartupPublication, AgentStartupReady, AgentWorkerStore,
     };
+    use layer2_core::sandbox::{CreateAgent, FirstMessagePurpose};
+    use std::time::{Duration, SystemTime};
+
+    const PROMPT: &str = "Prepare the release report";
     for purpose in [FirstMessagePurpose::Task, FirstMessagePurpose::Setup] {
         let fixture = fixture_with_registry(Arc::new(TitleRuntime)).await;
-        let mut agent = seeded_agent("agt_initial_title", AgentStatus::Ready, 2, None);
-        let mut first =
-            FirstMessageRecord::new("initial-task", "Prepare the release report", NOW).unwrap();
-        first.purpose = Some(purpose);
-        agent.conversation.first_message = Some(first);
-        agent.work.step = AgentWorkStep::DispatchFirstMessage;
-        agent.work.next_fence = 2;
-        agent.work.lease = Some(AgentWorkLease {
-            holder: "title-worker".into(),
-            fence: 1,
-            expires_at: "2026-11-04T00:00:00Z".into(),
-        });
-        insert_agent(&fixture.store, agent.clone(), vec![]).await;
-        fixture
+        let actor = ResourceActor::Human {
+            subject: SubjectId::new(OWNER),
+        };
+        let agent = fixture
             .state
-            .agent_operations
-            .dispatch_queued_first_message(
-                &agent.id,
-                AgentWorkAuthority::new("title-worker".into(), 1).unwrap(),
+            .agents
+            .create_for_lifecycle_with_purpose(
+                &owner(),
+                Some(&actor),
+                &fixture.workspace_id,
+                CreateAgent {
+                    profile: AgentProfileRef {
+                        id: AgentProfileId("agp_route".into()),
+                        revision: 1,
+                    },
+                    title: None,
+                    first_message: Some(PROMPT.into()),
+                    origin: AgentOrigin::Lifecycle {
+                        operation_id: "initial-title".into(),
+                    },
+                },
+                purpose,
             )
             .await
             .unwrap();
-        let detail = read_title(&fixture, "/api/v1/agents/agt_initial_title").await;
+
+        let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let scope = WorkScope {
+            member_instance_id: "title-startup-worker",
+            protocol: PROTOCOL_VERSION,
+            buckets: &[shard],
+            placement_revision: 1,
+        };
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id: shard,
+            placement_revision: scope.placement_revision,
+        };
+        let now = SystemTime::now();
+        let claim = fixture
+            .store
+            .claim_in(&scope, &candidate, now, None)
+            .await
+            .map_err(|error| error.store_error)
+            .unwrap()
+            .expect("Agent startup must be claimable");
+        let receipt = claim
+            .first_command
+            .as_ref()
+            .expect("original first command");
+        let command_id = &receipt.envelope.command_id;
+        let observed_at = layer2_core::rfc3339_at(now);
+        let command_holder = "title-command-worker";
+        assert!(
+            fixture
+                .store
+                .claim_next_command(CommandClaimRequest {
+                    agent_id: agent.id.clone(),
+                    holder: command_holder.into(),
+                    now: observed_at.clone(),
+                    expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(5)),
+                })
+                .await
+                .unwrap()
+                .is_none(),
+            "the first command must wait for Ready"
+        );
+        let effect_key = claim
+            .lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let ready = AgentStartupReady {
+            agent_id: agent.id.clone(),
+            effect_key: effect_key.to_string(),
+            authority_fence: claim.lease.op_fence,
+            runtime_generation: 1,
+            conversation_id: "initial-title-conversation".into(),
+            worktree_path: claim.worktree.path.clone(),
+            worktree_branch: format!("cma/{}-{effect_key}", claim.worktree.name),
+            worktree_base_commit: claim.worktree.base_commit.clone(),
+        };
+        assert_eq!(
+            fixture
+                .store
+                .publish_startup_ready(&claim, &ready, &observed_at)
+                .await
+                .unwrap(),
+            AgentStartupPublication::Committed
+        );
+        let released = fixture
+            .store
+            .get_command(command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&released.receipt, receipt);
+        let worker = AgentCommandWorker::new(
+            fixture.store.clone(),
+            Arc::new(InitialTitleCommand(fixture.state.agent_operations.clone())),
+            command_holder.into(),
+        )
+        .unwrap();
+        worker.run_one(command_id).await.unwrap();
+        let driven = fixture
+            .store
+            .get_command(command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&driven.receipt, receipt);
+        assert!(
+            driven.work.dispatch.is_some(),
+            "the first command must reach dispatch"
+        );
+
+        let detail = read_title(&fixture, &format!("/api/v1/agents/{}", agent.id)).await;
         if purpose == FirstMessagePurpose::Task {
-            assert_eq!(
-                detail["runtime_metadata"]["description"],
-                "Prepare the release report"
-            );
+            assert_eq!(detail["runtime_metadata"]["description"], PROMPT);
             assert_eq!(
                 detail["runtime_metadata"]["description_source"],
                 "prompt_preview"

@@ -68,11 +68,8 @@ pub(crate) struct AgentSkillsView {
 }
 impl From<Agent> for AgentSkillsView {
     fn from(agent: Agent) -> Self {
-        let home_confirmed = agent
-            .work
-            .receipts
-            .iter()
-            .any(|r| r.step == layer2_core::sandbox::AgentWorkStep::MaterializeHome);
+        // The Ready publication confirms the complete open, including the initial skills.
+        let home_confirmed = agent.ready_at.is_some();
         let mut items = agent
             .work
             .resolved_skills
@@ -174,14 +171,7 @@ async fn view(
     let idle = layer2_core::sandbox::agent_live_skills::idle(&agent);
     let (can_add, can_upgrade) = layer2_core::sandbox::agent_live_skills::capacity(&agent);
     let mut view = AgentSkillsView::from(agent);
-    if idle
-        && matches!(
-            sandbox.status,
-            layer2_core::sandbox::SandboxStatus::Active
-                | layer2_core::sandbox::SandboxStatus::CredentialRotating
-        )
-        && sandbox.lifecycle.checkpoint_capture.is_none()
-    {
+    if idle && sandbox.status == layer2_core::sandbox::SandboxStatus::Active {
         view.can_install = match support {
             Some(support) => support
                 .checked_supported(sandbox, false)

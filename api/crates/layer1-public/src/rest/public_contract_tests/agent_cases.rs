@@ -239,7 +239,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     );
     let agent = agents::insert_agent(&fixture.store, agent, logs).await;
     if name == "agents_checkpoint" {
-        super::experience_cases::begin_checkpoint(&fixture.store, &agent.sandbox_id).await;
+        super::experience_cases::admit_sandbox_pause(&fixture.store, &agent.sandbox_id).await;
     }
     Some(Scenario {
         router: fixture.router,

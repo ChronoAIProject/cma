@@ -302,7 +302,7 @@ impl SandboxOperatorService {
         record_optional_filters(
             &mut record,
             query.owner.as_ref(),
-            query.status.map(SandboxStatus::name),
+            query.status.map(SandboxStatus::as_str),
             query.runtime_version.as_deref(),
         );
         self.append(record).await?;
@@ -327,7 +327,7 @@ impl SandboxOperatorService {
             .record(DetailKey::Subject, view.sandbox.owner.as_str());
         record
             .detail
-            .record(DetailKey::Status, view.sandbox.status.name());
+            .record(DetailKey::Status, view.sandbox.status.as_str());
         self.append(record).await?;
         Ok(view)
     }
@@ -340,11 +340,11 @@ impl SandboxOperatorService {
         limit: u16,
     ) -> Result<Vec<SandboxEvent>, OperatorError> {
         require(caller, Capability::ReadAllSandboxes)?;
-        let events = self
-            .sandboxes
-            .read_admin_sandbox_events(id, after, limit)
-            .await
-            .map_err(OperatorError::from_sandbox_store)?;
+        let events = super::service::read_public_sandbox_events(after, limit, |after, limit| {
+            self.sandboxes.read_admin_sandbox_events(id, after, limit)
+        })
+        .await
+        .map_err(OperatorError::from_sandbox_store)?;
         let target = format!("sandbox:{id}:events");
         let mut record = activity(caller, ActivityAction::Read, &target);
         record.detail.record(DetailKey::Cursor, after.to_string());
@@ -400,7 +400,7 @@ impl SandboxOperatorService {
             .record(DetailKey::Subject, result.sandbox.owner.as_str());
         record
             .detail
-            .record(DetailKey::Status, result.sandbox.status.name());
+            .record(DetailKey::Status, result.sandbox.status.as_str());
         record
             .detail
             .record(DetailKey::Revision, result.sandbox.revision.to_string());

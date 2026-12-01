@@ -4,32 +4,23 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::sandbox::store::PageRequest;
 use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleAgentScope,
-    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
+    AgentLogStore, AgentStore, InMemorySandboxStore, SandboxLifecycleCommand,
+    SandboxLifecycleCommandResult, SandboxLifecycleCommandStore, SandboxStore,
 };
-use layer2_core::sandbox::{
-    AgentStatus, Sandbox, SandboxEventKind, SandboxWorkStep, AGENT_CONTEXT_ADMISSION_BOUND,
-};
+use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxStatus, AGENT_CONTEXT_ADMISSION_BOUND};
+use layer2_core::SandboxId;
 use serde_json::json;
 use tower::ServiceExt;
 
 use crate::rest::agents_tests::{conversation_fixture, insert_agent, request, seeded_agent};
 
-// Seeded Agent logs precede this periodic capture by the required 120 seconds.
 const NOW: &str = "2026-09-05T00:02:00Z";
 const LATER: &str = "2026-09-05T00:05:00Z";
 
 #[tokio::test(start_paused = true)]
-async fn context_creation_keeps_waiting_until_checkpoint_writers_resume() {
+async fn context_creation_keeps_waiting_until_sandbox_is_active() {
     let (state, store) = conversation_fixture().await;
-    let mut parent = store
-        .get_sandbox(&layer2_core::SandboxId("sbx_route".into()))
-        .await
-        .unwrap()
-        .unwrap();
-    let mut next = parent.clone();
-    next.begin_checkpoint_capture(NOW.into()).unwrap();
-    advance_capture(&store, &mut parent, next).await;
+    let parent = admit_pause(&store, &SandboxId("sbx_route".into())).await;
     let creation = tokio::spawn(async move {
         state
             .context
@@ -46,7 +37,7 @@ async fn context_creation_keeps_waiting_until_checkpoint_writers_resume() {
     });
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(!creation.is_finished());
-    resume_writers(&store, &mut parent).await;
+    publish_active_observation(&store, &parent).await;
     let agent = creation.await.unwrap().unwrap();
     assert_eq!(agent.status, AgentStatus::Starting);
     assert_eq!(agent.sandbox_id, parent.id);
@@ -54,26 +45,23 @@ async fn context_creation_keeps_waiting_until_checkpoint_writers_resume() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn checkpoint_input_keeps_its_durable_receipt_without_dispatching_from_the_handler() {
+async fn pausing_input_keeps_its_durable_receipt_without_handler_dispatch() {
     for (path, body) in [
         (
             "/api/v1/agui/run",
-            json!({"threadId": "agt_checkpoint_input", "messages": [{"role": "user", "content": "Not accepted"}]}),
+            json!({"threadId": "agt_pausing_input", "messages": [{"role": "user", "content": "Queued input"}]}),
         ),
         (
             "/api/v1/responses",
-            json!({"conversation": "agt_checkpoint_input", "input": "Not accepted", "stream": true}),
+            json!({"conversation": "agt_pausing_input", "input": "Queued input", "stream": true}),
         ),
     ] {
         let (state, store) = conversation_fixture().await;
-        let agent = seeded_agent("agt_checkpoint_input", AgentStatus::Ready, 2, None);
+        let agent = seeded_agent("agt_pausing_input", AgentStatus::Ready, 2, None);
         insert_agent(&store, agent.clone(), vec![]).await;
         let baseline = store.get_agent(&agent.id).await.unwrap();
         let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
-        let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-        let mut next = sandbox.clone();
-        next.begin_checkpoint_capture(NOW.into()).unwrap();
-        advance_capture(&store, &mut sandbox, next).await;
+        let sandbox = admit_pause(&store, &agent.sandbox_id).await;
         let state = super::command_test_support::compose(state, store.clone());
         let router = crate::agui::router(state.clone()).merge(crate::responses::router(state));
 
@@ -81,7 +69,7 @@ async fn checkpoint_input_keeps_its_durable_receipt_without_dispatching_from_the
             Method::POST,
             path,
             "owner-a",
-            Some("during-checkpoint"),
+            Some("during-pause"),
             Some(body),
         );
         super::command_test_support::authenticate(&mut request);
@@ -98,7 +86,7 @@ async fn checkpoint_input_keeps_its_durable_receipt_without_dispatching_from_the
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
             assert!(
                 !task.is_finished(),
-                "checkpoint input must remain admitted and awaiting a binding"
+                "input during pause must remain admitted and awaiting a binding"
             );
         };
         assert_eq!(accepted.status, AgentResponseStatus::Queued);
@@ -108,10 +96,9 @@ async fn checkpoint_input_keeps_its_durable_receipt_without_dispatching_from_the
         assert_eq!(store.get_agent(&agent.id).await.unwrap(), baseline);
         assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
 
-        resume_writers(&store, &mut sandbox).await;
+        publish_active_observation(&store, &sandbox).await;
         tokio::time::advance(AGENT_CONTEXT_ADMISSION_BOUND).await;
         tokio::task::yield_now().await;
-        assert!(sandbox.lifecycle.checkpoint_capture.is_none());
         assert_eq!(store.get_agent(&agent.id).await.unwrap(), baseline);
         assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), logs);
         assert_eq!(
@@ -124,38 +111,32 @@ async fn checkpoint_input_keeps_its_durable_receipt_without_dispatching_from_the
     }
 }
 
-async fn resume_writers(store: &InMemorySandboxStore, current: &mut Sandbox) {
-    let mut next = current.clone();
-    next.claim_checkpoint_capture("capture".into(), NOW.into(), LATER.into())
-        .unwrap();
-    advance_capture(store, current, next).await;
-    let mut next = current.clone();
-    next.require_checkpoint_writer_resume("capture", 1, NOW.into())
-        .unwrap();
-    advance_capture(store, current, next).await;
-    let mut next = current.clone();
-    next.claim_checkpoint_capture("resume".into(), NOW.into(), LATER.into())
-        .unwrap();
-    advance_capture(store, current, next).await;
-    let mut next = current.clone();
-    next.complete_checkpoint_writer_resume("resume", 2, NOW.into())
-        .unwrap();
-    advance_capture(store, current, next).await;
-}
-
-async fn advance_capture(store: &InMemorySandboxStore, current: &mut Sandbox, next: Sandbox) {
-    store
-        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
-            guard: SandboxMutationGuard::capture(current),
-            sandbox: next.clone(),
-            agents: vec![],
-            agent_scope: SandboxLifecycleAgentScope::Touched,
-            appended_at: NOW.into(),
-            events: vec![SandboxEventKind::WorkStepCompleted {
-                step: SandboxWorkStep::RunLifecycleOperation,
-            }],
-        })
+async fn admit_pause(store: &InMemorySandboxStore, id: &SandboxId) -> Sandbox {
+    let active = store.get_sandbox(id).await.unwrap().unwrap();
+    let outcome = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            id.clone(),
+            active.owner.clone(),
+            NOW.into(),
+            None,
+        ))
         .await
         .unwrap();
-    *current = next;
+    let SandboxLifecycleCommandResult::Accepted(receipt) = outcome else {
+        panic!("expected pause admission for the idle fixture Sandbox");
+    };
+    assert_eq!(receipt.sandbox.status, SandboxStatus::Pausing);
+    active
+}
+
+async fn publish_active_observation(store: &InMemorySandboxStore, before_pause: &Sandbox) {
+    // Publish a settled observation to the handlers without running a worker.
+    let current = store.get_sandbox(&before_pause.id).await.unwrap().unwrap();
+    assert_eq!(current.status, SandboxStatus::Pausing);
+    let mut active = before_pause.clone();
+    active.revision = current.revision + 1;
+    active.updated_at = LATER.into();
+    store.save_sandbox(current.revision, active).await.unwrap();
+    let observed = store.get_sandbox(&before_pause.id).await.unwrap().unwrap();
+    assert_eq!(observed.status, SandboxStatus::Active);
 }

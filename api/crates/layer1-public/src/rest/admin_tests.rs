@@ -15,7 +15,7 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::{
     RuntimeBinding, Sandbox, SandboxCredentialState, SandboxEventKind, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState,
     StoredSandboxRetirement,
 };
 use layer2_core::{
@@ -292,7 +292,7 @@ async fn response_json(response: Response) -> Value {
 }
 
 pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
-    Sandbox {
+    let mut sandbox = Sandbox {
         id: SandboxId(id.into()),
         owner: SubjectId::new(owner),
         name: format!("Sandbox {id}"),
@@ -337,22 +337,21 @@ pub(crate) fn sandbox(id: &str, owner: &str, version: &str) -> Sandbox {
             revoke_debt: Vec::new(),
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
         },
-        lifecycle: layer2_core::sandbox::SandboxLifecycleState {
-            runtime_generation_high_water: 1,
-            ..Default::default()
-        },
+        lifecycle: Default::default(),
         last_activity_at: NOW.into(),
         created_at: NOW.into(),
         updated_at: NOW.into(),
         retired_at: None,
         purge_after: None,
         revision: 1,
-    }
+    };
+    sandbox.lifecycle.runtime_generation_high_water = 1;
+    sandbox
 }
 
 pub(crate) fn agent_profile(id: &str, owner: &str, visibility: ProfileVisibility) -> AgentProfile {
@@ -391,6 +390,79 @@ async fn send(
         .oneshot(request(method, path, body, capabilities))
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn operator_sandbox_events_skip_historical_rows_and_audit_requested_page() {
+    use layer2_core::{DetailKey, MAX_PAGE_SIZE};
+
+    let fixture = fixture(false);
+    let value = sandbox("sbx_event_replay", "owner-a", "v1");
+    fixture
+        .sandboxes
+        .create_sandbox(value.clone())
+        .await
+        .unwrap();
+    let start = fixture
+        .sandboxes
+        .append_sandbox_event(&value.id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
+    let historical = serde_json::from_value::<SandboxEventKind>(json!({
+        "type": "checkpoint_sealed",
+        "object_reference": "historical-checkpoint"
+    }))
+    .unwrap();
+    for _ in 0..MAX_PAGE_SIZE {
+        fixture
+            .sandboxes
+            .append_sandbox_event(&value.id, NOW.into(), historical.clone())
+            .await
+            .unwrap();
+    }
+    let expected = fixture
+        .sandboxes
+        .append_sandbox_event(
+            &value.id,
+            NOW.into(),
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Active,
+            },
+        )
+        .await
+        .unwrap();
+
+    let after = start.seq.to_string();
+    let path = format!(
+        "/api/v1/admin/sandboxes/{}/events?after={after}&limit=1",
+        value.id
+    );
+    let denied = send(&fixture.app, Method::GET, &path, None, []).await;
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    assert!(fixture.activity.records.lock().unwrap().is_empty());
+
+    let page = send(
+        &fixture.app,
+        Method::GET,
+        &path,
+        None,
+        [Capability::ReadAllSandboxes],
+    )
+    .await;
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = response_json(page).await;
+    assert_eq!(page.as_array().unwrap().len(), 1);
+    assert_eq!(page[0]["seq"], expected.seq);
+    assert_eq!(page[0]["kind"]["type"], "status_changed");
+
+    let records = fixture.activity.records.lock().unwrap();
+    let [record] = records.as_slice() else {
+        panic!("expected one audit record, got {}", records.len());
+    };
+    assert_eq!(record.action, ActivityAction::Read);
+    assert_eq!(record.detail.get(DetailKey::Cursor), Some(after.as_str()));
+    assert_eq!(record.detail.get(DetailKey::Limit), Some("1"));
 }
 
 #[path = "admin/warm_pools_tests.rs"]

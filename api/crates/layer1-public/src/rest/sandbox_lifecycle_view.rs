@@ -1,81 +1,141 @@
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    Sandbox, SandboxCheckpointCapturePhase, SandboxImageRotationPhase, SandboxLifecycleBlocker,
-    SandboxLifecycleOperation, SandboxPausePhase, SandboxRevivePhase,
+    AgentStatus, Sandbox, SandboxLifecycleBlocker, SandboxStatus, WorkspaceStatus,
 };
 use serde::Serialize;
+use utoipa::openapi::schema::{Object, ObjectBuilder, Type};
 use utoipa::ToSchema;
+
+pub(in crate::rest) const SANDBOX_STATUSES: [SandboxStatus; 9] = [
+    SandboxStatus::Provisioning,
+    SandboxStatus::Active,
+    SandboxStatus::Pausing,
+    SandboxStatus::Paused,
+    SandboxStatus::Reviving,
+    SandboxStatus::Rotating,
+    SandboxStatus::Retiring,
+    SandboxStatus::Failed,
+    SandboxStatus::Retired,
+];
+pub(in crate::rest) const WORKSPACE_STATUSES: [WorkspaceStatus; 5] = [
+    WorkspaceStatus::Preparing,
+    WorkspaceStatus::Ready,
+    WorkspaceStatus::Removing,
+    WorkspaceStatus::Failed,
+    WorkspaceStatus::Removed,
+];
+pub(in crate::rest) const AGENT_STATUSES: [AgentStatus; 11] = [
+    AgentStatus::Starting,
+    AgentStatus::Ready,
+    AgentStatus::Working,
+    AgentStatus::WaitingApproval,
+    AgentStatus::Paused,
+    AgentStatus::Stopping,
+    AgentStatus::Stopped,
+    AgentStatus::Restarting,
+    AgentStatus::Deleting,
+    AgentStatus::Failed,
+    AgentStatus::Deleted,
+];
+
+fn status_schema(names: impl IntoIterator<Item = &'static str>) -> Object {
+    ObjectBuilder::new()
+        .schema_type(Type::String)
+        .enum_values(Some(names))
+        .build()
+}
+
+pub(super) fn sandbox_status_schema() -> Object {
+    status_schema(SANDBOX_STATUSES.map(SandboxStatus::as_str))
+}
+
+pub(super) fn workspace_status_schema() -> Object {
+    status_schema(WORKSPACE_STATUSES.map(WorkspaceStatus::as_str))
+}
+
+pub(super) fn agent_status_schema() -> Object {
+    status_schema(AGENT_STATUSES.map(AgentStatus::as_str))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleReason {
+    NotActive,
+    NotPaused,
+    WorkInProgress,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SandboxLifecycleEligibilityView {
     pub allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<String>)]
-    pub reason: Option<SandboxLifecycleBlocker>,
+    #[schema(inline)]
+    pub reason: Option<SandboxLifecycleReason>,
 }
 
 impl From<Result<(), SandboxLifecycleBlocker>> for SandboxLifecycleEligibilityView {
     fn from(value: Result<(), SandboxLifecycleBlocker>) -> Self {
         Self {
             allowed: value.is_ok(),
-            reason: value.err(),
+            reason: value.err().map(|blocker| match blocker {
+                SandboxLifecycleBlocker::NotActive => SandboxLifecycleReason::NotActive,
+                SandboxLifecycleBlocker::NotPaused => SandboxLifecycleReason::NotPaused,
+                _ => SandboxLifecycleReason::WorkInProgress,
+            }),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct SandboxCheckpointView {
-    #[schema(value_type = String)]
-    pub phase: SandboxCheckpointCapturePhase,
-    pub started_at: String,
-    pub epoch: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleOperationKind {
+    ClaimPreparedSandbox,
+    ProvisionSandbox,
+    PauseSandbox,
+    ReviveSandbox,
+    UpdateSandboxImage,
+    RetireSandbox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxLifecycleExecutionPhase {
+    Executing,
+    FencingRollback,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct SandboxBackgroundSaveView {
-    pub phase: String,
-    pub started_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub captured_at: Option<String>,
-    pub epoch: u64,
+pub struct SandboxLifecycleOperationView {
+    #[schema(min_length = 1)]
+    pub op_id: String,
+    #[schema(inline)]
+    pub op_kind: SandboxLifecycleOperationKind,
+    #[schema(inline)]
+    pub phase: SandboxLifecycleExecutionPhase,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(tag = "purpose", rename_all = "snake_case")]
-pub enum SandboxLifecycleOperationView {
-    Pause {
-        #[schema(value_type = String)]
-        phase: SandboxPausePhase,
-        started_at: String,
-    },
-    Revive {
-        #[schema(value_type = String)]
-        phase: SandboxRevivePhase,
-        started_at: String,
-    },
-    ImageRotation {
-        #[schema(value_type = String)]
-        phase: SandboxImageRotationPhase,
-        started_at: String,
-    },
-}
+impl SandboxLifecycleOperationView {
+    fn from_lease(lease: &ActiveOpLease) -> Option<Self> {
+        use SandboxLifecycleOperationKind as Kind;
 
-impl From<&SandboxLifecycleOperation> for SandboxLifecycleOperationView {
-    fn from(value: &SandboxLifecycleOperation) -> Self {
-        let started_at = value.authority().requested_at.clone();
-        match value {
-            SandboxLifecycleOperation::Pause { phase, .. } => Self::Pause {
-                phase: *phase,
-                started_at,
-            },
-            SandboxLifecycleOperation::Revive { phase, .. } => Self::Revive {
-                phase: *phase,
-                started_at,
-            },
-            SandboxLifecycleOperation::ImageRotation { phase, .. } => Self::ImageRotation {
-                phase: *phase,
-                started_at,
-            },
-        }
+        let op_kind = match lease.op_kind {
+            MajorOpKind::ClaimPreparedSandbox => Kind::ClaimPreparedSandbox,
+            MajorOpKind::ProvisionSandbox => Kind::ProvisionSandbox,
+            MajorOpKind::PauseSandbox => Kind::PauseSandbox,
+            MajorOpKind::ReviveSandbox => Kind::ReviveSandbox,
+            MajorOpKind::UpdateSandboxImage => Kind::UpdateSandboxImage,
+            MajorOpKind::RetireSandbox => Kind::RetireSandbox,
+            _ => return None,
+        };
+        let phase = match lease.phase {
+            OpExecPhase::Executing => SandboxLifecycleExecutionPhase::Executing,
+            OpExecPhase::FencingRollback => SandboxLifecycleExecutionPhase::FencingRollback,
+        };
+        Some(Self {
+            op_id: lease.op_id.clone(),
+            op_kind,
+            phase,
+        })
     }
 }
 
@@ -95,10 +155,6 @@ pub struct SandboxLifecycleView {
     pub interruption: Option<SandboxInterruptionView>,
     pub pause: SandboxLifecycleEligibilityView,
     pub revive: SandboxLifecycleEligibilityView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checkpoint: Option<SandboxCheckpointView>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub background_save: Option<SandboxBackgroundSaveView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation: Option<SandboxLifecycleOperationView>,
 }
@@ -122,30 +178,9 @@ impl From<&Sandbox> for SandboxLifecycleView {
             }),
             pause: value.pause_eligibility().into(),
             revive: value.revive_eligibility().into(),
-            background_save: value
-                .lifecycle
-                .background_checkpoint
-                .as_ref()
-                .map(|capture| {
-                    let progress = &capture.progress;
-                    SandboxBackgroundSaveView {
-                        phase: capture.public_phase().into(),
-                        started_at: capture.started_at.clone(),
-                        captured_at: progress
-                            .snapshot
-                            .as_ref()
-                            .and_then(|snapshot| snapshot.captured_at.clone()),
-                        epoch: capture.plan.snapshot.epoch,
-                    }
-                }),
-            checkpoint: value.lifecycle.checkpoint_capture.as_ref().map(|capture| {
-                SandboxCheckpointView {
-                    phase: capture.phase,
-                    started_at: capture.authority.requested_at.clone(),
-                    epoch: capture.checkpoint_epoch,
-                }
-            }),
-            operation: value.lifecycle.operation.as_ref().map(Into::into),
+            operation: value
+                .current_operation_lease()
+                .and_then(SandboxLifecycleOperationView::from_lease),
         }
     }
 }
@@ -165,8 +200,6 @@ pub struct SandboxLifecycleResultView {
     pub continuing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_slot_released: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocked_retirement_step: Option<&'static str>,
     #[schema(value_type = Vec<String>)]
     pub actions: Vec<layer2_core::sandbox::SandboxLifecycleAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,9 +216,96 @@ impl From<layer2_core::sandbox::SandboxLifecycleResult> for SandboxLifecycleResu
             result_due_at: value.result_due_at,
             continuing: value.continuing,
             owner_slot_released: value.owner_slot_released,
-            blocked_retirement_step: value.blocked_retirement_step,
             actions: value.actions,
             retry_after_seconds: value.retry_after_seconds,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::SandboxStatus;
+    use serde_json::{json, to_value};
+    use utoipa::PartialSchema;
+
+    #[test]
+    fn public_operation_uses_current_status_and_hides_lease_custody() {
+        let schema = to_value(SandboxLifecycleOperationView::schema()).unwrap();
+        let properties = &schema["properties"];
+        assert_eq!(properties.as_object().unwrap().len(), 3);
+        assert_eq!(properties["op_id"]["minLength"], 1);
+        let phases = [OpExecPhase::Executing, OpExecPhase::FencingRollback];
+        assert_eq!(properties["phase"]["enum"], json!(phases));
+
+        let mut sandbox = crate::rest::agents_tests::sandbox("sbx_projection", "owner");
+        let mut kinds = Vec::new();
+        for (status, kind) in [
+            (
+                SandboxStatus::Provisioning,
+                MajorOpKind::ClaimPreparedSandbox,
+            ),
+            (SandboxStatus::Provisioning, MajorOpKind::ProvisionSandbox),
+            (SandboxStatus::Pausing, MajorOpKind::PauseSandbox),
+            (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox),
+            (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage),
+            (SandboxStatus::Retiring, MajorOpKind::RetireSandbox),
+        ] {
+            kinds.push(kind);
+            let mut lease =
+                ActiveOpLease::successor(None, "op-fixture".into(), kind, "worker".into(), 0)
+                    .unwrap();
+            sandbox.status = status;
+            for phase in phases {
+                lease.phase = phase;
+                sandbox.hydrate_operation_lease(Some(lease.clone()));
+                let before = SandboxLifecycleView::from(&sandbox);
+                let operation = before.operation.unwrap();
+                assert_eq!(
+                    to_value(&operation).unwrap(),
+                    json!({"op_id": "op-fixture", "op_kind": kind, "phase": phase})
+                );
+                let successor = lease
+                    .take_over("successor".into(), lease.lease_until_ms)
+                    .unwrap();
+                assert!(successor.op_fence > lease.op_fence);
+                let result = before.result.unwrap();
+                assert_eq!(
+                    result.operation_id.as_deref(),
+                    Some(operation.op_id.as_str())
+                );
+                assert_eq!(result.started_at.as_deref(), Some("1970-01-01T00:00:00Z"));
+                assert_eq!(
+                    result.result_due_at.as_deref(),
+                    Some("1970-01-01T00:01:30Z")
+                );
+                sandbox.hydrate_operation_lease(Some(successor));
+                let after = SandboxLifecycleView::from(&sandbox);
+                assert_eq!(after.operation, Some(operation));
+                assert_eq!(after.result, Some(result));
+            }
+            for settled in [
+                SandboxStatus::Active,
+                SandboxStatus::Paused,
+                SandboxStatus::Failed,
+                SandboxStatus::Retired,
+            ] {
+                sandbox.status = settled;
+                assert!(SandboxLifecycleView::from(&sandbox).operation.is_none());
+            }
+            for other in [
+                SandboxStatus::Provisioning,
+                SandboxStatus::Pausing,
+                SandboxStatus::Reviving,
+                SandboxStatus::Rotating,
+                SandboxStatus::Retiring,
+            ] {
+                if other != status {
+                    sandbox.status = other;
+                    assert!(SandboxLifecycleView::from(&sandbox).operation.is_none());
+                }
+            }
+        }
+        assert_eq!(properties["op_kind"]["enum"], json!(kinds));
     }
 }

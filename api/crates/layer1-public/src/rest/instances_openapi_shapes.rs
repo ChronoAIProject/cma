@@ -15,11 +15,14 @@ pub use workspace_source::WorkspaceSourceView;
 
 #[path = "sandbox_lifecycle_view.rs"]
 mod lifecycle;
+pub(super) use lifecycle::SANDBOX_STATUSES;
+use lifecycle::{agent_status_schema, sandbox_status_schema, workspace_status_schema};
 pub use lifecycle::{
-    SandboxBackgroundSaveView, SandboxCheckpointView, SandboxInterruptionView,
-    SandboxLifecycleEligibilityView, SandboxLifecycleOperationView, SandboxLifecycleResultView,
-    SandboxLifecycleView,
+    SandboxInterruptionView, SandboxLifecycleEligibilityView, SandboxLifecycleOperationView,
+    SandboxLifecycleResultView, SandboxLifecycleView,
 };
+#[cfg(test)]
+pub(super) use lifecycle::{AGENT_STATUSES, WORKSPACE_STATUSES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +127,7 @@ pub struct SandboxView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(pattern = "^#[0-9a-f]{6}$")]
     pub color: Option<String>,
-    #[schema(value_type = String)]
+    #[schema(schema_with = sandbox_status_schema)]
     pub status: SandboxStatus,
     pub profile: ProfileReferenceView,
     /// Explicit owner preference; absent means the historical profile policy
@@ -221,7 +224,7 @@ pub struct OwnerWorkspaceSummaryView {
     pub id: String,
     pub sandbox_id: String,
     pub name: String,
-    #[schema(value_type = String)]
+    #[schema(schema_with = workspace_status_schema)]
     pub status: WorkspaceStatus,
     pub profile: ProfileReferenceView,
     pub worktree_count: u64,
@@ -291,7 +294,7 @@ pub struct WorkspaceView {
     pub source: WorkspaceSourceView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_commit: Option<String>,
-    #[schema(value_type = String)]
+    #[schema(schema_with = workspace_status_schema)]
     pub status: WorkspaceStatus,
     pub profile: ProfileReferenceView,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -378,7 +381,7 @@ pub struct OwnerAgentSummaryView {
     pub worktree_id: String,
     pub workspace_id: String,
     pub sandbox_id: String,
-    #[schema(value_type = String)]
+    #[schema(schema_with = agent_status_schema)]
     pub status: layer2_core::sandbox::AgentStatus,
     pub profile: ProfileReferenceView,
     #[serde(skip_serializing_if = "Option::is_none")]
