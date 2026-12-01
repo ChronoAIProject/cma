@@ -122,10 +122,48 @@ it('hides unavailable section links while retaining pending controls', () => {
   expect(within(nav).getByRole('button', { name: 'Send message' })).toBeVisible();
 });
 
+it('shows saved sender and chat rules separately and scopes ID disclosure to the source', async () => {
+  const relay = {
+    source_id: 'source-fixture',
+    type: 'nyxid_relay',
+    platform: 'telegram',
+    bot_id: 'bot-before',
+    admission: {
+      type: 'scoped',
+      senders: { type: 'allowlist', ids: ['sender-without-name-1001'] },
+      chats: { type: 'allowlist', ids: ['private-chat-2002'] },
+      groups: 'mention_or_reply_to_bot',
+    },
+  };
+  const tree = (source: typeof relay) => (
+    <NodeInspector
+      channel={{ ...channel, definition: { ...channel.definition, sources: [source] } }}
+      id="saved-rules"
+      selection={{ kind: 'producer', index: 0 }}
+    >
+      <Editor />
+    </NodeInspector>
+  );
+  const { rerender } = render(tree(relay));
+  const summary = screen.getByRole('region', { name: 'Who can trigger' });
+  expect(summary).toHaveTextContent('Both the sender and the conversation must match.');
+  expect(summary).toHaveTextContent(/quoted messages, threads, and authorized history/i);
+  expect(summary).toHaveTextContent('1 sender ID');
+  expect(summary).toHaveTextContent('1 conversation ID');
+  expect(summary).not.toHaveTextContent('sender-without-name-1001');
+  await userEvent.click(within(summary).getByRole('button', { name: 'Show full IDs' }));
+  expect(summary).toHaveTextContent('sender-without-name-1001');
+  expect(summary).toHaveTextContent('private-chat-2002');
+  rerender(tree({ ...relay, bot_id: 'bot-after' }));
+  expect(screen.getByRole('region', { name: 'Who can trigger' })).not.toHaveTextContent(
+    'sender-without-name-1001',
+  );
+});
+
 it.each([
-  ['mention_or_reply_to_bot', 'mention or reply to bot'],
-  [undefined, 'Not configured'],
-])('shows the saved group policy %s in the producer overview', (groups, expected) => {
+  ['mention_or_reply_to_bot', 'Mention or reply to the bot'],
+  [undefined, 'Saved trigger rules are unavailable for this source.'],
+])('reports the saved group policy %s in the producer overview', (groups, expected) => {
   const saved = {
     ...channel,
     definition: {
@@ -144,7 +182,7 @@ it.each([
       <Editor />
     </NodeInspector>,
   );
-  expect(screen.getByText('Group rule').nextElementSibling).toHaveTextContent(expected!);
+  expect(screen.getByRole('region', { name: 'Who can trigger' })).toHaveTextContent(expected);
 });
 
 it('observes configuration navigation only while it is a horizontal strip', () => {

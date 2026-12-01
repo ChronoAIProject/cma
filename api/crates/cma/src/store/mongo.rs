@@ -1,5 +1,4 @@
 //! One MongoDB connection shared by the retained durable adapters.
-
 use std::{sync::Arc, time::Duration};
 
 use layer2_core::StoreError;
@@ -79,6 +78,10 @@ pub struct MongoStores {
 }
 
 impl MongoStores {
+    pub(crate) fn runtime_switch_database(&self) -> mongodb::Database {
+        self.client.database(&self.database)
+    }
+
     pub(crate) async fn configure_admission_ceilings(
         mut self,
         deployment_limit: u16,

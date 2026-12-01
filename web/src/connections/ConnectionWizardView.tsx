@@ -8,7 +8,8 @@ import {
   type ConnectionTarget,
   type StartedConnection,
 } from './client';
-import { GitHubConnectionDetails, needsManualGitHubRepair } from './RepositoryConnectionRepair';
+import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
+import { GitHubConnectionCard } from './GithubConnectionCard';
 
 interface ViewProps {
   report: ConnectionReport | undefined;
@@ -100,7 +101,11 @@ export function ConnectionWizardView({
                         ? 'Connected'
                         : row.service === handoff?.service_id
                           ? 'Waiting for sign-in'
-                          : 'Connection needed'}
+                          : repositoryRepair && row.service === 'api-github'
+                            ? row.state === 'inactive'
+                              ? 'Inactive in NyxID'
+                              : 'Check GitHub access'
+                            : 'Connection needed'}
                     </small>
                   </div>
                 ))}
@@ -112,14 +117,7 @@ export function ConnectionWizardView({
         </>
       )}
       {repositoryRepair ? (
-        <>
-          <p>
-            Check your existing GitHub connection in NyxID. This task still needs verified
-            repository access. If you have no suitable connection, add one in NyxID and then verify
-            again.
-          </p>
-          <GitHubConnectionDetails owner={report.owner} target={repositoryTarget} />
-        </>
+        <GitHubConnectionCard owner={report.owner} target={repositoryTarget} repositoryRecovery />
       ) : handoff === undefined ? null : (
         <div className="connection-wizard__handoff">
           {handoff.user_code === undefined ? null : (
