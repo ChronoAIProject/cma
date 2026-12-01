@@ -14,9 +14,7 @@ impl MongoSandboxStore {
     ) -> Self {
         let database = client.database(name);
         Self {
-            retirement_stop_wake_enabled: false,
             missing_runtime_stop_enabled: false,
-            retirement_wake_subjects: majority_collection(&database, store::auth::SUBJECTS),
             retirement_wake_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             creation_writer_epoch: None,
             usage_capture: None,
