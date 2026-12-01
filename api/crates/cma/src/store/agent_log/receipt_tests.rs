@@ -90,21 +90,31 @@ async fn superseded_title_and_suggestion_callbacks_publish_no_companion_event() 
                 .update_one(
                     doc! { "_id": parent.id.as_str() },
                     doc! { "$set": {
+                        "runtime_generation": 2_i64,
                         "record.runtime.provision_generation": 2_i64,
                         "record.lifecycle.runtime_generation_high_water": 2_i64,
                     }},
                 )
                 .await
                 .unwrap();
+            let successor = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(successor.revision, parent.revision);
+            assert_eq!(successor.runtime.unwrap().provision_generation, Some(2));
         } else if change == "agent" {
             store
                 .agents
                 .update_one(
                     doc! { "_id": agent.id.as_str() },
-                    doc! { "$set": { "record.conversation.runtime_generation": 3_i64 }},
+                    doc! { "$set": {
+                        "runtime_generation": 3_i64,
+                        "record.conversation.runtime_generation": 3_i64,
+                    }},
                 )
                 .await
                 .unwrap();
+            let successor = store.get_agent(&agent.id).await.unwrap().unwrap();
+            assert_eq!(successor.revision, agent.revision);
+            assert_eq!(successor.conversation.runtime_generation, Some(3));
         }
 
         let title_published = store

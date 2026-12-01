@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::runtime_update_lifecycle_tests::{admit, successor};
+use crate::sandbox::runtime_update_lifecycle_tests::{admit, provision, successor};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::TypedFailure;
 
@@ -228,7 +228,7 @@ fn parked_runtime_update_keeps_retirement_and_aggregate_failure_precedence() {
 }
 
 #[test]
-fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
+fn runtime_loss_preserves_update_custody_and_recognizes_legacy_parked_rows() {
     let lost_at = crate::rfc3339_at(at(60));
     for retained_home in [false, true] {
         let mut before = if retained_home {
@@ -270,29 +270,26 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
                 .unwrap()
                 .started_at
                 .as_deref(),
-            Some(lost_at.as_str())
+            Some(NOW)
         );
         let original = before.in_flight_operation().unwrap();
         let resumed = recovered.in_flight_operation().unwrap();
-        assert_ne!(resumed.op_id, original.op_id);
+        assert_eq!(resumed.op_id, original.op_id);
+        assert_eq!(resumed.originating_fence(), original.originating_fence());
+        assert_eq!(resumed.deadline_at_ms, original.deadline_at_ms);
+        assert_eq!(
+            resumed.effect_keys(recovered.id.as_str()),
+            original.effect_keys(recovered.id.as_str())
+        );
         assert!(resumed.op_fence > original.op_fence);
         assert_eq!(resumed.op_kind, MajorOpKind::UpdateSandboxImage);
         assert_eq!(resumed.phase, OpExecPhase::Executing);
         let result = SandboxLifecycleResult::observe(&recovered, None, at(60), false).unwrap();
         assert_eq!(result.operation_id.as_deref(), Some(resumed.op_id.as_str()));
-        assert_eq!(result.started_at.as_deref(), Some(lost_at.as_str()));
+        assert_eq!(result.started_at.as_deref(), Some(NOW));
 
-        // Persist the timestamp shape written before runtime loss reset the start.
+        // Older interrupted updates persist the admission start and interruption separately.
         before = recovered;
-        before
-            .lifecycle
-            .runtime_update
-            .as_mut()
-            .unwrap()
-            .request
-            .as_mut()
-            .unwrap()
-            .started_at = Some(NOW.into());
         before.lifecycle.interruption = Some(crate::sandbox::SandboxInterruption {
             cause: crate::sandbox::SandboxInterruptionCause::RuntimeUnavailable,
             detected_at: lost_at.clone(),
@@ -316,6 +313,50 @@ fn runtime_loss_rotation_syncs_start_and_recognizes_legacy_parked_rows() {
         let unrelated = SandboxLifecycleResult::observe(&before, None, at(960), true).unwrap();
         assert_eq!(unrelated.code, Some("runtime_update_stalled"));
     }
+}
+
+#[test]
+fn repeated_runtime_loss_during_update_rollback_keeps_the_original_deadline() {
+    let mut sandbox = native();
+    admit(&mut sandbox);
+    let original = sandbox.in_flight_operation().unwrap().clone();
+    let rollback_image = sandbox.lifecycle.rollback_image.clone().unwrap();
+    sandbox
+        .recover_runtime_loss(&[], true, crate::rfc3339_at(at(30)))
+        .unwrap();
+    provision(&mut sandbox);
+    let executing = sandbox.in_flight_operation().unwrap().clone();
+    sandbox
+        .park_failed_runtime_update(
+            TypedFailure {
+                class: "terminal_validation".into(),
+                detail: "Synthetic refusal".into(),
+            },
+            &executing,
+            crate::rfc3339_at(at(60)),
+        )
+        .unwrap();
+    let update = sandbox.runtime_update_request().unwrap().clone();
+
+    sandbox
+        .recover_runtime_loss(&[], true, crate::rfc3339_at(at(130)))
+        .unwrap();
+
+    let resumed = sandbox.in_flight_operation().unwrap();
+    assert_eq!(resumed.phase, OpExecPhase::FencingRollback);
+    assert_eq!(resumed.op_id, original.op_id);
+    assert_eq!(resumed.originating_fence(), original.originating_fence());
+    assert_eq!(resumed.deadline_at_ms, original.deadline_at_ms);
+    assert_eq!(
+        resumed.effect_keys(sandbox.id.as_str()),
+        original.effect_keys(sandbox.id.as_str())
+    );
+    assert!(resumed.op_fence > executing.op_fence);
+    assert_eq!(sandbox.runtime_update_request(), Some(&update));
+    assert_eq!(
+        sandbox.lifecycle.rollback_image.as_deref(),
+        Some(rollback_image.as_str())
+    );
 }
 
 fn native_rotation_request() -> Option<crate::sandbox::SandboxRuntimeUpdateState> {

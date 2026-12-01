@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use crate::model::{now, Intent, Reason};
@@ -175,4 +177,229 @@ async fn parse(mut stream: Stream, thread: &str, selected: Option<&str>) -> Resu
         answer: output,
         complete,
     })
+}
+
+pub(crate) struct AguiReplay {
+    agent: String,
+    turn: u64,
+    cursor: u64,
+    started: bool,
+    terminal: Option<bool>,
+    answer: Vec<u8>,
+}
+
+impl Protocol {
+    pub(crate) fn agui_replay(agent: &str, turn: u64) -> Result<AguiReplay, Reason> {
+        Ok(AguiReplay {
+            agent: http::id(&Value::from(agent))?.to_owned(),
+            turn,
+            cursor: turn.checked_sub(1).ok_or(Reason::Contract)?,
+            started: false,
+            terminal: None,
+            answer: Vec::new(),
+        })
+    }
+}
+
+impl AguiReplay {
+    pub(crate) fn cursor(&self) -> Option<u64> {
+        self.started.then_some(self.cursor)
+    }
+
+    pub(crate) fn completed_answer(&self) -> Option<&[u8]> {
+        (self.terminal == Some(true)).then_some(self.answer.as_slice())
+    }
+
+    // Only the last frame of a projected log entry carries the durable SSE ID.
+    // An unfinished message belongs to this connection and is replayed in full.
+    pub(crate) async fn resume(
+        &mut self,
+        replica: &Protocol,
+        limit: usize,
+    ) -> Result<Duration, Reason> {
+        if limit == 0 || self.terminal.is_some() {
+            return Err(Reason::Contract);
+        }
+        let mut endpoint = replica.cma_url("/api/v1/agui/events");
+        endpoint
+            .query_pairs_mut()
+            .append_pair("thread_id", &self.agent)
+            .append_pair("turn_id", &self.turn.to_string())
+            .append_pair("last_seq_no", &(self.cursor - (self.turn - 1)).to_string())
+            .append_pair("follow", "true");
+        let started = Instant::now();
+        let response = replica
+            .get_owner(endpoint, false, "text/event-stream")
+            .await?;
+        let mut stream = Stream::open(response)?;
+        let mut first_complete = None;
+        let mut pending = None;
+        let mut committed = 0;
+        while committed < limit {
+            let frame = stream.next().await?.ok_or(Reason::DeliveryLost)?;
+            if self.apply(frame, &mut pending)? {
+                first_complete.get_or_insert_with(|| started.elapsed());
+                committed += 1;
+            }
+            if self.terminal.is_some() {
+                break;
+            }
+        }
+        first_complete.ok_or(Reason::DeliveryLost)
+    }
+
+    fn apply(
+        &mut self,
+        frame: super::sse::Frame,
+        pending: &mut Option<ReplayMessage>,
+    ) -> Result<bool, Reason> {
+        let value = &frame.value;
+        http::same(&value["threadId"], &self.agent)?;
+        http::same(&value["runId"], &self.turn.to_string())?;
+        let sequence = frame.sequence()?;
+        if value["cma:live"] == Value::Bool(true) {
+            return if sequence.is_none() {
+                Ok(false)
+            } else {
+                Err(Reason::Contract)
+            };
+        }
+        if sequence.is_some_and(|sequence| sequence <= self.cursor) {
+            return Err(Reason::Contract);
+        }
+        let kind = value["type"].as_str().ok_or(Reason::Contract)?;
+        if !self.started && (kind != "RUN_STARTED" || sequence != Some(self.turn)) {
+            return Err(Reason::Contract);
+        }
+        match kind {
+            "RUN_STARTED" if !self.started => self.started = true,
+            "RUN_STARTED" => return Err(Reason::Contract),
+            "RUN_FINISHED" | "RUN_ERROR" if pending.is_none() => {
+                if sequence.is_none() {
+                    return Err(Reason::DeliveryLost);
+                }
+                self.terminal =
+                    Some(kind == "RUN_FINISHED" && value["outcome"]["type"] == "complete");
+            }
+            "TEXT_MESSAGE_START" if pending.is_none() && sequence.is_none() => {
+                let assistant = match value["role"].as_str() {
+                    Some("assistant") => true,
+                    Some("user") => false,
+                    _ => return Err(Reason::Contract),
+                };
+                *pending = Some(ReplayMessage {
+                    id: http::id(&value["messageId"])?.to_owned(),
+                    assistant,
+                    bytes: Vec::new(),
+                });
+            }
+            "TEXT_MESSAGE_CONTENT" if sequence.is_none() => {
+                let message = pending.as_mut().ok_or(Reason::Contract)?;
+                http::same(&value["messageId"], &message.id)?;
+                let delta = value["delta"].as_str().ok_or(Reason::Contract)?;
+                if message.assistant {
+                    if self.answer.len() + message.bytes.len() + delta.len() > http::MAX_BODY {
+                        return Err(Reason::Contract);
+                    }
+                    message.bytes.extend_from_slice(delta.as_bytes());
+                }
+            }
+            "TEXT_MESSAGE_END" => {
+                let message = pending.take().ok_or(Reason::Contract)?;
+                let sequence = sequence.ok_or(Reason::Contract)?;
+                http::same(&value["messageId"], &message.id)?;
+                if message.id != format!("msg_{sequence}") {
+                    return Err(Reason::Contract);
+                }
+                self.answer.extend_from_slice(&message.bytes);
+            }
+            "RUN_FINISHED" | "RUN_ERROR" | "TEXT_MESSAGE_START" | "TEXT_MESSAGE_CONTENT" => {
+                return Err(Reason::Contract);
+            }
+            _ if pending.is_some() => return Err(Reason::Contract),
+            _ => {}
+        }
+        if let Some(sequence) = sequence {
+            self.cursor = sequence;
+        }
+        Ok(sequence.is_some())
+    }
+}
+
+struct ReplayMessage {
+    id: String,
+    assistant: bool,
+    bytes: Vec<u8>,
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::protocol::sse::Frame;
+    use serde_json::json;
+
+    fn frame(
+        kind: &str,
+        message: Option<&str>,
+        delta: Option<&str>,
+        sequence: Option<u64>,
+    ) -> Frame {
+        Frame {
+            event: None,
+            id: sequence.map(|value| value.to_string()),
+            value: json!({
+                "threadId": "agent-1", "runId": "7", "type": kind,
+                "messageId": message, "role": "assistant", "delta": delta,
+                "outcome": {"type": "complete"},
+            }),
+        }
+    }
+
+    #[test]
+    fn partial_message_keeps_the_previous_durable_cursor() {
+        let mut replay = Protocol::agui_replay("agent-1", 7).unwrap();
+        let mut pending = None;
+        assert!(replay
+            .apply(frame("RUN_STARTED", None, None, Some(7)), &mut pending)
+            .unwrap());
+        assert!(!replay
+            .apply(
+                frame("TEXT_MESSAGE_START", Some("msg_8"), None, None),
+                &mut pending
+            )
+            .unwrap());
+        assert!(!replay
+            .apply(
+                frame("TEXT_MESSAGE_CONTENT", Some("msg_8"), Some("€"), None),
+                &mut pending
+            )
+            .unwrap());
+        assert_eq!(replay.cursor(), Some(7));
+        assert!(replay.answer.is_empty());
+
+        let mut pending = None;
+        replay
+            .apply(
+                frame("TEXT_MESSAGE_START", Some("msg_8"), None, None),
+                &mut pending,
+            )
+            .unwrap();
+        replay
+            .apply(
+                frame("TEXT_MESSAGE_CONTENT", Some("msg_8"), Some("€\n"), None),
+                &mut pending,
+            )
+            .unwrap();
+        assert!(replay
+            .apply(
+                frame("TEXT_MESSAGE_END", Some("msg_8"), None, Some(8)),
+                &mut pending
+            )
+            .unwrap());
+        assert!(replay
+            .apply(frame("RUN_FINISHED", None, None, Some(9)), &mut pending)
+            .unwrap());
+        assert_eq!(replay.completed_answer(), Some("€\n".as_bytes()));
+        assert_eq!(replay.cursor(), Some(9));
+    }
 }

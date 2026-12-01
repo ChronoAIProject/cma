@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use crate::model::{now, Intent, Reason};
@@ -152,62 +154,136 @@ pub(super) fn append_output(items: &Value, output: &mut String) -> Result<(), Re
 }
 
 async fn parse(mut stream: Stream, id: &str, agent: &str) -> Result<(bool, String), Reason> {
-    let mut sequence = 0;
-    let mut active = false;
-    let mut terminal = None;
-    let mut items = Output::default();
+    let mut replay = ResponsesReplay::new(agent, id);
     while let Some(frame) = stream.next().await? {
+        replay.apply(frame)?;
+    }
+    Ok((
+        replay.terminal.ok_or(Reason::DeliveryLost)?,
+        replay.items.answer,
+    ))
+}
+
+pub(crate) struct ResponsesReplay {
+    agent: String,
+    id: String,
+    next: u64,
+    active: bool,
+    terminal: Option<bool>,
+    items: Output,
+}
+
+impl Protocol {
+    pub(crate) fn responses_replay(agent: &str, response: &str) -> Result<ResponsesReplay, Reason> {
+        Ok(ResponsesReplay::new(
+            http::id(&Value::from(agent))?,
+            http::id(&Value::from(response))?,
+        ))
+    }
+}
+
+impl ResponsesReplay {
+    fn new(agent: &str, id: &str) -> Self {
+        Self {
+            agent: agent.into(),
+            id: id.into(),
+            next: 0,
+            active: false,
+            terminal: None,
+            items: Output::default(),
+        }
+    }
+
+    pub(crate) fn cursor(&self) -> Option<u64> {
+        self.next.checked_sub(1)
+    }
+
+    pub(crate) fn completed_answer(&self) -> Option<&[u8]> {
+        (self.terminal == Some(true)).then_some(self.items.answer.as_bytes())
+    }
+
+    // A second Protocol instance can target a different verified serving replica.
+    pub(crate) async fn resume(
+        &mut self,
+        replica: &Protocol,
+        limit: usize,
+    ) -> Result<Duration, Reason> {
+        if limit == 0 || self.terminal.is_some() {
+            return Err(Reason::Contract);
+        }
+        let mut endpoint = replica.cma_url(&format!("/api/v2/responses/{}/events", self.id));
+        if let Some(cursor) = self.cursor() {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("starting_after", &cursor.to_string());
+        }
+        let started = Instant::now();
+        let response = replica
+            .get_owner(endpoint, false, "text/event-stream")
+            .await?;
+        let mut stream = Stream::open(response)?;
+        let mut first_complete = None;
+        for _ in 0..limit {
+            let frame = stream.next().await?.ok_or(Reason::DeliveryLost)?;
+            self.apply(frame)?;
+            first_complete.get_or_insert_with(|| started.elapsed());
+            if self.terminal.is_some() {
+                break;
+            }
+        }
+        first_complete.ok_or(Reason::DeliveryLost)
+    }
+
+    fn apply(&mut self, frame: super::sse::Frame) -> Result<(), Reason> {
         let value = &frame.value;
         let kind = value["type"].as_str().ok_or(Reason::Contract)?;
-        if frame.event.as_deref() != Some(kind) || terminal.is_some() {
+        if frame.event.as_deref() != Some(kind) || self.terminal.is_some() {
             return Err(Reason::Contract);
         }
         if kind == "error" {
             return Err(Reason::DeliveryLost);
         }
-        if value["sequence_number"].as_u64() != Some(sequence)
-            || frame.id.as_deref() != Some(&sequence.to_string())
+        if value["sequence_number"].as_u64() != Some(self.next)
+            || frame.sequence()? != Some(self.next)
+            || (self.next == 0 && kind != "response.created")
         {
             return Err(Reason::Contract);
         }
-        if sequence == 0 && kind != "response.created" {
-            return Err(Reason::Contract);
-        }
-        sequence += 1;
         match kind {
-            "response.created" if sequence == 1 => {
-                identity(&value["response"], id, agent)?;
+            "response.created" if self.next == 0 => {
+                identity(&value["response"], &self.id, &self.agent)?;
                 http::same(&value["response"]["status"], "queued")?;
             }
-            "response.in_progress" if !active => {
-                identity(&value["response"], id, agent)?;
+            "response.in_progress" if !self.active => {
+                identity(&value["response"], &self.id, &self.agent)?;
                 http::same(&value["response"]["status"], "in_progress")?;
-                active = true;
+                self.active = true;
             }
             "response.completed" | "response.failed" | "response.incomplete" => {
-                identity(&value["response"], id, agent)?;
+                identity(&value["response"], &self.id, &self.agent)?;
                 http::same(
                     &value["response"]["status"],
                     kind.trim_start_matches("response."),
                 )?;
-                if items.current.is_some() {
+                if self.items.current.is_some() {
                     return Err(Reason::Contract);
                 }
                 let complete = kind == "response.completed";
                 if complete {
                     let mut terminal_output = String::new();
                     append_output(&value["response"]["output"], &mut terminal_output)?;
-                    if terminal_output != items.answer {
+                    if terminal_output != self.items.answer {
                         return Err(Reason::Contract);
                     }
                 }
-                terminal = Some(complete);
+                self.terminal = Some(complete);
             }
-            _ if active => items.apply(kind, value)?,
+            _ if self.active => self.items.apply(kind, value)?,
             _ => return Err(Reason::Contract),
         }
+        self.next = self.next.checked_add(1).ok_or(Reason::Contract)?;
+        Ok(())
     }
-    Ok((terminal.ok_or(Reason::DeliveryLost)?, items.answer))
 }
 
 #[derive(Default)]
@@ -283,5 +359,49 @@ impl Output {
             return Err(Reason::Contract);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::protocol::sse::Frame;
+    use serde_json::json;
+
+    #[test]
+    fn response_replay_validates_the_next_wire_cursor_and_response_identity() {
+        let mut replay = Protocol::responses_replay("agent-1", "response-1").unwrap();
+        let frame = |sequence: u64, event: &str, response: &str| Frame {
+            event: Some(event.into()),
+            id: Some(sequence.to_string()),
+            value: json!({
+                "type": event, "sequence_number": sequence,
+                "response": {
+                    "object": "response", "id": response, "conversation": {"id": "agent-1"},
+                    "status": if sequence == 0 { "queued" } else { "in_progress" },
+                },
+            }),
+        };
+        replay
+            .apply(frame(0, "response.created", "response-1"))
+            .unwrap();
+        assert_eq!(replay.cursor(), Some(0));
+        assert!(matches!(
+            replay.apply(frame(0, "response.created", "response-1")),
+            Err(Reason::Contract)
+        ));
+        assert!(matches!(
+            replay.apply(frame(1, "response.in_progress", "different-response")),
+            Err(Reason::Contract)
+        ));
+        assert!(matches!(
+            replay.apply(frame(2, "response.in_progress", "response-1")),
+            Err(Reason::Contract)
+        ));
+        replay
+            .apply(frame(1, "response.in_progress", "response-1"))
+            .unwrap();
+        assert_eq!(replay.cursor(), Some(1));
+        assert_eq!(replay.completed_answer(), None);
     }
 }
