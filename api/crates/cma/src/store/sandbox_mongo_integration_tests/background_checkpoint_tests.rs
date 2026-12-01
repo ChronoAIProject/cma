@@ -46,9 +46,7 @@ fn mutation(current: &Sandbox, next: Sandbox) -> SandboxLifecycleMutation {
         appended_at: NOW.into(),
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: vec![],
     }
 }
 
