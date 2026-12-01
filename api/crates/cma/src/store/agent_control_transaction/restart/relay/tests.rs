@@ -16,14 +16,27 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
     let conversation = "retained-conversation";
     agent.conversation.conversation_id = Some(conversation.into());
     agent.conversation.runtime_generation = Some(2);
-    let lease = ActiveOpLease::successor(
+    agent.revision = 3;
+    let stop_lease = ActiveOpLease::successor(
         None,
+        "synthetic-stop".into(),
+        MajorOpKind::StopAgent,
+        "synthetic-member".into(),
+        0,
+    )
+    .unwrap();
+    let initial_restart = ActiveOpLease::successor(
+        Some(&stop_lease),
         "synthetic-restart".into(),
         MajorOpKind::RestartAgent,
         "synthetic-member".into(),
         1_000,
     )
     .unwrap();
+    let lease = initial_restart
+        .take_over("replacement-member".into(), initial_restart.lease_until_ms)
+        .unwrap();
+    assert!(lease.op_fence > lease.originating_fence());
     let runtime = RuntimeIdentity {
         sandbox_id: agent.sandbox_id.to_string(),
         generation: 1,
@@ -76,8 +89,8 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
         operation_id: lease.op_id.clone(),
         next_incarnation: 2,
         accepted_at: agent.updated_at.clone(),
-        revision: agent.revision,
-        predecessor_stop_operation: "synthetic-stop".into(),
+        revision: agent.revision - 1,
+        predecessor_stop_operation: stop_lease.op_id.clone(),
         source: Some(AgentRestartSource {
             conversation_id: conversation.into(),
             stop: AgentStopReceipt {
@@ -89,8 +102,8 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
                     home_identity: runtime.home_identity.clone(),
                     boot_id: runtime.boot_id.clone(),
                 },
-                operation_id: "synthetic-stop".into(),
-                originating_fence: 1,
+                operation_id: stop_lease.op_id.clone(),
+                originating_fence: stop_lease.originating_fence(),
                 completed_at: agent.updated_at.clone(),
             },
             worktree_revision: 1,
@@ -166,15 +179,56 @@ fn relay_successor_refuses_a_different_slot_or_stop_identity() {
     let mut wrong_workspace = acceptance.clone();
     wrong_workspace.source.as_mut().unwrap().stop.workspace_id =
         layer2_core::WorkspaceId("wks_sibling".into());
-    for wrong in [&wrong_agent, &wrong_workspace] {
+    let mut wrong_stop_operation = acceptance.clone();
+    wrong_stop_operation
+        .source
+        .as_mut()
+        .unwrap()
+        .stop
+        .operation_id = "other-stop".into();
+    let mut empty_stop_operation = acceptance.clone();
+    empty_stop_operation.predecessor_stop_operation.clear();
+    empty_stop_operation
+        .source
+        .as_mut()
+        .unwrap()
+        .stop
+        .operation_id
+        .clear();
+    let mut future_revision = acceptance.clone();
+    future_revision.revision = agent.revision + 1;
+    let mut zero_revision = acceptance.clone();
+    zero_revision.revision = 0;
+    for wrong in [
+        wrong_agent,
+        wrong_workspace,
+        wrong_stop_operation,
+        empty_stop_operation,
+        future_revision,
+        zero_revision,
+    ] {
         assert_eq!(
             read_relay_predecessor(
-                &stored_row(&dispatch, wrong, &predecessor),
+                &stored_row(&dispatch, &wrong, &predecessor),
                 &agent,
                 &attachment
             )
             .unwrap(),
             None
+        );
+    }
+    for fence in [0, lease.originating_fence(), lease.op_fence] {
+        let mut wrong = acceptance.clone();
+        wrong.source.as_mut().unwrap().stop.originating_fence = fence;
+        assert_eq!(
+            read_relay_predecessor(
+                &stored_row(&dispatch, &wrong, &predecessor),
+                &agent,
+                &attachment
+            )
+            .unwrap(),
+            None,
+            "unexpected qualification for Stop fence {fence}"
         );
     }
 

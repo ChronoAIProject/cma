@@ -83,9 +83,15 @@ fn read_relay_predecessor(
         || accepted.operation_id != lease.op_id
         || accepted.agent_id != agent.id
         || accepted.worktree_id != agent.worktree_id
+        || accepted.revision == 0
+        || accepted.revision > agent.revision
         || Some(accepted.next_incarnation) != agent.conversation.runtime_generation
         || source.stop.agent_id != agent.id
         || source.stop.workspace_id != agent.workspace_id
+        || source.stop.operation_id.is_empty()
+        || source.stop.operation_id != accepted.predecessor_stop_operation
+        || source.stop.originating_fence == 0
+        || source.stop.originating_fence >= lease.originating_fence()
         || successor.resume_conversation.as_deref() != Some(source.conversation_id.as_str())
         || crate::store::agents::read_agent(row)? != *agent
         || dispatch.write_fence != lease.op_fence
