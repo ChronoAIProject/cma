@@ -116,15 +116,11 @@ async fn c5_delete_active_and_paused_unbind_once() {
 async fn c5b_delete_during_starting_fences_late_open() {
     use super::ScopedDeleteFixture;
     use crate::sandbox::agent_worker::ScheduleOutcome;
-    use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
     use mongodb::bson::Document;
 
     let fixture = ScopedDeleteFixture::new().await;
     let harness = &fixture.harness;
-    configure_funding(&fixture.database, &harness.workspace.owner).await;
-    let agent = harness
-        .admit_with_first_message("delete-during-open", Vec::new(), Some("first prompt"))
-        .await;
+    let agent = fixture.admit_with_funded_prompt("delete-during-open").await;
     let startup_lease = fixture.lease(&agent.id).await;
     let open_key = startup_lease
         .effect_keys(agent.id.as_str())

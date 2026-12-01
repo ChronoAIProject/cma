@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::MongoOperationStore;
+use crate::store::{MongoOperationStore, MongoSandboxStore};
 use axum::{body::Body, http::Request, http::StatusCode, Router};
 use layer2_core::sandbox::{SandboxEventKind, SandboxWorkStep};
 use layer2_core::{Authorization, Capability};
@@ -232,16 +232,24 @@ impl Fixture {
             .sandbox_events(&deleted.sandbox_id, 0, 100)
             .await
             .unwrap();
-        assert_eq!(events.iter().filter(|event| matches!(
-            &event.kind,
-            SandboxEventKind::WorktreeRemoved { worktree_id, .. } if worktree_id == &deleted.worktree_id
-        )).count(), 1);
         assert_eq!(
             events
                 .iter()
                 .filter(|event| matches!(
                     &event.kind,
-                    SandboxEventKind::AgentDeleted { agent_id } if agent_id == &deleted.id
+                    SandboxEventKind::WorktreeRemoved { worktree_id, .. }
+                        if worktree_id.as_str() == deleted.worktree_id.as_str()
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    &event.kind,
+                    SandboxEventKind::AgentDeleted { agent_id }
+                        if agent_id.as_str() == deleted.id.as_str()
                 ))
                 .count(),
             1

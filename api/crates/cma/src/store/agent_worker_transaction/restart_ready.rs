@@ -1,8 +1,7 @@
 use super::*;
+use crate::sandbox::agent_process_proof::stop_matches_runtime;
 use crate::store::{
-    agent_control_lineage::{
-        fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,
-    },
+    agent_control_lineage::{fence_restart_lineage, load_control_snapshot, LineageError},
     agent_control_transaction::{
         restart::{
             plan::{
@@ -63,7 +62,7 @@ pub(super) async fn finish(
         || snapshot.sandbox.lifecycle.operation.is_some()
         || snapshot.sandbox.lifecycle.checkpoint_capture.is_some()
         || !snapshot.sandbox.credential.delivered
-        || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
+        || !stop_matches_runtime(&source.stop, &snapshot.sandbox)
         || snapshot.workspace.status != WorkspaceStatus::Ready
         || snapshot.worktree.status != WorktreeStatus::Ready
     {
@@ -208,7 +207,7 @@ impl MongoSandboxStore {
             || accepted.operation_id != lease.op_id
             || snapshot.worktree.revision != source.worktree_revision
             || snapshot.sandbox.status != SandboxStatus::Active
-            || !matches_retained_runtime(&snapshot.sandbox, &source.stop.runtime)
+            || !stop_matches_runtime(&source.stop, &snapshot.sandbox)
             || snapshot.workspace.status != WorkspaceStatus::Ready
             || snapshot.worktree.status != WorktreeStatus::Ready
             || provenance.runtime.sandbox_id != source.stop.runtime.sandbox_id.as_str()
@@ -234,7 +233,7 @@ impl MongoSandboxStore {
             .revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        ready.work.lease = None;
+        ready.work.schedule(AgentWorkStep::None, at.into());
         ready.work.cleanup_debt.clear();
         let fence = signed(lease.op_fence, "Restart fence").map_err(SandboxStoreError::Corrupt)?;
         let revision =
@@ -275,7 +274,7 @@ impl MongoSandboxStore {
         let settled = doc! {"operation_id": &lease.op_id, "op_fence": fence, "observation_generation": revision};
         fields.insert("agent_settled_operation", &settled);
         let outcome = transition_with_fence_where(
-            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, "restarting",
+            &self.agents, &mut tx, agent.id.as_str(), lease.op_fence, "starting",
             doc! {
                 "op_lease.op_id": &lease.op_id,
                 "op_lease.owner_member": &lease.owner_member,

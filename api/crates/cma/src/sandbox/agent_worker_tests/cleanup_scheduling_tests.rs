@@ -8,7 +8,9 @@ use crate::sandbox::agent_worker::support::effects::{
 use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
 use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
-use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
+use crate::store::agent_log_segments::startup_failure::{
+    tests::configure_funding, MongoAgentStartupCustody,
+};
 use crate::store::{agent_ownership::MongoAgentOwnership, MongoSandboxStore};
 use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
@@ -162,6 +164,13 @@ impl ScopedDeleteFixture {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    async fn admit_with_funded_prompt(&self, key: &str) -> Agent {
+        configure_funding(&self.database, &self.harness.workspace.owner).await;
+        self.harness
+            .admit_with_first_message(key, Vec::new(), Some("first prompt"))
+            .await
     }
 
     pub(super) async fn lease(&self, id: &AgentId) -> ActiveOpLease {
@@ -366,16 +375,12 @@ mod durable_control_tests;
 
 pub(super) async fn exercise_c5_stop_first_prompt_restart_without_conflict() {
     use crate::sandbox::agent_process_proof::RestartObservation;
-    use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
     use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};
     use layer2_core::{Authorization, Caller, Capability};
 
     let fixture = ScopedDeleteFixture::new().await;
     let harness = &fixture.harness;
-    configure_funding(&fixture.database, &harness.workspace.owner).await;
-    let admitted = harness
-        .admit_with_first_message("stop-first-prompt", vec![], Some("first prompt"))
-        .await;
+    let admitted = fixture.admit_with_funded_prompt("stop-first-prompt").await;
     let candidate = fixture.candidate(&admitted.id).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let ready = harness.stored(&admitted.id).await;
