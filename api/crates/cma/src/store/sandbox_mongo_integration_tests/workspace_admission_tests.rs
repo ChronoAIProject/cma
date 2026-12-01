@@ -8,6 +8,17 @@ fn profile_bootstrap_parent(id: &str) -> Sandbox {
     parent
 }
 
+async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: Sandbox) -> Sandbox {
+    let name = SandboxAdmissionName::Exact(row.name.clone());
+    let request = SandboxAdmission::new(row, name, 1, NOW.into()).unwrap();
+    let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
+    else {
+        panic!("fixture Sandbox must be newly admitted");
+    };
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
+    parent
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn sandbox_profile_workspace_origin_replays_the_existing_admission() {
@@ -20,7 +31,7 @@ async fn sandbox_profile_workspace_origin_replays_the_existing_admission() {
         first.profile.id.clone(),
         first.profile.revision,
     )];
-    store.create_sandbox(parent.clone()).await.unwrap();
+    let parent = admit_provisioning_sandbox(&store, parent).await;
 
     let created = store
         .admit_workspace(WorkspaceAdmission {
@@ -45,10 +56,7 @@ async fn sandbox_profile_workspace_origin_replays_the_existing_admission() {
         .await
         .unwrap();
     assert_eq!(replayed, WorkspaceAdmissionResult::Existing(first));
-    assert_eq!(
-        store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
-        1
-    );
+    assert_workspace_created_once(&store, &parent.id).await;
     client.database(&name).drop().await.unwrap();
 }
 
@@ -64,7 +72,7 @@ async fn concurrent_sandbox_profile_workspace_replays_create_one_aggregate() {
         template.profile.id.clone(),
         template.profile.revision,
     )];
-    store.create_sandbox(parent.clone()).await.unwrap();
+    let parent = admit_provisioning_sandbox(&store, parent).await;
 
     let results = futures_util::future::join_all((0..8).map(|index| {
         let store = store.clone();
@@ -113,10 +121,7 @@ async fn concurrent_sandbox_profile_workspace_replays_create_one_aggregate() {
             .len(),
         1
     );
-    assert_eq!(
-        store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
-        1
-    );
+    assert_workspace_created_once(&store, &parent.id).await;
     client.database(&name).drop().await.unwrap();
 }
 
@@ -162,10 +167,7 @@ async fn workspace_service_records_each_mongo_profile_admission_once() {
     let mut automatic_parent = profile_bootstrap_parent("sbx_workspace_service_automatic");
     automatic_parent.name = "workspace-service-automatic".into();
     automatic_parent.profile.content.workspace_profiles = vec![automatic_reference.clone()];
-    sandbox_store
-        .create_sandbox(automatic_parent.clone())
-        .await
-        .unwrap();
+    let automatic_parent = admit_provisioning_sandbox(&sandbox_store, automatic_parent).await;
 
     let service = WorkspaceService::new(sandbox_store.clone(), profile_store.clone());
     let owner = Caller::new(
@@ -248,7 +250,7 @@ async fn sandbox_profile_workspace_rejects_a_forged_durable_slot_reference() {
         WorkspaceProfileId("wkp_expected".into()),
         7,
     )];
-    store.create_sandbox(parent.clone()).await.unwrap();
+    let parent = admit_provisioning_sandbox(&store, parent).await;
 
     let mut forged = workspace(&parent, "wks_origin_forged", "forged-project");
     forged.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
@@ -270,11 +272,9 @@ async fn sandbox_profile_workspace_rejects_a_forged_durable_slot_reference() {
         .unwrap()
         .items
         .is_empty());
-    assert!(store
-        .sandbox_events(&parent.id, 0, 10)
-        .await
-        .unwrap()
-        .is_empty());
+    let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, SandboxEventKind::Created);
     client.database(&name).drop().await.unwrap();
 }
 
@@ -290,7 +290,7 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
         first.profile.id.clone(),
         first.profile.revision,
     )];
-    store.create_sandbox(stale_parent.clone()).await.unwrap();
+    let stale_parent = admit_provisioning_sandbox(&store, stale_parent).await;
     assert!(matches!(
         store
             .admit_workspace(WorkspaceAdmission {
@@ -340,9 +340,10 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
         .sandbox_events(&stale_parent.id, 0, 10)
         .await
         .unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].kind, SandboxEventKind::Created);
     assert_eq!(
-        events[0].kind,
+        events[1].kind,
         SandboxEventKind::WorkspaceCreated {
             workspace_id: first.id,
         }
@@ -352,4 +353,14 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
         Some(durable_parent)
     );
     client.database(&name).drop().await.unwrap();
+}
+
+async fn assert_workspace_created_once(store: &MongoSandboxStore, parent: &SandboxId) {
+    let events = store.sandbox_events(parent, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].kind, SandboxEventKind::Created);
+    assert!(matches!(
+        events[1].kind,
+        SandboxEventKind::WorkspaceCreated { .. }
+    ));
 }
