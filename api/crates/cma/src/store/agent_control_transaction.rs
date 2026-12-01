@@ -57,15 +57,19 @@ mod retry {
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
         AgentLogEntry, AgentStatus,
     };
-    use mongodb::{
-        bson::{Bson, Document},
-        options::ReadConcern,
-    };
+    use mongodb::{bson::Bson, options::ReadConcern};
     use std::time::UNIX_EPOCH;
 
     const RETRY_FIELD: &str = "agent_control_retry";
 
     impl MongoSandboxStore {
+        #[cfg(test)]
+        pub(crate) fn agent_control_retry_tail_digest(
+            entry: &AgentLogEntry,
+        ) -> Result<mongodb::bson::Binary, SandboxStoreError> {
+            publication::result_digest(entry)
+        }
+
         /// Persist a retry after a definite refusal or abort under the original operation.
         pub(crate) async fn retry_scoped_agent_control(
             &self,
@@ -143,12 +147,16 @@ mod retry {
                 .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)))
                 .ok_or(SandboxStoreError::Conflict)?;
 
+            // Read history only after qualifying the lifecycle fence and exact live lease.
             let captured = capture_transaction(self, agent, &mut scope)
                 .await
                 .map_err(log_error)?;
-            if captured.latest_entry() != observed_tail {
+            let captured_tail = captured.latest_entry();
+            if captured_tail != observed_tail {
                 return Err(SandboxStoreError::SequenceConflict);
             }
+            let tail_digest = captured_tail.map(publication::result_digest).transpose()?;
+
             let mut next = agent.clone();
             let updated = layer2_core::seconds_from_rfc3339(&agent.updated_at)
                 .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
@@ -169,7 +177,6 @@ mod retry {
                 .map_err(SandboxStoreError::Corrupt)?;
             let origin = signed(lease.originating_fence(), "Agent control origin")
                 .map_err(SandboxStoreError::Corrupt)?;
-            let tail_digest = observed_tail.map(publication::result_digest).transpose()?;
             let retry = doc! {
                 "operation_id": &lease.op_id, "originating_fence": origin, "write_fence": fence,
                 "revision": next_revision, "tail_seq": sequence,

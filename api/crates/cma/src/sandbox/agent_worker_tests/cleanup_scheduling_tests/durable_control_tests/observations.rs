@@ -54,6 +54,7 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
     use super::ScopedDeleteFixture;
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use layer2_core::sandbox::store::{AgentLogStore as _, AgentStopRequest};
+    use mongodb::bson::Bson;
 
     let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new(|backend| {
         Arc::new(RetryStopBackend(backend))
@@ -81,6 +82,8 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
         .await
         .unwrap()
         .expect("a started Agent has a durable history tail");
+    let expected_digest = MongoSandboxStore::agent_control_retry_tail_digest(&tail).unwrap();
+
     fixture.run(&candidate).await;
     let next = harness.stored(&agent.id).await;
     let retry_lease = fixture.lease(&agent.id).await;
@@ -97,12 +100,17 @@ async fn scoped_stop_retries_keep_the_admitted_origin_and_exact_history_tail() {
         admitted_lease.originating_fence()
     );
     assert_eq!(
+        retry.get_i64("write_fence").unwrap(),
+        i64::try_from(retry_lease.op_fence).unwrap()
+    );
+    assert_eq!(
         retry.get_i64("tail_seq").unwrap(),
         i64::try_from(tail.seq).unwrap()
     );
-    assert!(retry
-        .get_binary_generic("tail_digest")
-        .is_ok_and(|digest| digest.len() == 32));
+    assert_eq!(
+        retry.get("tail_digest"),
+        Some(&Bson::Binary(expected_digest))
+    );
     assert_eq!(next.conversation.last_seq, stopping.conversation.last_seq);
     assert_eq!(
         harness
