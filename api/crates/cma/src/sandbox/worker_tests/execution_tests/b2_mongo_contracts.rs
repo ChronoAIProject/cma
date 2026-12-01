@@ -301,7 +301,7 @@ async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
     let name = format!("cma_b2_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&name);
-    let mut profiles = MongoProfileStore::open(&client, &name).await.unwrap();
+    let profiles = MongoProfileStore::open(&client, &name).await.unwrap();
     profiles
         .seed_default_profiles(
             &crate::store::DefaultProfileSpec {

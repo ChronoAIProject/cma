@@ -266,7 +266,7 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
     );
 
     let backend = StartupCrashes::default();
-    let worker = |member| {
+    let worker = |member: &str| {
         harness.worker_with_adapter(
             member,
             Arc::new(

@@ -10,6 +10,7 @@ pub(super) fn assert_prepared_attachment(
 ) {
     let runtime = parent.runtime.as_ref().unwrap();
     let generation = i64::try_from(runtime.provision_generation.unwrap()).unwrap();
+    let conversation_id: &str = result.receipt.conversation_id.0.as_ref();
     assert_eq!(
         agent.get_document("runtime_attachment").unwrap(),
         &doc! {
@@ -19,7 +20,7 @@ pub(super) fn assert_prepared_attachment(
             "boot_id": runtime.boot_id.as_deref().unwrap(),
             "rt_op_id": &result.receipt.rt_op_id,
             "authority_fence": i64::try_from(result.authority_fence).unwrap(),
-            "conversation_id": result.receipt.conversation_id.as_str(),
+            "conversation_id": conversation_id,
             "conversation_generation": generation,
             "stream_id": result.receipt.output_stream_id.to_string(),
         }
