@@ -2,13 +2,13 @@
 
 use super::{
     fenced_timeout::OperationContext,
-    support::{credential_rotation_at, material_matches},
+    support::{credential_rotation_at, credential_valid_for_delivery, material_matches},
     SandboxWorker,
 };
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{CredentialPlan, RotateCredentialPayload, RuntimeIdentity};
 use layer3_adapter::wire::FencedRequest;
@@ -63,6 +63,49 @@ impl CredentialMaintenanceGrant {
     }
 }
 
+pub(crate) fn credential_delivery_projection(
+    sandbox: &Sandbox,
+    authority: &SandboxCredentialAuthority,
+    at: String,
+) -> Result<Option<Sandbox>, SandboxStoreError> {
+    let previous = sandbox.credential.current.as_ref();
+    if sandbox.status != SandboxStatus::Active
+        || sandbox.credential.pending.as_ref() != Some(authority)
+        || sandbox.credential.key_generation != authority.generation
+        || previous.is_some_and(|key| key.provider_key_id == authority.provider_key_id)
+        || at < sandbox.updated_at
+    {
+        return Ok(None);
+    }
+    let Some(binding) = sandbox.runtime.as_ref() else {
+        return Ok(None);
+    };
+    let mut next = sandbox.clone();
+    if sandbox.credential.source.is_managed() {
+        if let Some(previous) = previous {
+            next.credential
+                .queue_revoke(previous.provider_key_id.clone(), at.clone());
+        }
+        next.credential.current = next.credential.pending.take();
+        next.credential.delivered = true;
+        next.updated_at = at;
+        next.revision = next
+            .revision
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        next.validate()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    } else {
+        let previous = previous.ok_or(SandboxStoreError::Conflict)?;
+        next.complete_live_credential_delivery(binding, authority, at)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        next.credential
+            .revoke_debt
+            .retain(|debt| debt.provider_key_id != previous.provider_key_id);
+    }
+    Ok(Some(next))
+}
+
 impl SandboxWorker {
     pub(crate) fn install_managed_credential_maintenance(
         &self,
@@ -114,6 +157,9 @@ impl SandboxWorker {
                 || sandbox.credential.current.is_none()
                 || credential_rotation_at(sandbox).is_some_and(|due| due <= now));
         if pending.is_none() && cleanup.is_none() && !issue {
+            return Ok(false);
+        }
+        if pending.is_some() && cleanup.is_none() && !credential_valid_for_delivery(sandbox, now) {
             return Ok(false);
         }
         let grant = CredentialMaintenanceGrant {
@@ -182,7 +228,12 @@ impl SandboxWorker {
                 .map_err(unavailable)?
                 .filter(|material| material_matches(sandbox, pending, material))
                 .ok_or(SandboxStoreError::Conflict)?;
-            if !placement_current() {
+            let now = system_time(phases.server_time_ms().await?)?;
+            if !placement_current()
+                || !credential_valid_for_delivery(sandbox, now)
+                || credential_delivery_projection(sandbox, pending, layer2_core::rfc3339_at(now))?
+                    .is_none()
+            {
                 return Ok(false);
             }
             let keys = grant.effect_keys(sandbox, pending.generation)?;

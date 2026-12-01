@@ -289,7 +289,8 @@ pub(super) mod admitted {
 pub(crate) mod credential_maintenance {
     use super::*;
     use crate::sandbox::worker::credential_rotation::{
-        CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
+        credential_delivery_projection, CredentialMaintenanceGrant,
+        HISTORICAL_CREDENTIAL_WIRE_FENCE,
     };
     use crate::sandbox::worker::{CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE};
     use crate::store::sandbox_transactions::ApplyError;
@@ -601,49 +602,27 @@ pub(crate) mod credential_maintenance {
             delivered: &SandboxCredentialAuthority,
             at: String,
         ) -> Result<TransitionOutcome, ApplyError> {
-            let domain = ApplyError::Domain;
-            let binding = before
-                .runtime
-                .as_ref()
-                .ok_or(domain(SandboxStoreError::Conflict))?;
-            let previous = before
-                .credential
-                .current
-                .as_ref()
-                .ok_or(domain(SandboxStoreError::Conflict))?;
-            let mut next = before.clone();
-            let supplied = !before.credential.source.is_managed();
-            if supplied {
-                next.complete_live_credential_delivery(binding, delivered, at)
-                    .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-                if next.revision == before.revision {
-                    return Ok(TransitionOutcome::Superseded);
-                }
-                next.credential
-                    .revoke_debt
-                    .retain(|debt| debt.provider_key_id != previous.provider_key_id);
-            } else {
-                // The managed digest binds the provider's returned grant. The
-                // guarded source and pending authority bind the owner scope.
-                if before.credential.pending.as_ref() != Some(delivered)
-                    || before.credential.key_generation != delivered.generation
-                    || previous.provider_key_id == delivered.provider_key_id
-                {
-                    return Ok(TransitionOutcome::Superseded);
-                }
-                next.credential
-                    .queue_revoke(previous.provider_key_id.clone(), at.clone());
-                next.credential.current = next.credential.pending.take();
-                advance_revision(&mut next, at).map_err(domain)?;
-            }
+            let Some(next) = credential_delivery_projection(before, delivered, at)
+                .map_err(ApplyError::Domain)?
+            else {
+                return Ok(TransitionOutcome::Superseded);
+            };
             let outcome = self
                 .update_credential_state(session, before, &next, grant)
                 .await?;
-            if outcome == TransitionOutcome::Applied && supplied {
-                // Only the local encrypted value belongs to CMA for supplied keys.
-                self.delete_credential_material(session, before, &previous.provider_key_id)
-                    .await?;
-                self.append_credential_event(session, &next).await?;
+            if outcome == TransitionOutcome::Applied {
+                if let Some(previous) = before
+                    .credential
+                    .current
+                    .as_ref()
+                    .filter(|_| !before.credential.source.is_managed())
+                {
+                    self.delete_credential_material(session, before, &previous.provider_key_id)
+                        .await?;
+                }
+                if next.credential.revoke_debt.is_empty() {
+                    self.append_credential_event(session, &next).await?;
+                }
             }
             Ok(outcome)
         }

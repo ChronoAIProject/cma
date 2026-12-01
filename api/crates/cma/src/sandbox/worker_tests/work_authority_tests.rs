@@ -56,7 +56,19 @@ mod b1_mongo_contracts {
         }
     }
 
-    struct CredentialDeliveryAdapter(mongodb::Collection<bson::Document>);
+    struct CredentialDeliveryAdapter {
+        rows: mongodb::Collection<bson::Document>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CredentialDeliveryAdapter {
+        fn new(rows: mongodb::Collection<bson::Document>) -> Self {
+            Self {
+                rows,
+                calls: 0.into(),
+            }
+        }
+    }
 
     #[async_trait::async_trait]
     impl layer3_adapter::SandboxAdapter for CredentialDeliveryAdapter {
@@ -87,12 +99,14 @@ mod b1_mongo_contracts {
             handle: &layer3_adapter::RuntimeHandle,
             request: &RotateCredentialRequest,
         ) -> layer3_adapter::Result<RotateCredentialResponse> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let runtime = &request.provenance.as_ref().unwrap().runtime;
             assert_eq!(handle.0, "credential-test-runtime");
             assert_eq!(runtime.generation, 3);
             assert_eq!(runtime.boot_id, "b".repeat(32));
             let row = self
-                .0
+                .rows
                 .find_one(doc! { "_id": &runtime.sandbox_id })
                 .await
                 .unwrap()
@@ -165,10 +179,11 @@ mod b1_mongo_contracts {
         let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
         let work_scope = placement.work_scope().unwrap();
         let store = Arc::new(fixture.store.clone());
+        let adapter = Arc::new(CredentialDeliveryAdapter::new(fixture.rows.clone()));
         let worker = super::SandboxWorker::new(
             harness.worker_dependencies(
                 store.clone(),
-                Arc::new(CredentialDeliveryAdapter(fixture.rows.clone())),
+                adapter.clone(),
                 harness.credentials.clone(),
             ),
             super::SandboxWorkerConfig::new(
@@ -300,6 +315,68 @@ mod b1_mongo_contracts {
             custody.insert_one(previous_filter.clone()).await.unwrap();
 
             let phases = fixture.store.sandbox_phases("active");
+            if managed {
+                use std::sync::atomic::Ordering;
+
+                let previous_calls = adapter.calls.load(Ordering::Relaxed);
+                let now_ms = phases.server_time_ms().await.unwrap();
+                let now =
+                    SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(now_ms).unwrap());
+                for expires_at in [
+                    now - Duration::from_secs(60),
+                    now + super::CREDENTIAL_EXPIRY_MARGIN,
+                ] {
+                    let mut expired = pending.clone();
+                    expired.expires_at = layer2_core::rfc3339_at(expires_at);
+                    fixture.rows.update_one(
+                        doc! { "_id": sandbox.id.as_str() },
+                        doc! { "$set": { "record.credential.pending": bson::serialize_to_document(&expired).unwrap() } },
+                    ).await.unwrap();
+                    harness.credentials.restore(CredentialMaterial {
+                        source: sandbox.credential.source.clone(),
+                        github_route: None,
+                        sandbox_id: sandbox.id.clone(),
+                        owner: sandbox.owner.clone(),
+                        authority: expired.clone(),
+                        value: crate::auth::persistence::SecretValue::new(value.into()),
+                    });
+                    assert_eq!(
+                        worker
+                            .run_due_in(SystemTime::now(), &routing)
+                            .await
+                            .unwrap(),
+                        0
+                    );
+                    let retained = fixture
+                        .store
+                        .get_sandbox(&sandbox.id)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(retained.credential.current.as_ref(), Some(&previous));
+                    assert_eq!(retained.credential.pending.as_ref(), Some(&expired));
+                    assert_eq!(adapter.calls.load(Ordering::Relaxed), previous_calls);
+                    assert_eq!(
+                        custody
+                            .count_documents(previous_filter.clone())
+                            .await
+                            .unwrap(),
+                        1
+                    );
+                }
+                fixture.rows.update_one(
+                    doc! { "_id": sandbox.id.as_str() },
+                    doc! { "$set": { "record.credential.pending": bson::serialize_to_document(&pending).unwrap() } },
+                ).await.unwrap();
+                harness.credentials.restore(CredentialMaterial {
+                    source: sandbox.credential.source.clone(),
+                    github_route: None,
+                    sandbox_id: sandbox.id.clone(),
+                    owner: sandbox.owner.clone(),
+                    authority: pending.clone(),
+                    value: crate::auth::persistence::SecretValue::new(value.into()),
+                });
+            }
             let grant = CredentialMaintenanceGrant {
                 member: work_scope.member_instance_id.to_owned(),
                 owner_epoch: 2,
@@ -600,7 +677,7 @@ mod b1_mongo_contracts {
             let worker = super::SandboxWorker::new(
                 harness.worker_dependencies(
                     store.clone(),
-                    Arc::new(CredentialDeliveryAdapter(fixture.rows.clone())),
+                    Arc::new(CredentialDeliveryAdapter::new(fixture.rows.clone())),
                     provider.controller.clone(),
                 ),
                 super::SandboxWorkerConfig::new(
