@@ -67,12 +67,14 @@ export default function RichDocumentEditor({
     contentType: 'markdown',
     editable,
     editorProps: {
-      attributes: {
+      attributes: () => ({
         class: 'document-rich-text',
         role: 'textbox',
         'aria-label': 'Document content',
         'aria-multiline': 'true',
-      },
+        // The browser can blur a focused editor when saving turns off contenteditable.
+        tabindex: (editorRef.current?.options.editable ?? editable) ? '0' : '-1',
+      }),
       handleClick: (view, _pos, event) => preventEditableLinkNavigation(view, event),
       handleDOMEvents: {
         click: preventEditableLinkNavigation,

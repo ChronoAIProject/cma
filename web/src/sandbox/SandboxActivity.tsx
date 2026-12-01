@@ -3,6 +3,7 @@ import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { activityEntry, activityLimit, type ActivityEntry } from './activity';
 import { LiveActivity } from './LiveActivity';
+import { SandboxReadStatus } from './SandboxReadStatus';
 
 interface Observation {
   readonly id: string;
@@ -10,6 +11,7 @@ interface Observation {
   readonly syncedAt?: string;
   readonly stale: boolean;
   readonly loading: boolean;
+  readonly recovered: boolean;
 }
 
 export function SandboxActivity({
@@ -33,6 +35,8 @@ export function SandboxActivity({
     let entries: ActivityEntry[] = [];
     let syncedAt: string | undefined;
     let finished = false;
+    let interrupted = false;
+    let recovered = false;
     const poll = async () => {
       if (abort.signal.aborted || document.hidden || reading || finished) return;
       clearTimeout(timer);
@@ -68,8 +72,21 @@ export function SandboxActivity({
             break;
           }
         }
-        if (caughtUp) syncedAt = new Date().toISOString();
-        setObservation({ id: sandboxId, entries, syncedAt, stale: false, loading: !caughtUp });
+        if (caughtUp) {
+          recovered ||= interrupted;
+          interrupted = false;
+          syncedAt = new Date().toISOString();
+        } else {
+          recovered = false;
+        }
+        setObservation({
+          id: sandboxId,
+          entries,
+          syncedAt,
+          stale: false,
+          loading: !caughtUp,
+          recovered,
+        });
         finished = settled && caughtUp;
         retryAt = 0;
       } catch (error) {
@@ -79,7 +96,15 @@ export function SandboxActivity({
           cursor = 0;
           syncedAt = undefined;
         }
-        setObservation({ id: sandboxId, entries, syncedAt, stale: true, loading: false });
+        interrupted = true;
+        setObservation({
+          id: sandboxId,
+          entries,
+          syncedAt,
+          stale: true,
+          loading: false,
+          recovered: false,
+        });
         delay = Math.max(5000, error instanceof ApiError ? (error.retryAfterMs ?? 0) : 0);
         retryAt = Date.now() + delay;
       } finally {
@@ -101,12 +126,19 @@ export function SandboxActivity({
   const displayedEntries = current?.entries
     .slice()
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const pending = current === undefined || current.loading || current.stale;
+  const message = current?.stale
+    ? 'Activity updates interrupted. Reconnecting.'
+    : current === undefined || current.loading
+      ? 'Syncing recorded activity.'
+      : current.recovered
+        ? 'Activity updates restored.'
+        : 'Recorded activity is up to date.';
   return (
     <LiveActivity
       entries={displayedEntries ?? []}
       syncedAt={current?.syncedAt}
-      stale={current?.stale}
-      loading={current?.loading ?? true}
+      status={<SandboxReadStatus message={message} visuallyHidden={!pending} />}
     />
   );
 }

@@ -56,6 +56,7 @@ export function PersonalAgentTree({
   currentTask,
   selectedRetired,
   onShowAll,
+  showAllRef,
   attention,
   viewerId,
   active,
@@ -74,6 +75,7 @@ export function PersonalAgentTree({
   | 'currentTask'
   | 'selectedRetired'
   | 'onShowAll'
+  | 'showAllRef'
   | 'attention'
   | 'viewerId'
   | 'items'
@@ -293,7 +295,7 @@ export function PersonalAgentTree({
                 ? 'No other agents to show.'
                 : 'No agents to show.'}
             {statusFilter && statusFilter !== 'all' && onShowAll ? (
-              <Button size="sm" onClick={onShowAll}>
+              <Button ref={showAllRef} size="sm" onClick={onShowAll}>
                 Show all
               </Button>
             ) : null}

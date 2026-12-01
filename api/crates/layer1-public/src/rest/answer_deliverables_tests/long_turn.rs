@@ -133,5 +133,9 @@ async fn answer_deliverables_reject_a_gap_across_pages_and_enforce_the_turn_budg
         )
         .await;
         assert_eq!(status, expected, "{value}");
+        if expected == StatusCode::SERVICE_UNAVAILABLE {
+            assert_eq!(value["code"], "answer_preparation_required");
+            assert!(value.get("items").is_none());
+        }
     }
 }

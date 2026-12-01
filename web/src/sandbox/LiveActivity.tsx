@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { ActivityEntry } from './activity';
 import { activityDisplayEntries } from './activity';
 import './LiveActivity.css';
@@ -8,11 +8,13 @@ export function LiveActivity({
   syncedAt,
   stale = false,
   loading = false,
+  status,
 }: {
   readonly entries: readonly ActivityEntry[];
   readonly syncedAt?: string;
   readonly stale?: boolean;
   readonly loading?: boolean;
+  readonly status?: ReactNode;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -34,7 +36,7 @@ export function LiveActivity({
       scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [last]);
   return (
-    <section className="live-activity" aria-label="Live activity" aria-live="off">
+    <section className="live-activity" aria-label="Live activity">
       <div className="live-activity__heading">
         <strong>Live activity</strong>
         {syncedAt === undefined ? null : (
@@ -43,16 +45,18 @@ export function LiveActivity({
           </span>
         )}
       </div>
-      {stale ? (
-        <p>Activity updates interrupted. Reconnecting.</p>
-      ) : loading ? (
-        <p>Syncing recorded activity.</p>
-      ) : null}
+      {status ??
+        (stale ? (
+          <p>Activity updates interrupted. Reconnecting.</p>
+        ) : loading ? (
+          <p>Syncing recorded activity.</p>
+        ) : null)}
       <div
         className="live-activity__scroll"
         ref={scroll}
         role="region"
         aria-label="Recorded activity"
+        aria-live="off"
         tabIndex={0}
         onScroll={(event) => {
           const node = event.currentTarget;

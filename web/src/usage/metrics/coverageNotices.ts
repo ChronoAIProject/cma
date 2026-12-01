@@ -1,29 +1,30 @@
-const COVERAGE_NOTICE_LABELS: Readonly<Record<string, string>> = {
-  measurement_coverage_incomplete: 'Measurement coverage is incomplete.',
-  allocation_history_incomplete: 'Allocation history is incomplete.',
-  source_unavailable: 'Measurement source is unavailable.',
-  no_finalized_samples: 'No finalized measurement samples are available for this period.',
-};
+import { defineVocabulary } from '../../vocabulary/catalog';
 
-const FALLBACK_COVERAGE_NOTICE = 'Coverage details are incomplete for part of this report.';
+const coverageNotices = defineVocabulary(
+  {
+    measurement_coverage_incomplete: 'Measurement coverage is incomplete.',
+    allocation_history_incomplete: 'Allocation history is incomplete.',
+    source_unavailable: 'Measurement source is unavailable.',
+    no_finalized_samples: 'No finalized measurement samples are available for this period.',
+  },
+  'Coverage details are incomplete for part of this report.',
+);
 
-const SOURCE_HEALTH_LABELS: Readonly<Record<string, string>> = {
-  ok: 'Healthy',
-  complete: 'Complete',
-  partial: 'Partial',
-  pending: 'Pending',
-  stale: 'Stale',
-  unavailable: 'Unavailable',
-  source_unavailable: 'Unavailable',
-};
-
-const FALLBACK_SOURCE_HEALTH = 'Unavailable';
+const sourceHealth = defineVocabulary(
+  {
+    ok: 'Healthy',
+    complete: 'Complete',
+    partial: 'Partial',
+    pending: 'Pending',
+    stale: 'Stale',
+    unavailable: 'Unavailable',
+    source_unavailable: 'Unavailable',
+  },
+  'Unavailable',
+);
 
 export function formatCoverageNotice(code: string): string {
-  const normalized = code.trim().toLowerCase();
-  return Object.hasOwn(COVERAGE_NOTICE_LABELS, normalized)
-    ? COVERAGE_NOTICE_LABELS[normalized]!
-    : FALLBACK_COVERAGE_NOTICE;
+  return coverageNotices.fromWire(code.trim().toLowerCase());
 }
 
 export function formatCoverageNotices(warnings: readonly string[]): readonly string[] {
@@ -40,8 +41,5 @@ export function formatCoverageNotices(warnings: readonly string[]): readonly str
 }
 
 export function formatSourceHealth(status: string): string {
-  const normalized = status.trim().toLowerCase();
-  return Object.hasOwn(SOURCE_HEALTH_LABELS, normalized)
-    ? SOURCE_HEALTH_LABELS[normalized]!
-    : FALLBACK_SOURCE_HEALTH;
+  return sourceHealth.fromWire(status.trim().toLowerCase());
 }

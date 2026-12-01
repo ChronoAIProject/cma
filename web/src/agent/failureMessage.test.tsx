@@ -162,6 +162,7 @@ describe.each(['live', 'durable', 'transcript'] as const)('%s failed turns', (pa
         fireEvent.click(screen.getByText('Technical details'));
         expect(details).toHaveAttribute('open');
         expect(details.textContent).toContain('Category:');
+        expect(details.textContent).not.toContain(category);
       } else {
         expect(screen.getByText(fallback)).toBeVisible();
       }

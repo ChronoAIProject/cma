@@ -125,16 +125,26 @@ test("Web runs every local Agent v2 and Usage shard with independent deadlines",
   );
 });
 
-test("Usage shards include the Activity and inventory sort accessibility matrices", () => {
-  const usageConfig = readFileSync(
-    new URL("../../web/e2e/usage.config.ts", import.meta.url),
-    "utf8",
-  );
+function verifyUsageAccessibility(usageConfig) {
   const matches = usageConfig.match(/testMatch:\s*\[([^\]]*)\]/)?.[1] ?? "";
   assert.match(matches, /'operations-activity-sandbox-a11y\.check\.ts'/);
   assert.match(matches, /'usage-inventory-sort\.check\.ts'/);
   assert.match(matches, /'operations-activity-refresh\.check\.ts'/);
   assert.match(matches, /'binding-holds\.check\.ts'/);
+  assert.match(matches, /'account-deletion-scope\.check\.ts'/);
+}
+
+test("Usage shards include the Activity, inventory sort and account deletion accessibility checks", () => {
+  const usageConfig = readFileSync(
+    new URL("../../web/e2e/usage.config.ts", import.meta.url),
+    "utf8",
+  );
+  verifyUsageAccessibility(usageConfig);
+  assert.throws(() =>
+    verifyUsageAccessibility(
+      usageConfig.replace("'account-deletion-scope.check.ts',", ""),
+    ),
+  );
 });
 
 function verifyRefreshDiscovery(report, registered) {
