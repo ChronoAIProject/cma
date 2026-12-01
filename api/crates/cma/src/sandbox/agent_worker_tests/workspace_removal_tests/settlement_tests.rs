@@ -6,9 +6,7 @@ use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFi
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentControlStore as _, AgentConversationMutation, AgentConversationStore as _,
-    AgentDeleteRequest, AgentLogStore as _, AgentStopRequest, SandboxMutationGuard,
-    SandboxStore as _, WorkspaceStore as _, WorktreeStore as _,
+    AgentConversationMutation, AgentDeleteRequest, AgentStopRequest, SandboxMutationGuard,
 };
 use layer2_core::sandbox::AgentLogProjectionState;
 use std::collections::VecDeque;
