@@ -2,8 +2,9 @@ use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
-    AgentOperationIntent, AgentOperationRecord, AgentWorkReceipt, AgentWorkStep,
-    SandboxRotationIdentity, SandboxUnpublishedRecoveryQuiescence, TypedFailure,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    AgentOperationIntent, AgentOperationRecord, SandboxRotationIdentity,
+    SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
 
 #[path = "unpublished_recovery_lifecycle_tests.rs"]
@@ -25,17 +26,28 @@ mod legacy;
 #[path = "runtime_update_scoped_tests.rs"]
 mod scoped_restart;
 
+fn recovery_fixture_lease(kind: MajorOpKind) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000;
+    ActiveOpLease::successor(
+        None,
+        "unpublished-recovery-fixture".into(),
+        kind,
+        HOLDER.into(),
+        now_ms,
+    )
+    .unwrap()
+}
+
 fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
     let mut held = agent("agt_recovery", "native-original", 0);
     held.status = AgentStatus::Paused;
     held.conversation.runtime_generation = Some(1);
-    held.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", held.id),
-        request_sha256: "d".repeat(64),
-        completed_at: NOW.into(),
-    });
+    held.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", held.id),
+        "d".repeat(64),
+        NOW.into(),
+    ));
     if parked_update {
         sandbox
             .request_runtime_update("image-v2".into(), false, NOW.into())
@@ -65,7 +77,7 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     }
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let snapshot = SandboxUnpublishedRecoverySnapshot {
         sandbox,
         agents: vec![held],
@@ -180,9 +192,9 @@ fn no_current_generation_turn_or_publication_can_enter_recovery() {
             1 => agent.status = AgentStatus::Working,
             2 => agent.conversation.active_turn = Some(8),
             3 => agent.conversation.runtime_generation = Some(2),
-            4 => agent
-                .work
-                .schedule(AgentWorkStep::DispatchFirstMessage, NOW.into()),
+            4 => {
+                agent.hydrate_operation_lease(Some(recovery_fixture_lease(MajorOpKind::StartAgent)))
+            }
             5 => {
                 agent.work.lease = Some(crate::sandbox::AgentWorkLease {
                     holder: HOLDER.into(),
@@ -211,10 +223,13 @@ fn no_current_generation_turn_or_publication_can_enter_recovery() {
                 first.fence_dispatch_for(1, 1, 6, NOW.into()).unwrap();
                 agent.conversation.first_message = Some(first);
             }
-            10 => held
-                .sandbox
-                .work
-                .schedule(SandboxWorkStep::RunLifecycleOperation, NOW.into()),
+            10 => {
+                held.sandbox.status = SandboxStatus::Rotating;
+                held.sandbox
+                    .hydrate_operation_lease(Some(recovery_fixture_lease(
+                        MajorOpKind::UpdateSandboxImage,
+                    )));
+            }
             11 => held.sandbox.status = SandboxStatus::Active,
             12 => {
                 let mut stopped = agent.clone();
