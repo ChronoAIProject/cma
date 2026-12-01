@@ -328,8 +328,8 @@ mod tests {
     fn historical_acceptance_replays_the_original_outcome_metadata() {
         let claim = OperationClaim::new(
             layer2_core::SubjectId::new("synthetic-owner"),
-            "agent:owner-restart:synthetic-agent".into(),
-            "synthetic-restart-key".into(),
+            "agent:owner-restart:synthetic-agent",
+            "synthetic-restart-key",
             [0x12; 32],
             SystemTime::UNIX_EPOCH,
             Duration::ZERO,
