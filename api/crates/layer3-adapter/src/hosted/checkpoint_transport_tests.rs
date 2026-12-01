@@ -133,7 +133,7 @@ async fn v4_hosted_receiver_refuses_bootstrap_workspace_and_replays_the_source_e
         first,
         Err(AdapterError::Rejected("repository_ref_not_found".into()))
     );
-    request.authority_fence = 2;
+    request.authority_fence = 4;
     assert_eq!(adapter.bootstrap_runtime(&handle, &request).await, first);
     let snapshot = backend.snapshot(&handle).await.unwrap();
     assert!(snapshot.workspaces.is_empty());
