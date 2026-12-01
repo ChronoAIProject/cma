@@ -14,6 +14,9 @@ use crate::{seconds_from_rfc3339, SandboxId};
 
 use super::{Page, PageRequest, SandboxStore, SandboxStoreError};
 
+#[path = "reconciliation/runtime_loss.rs"]
+mod runtime_loss;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRuntimeLossRequest {
     pub sandbox_id: SandboxId,
@@ -265,24 +268,7 @@ pub fn apply_sandbox_runtime_loss(
         .iter()
         .map(|change| change.agent.clone())
         .collect::<Vec<_>>();
-    let mut sandbox = current.clone();
-    sandbox
-        .recover_runtime_loss(
-            &recovered,
-            request.retain_runtime,
-            request.observed_at.clone(),
-        )
-        .map_err(|error| corrupt(&error.to_string()))?;
-    if current.status != SandboxStatus::Retiring {
-        sandbox.lifecycle.interruption = Some(super::super::SandboxInterruption {
-            cause: request.interruption_cause,
-            detected_at: request.observed_at.clone(),
-            memory_limit_mib: current.profile.content.memory_mib,
-        });
-        sandbox
-            .validate()
-            .map_err(|error| corrupt(&error.to_string()))?;
-    }
+    let sandbox = runtime_loss::recover_sandbox(current, &recovered, request)?;
     if sandbox.status != current.status {
         events.push(SandboxEventKind::StatusChanged {
             from: current.status,
