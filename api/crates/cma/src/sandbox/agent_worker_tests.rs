@@ -57,7 +57,7 @@ mod lifecycle_mongo {
     use crate::sandbox::agent_worker::support::lifecycle_failure::{
         AgentStartupWriteCustody, AgentStartupWrites,
     };
-    use crate::sandbox::agent_worker::ConnectionSweep;
+    use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
     use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
     use crate::sandbox::worker::fenced_timeout::{
         Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof,
@@ -65,7 +65,8 @@ mod lifecycle_mongo {
     use crate::store::agent_ownership::MongoAgentOwnership;
     use crate::store::MongoSandboxStore;
     use layer2_core::agent_ownership::{
-        Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+        ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
+        ScopedCandidate, WorkScope, PROTOCOL_VERSION,
     };
     use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
     use mongodb::bson::{doc, Document};
@@ -155,40 +156,191 @@ mod lifecycle_mongo {
         }
     }
 
+    struct StartupFixture {
+        database: mongodb::Database,
+        coordinator: Arc<OwnershipCoordinator>,
+        harness: Harness<MongoSandboxStore>,
+        worker: Arc<AgentWorker>,
+        effects: Arc<StartupEffects>,
+    }
+
+    impl StartupFixture {
+        async fn new(skills: Arc<dyn AgentSkillResolver>) -> Self {
+            let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+                .expect("C3 MongoDB replica set fixture is required");
+            let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+            let name = format!("c3_open_{}", uuid::Uuid::new_v4().simple());
+            let database = client.database(&name);
+            let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
+            let coordinator = OwnershipCoordinator::register(
+                ownership.clone(),
+                Member {
+                    instance_id: MEMBER.into(),
+                    protocol: PROTOCOL_VERSION,
+                    relay_address: "http://fixture.invalid".into(),
+                    expires_at_ms: 0,
+                    draining: false,
+                    owned_agents: 0,
+                    max_owned_agents: 8,
+                },
+            )
+            .await
+            .unwrap();
+            let store = Arc::new(
+                MongoSandboxStore::open(&client, &name)
+                    .await
+                    .unwrap()
+                    .enable_agent_ownership(MEMBER.into())
+                    .await
+                    .unwrap(),
+            );
+            let mut harness =
+                Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
+                    .await;
+            harness.now = SystemTime::now();
+            let agents = database.collection::<Document>("agents");
+            let effects = Arc::new(StartupEffects::default());
+            let worker = AgentWorker::new(
+                AgentWorkerDependencies {
+                    store: store.clone(),
+                    adapter: harness.adapter.clone(),
+                    skills,
+                    registry: harness.registry.clone(),
+                    updates: harness.updates.clone(),
+                    operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
+                },
+                AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
+                    .with_ownership(Some(coordinator.clone())),
+            );
+            worker
+                .install_scoped_operations(
+                    effects.clone(),
+                    AgentStartupWrites::new(
+                        client,
+                        agents,
+                        effects.clone(),
+                        ownership,
+                        store.clone(),
+                    ),
+                    layer3_adapter::codex::CodexConfig::default(),
+                )
+                .unwrap();
+            Self {
+                database,
+                coordinator,
+                harness,
+                worker,
+                effects,
+            }
+        }
+    }
+
+    const MEMBER: &str = "fixture-member";
+
+    #[derive(Default)]
+    struct HeldSkillResolution {
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl AgentSkillResolver for HeldSkillResolution {
+        async fn resolve(
+            &self,
+            _: &Sandbox,
+            references: &[SkillRef],
+        ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
+            assert!(references.is_empty());
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(Vec::new())
+        }
+
+        fn runtime_skills(
+            &self,
+            material: &[ResolvedAgentSkill],
+        ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError> {
+            EmptyAgentSkillResolver.runtime_skills(material)
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_withdrawn_scope_cannot_start_open() {
+        let skills = Arc::new(HeldSkillResolution::default());
+        let StartupFixture {
+            database,
+            harness,
+            worker,
+            effects,
+            ..
+        } = StartupFixture::new(skills.clone()).await;
+        let admitted = harness.admit("withdrawn-scope", Vec::new()).await;
+        let (router, routing) = DispatchRouting::standalone(MEMBER.into());
+        let now = tokio::time::Instant::now();
+        router
+            .replace_membership(
+                &MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: 1,
+                    routing_generation: 1,
+                    membership: Membership {
+                        now_ms: 0,
+                        members: vec![Member {
+                            instance_id: MEMBER.into(),
+                            protocol: PROTOCOL_VERSION,
+                            relay_address: "http://fixture.invalid".into(),
+                            expires_at_ms: 60_000,
+                            draining: false,
+                            owned_agents: 0,
+                            max_owned_agents: 8,
+                        }],
+                    },
+                    sample_started_at: now,
+                    valid_until: now + Duration::from_secs(60),
+                }),
+                now,
+            )
+            .unwrap();
+        let placement = routing.snapshot(now).unwrap();
+        let scope = placement.work_scope().unwrap();
+        let now = SystemTime::now();
+        let candidates = worker.due_work_in(now, 1, &scope).await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].id, admitted.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&admitted.id));
+        let run = worker.run_scheduled_outcome_in(&candidates[0], now, &attempt, &routing);
+        let withdraw = async {
+            skills.started.notified().await;
+            router.drain();
+            skills.release.notify_one();
+        };
+        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(run, withdraw)
+        })
+        .await
+        .expect("the scoped worker must claim the Agent before withdrawal");
+        assert_eq!(outcome.unwrap(), ScheduleOutcome::Idle);
+        assert_eq!(
+            harness.stored(&admitted.id).await.status,
+            AgentStatus::Starting
+        );
+        let snapshot = harness.backend.snapshot(&harness.runtime).await.unwrap();
+        assert!(snapshot.agents.is_empty());
+        assert!(snapshot.worktrees.is_empty());
+        assert!(effects.0.lock().unwrap().is_empty());
+        database.drop().await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c3_open_complete_lost_reply_one_session() {
-        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
-            .expect("C3 MongoDB replica set fixture is required");
-        let client = mongodb::Client::with_uri_str(uri).await.unwrap();
-        let name = format!("c3_open_{}", uuid::Uuid::new_v4().simple());
-        let database = client.database(&name);
-        let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
-        let coordinator = OwnershipCoordinator::register(
-            ownership.clone(),
-            Member {
-                instance_id: "fixture-member".into(),
-                protocol: PROTOCOL_VERSION,
-                relay_address: "http://fixture.invalid".into(),
-                expires_at_ms: 0,
-                draining: false,
-                owned_agents: 0,
-                max_owned_agents: 8,
-            },
-        )
-        .await
-        .unwrap();
-        let store = Arc::new(
-            MongoSandboxStore::open(&client, &name)
-                .await
-                .unwrap()
-                .enable_agent_ownership("fixture-member".into())
-                .await
-                .unwrap(),
-        );
-        let skills = Arc::new(EmptyAgentSkillResolver);
-        let harness =
-            Harness::with_store_services_home(store.clone(), skills.clone(), 1, None, true).await;
+        let StartupFixture {
+            database,
+            coordinator,
+            harness,
+            worker,
+            effects,
+        } = StartupFixture::new(Arc::new(EmptyAgentSkillResolver)).await;
         let admitted = harness.admit("open-reply-loss", Vec::new()).await;
         let agents = database.collection::<Document>("agents");
         let row = agents
@@ -205,26 +357,6 @@ mod lifecycle_mongo {
         harness
             .backend
             .lose_next_lifecycle_response(&harness.runtime, key.as_str());
-        let effects = Arc::new(StartupEffects::default());
-        let worker = AgentWorker::new(
-            AgentWorkerDependencies {
-                store: store.clone(),
-                adapter: harness.adapter.clone(),
-                skills,
-                registry: harness.registry.clone(),
-                updates: harness.updates.clone(),
-                operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
-            },
-            AgentWorkerConfig::new("fixture-member", DEPLOYMENT_ID)
-                .with_ownership(Some(coordinator.clone())),
-        );
-        worker
-            .install_scoped_operations(
-                effects.clone(),
-                AgentStartupWrites::new(client, agents, effects.clone(), ownership, store.clone()),
-                layer3_adapter::codex::CodexConfig::default(),
-            )
-            .unwrap();
         let routing = DispatchRouting::fixture();
         let route = routing.snapshot(tokio::time::Instant::now()).unwrap();
         let scope = route.work_scope().unwrap();
@@ -266,7 +398,7 @@ mod lifecycle_mongo {
             ready.conversation.conversation_id.as_deref(),
             first.agents.values().next().map(|id| id.0.as_ref())
         );
-        let logs = store.agent_log(&ready.id, 0, 32).await.unwrap();
+        let logs = harness.store.agent_log(&ready.id, 0, 32).await.unwrap();
         assert_eq!(
             logs.iter()
                 .filter(|entry| matches!(
