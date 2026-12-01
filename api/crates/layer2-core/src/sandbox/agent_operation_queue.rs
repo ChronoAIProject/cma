@@ -160,7 +160,7 @@ pub(super) fn propose_stale_queue_recovery(
     let failure = AgentOperationFailure::new(
         QUEUED_MESSAGE_RECOVERY_CODE,
         QUEUED_MESSAGE_RECOVERY_DETAIL,
-        at.into(),
+        at,
     )
     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
     let mut next = current.clone();
