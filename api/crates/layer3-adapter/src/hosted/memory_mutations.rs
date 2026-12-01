@@ -157,6 +157,10 @@ pub(super) fn publish_resources(
     };
     home.request_sha256 = home.payload_sha256();
     runtime.homes.insert(plan.agent_id.clone(), home);
+    runtime
+        .worktree_incarnations
+        .entry(plan.agent_id.clone())
+        .or_insert_with(|| rt_op_id.to_owned());
     runtime.worktrees.insert(
         (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
         resources.clone(),

@@ -185,7 +185,7 @@ pub(super) async fn open(
 #[tokio::test]
 async fn v4_hosted_reopen_keeps_per_agent_results() {
     let (adapter, backend, handle, receiver) = fixture().await;
-    adapter
+    let bootstrap = adapter
         .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
         .await
         .unwrap();
@@ -218,7 +218,18 @@ async fn v4_hosted_reopen_keeps_per_agent_results() {
         RestoreAndReopenBatchPayload {
             rt_op_id: state::digest(b"fixture-reopen"),
             credential: credential(),
-            pending_dir_tombstones: vec![],
+            pending_dir_tombstones: vec![
+                RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: "retired-workspace-id".into(),
+                    path: bootstrap.receipt.default_workspace.path,
+                },
+                RetainedDirectoryTombstone {
+                    home_identity: receiver.home_identity.clone(),
+                    incarnation_id: state::digest(b"fixture-old-worktree"),
+                    path: first.cwd.clone(),
+                },
+            ],
             agents: vec![first.clone(), broken.clone(), third.clone()],
         },
     );
@@ -251,6 +262,61 @@ async fn v4_hosted_reopen_keeps_per_agent_results() {
         Some(&third.conversation_id)
     );
     assert_eq!(snapshot.homes.len(), 3);
+    assert_eq!(snapshot.workspaces["main"].workspace_id, "workspace-id");
+    assert_eq!(snapshot.worktrees.len(), 3);
+}
+
+#[tokio::test]
+async fn v4_hosted_tombstones_require_the_retained_home_before_removing_a_directory() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-bootstrap"))
+        .await
+        .unwrap();
+    let workspace = bootstrap.receipt.default_workspace;
+    let original = RetainedDirectoryTombstone {
+        home_identity: receiver.home_identity.clone(),
+        incarnation_id: workspace.workspace_id.clone(),
+        path: workspace.path,
+    };
+    let foreign = RetainedDirectoryTombstone {
+        home_identity: "foreign-home".into(),
+        ..original.clone()
+    };
+    let request = |fence, key: &[u8], tombstones| {
+        envelope(
+            &receiver,
+            None,
+            fence,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: state::digest(key),
+                credential: credential(),
+                pending_dir_tombstones: tombstones,
+                agents: vec![],
+            },
+        )
+    };
+    let before = backend.snapshot(&handle).await.unwrap();
+    assert!(matches!(
+        adapter
+            .restore_and_reopen_batch(
+                &handle,
+                &request(4, b"foreign-tombstone", vec![original.clone(), foreign]),
+            )
+            .await,
+        Err(AdapterError::Rejected(message)) if message.contains("another retained home")
+    ));
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+    adapter
+        .restore_and_reopen_batch(&handle, &request(5, b"valid-tombstone", vec![original]))
+        .await
+        .unwrap();
+    assert!(backend
+        .snapshot(&handle)
+        .await
+        .unwrap()
+        .workspaces
+        .is_empty());
 }
 
 #[tokio::test]

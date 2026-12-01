@@ -153,6 +153,7 @@ pub(super) fn purge(runtime: &mut MemoryRuntime, slot: &AgentSlot) {
     runtime
         .worktrees
         .retain(|_, resource| &resource.agent_id != slot);
+    runtime.worktree_incarnations.remove(slot);
     runtime.homes.remove(slot);
     runtime.restored_conversations.remove(slot);
     runtime.purged_slots.insert(slot.clone());
