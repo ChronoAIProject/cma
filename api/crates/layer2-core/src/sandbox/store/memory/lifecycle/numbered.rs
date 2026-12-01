@@ -4,9 +4,6 @@ use layer3_adapter::HomeVolumeRequest;
 
 mod due;
 
-/// The admission transaction reserves the operation before a worker owns it.
-pub(super) const CREATE_ADMISSION_MEMBER: &str = "in-memory";
-
 impl InMemorySandboxStore {
     /// Acquire the current numbered operation against the supplied store clock.
     /// A takeover retains the admitted deadline and original effect keys.
@@ -64,6 +61,23 @@ impl InMemorySandboxStore {
             .get(id)
             .filter(|current| holds_execution(current, lease, now_ms))
             .cloned()
+    }
+
+    /// Renew only the current, live execution lease without changing its fence.
+    pub fn renew_numbered_sandbox_lease(
+        &self,
+        id: &SandboxId,
+        lease: &ActiveOpLease,
+        now_ms: i64,
+    ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
+        let mut state = self.lock();
+        let current = state.sandboxes.get_mut(id);
+        let held = current.filter(|row| holds_execution(row, lease, now_ms));
+        Ok(held.and_then(|row| {
+            let renewed = lease.renew(now_ms)?;
+            row.hydrate_operation_lease(Some(renewed.clone()));
+            Some(renewed)
+        }))
     }
 
     /// Publish progress under the exact numbered lease and aggregate revision.

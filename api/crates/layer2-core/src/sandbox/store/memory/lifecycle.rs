@@ -3,6 +3,9 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 mod numbered;
 
+/// The admission transaction reserves the operation before a worker owns it.
+const CREATE_ADMISSION_MEMBER: &str = "in-memory";
+
 #[async_trait]
 impl SandboxAdmissionStore for InMemorySandboxStore {
     async fn sandbox_admission_replay(
@@ -102,7 +105,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
                 None,
                 format!("create:{}", sandbox.id),
                 MajorOpKind::ProvisionSandbox,
-                numbered::CREATE_ADMISSION_MEMBER.into(),
+                CREATE_ADMISSION_MEMBER.into(),
                 admitted_at_ms,
             )
             .ok_or(SandboxStoreError::Conflict)?;
