@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::{sandbox::AgentWorkStep, SandboxId};
+use layer2_core::SandboxId;
 
 fn candidate(index: usize) -> AgentConnectionRecoveryCandidate {
     AgentConnectionRecoveryCandidate {
@@ -8,7 +8,6 @@ fn candidate(index: usize) -> AgentConnectionRecoveryCandidate {
         conversation_id: "conversation".into(),
         runtime_generation: 1,
         revision: 1,
-        work_step: AgentWorkStep::None,
         recovery_eligible: true,
         managed_guidance_revision: 0,
         managed_context_eligible: true,
