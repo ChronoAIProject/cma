@@ -60,12 +60,13 @@ fn retry(agent: &Agent) -> AgentWorkMutation {
         worktree: None,
         appended_at: NOW.into(),
         sandbox_event: None,
-        agent_logs: vec![AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::CloseProcess,
-            failure: TypedFailure {
-                class: "runtime_unavailable".into(),
-                detail: "retry".into(),
-            },
+        agent_logs: vec![AgentLogKind::Historical {
+            payload: serde_json::json!({
+                "type": "work_step_failed",
+                "step": "close_process",
+                "failure": {"class": "runtime_unavailable", "detail": "retry"},
+            }),
+            preparation_failure: None,
         }],
     }
 }
