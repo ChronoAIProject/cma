@@ -1,6 +1,10 @@
 //! Durable no-resend custody for a managed credential obligation.
 use super::*;
+use crate::sandbox::worker::execution::persisted_sandbox_status;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +50,17 @@ pub(crate) enum IssuanceObservation {
     Unavailable,
 }
 
+enum IssuanceGrant<'a> {
+    Legacy {
+        holder: &'a str,
+        fence: u64,
+    },
+    Revive {
+        custody: &'a MongoSandboxCredentialStore,
+        operation: &'a OperationContext,
+    },
+}
+
 impl ManagedSandboxCredentials {
     pub(super) async fn issue_protected(
         &self,
@@ -66,11 +81,94 @@ impl ManagedSandboxCredentials {
         if !authorized {
             return Err(CredentialError::Uncertain);
         }
-        let previous = self
-            .custody
-            .issuance(sandbox)
+        self.issue_with_grant(
+            sandbox,
+            generation,
+            now,
+            IssuanceGrant::Legacy {
+                holder: &original.holder,
+                fence: original.fence,
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn issue_for_revive(
+        &self,
+        store: &MongoSandboxStore,
+        custody: &MongoSandboxCredentialStore,
+        sandbox: &Sandbox,
+        operation: &OperationContext,
+        generation: u64,
+        now: SystemTime,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        if operation.sandbox_id != sandbox.id
+            || operation.lease.op_kind != MajorOpKind::ReviveSandbox
+            || operation.lease.phase != OpExecPhase::Executing
+            || sandbox.validate().is_err()
+            || !sandbox.needs_service_access_credential()
+            || !sandbox.credential.source.is_managed()
+            || sandbox.credential.pending.is_some()
+            || sandbox.credential.next_generation() != Some(generation)
+        {
+            return Err(CredentialError::Security(
+                "credential issuance does not match the admitted revival".into(),
+            ));
+        }
+        let status = persisted_sandbox_status(operation.lease.op_kind)
+            .map_err(|_| CredentialError::Uncertain)?;
+        let claim = store
+            .sandbox_phases(status.as_str())
+            .confirm_claim(operation)
             .await
-            .map_err(custody_error)?;
+            .map_err(|_| CredentialError::Uncertain)?;
+        if claim != Confirmed::Applied(()) {
+            return Err(CredentialError::Uncertain);
+        }
+        self.issue_with_grant(
+            sandbox,
+            generation,
+            now,
+            IssuanceGrant::Revive { custody, operation },
+        )
+        .await
+    }
+
+    async fn issue_with_grant(
+        &self,
+        sandbox: &Sandbox,
+        generation: u64,
+        now: SystemTime,
+        grant: IssuanceGrant<'_>,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        let (keys, holder, fence, custody) = match &grant {
+            IssuanceGrant::Legacy { holder, fence } => (
+                sandbox
+                    .operation_lease()
+                    .filter(|lease| lease.owner_member == *holder && lease.op_fence == *fence)
+                    .map_or_else(
+                        || {
+                            DeterministicKeyTree::new(
+                                sandbox.id.as_str(),
+                                "retained-credential-issuance",
+                                generation,
+                            )
+                        },
+                        |lease| lease.effect_keys(sandbox.id.as_str()),
+                    ),
+                *holder,
+                *fence,
+                self.custody.as_ref(),
+            ),
+            IssuanceGrant::Revive { custody, operation } => (
+                operation.keys(),
+                operation.lease.owner_member.as_str(),
+                operation.lease.originating_fence(),
+                *custody as &dyn SandboxCredentialCustody,
+            ),
+        };
+        let operation_id = keys.credential_issuance_key().to_string();
+        let previous = custody.issuance(sandbox).await.map_err(custody_error)?;
         if let Some(intent) = &previous {
             if intent.owner != sandbox.owner || intent.sandbox_id != sandbox.id {
                 return Err(CredentialError::Security(
@@ -78,12 +176,23 @@ impl ManagedSandboxCredentials {
                 ));
             }
             if intent.state == IssuanceState::Unknown {
-                return self.observe_unknown(sandbox, intent, now).await;
+                return match grant {
+                    IssuanceGrant::Legacy { .. } => {
+                        self.observe_unknown(sandbox, intent, now).await
+                    }
+                    IssuanceGrant::Revive { .. } => Err(CredentialError::Uncertain),
+                };
             }
             if intent.generation == generation {
-                return self
-                    .material(&sandbox.id, generation)
-                    .await?
+                if matches!(grant, IssuanceGrant::Revive { .. })
+                    && intent.operation_id != operation_id
+                {
+                    return Err(CredentialError::Uncertain);
+                }
+                return custody
+                    .get(&sandbox.id, generation)
+                    .await
+                    .map_err(custody_error)?
                     .ok_or(CredentialError::Uncertain)
                     .and_then(|material| owned_material(material, sandbox));
             }
@@ -98,7 +207,14 @@ impl ManagedSandboxCredentials {
                 "credential obligation is not current".into(),
             ));
         }
-        if let Some(existing) = self.material(&sandbox.id, generation).await? {
+        if let Some(existing) = custody
+            .get(&sandbox.id, generation)
+            .await
+            .map_err(custody_error)?
+        {
+            if matches!(grant, IssuanceGrant::Revive { .. }) {
+                return Err(CredentialError::Uncertain);
+            }
             return owned_material(existing, sandbox);
         }
         if !sandbox.credential.source.is_managed() {
@@ -106,19 +222,6 @@ impl ManagedSandboxCredentials {
                 "provided credential is absent from custody".into(),
             ));
         }
-        let keys = sandbox.operation_lease().map_or_else(
-            || {
-                // Pre-cutover records have no admitted operation identity.
-                // Their durable credential generation identifies the obligation.
-                DeterministicKeyTree::new(
-                    sandbox.id.as_str(),
-                    "retained-credential-issuance",
-                    generation,
-                )
-            },
-            |lease| lease.effect_keys(sandbox.id.as_str()),
-        );
-        let operation_id = keys.credential_issuance_key().to_string();
         let token = self.owner_token(sandbox).await?;
         // All safe preparation failures occur before any durable intent. A
         // successor may repeat preparation, but cannot repeat a possible POST.
@@ -237,18 +340,21 @@ impl ManagedSandboxCredentials {
                 request_digest: prepared.request_digest().into(),
             },
             owner_authority,
-            original_holder: original.holder.clone(),
-            original_fence: original.fence,
+            original_holder: holder.to_owned(),
+            original_fence: fence,
             created_at: rfc3339_at(now),
             next_check_at: rfc3339_at(now + std::time::Duration::from_secs(30)),
             state: IssuanceState::Unknown,
         };
-        if !self
-            .custody
-            .begin_issuance(sandbox, &intent)
-            .await
-            .map_err(custody_error)?
-        {
+        let reserved = match &grant {
+            IssuanceGrant::Legacy { .. } => self.custody.begin_issuance(sandbox, &intent).await,
+            IssuanceGrant::Revive { custody, operation } => {
+                custody
+                    .reserve_revive_issuance(sandbox, operation, &intent)
+                    .await
+            }
+        };
+        if !reserved.map_err(custody_error)? {
             return Err(CredentialError::Uncertain);
         }
         // An uncertain intent acknowledgement intentionally never reaches this
@@ -274,18 +380,29 @@ impl ManagedSandboxCredentials {
             },
             value: minted.value,
         };
-        match self
-            .custody
-            .accept_issuance(sandbox, &intent, &material)
-            .await
-        {
+        let accepted = match &grant {
+            IssuanceGrant::Legacy { .. } => {
+                self.custody
+                    .accept_issuance(sandbox, &intent, &material)
+                    .await
+            }
+            IssuanceGrant::Revive { custody, operation } => {
+                custody
+                    .accept_revive_issuance(sandbox, operation, &intent, &material)
+                    .await
+            }
+        };
+        match accepted {
             Ok(()) => Ok(material),
             Err(error) => {
                 tracing::warn!(sandbox_id = %sandbox.id, operation_id = %intent.operation_id, error = %error,
                     "credential result persistence requires exact reconciliation");
                 // This is read-only exact-result reconciliation. It never
                 // invokes mint or revokes a possibly committed accepted result.
-                let stored = self.material(&sandbox.id, generation).await?;
+                let stored = custody
+                    .get(&sandbox.id, generation)
+                    .await
+                    .map_err(custody_error)?;
                 match stored {
                     Some(stored)
                         if stored.owner == material.owner

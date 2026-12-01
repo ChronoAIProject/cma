@@ -1,7 +1,15 @@
 //! Validated persistence representation for credential issuance obligations.
+use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::sandbox::{CredentialCustodyError, CredentialIssuance, IssuanceIdentity, IssuanceState};
+use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::Sandbox;
 use layer2_core::seconds_from_rfc3339;
-use mongodb::bson::Document;
+use mongodb::bson::{self, doc, Document};
+use mongodb::ClientSession;
+
+use super::{custody_store_error, CredentialMaterial, MongoSandboxCredentialStore};
 
 pub(super) fn decode(row: Document) -> Result<CredentialIssuance, CredentialCustodyError> {
     if row.get_i64("document_schema_version").ok() != Some(1) {
@@ -55,4 +63,211 @@ pub(super) fn validate(intent: &CredentialIssuance) -> Result<(), CredentialCust
 
 fn corrupt() -> CredentialCustodyError {
     CredentialCustodyError::Corrupt("credential issuance custody refused".into())
+}
+
+impl MongoSandboxCredentialStore {
+    pub(crate) async fn reserve_revive_issuance(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        intent: &CredentialIssuance,
+    ) -> Result<bool, CredentialCustodyError> {
+        validate_revive_issuance(sandbox, ctx, intent)?;
+        let mut session = self.begin_revive_issuance(sandbox, ctx).await?;
+        let result = async {
+            let existing = self
+                .intents
+                .find_one(doc! { "_id": sandbox.id.as_str() })
+                .session(&mut session)
+                .await
+                .map_err(unavailable)?;
+            let filter = if let Some(existing) = existing {
+                let previous = decode(existing)?;
+                if previous.owner != sandbox.owner
+                    || previous.state != IssuanceState::Accepted
+                    || previous.generation > sandbox.credential.key_generation
+                    || previous.generation >= intent.generation
+                {
+                    return Ok(false);
+                }
+                doc! { "_id": sandbox.id.as_str(), "record.operation_id": previous.operation_id }
+            } else {
+                let row = self
+                    .sandboxes
+                    .find_one(doc! { "_id": sandbox.id.as_str() })
+                    .projection(doc! { "credential_issuance_fence": 1 })
+                    .session(&mut session)
+                    .await
+                    .map_err(unavailable)?
+                    .ok_or_else(corrupt)?;
+                if row.get_i64("credential_issuance_fence").ok() != Some(1) {
+                    return Err(corrupt());
+                }
+                doc! { "_id": sandbox.id.as_str(), "record": { "$exists": false } }
+            };
+            let result = self
+                .intents
+                .replace_one(filter, intent_document(intent)?)
+                .upsert(true)
+                .session(&mut session)
+                .await
+                .map_err(unavailable)?;
+            Ok(result.matched_count == 1 || result.upserted_id.is_some())
+        }
+        .await;
+        if matches!(result, Ok(false)) {
+            use crate::store::transaction_terminal::GuardedTerminal as _;
+            session.abort_guarded().await.map_err(unavailable)?;
+            return Ok(false);
+        }
+        finish_issuance(&mut session, result).await
+    }
+
+    pub(crate) async fn accept_revive_issuance(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+        intent: &CredentialIssuance,
+        material: &CredentialMaterial,
+    ) -> Result<(), CredentialCustodyError> {
+        validate_revive_issuance(sandbox, ctx, intent)?;
+        if material.sandbox_id != intent.sandbox_id
+            || material.owner != intent.owner
+            || material.authority.generation != intent.generation
+            || !material.source.is_managed()
+            || !material.matches_connection(sandbox)
+        {
+            return Err(corrupt());
+        }
+        let mut accepted = intent.clone();
+        accepted.state = IssuanceState::Accepted;
+        let material = self.document(material).map_err(custody_store_error)?;
+        let mut session = self.begin_revive_issuance(sandbox, ctx).await?;
+        let result = async {
+            let matched = self
+                .intents
+                .replace_one(
+                    doc! {
+                        "_id": sandbox.id.as_str(),
+                        "record": bson::serialize_to_document(intent).map_err(unavailable)?,
+                    },
+                    intent_document(&accepted)?,
+                )
+                .session(&mut session)
+                .await
+                .map_err(unavailable)?;
+            if matched.matched_count != 1 {
+                return Err(corrupt());
+            }
+            self.collection
+                .insert_one(material)
+                .session(&mut session)
+                .await
+                .map_err(unavailable)?;
+            Ok(())
+        }
+        .await;
+        finish_issuance(&mut session, result).await
+    }
+
+    async fn begin_revive_issuance(
+        &self,
+        sandbox: &Sandbox,
+        ctx: &OperationContext,
+    ) -> Result<ClientSession, CredentialCustodyError> {
+        let phase = crate::store::work_schema::sandbox_phase_filter(
+            "reviving",
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )
+        .map_err(unavailable)?;
+        let predicate = doc! { "$and": [
+            phase,
+            doc! {
+                "owner": sandbox.owner.as_str(),
+                "record.credential": bson::serialize_to_document(&sandbox.credential)
+                    .map_err(unavailable)?,
+                "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] },
+            },
+        ] };
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        start_transaction(&mut session).await.map_err(unavailable)?;
+        match transition_with_fence_where(
+            &self.sandboxes,
+            &mut session,
+            ctx.resource_id(),
+            ctx.lease.op_fence,
+            "reviving",
+            predicate,
+            doc! { "$inc": { "credential_issuance_fence": 1_i64 } },
+        )
+        .await
+        {
+            Ok(TransitionOutcome::Applied) => Ok(session),
+            result => {
+                use crate::store::transaction_terminal::GuardedTerminal as _;
+                let _ = session.abort_guarded().await;
+                match result {
+                    Err(error) => Err(unavailable(error)),
+                    Ok(_) => Err(corrupt()),
+                }
+            }
+        }
+    }
+}
+
+fn validate_revive_issuance(
+    sandbox: &Sandbox,
+    ctx: &OperationContext,
+    intent: &CredentialIssuance,
+) -> Result<(), CredentialCustodyError> {
+    validate(intent)?;
+    if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+        || ctx.lease.phase != OpExecPhase::Executing
+        || ctx.sandbox_id != sandbox.id
+        || intent.sandbox_id != sandbox.id
+        || intent.owner != sandbox.owner
+        || intent.operation_id != ctx.keys().credential_issuance_key().as_str()
+        || intent.original_fence != ctx.lease.originating_fence()
+        || intent.original_holder != ctx.lease.owner_member
+        || intent.state != IssuanceState::Unknown
+        || !matches!(intent.identity, IssuanceIdentity::Prepared { .. })
+        || sandbox.credential.next_generation() != Some(intent.generation)
+    {
+        return Err(corrupt());
+    }
+    Ok(())
+}
+
+fn intent_document(intent: &CredentialIssuance) -> Result<Document, CredentialCustodyError> {
+    Ok(doc! {
+        "_id": intent.sandbox_id.as_str(),
+        "document_schema_version": 1_i64,
+        "record": bson::serialize_to_document(intent).map_err(unavailable)?,
+    })
+}
+
+async fn finish_issuance<T>(
+    session: &mut ClientSession,
+    result: Result<T, CredentialCustodyError>,
+) -> Result<T, CredentialCustodyError> {
+    let value = match result {
+        Ok(value) => value,
+        Err(error) => {
+            use crate::store::transaction_terminal::GuardedTerminal as _;
+            let _ = session.abort_guarded().await;
+            return Err(error);
+        }
+    };
+    match commit_transaction(session).await {
+        CommitOutcome::Committed => Ok(value),
+        CommitOutcome::Retry(error)
+        | CommitOutcome::Failed(error)
+        | CommitOutcome::Unknown(error) => Err(unavailable(error)),
+    }
+}
+
+fn unavailable(error: impl std::fmt::Display) -> CredentialCustodyError {
+    CredentialCustodyError::Unavailable(error.to_string())
 }

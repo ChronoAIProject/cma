@@ -12,6 +12,7 @@ use super::sandbox_mongo::{
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
+use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
@@ -19,6 +20,7 @@ use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
+pub(in crate::store) mod atomic_retire;
 mod channel_reuse;
 mod command_revival;
 mod commit;
@@ -168,7 +170,7 @@ enum Receipt {
         bool,
         Option<Box<super::retirement_stop_wake::RetryWake>>,
     ),
-    SaveWorkspace(SandboxEvent),
+    SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
 
 impl From<TransactionEventError> for ApplyError {
@@ -349,11 +351,13 @@ async fn apply_transaction(
                 event.clone(),
             )
             .await?;
-            if let Some(runtime) = repository_runtime {
+            let retirement = if let Some(runtime) = repository_runtime {
                 repository_failure::settle(store, session, &current, workspace, runtime, event_at)
-                    .await?;
-            }
-            Ok(Receipt::SaveWorkspace(event))
+                    .await?
+            } else {
+                None
+            };
+            Ok(Receipt::SaveWorkspace(event, retirement))
         }
     }
 }
@@ -379,6 +383,7 @@ async fn reconcile(
     transaction: &SandboxTransaction,
     receipt: &Receipt,
     snapshot_time: Timestamp,
+    retirement_wake: &mut Option<RetirementReceipt>,
 ) -> Result<bool, SandboxStoreError> {
     let mut session = store
         .client
@@ -452,7 +457,7 @@ async fn reconcile(
         }
         (
             SandboxTransaction::SaveWorkspaceAndAppend { workspace, .. },
-            Receipt::SaveWorkspace(event),
+            Receipt::SaveWorkspace(event, retirement),
         ) => {
             let stored = store
                 .workspaces
@@ -464,12 +469,42 @@ async fn reconcile(
                 .as_ref()
                 .map(read_workspace)
                 .transpose()?;
-            Ok(
-                crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
-                    && reconcile_event_with_snapshot_session(store, event, &mut session)
-                        .await?
-                        .is_some(),
-            )
+            if !crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
+                || reconcile_event_with_snapshot_session(store, event, &mut session)
+                    .await?
+                    .is_none()
+            {
+                return Ok(false);
+            }
+            let Some(retirement) = retirement else {
+                return Ok(true);
+            };
+            let receipt = retirement.receipt();
+            let filter = doc! {
+                "_id": receipt.sandbox_id.as_str(),
+                "owner": receipt.owner.as_str(),
+                "status": { "$in": ["retiring", "retired"] },
+                "owner_slot_released": true,
+                "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+            };
+            let row = store
+                .sandboxes
+                .find_one(filter)
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            if matches!(
+                repository_failure::qualify_retirement_snapshot(&row, retirement.clone())?,
+                RetirementOutcome::Retired { .. }
+            ) {
+                *retirement_wake = None;
+            }
+            Ok(true)
         }
         _ => Err(SandboxStoreError::Corrupt(
             "transaction receipt kind does not match its command".into(),

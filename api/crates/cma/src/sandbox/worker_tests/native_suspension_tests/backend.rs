@@ -4,10 +4,14 @@ mod recovery;
 mod reopen_fixture;
 mod retained_policy;
 mod retirement;
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use layer3_adapter::{
+    AgentLaunch, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeObservation,
+};
 pub(super) use retirement::RetirementProbePause;
 
 #[derive(Clone)]
@@ -395,6 +399,46 @@ impl HostedBackend for NativeBackend {
         }
         Ok(response)
     }
+
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.record_agent_receiver_mutation(request);
+        if let Some((transport, target)) = self.retirement_mutation(request) {
+            use layer3_adapter::hosted::HostedControlTransport;
+            return transport.exchange_mutation(&target, request).await;
+        }
+        self.inner
+            .exchange_mutation(&self.pod(handle).await?, request)
+            .await
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        worktree_path: &str,
+        settings: HostedAgentOpenSettings,
+        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        self.record_agent_receiver_attachment();
+        self.inner
+            .attach_agent(
+                &self.pod(handle).await?,
+                slot,
+                authority_fence,
+                conversation_id,
+                worktree_path,
+                settings,
+                updates,
+            )
+            .await
+    }
+
     async fn open_agent(
         &self,
         handle: &RuntimeHandle,

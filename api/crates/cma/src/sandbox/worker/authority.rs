@@ -85,34 +85,6 @@ impl SandboxWorker {
             .with_retry_kind(layer2_core::sandbox::work_retry::WorkRetryFailure::Waiting);
             return self.handle_lifecycle_failure(sandbox, waiting, now).await;
         }
-        // Re-read before any retirement side effect, including channel teardown.
-        // Admission requires old-worker exclusion; an existing hold never expires.
-        if sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring
-            || sandbox.lifecycle.retirement_archive.is_some()
-        {
-            let current = self
-                .dependencies
-                .store
-                .get_sandbox(&sandbox.id)
-                .await?
-                .ok_or(SandboxStoreError::NotFound)?;
-            if current.retirement_archive_pending() || current.revision != sandbox.revision {
-                return Err(SandboxStoreError::Conflict);
-            }
-        }
-        if let Some(recovery) = sandbox.work.retirement_credential_recovery {
-            if self.retirement_reauthorization_disabled(&sandbox) {
-                let failure = support::WorkerFailure::new(
-                    "owner_reauthorization_disabled",
-                    "revision-fenced Operations resume is required",
-                    false,
-                );
-                return self.retry_failure(sandbox, failure, now).await;
-            }
-            if recovery.admitted.is_none() {
-                return self.probe_retirement_reauthorization(sandbox, now).await;
-            }
-        }
         // A replacement is funded only after its exact generation and home
         // are durably reserved. Cleanup must remain available without credit.
         if sandbox.runtime.is_some()
@@ -127,31 +99,6 @@ impl SandboxWorker {
                 return self
                     .retry_failure(sandbox, super::support::funding_failure(error), now)
                     .await;
-            }
-        }
-        if matches!(
-            sandbox.work.step,
-            SandboxWorkStep::StopAgents
-                | SandboxWorkStep::RevokeRetirementCredentials
-                | SandboxWorkStep::TeardownRuntime
-                | SandboxWorkStep::MarkRetired
-                | SandboxWorkStep::RetryRetiredRevocations
-                | SandboxWorkStep::WaitForPurge
-                | SandboxWorkStep::Purge
-        ) {
-            match self
-                .dependencies
-                .credentials
-                .retire_channel(&sandbox, self.dependencies.agents.as_ref(), now)
-                .await
-            {
-                Ok(true) => return Ok(()),
-                Ok(false) => {}
-                Err(error) => {
-                    return self
-                        .retry_failure(sandbox, support::credential_failure(error), now)
-                        .await
-                }
             }
         }
         if sandbox.lifecycle.checkpoint_capture.is_some() {
@@ -262,18 +209,11 @@ impl SandboxWorker {
                 SandboxWorkStep::RunLifecycleOperation => {
                     Box::pin(self.run_lifecycle(sandbox, now))
                 }
-                SandboxWorkStep::StopAgents => Box::pin(self.stop_agents(sandbox, now)),
-                SandboxWorkStep::RevokeRetirementCredentials => {
-                    Box::pin(self.revoke_for_retirement(sandbox, now))
+                _ => {
+                    return Err(SandboxStoreError::InvalidTransaction(
+                        "fixture work requires an admitted operation",
+                    ));
                 }
-                SandboxWorkStep::TeardownRuntime => Box::pin(self.teardown(sandbox, now)),
-                SandboxWorkStep::MarkRetired => Box::pin(self.mark_retired(sandbox, now)),
-                SandboxWorkStep::RetryRetiredRevocations => {
-                    Box::pin(self.retry_retired_revoke(sandbox, now))
-                }
-                SandboxWorkStep::WaitForPurge => Box::pin(self.ready_to_purge(sandbox, now)),
-                SandboxWorkStep::Purge => Box::pin(self.purge(sandbox, now)),
-                SandboxWorkStep::None => Box::pin(self.fail_corrupt_claim(sandbox, now)),
             };
         effect.await
     }
@@ -294,14 +234,6 @@ fn can_follow(sandbox: &Sandbox) -> bool {
         ) && sandbox.runtime.is_some())
         || (sandbox.work.step == SandboxWorkStep::RunLifecycleOperation
             && sandbox.lifecycle.operation.is_some())
-        || (sandbox.status == SandboxStatus::Retiring
-            && matches!(
-                sandbox.work.step,
-                SandboxWorkStep::StopAgents
-                    | SandboxWorkStep::RevokeRetirementCredentials
-                    | SandboxWorkStep::TeardownRuntime
-                    | SandboxWorkStep::MarkRetired
-            ))
 }
 
 /// Only enum phase names enter telemetry, never operation authority or credentials.
