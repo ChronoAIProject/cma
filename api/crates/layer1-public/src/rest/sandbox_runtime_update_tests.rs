@@ -165,7 +165,10 @@ async fn owner_runtime_view_distinguishes_desktop_image_selection_at_the_same_di
             assert_eq!(view["current_version_confirmed"], true);
         } else {
             assert_eq!(view["can_update"], false);
-            assert_eq!(view["blocked_reason"], "This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.");
+            assert_eq!(
+                view["blocked_reason"],
+                "Managed runtime updates require a managed Sandbox image."
+            );
         }
     }
 }
@@ -253,10 +256,7 @@ async fn runtime_update_detail_projection_is_optional_without_feature_and_hides_
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        result["runtime_update"]["schedule"],
-        json!({"timezone":"Asia/Singapore","local_time":"02:00"})
-    );
+    assert!(result["runtime_update"].get("schedule").is_none());
     assert!(result["runtime_update"].get("requested_at").is_none());
     let unconfigured = update_fixture(false).await;
     let (_, result) = json_response(
