@@ -183,10 +183,7 @@ fn optional_reading_shapes_distinguish_absent_context_from_unreported_resources(
     })
     .unwrap();
     assert!(usage.get("context_window").is_none());
-    assert_eq!(
-        usage.get("cached_input_tokens"),
-        Some(&serde_json::Value::Null)
-    );
+    assert!(usage.get("cached_input_tokens").is_none());
 
     let resources = serde_json::to_value(AgentResourcesView {
         agent_id: "agt_shape".into(),

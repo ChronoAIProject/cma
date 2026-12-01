@@ -26,7 +26,8 @@ impl AgentRuntimeMetadataView {
 pub(crate) struct AgentTurnUsageView {
     turn_sequence: u64,
     input_tokens: u64,
-    /// Subset of input tokens served from cache. Null when the split is unknown.
+    /// Subset of input tokens served from cache. Omitted when the split is unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
     cached_input_tokens: Option<u64>,
     output_tokens: u64,
 }

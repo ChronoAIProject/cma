@@ -509,9 +509,9 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `GET /api/v1/agents/{id}/resources` | - | - | 200 AgentResourcesView |
 | `GET /api/v1/agents/{id}/usage` | - | - | 200 AgentUsageView |
 
-Agent usage includes nullable `cached_input_tokens` on the lifetime and
+Agent usage includes optional `cached_input_tokens` on the lifetime and
 current-turn views. A number counts the cached subset of `input_tokens`.
-Uncached input is the difference. Null or omission means the split is unknown.
+Uncached input is the difference. Omission means the split is unknown.
 
 ### Ag-ui
 
