@@ -9,20 +9,30 @@ async fn legacy_missing_reservation_requires_independent_provider_request_and_qu
     for provider in [2, 3] {
         let (f, mut snapshot, _, now) = nonexecuting_recovery_tests::stalled(Some(provider)).await;
         let stamp = rfc3339_at(now);
-        let fence = snapshot
-            .sandbox
-            .work
-            .claim(
-                "old-worker".into(),
-                &stamp,
-                rfc3339_at(now + Duration::from_secs(60)),
+        let sandbox = &mut snapshot.sandbox;
+        let prior = sandbox.in_flight_operation().unwrap();
+        assert_eq!(prior.op_kind, MajorOpKind::ReviveSandbox);
+        assert_eq!(prior.phase, OpExecPhase::Executing);
+        // Reproduce a historical failure that lost its reservation and operation.
+        sandbox.hydrate_operation_lease(None);
+        sandbox.lifecycle.runtime_provision = None;
+        sandbox.lifecycle.failed_provision = None;
+        sandbox.lifecycle.home_recovery = None;
+        sandbox.lifecycle.paused_notice = None;
+        sandbox.lifecycle.next_authority = sandbox.lifecycle.next_authority.max(2);
+        sandbox.work.settle(stamp.clone());
+        sandbox
+            .transition(
+                SandboxStatus::Failed,
+                stamp,
+                Some(layer2_core::sandbox::TypedFailure {
+                    class: "provisioning_failed".into(),
+                    detail: "legacy startup failed".into(),
+                }),
             )
             .unwrap();
-        snapshot
-            .sandbox
-            .fail_lifecycle("legacy startup failed".into(), "old-worker", fence, stamp)
-            .unwrap();
-        snapshot.sandbox.lifecycle.failed_provision = None;
+        sandbox.validate().unwrap();
+        assert!(sandbox.legacy_unpublished_allocation());
         let verifier = crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
             f.adapter(TARGET),
             "test".into(),
@@ -61,13 +71,7 @@ async fn reserved_provider_generation_recovers_same_home_after_lost_suspend_and_
     assert_eq!(reservation.generation, 2);
     assert_eq!(
         reservation.operation_id,
-        original
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority()
-            .operation_id
+        original.in_flight_operation().unwrap().op_id
     );
     let verifier = crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
         f.adapter(TARGET),
