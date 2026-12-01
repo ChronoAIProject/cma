@@ -1,8 +1,9 @@
 use super::tests::{close, Fixture};
 use super::*;
 use crate::ledger_storage::fault_vfs::{Event, Vfs};
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::Status;
-use layer3_adapter::{wire::AgentCloseReceipt, AgentSlot};
+use layer3_adapter::AgentSlot;
 
 async fn open(fixture: &Fixture, vfs: &Vfs, create: bool) -> Ledger {
     let storage = Storage::open_fault_vfs(fixture.database(), create, 32_768, vfs.name())
@@ -20,8 +21,8 @@ async fn open(fixture: &Fixture, vfs: &Vfs, create: bool) -> Ledger {
         guard: None,
     }
 }
-fn receipt() -> AgentCloseReceipt {
-    AgentCloseReceipt {
+fn receipt() -> HistoricalAgentRemoval {
+    HistoricalAgentRemoval {
         operation_id: close().operation_id,
         request_sha256: close().request_sha256,
         agent_id: AgentSlot::new("agent"),
@@ -134,7 +135,10 @@ async fn full_and_sync_failures_at_each_transaction_boundary_hold_and_reopen_ato
                     ledger.finish(terminal.unwrap()).await.unwrap();
                 }
                 let replay = ledger.begin(close()).await.unwrap().record;
-                assert_eq!(replay.receipt::<AgentCloseReceipt>().unwrap(), receipt());
+                assert_eq!(
+                    replay.receipt::<HistoricalAgentRemoval>().unwrap(),
+                    receipt()
+                );
                 assert_eq!(ledger.snapshot().await.unwrap().terminal, 1);
             }
             ledger.close().await.unwrap();
@@ -169,7 +173,7 @@ async fn directory_sync_failure_after_unlink_never_becomes_an_acknowledged_termi
             .await
             .unwrap()
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap(),
         receipt()
     );
@@ -213,7 +217,10 @@ async fn extra_survives_namespace_loss_while_full_control_loses_acknowledged_rec
         let record = ledger.begin(close()).await.unwrap().record;
         let snapshot = ledger.snapshot().await.unwrap();
         if extra {
-            assert_eq!(record.receipt::<AgentCloseReceipt>().unwrap(), receipt());
+            assert_eq!(
+                record.receipt::<HistoricalAgentRemoval>().unwrap(),
+                receipt()
+            );
             assert_eq!((snapshot.terminal, snapshot.pending), (1, 0));
         } else {
             assert_eq!(record.status(), Status::Started);
@@ -258,7 +265,7 @@ async fn failed_extra_barrier_then_namespace_loss_recovers_started_without_repea
             .await
             .unwrap()
             .record
-            .receipt::<AgentCloseReceipt>()
+            .receipt::<HistoricalAgentRemoval>()
             .unwrap(),
         receipt()
     );
