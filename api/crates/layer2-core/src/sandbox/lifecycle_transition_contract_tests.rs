@@ -242,7 +242,7 @@ async fn workspace_renewal_rejects_expired_and_replaced_claims_without_mutation(
     unclaimed.status = W::Preparing;
     unclaimed.ready_at = None;
     unclaimed.resolved_commit = None;
-    unclaimed.work = WorkspaceWorkState::pending(CLAIM_AT.into());
+    unclaimed.work = WorkspaceWorkState::new(CLAIM_AT.into());
     store.create_workspace(unclaimed.clone()).await.unwrap();
 
     assert_eq!(
