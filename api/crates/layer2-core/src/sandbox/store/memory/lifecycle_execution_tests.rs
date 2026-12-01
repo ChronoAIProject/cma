@@ -28,8 +28,8 @@ async fn pause_fences_inflight_checkpoint_publication_and_preserves_export_clean
     let (store, claimed, _) = export_fixture().await;
     let mutation = checkpoint_mutation(&claimed);
     let mut pausing = claimed.clone();
-    pausing.begin_pause(NOW.into(), None).unwrap();
-    pausing.hydrate_operation_lease(Some(operation(&claimed, MajorOpKind::PauseSandbox)));
+    let lease = operation(&claimed, MajorOpKind::PauseSandbox);
+    pausing.begin_pause(NOW.into(), None, lease).unwrap();
     store
         .lock()
         .sandboxes
@@ -417,8 +417,8 @@ fn operation(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
 async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
     let store = InMemorySandboxStore::default();
     let mut value = active();
-    value.begin_pause(NOW.into(), None).unwrap();
-    value.hydrate_operation_lease(Some(operation(&value, MajorOpKind::PauseSandbox)));
+    let lease = operation(&value, MajorOpKind::PauseSandbox);
+    value.begin_pause(NOW.into(), None, lease).unwrap();
     let agents = seed_agents(&store).await;
     store
         .lock()

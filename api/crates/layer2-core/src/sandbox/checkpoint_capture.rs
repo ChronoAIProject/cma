@@ -136,7 +136,11 @@ impl Sandbox {
         }
         let mut expected = self.clone();
         if next.status == SandboxStatus::Retiring
-            && expected.begin_retirement(next.updated_at.clone()).is_ok()
+            && next.in_flight_operation().is_some_and(|lease| {
+                expected
+                    .begin_retirement(next.updated_at.clone(), lease.clone())
+                    .is_ok()
+            })
             && expected == *next
         {
             return Ok(());

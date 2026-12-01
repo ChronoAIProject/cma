@@ -1,7 +1,9 @@
 use super::agent_lifecycle::startup::stage_startup;
 use super::*;
 use crate::sandbox::store::{AgentAdmission, AgentAdmissionResult, AgentAdmissionStore};
-use crate::sandbox::{AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus};
+use crate::sandbox::{
+    AgentOrigin, SandboxEventKind, SandboxReviveCause, SandboxStatus, WorkspaceStatus,
+};
 
 #[async_trait]
 impl AgentAdmissionStore for InMemorySandboxStore {
@@ -272,11 +274,14 @@ impl InMemorySandboxStore {
             | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
             AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
         };
+        let revive_lease = (next_sandbox.status == SandboxStatus::Paused)
+            .then(|| super::retained_reopen::revive_lease(&next_sandbox))
+            .transpose()?;
         let revival = admission.record_parent_admission(
             &mut next_sandbox,
             &workspace,
             cause,
-            self.managed_runtime_version().as_deref(),
+            revive_lease,
         )?;
         candidate
             .sandboxes
