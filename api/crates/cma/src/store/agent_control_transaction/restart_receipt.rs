@@ -180,6 +180,8 @@ pub(super) fn decode_recorded_open(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::agent_log_segments::mongo_tests::fixtures;
+    use layer3_adapter::{AgentProcessAction, AgentSlot, RuntimeOptions};
     use std::time::{Duration, SystemTime};
 
     #[test]
@@ -228,5 +230,54 @@ mod tests {
         assert!(accepted.source.is_none());
         row.insert("fingerprint", binary(vec![0x34; 32]));
         assert_eq!(decode(&claim, &row), Err(AgentControlStoreError::Conflict));
+    }
+
+    #[test]
+    fn numbered_open_keeps_its_original_identity_after_the_receiver_cutover() {
+        let agent = fixtures::agent();
+        let retained = AgentRuntimeLineage {
+            sandbox_id: agent.sandbox_id.clone(),
+            generation: 3,
+            home_identity: "a".repeat(43),
+            boot_id: "b".repeat(32),
+        };
+        let open = AgentOpenRequest::new(
+            AgentProcessAction::Open.operation_id(agent.id.as_str(), 2),
+            RuntimeOptions {
+                slot: AgentSlot::new(agent.id.as_str()),
+                working_directory: "/home/cma/project/.worktrees/fixture".into(),
+                home_directory: "/home/cma/.cma/agents/fixture/home".into(),
+                ..RuntimeOptions::default()
+            },
+            Some("retained-conversation".into()),
+        );
+        let mut historical = mongodb::bson::serialize_to_document(&open).unwrap();
+        historical.insert(
+            "restart_runtime",
+            doc! {
+                "runtime": {
+                    "sandbox_id": agent.sandbox_id.as_str(),
+                    "generation": 3_i64,
+                    "home_identity": &retained.home_identity,
+                },
+                "boot_id": &retained.boot_id,
+            },
+        );
+        let decoded =
+            decode_recorded_open(&Bson::Document(historical.clone()), &agent, Some(&retained))
+                .unwrap();
+        assert_eq!(decoded, open);
+        assert_eq!(
+            AgentProcessAction::Open.incarnation(agent.id.as_str(), &decoded.operation_id),
+            Some(2)
+        );
+
+        historical
+            .get_document_mut("restart_runtime")
+            .unwrap()
+            .insert("boot_id", "c".repeat(32));
+        assert!(
+            decode_recorded_open(&Bson::Document(historical), &agent, Some(&retained)).is_err()
+        );
     }
 }
