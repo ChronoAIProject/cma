@@ -343,7 +343,7 @@ fn restart_matches(
         && dispatch.payload_sha256 == expected.request_sha256
         && content_digest(&dispatch.payload).map_err(corrupt)? == expected.request_sha256
         && dispatch.payload.agent.agent_id.as_str() == agent.id.as_str()
-        && Some(dispatch.payload.agent.conversation_id.as_str()) == expected.conversation_id
+        && Some(dispatch.payload.agent.conversation_id.0.as_ref()) == expected.conversation_id
         && agent.conversation.conversation_id.as_deref() == expected.conversation_id
         && dispatch.attachment.operation_id == expected.effect_id
         && dispatch.attachment.resume_conversation.as_deref() == expected.conversation_id
@@ -369,7 +369,7 @@ fn restart_finality(
         && reply.authority_fence == expected.write_fence
         && reply.receipt.rt_op_id == expected.effect_id
         && reply.receipt.reopened.agent_id.as_str() == agent.id.as_str()
-        && Some(reply.receipt.reopened.conversation_id.as_str()) == expected.conversation_id)
+        && Some(reply.receipt.reopened.conversation_id.0.as_ref()) == expected.conversation_id)
 }
 
 fn field<T: DeserializeOwned>(
