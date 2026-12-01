@@ -3,6 +3,7 @@ use crate::ingress_budget::{AdmittedError, AdmittedOperation, IngressOwnershipPo
 use crate::wire::v4;
 use crate::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use crate::{AdapterError, ConversationChannel, ConversationUpdate, RuntimeHandle};
+use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 
 /// Identity from the accepted mutation receipt for one retained conversation.
@@ -19,7 +20,8 @@ pub struct HostedAttachmentIdentity {
 
 struct AttachmentContext {
     identity: HostedAttachmentIdentity,
-    observed_stream: Option<std::sync::Arc<std::sync::OnceLock<uuid::Uuid>>>,
+    observed_stream: Option<Arc<OnceLock<uuid::Uuid>>>,
+    first_retained: Arc<OnceLock<u64>>,
 }
 
 tokio::task_local! {
@@ -36,6 +38,7 @@ pub async fn with_hosted_attachment_identity<F: std::future::Future>(
             AttachmentContext {
                 identity,
                 observed_stream: None,
+                first_retained: Arc::default(),
             },
             attachment,
         )
@@ -44,7 +47,7 @@ pub async fn with_hosted_attachment_identity<F: std::future::Future>(
 
 pub(super) async fn observe_attachment_stream<F: std::future::Future>(
     identity: HostedAttachmentIdentity,
-    observed_stream: std::sync::Arc<std::sync::OnceLock<uuid::Uuid>>,
+    observed_stream: Arc<OnceLock<uuid::Uuid>>,
     attachment: F,
 ) -> F::Output {
     ATTACHMENT_CONTEXT
@@ -52,6 +55,7 @@ pub(super) async fn observe_attachment_stream<F: std::future::Future>(
             AttachmentContext {
                 identity,
                 observed_stream: Some(observed_stream),
+                first_retained: Arc::default(),
             },
             attachment,
         )
@@ -64,12 +68,63 @@ pub(super) fn current_attachment_identity() -> Option<HostedAttachmentIdentity> 
         .ok()
 }
 
-pub(super) fn remember_attachment_stream(stream: uuid::Uuid) {
-    let _ = ATTACHMENT_CONTEXT.try_with(|context| {
+fn remember_attachment_boundary(stream: uuid::Uuid, first_cursor: u64) -> crate::Result<()> {
+    ATTACHMENT_CONTEXT.with(|context| {
         if let Some(observed) = &context.observed_stream {
-            let _ = observed.set(stream);
+            if *observed.get_or_init(|| stream) != stream {
+                return Err(AdapterError::Rejected(
+                    "runtime Ready changed the pinned output stream".into(),
+                ));
+            }
         }
-    });
+        context.first_retained.set(first_cursor).map_err(|_| {
+            AdapterError::Rejected("retained output boundary was declared twice".into())
+        })
+    })
+}
+
+pub(super) fn check_retained_socket(
+    socket: super::acp::Socket,
+    retained_lane: u8,
+) -> super::acp::Socket {
+    use futures_util::StreamExt as _;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let Ok(first_cursor) =
+        ATTACHMENT_CONTEXT.try_with(|context| Arc::clone(&context.first_retained))
+    else {
+        return socket;
+    };
+    let mut first = true;
+    // Guard the cursor from Ready before any payload can produce an ACK.
+    Box::new(socket.map(move |frame| {
+        if let Ok(Message::Binary(bytes)) = &frame {
+            if first && bytes.first() == Some(&retained_lane) {
+                check_first_retained_frame(bytes, first_cursor.get().copied())?;
+                first = false;
+            }
+        }
+        frame
+    }))
+}
+
+fn check_first_retained_frame(
+    bytes: &[u8],
+    expected: Option<u64>,
+) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+    let cursor = bytes
+        .get(17..25)
+        .and_then(|cursor| cursor.try_into().ok())
+        .map(u64::from_be_bytes);
+    if expected.is_none() || cursor != expected {
+        return Err(tokio_tungstenite::tungstenite::Error::Io(
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "first retained output cursor differs from Ready",
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Contract-4 operations sent to an authenticated runtime.
@@ -363,4 +418,92 @@ pub trait HostedControlTransport: Send + Sync {
     }
 
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()>;
+}
+
+pub(super) fn validate_attachment_ready(
+    declaration: tokio_tungstenite::tungstenite::Message,
+    validate_ready: impl FnOnce(
+        tokio_tungstenite::tungstenite::Message,
+    ) -> crate::Result<Option<uuid::Uuid>>,
+) -> crate::Result<Option<uuid::Uuid>> {
+    let boundary = current_attachment_identity()
+        .map(|identity| validated_retained_boundary(&declaration, identity.stream_id))
+        .transpose()?;
+    let stream = validate_ready(declaration)?;
+    if let Some((confirmed_stream, first_cursor)) = boundary {
+        if stream != Some(confirmed_stream) {
+            return Err(AdapterError::Rejected(
+                "runtime Ready changed the retained output stream".into(),
+            ));
+        }
+        remember_attachment_boundary(confirmed_stream, first_cursor)?;
+    }
+    Ok(stream)
+}
+
+pub(super) fn validated_retained_boundary(
+    declaration: &tokio_tungstenite::tungstenite::Message,
+    expected_stream: Option<uuid::Uuid>,
+) -> crate::Result<(uuid::Uuid, u64)> {
+    use crate::agent_capacity_recovery::RetainedOutputBoundary;
+    use tokio_tungstenite::tungstenite::Message;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ReadyEvidence {
+        reattached_output: RetainedOutputEvidence,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct RetainedOutputEvidence {
+        boundary: RetainedOutputBoundary,
+        acknowledged_payload_sha256: Option<String>,
+    }
+
+    let invalid =
+        || AdapterError::Rejected("runtime Ready has invalid retained output evidence".into());
+    let Message::Text(text) = declaration else {
+        return Err(invalid());
+    };
+    if text.len() > 4096 {
+        return Err(invalid());
+    }
+    let ready: ReadyEvidence = serde_json::from_str(text).map_err(|_| invalid())?;
+    let evidence = ready.reattached_output;
+    let boundary = evidence.boundary;
+    let stream = uuid::Uuid::parse_str(&boundary.stream_id).map_err(|_| invalid())?;
+    let valid_digest = match boundary.acknowledged_through {
+        0 => evidence.acknowledged_payload_sha256.is_none(),
+        _ => evidence
+            .acknowledged_payload_sha256
+            .as_deref()
+            .is_some_and(super::reply::valid_sha256),
+    };
+    if stream.is_nil()
+        || expected_stream.is_some_and(|expected| expected != stream)
+        || boundary.acknowledged_through.checked_add(1) != Some(boundary.first_retained)
+        || boundary.acknowledged_through > boundary.observed_through
+        || !valid_digest
+    {
+        return Err(invalid());
+    }
+    Ok((stream, boundary.first_retained))
+}
+
+#[cfg(test)]
+mod retained_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn first_retained_output_must_match_ready() {
+        let mut frame = vec![0x04];
+        frame.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());
+        frame.extend_from_slice(&3u64.to_be_bytes());
+
+        assert!(check_first_retained_frame(&frame, Some(3)).is_ok());
+        assert!(check_first_retained_frame(&frame, Some(2)).is_err());
+        assert!(check_first_retained_frame(&frame[..24], Some(3)).is_err());
+        assert!(check_first_retained_frame(&frame, None).is_err());
+    }
 }

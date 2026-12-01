@@ -123,3 +123,35 @@ fn conversation_for_receipt_encodes_the_exact_identity_and_stream() {
         expected.map(|(key, value)| (key.to_owned(), value))
     );
 }
+
+#[test]
+fn ready_retained_boundary_checks_the_pinned_stream_and_contiguous_cursor() {
+    use crate::hosted::hosted_control_transport::validated_retained_boundary;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let stream = uuid::Uuid::from_u128(1);
+    let mut ready = serde_json::json!({
+        "reattachedOutput": {
+            "boundary": {
+                "stream_id": stream,
+                "acknowledged_through": 2,
+                "first_retained": 3,
+                "observed_through": 3,
+            },
+            "acknowledgedPayloadSha256": "b".repeat(64),
+        }
+    });
+    let declaration = |value: &serde_json::Value| Message::Text(value.to_string());
+    assert_eq!(
+        validated_retained_boundary(&declaration(&ready), Some(stream)).unwrap(),
+        (stream, 3)
+    );
+    assert!(
+        validated_retained_boundary(&declaration(&ready), Some(uuid::Uuid::from_u128(2))).is_err()
+    );
+    ready["reattachedOutput"]["boundary"]["first_retained"] = 4.into();
+    assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
+    ready["reattachedOutput"]["boundary"]["first_retained"] = 3.into();
+    ready["reattachedOutput"]["acknowledgedPayloadSha256"] = serde_json::Value::Null;
+    assert!(validated_retained_boundary(&declaration(&ready), Some(stream)).is_err());
+}

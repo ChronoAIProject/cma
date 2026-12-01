@@ -315,56 +315,12 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 "invalid retained attachment authority".into(),
             ));
         }
-        use super::super::hosted_control_transport::{
-            current_attachment_identity, observe_attachment_stream,
-        };
+        use super::super::hosted_control_transport::observe_attachment_stream;
 
         let key = (handle.clone(), slot.clone());
-        let (cached_identity, pinned_stream) = self
-            .state
-            .lock()
-            .await
-            .attachment_receipts
-            .get(&key)
-            .filter(|cached| cached.identity.conversation_id.0.as_ref() == conversation_id)
-            .map(|cached| (Some(cached.identity.clone()), Some(cached.stream.clone())))
-            .unwrap_or_default();
-        let mut identity = current_attachment_identity().or(cached_identity);
-        if let Some(identity) = &mut identity {
-            if let Some(stream) = pinned_stream
-                .as_ref()
-                .and_then(|stream| stream.get().copied())
-            {
-                if identity
-                    .stream_id
-                    .is_some_and(|expected| expected != stream)
-                {
-                    return Err(AdapterError::Rejected(
-                        "attachment changed the pinned output stream".into(),
-                    ));
-                }
-                identity.stream_id = Some(stream);
-            }
-        }
-        if let Some(identity) = &identity {
-            if &identity.runtime != handle
-                || &identity.slot != slot
-                || identity.authority_fence == 0
-                || identity.authority_fence > authority_fence
-                || identity.conversation_id.0.as_ref() != conversation_id
-                || identity.boot_id.len() != 32
-                || !identity
-                    .boot_id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-                || !super::super::reply::valid_sha256(&identity.rt_op_id)
-                || identity.stream_id.is_some_and(|stream| stream.is_nil())
-            {
-                return Err(AdapterError::Rejected(
-                    "attachment differs from the accepted runtime receipt".into(),
-                ));
-            }
-        }
+        let (identity, pinned_stream) = self
+            .attachment_identity(&key, authority_fence, conversation_id)
+            .await?;
         let epochs = self.open_epochs(&key).await;
         let endpoint = self.endpoint(handle).await?;
         let ownership = self.receiver_lease(&endpoint).await?;
