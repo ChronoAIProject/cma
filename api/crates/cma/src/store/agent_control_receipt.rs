@@ -1,5 +1,6 @@
 //! Durable identity for one Mongo agent-control invocation.
 
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStoreError, AgentControlTarget, AgentDeleteRequest,
     AgentStopRequest,
@@ -16,9 +17,16 @@ pub(super) const STOP_RECEIPT_FIELD: &str = "control_stop_receipt";
 pub(super) const DELETE_RECEIPT_FIELD: &str = "control_delete_receipt";
 const CONTROL_OPERATION_PREFIX: &str = "ctl_";
 
+mod owner_stop;
+pub(super) use owner_stop::{observe_owner_stop_receipt, read_owner_stop_acknowledgement};
+
 #[path = "agent_restart_control_predecessor.rs"]
 mod restart;
 pub(super) use restart::{restore_owner_stop, FIELD as RESTART_PREDECESSOR_FIELD};
+
+pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
+    read_owner_stop_acknowledgement(row, agent).is_ok_and(|receipt| receipt.is_some())
+}
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -130,12 +138,21 @@ impl ControlOperation {
     }
 
     pub(super) fn new(request: ControlRequest) -> Self {
+        let target = request.target();
+        let route = match &request {
+            ControlRequest::Stop(request) => format!("agent-stop-{}", request.reason.as_str()),
+            ControlRequest::Delete(_) => "agent-delete".to_owned(),
+        };
+        // The exact target revision is the admission identity for these
+        // controls. Retrying it keeps the command and receipt identity stable.
+        let key = DeterministicKeyTree::ingress_scope_key(
+            target.owner.as_str(),
+            &route,
+            &format!("{}:{}", target.agent_id, target.expected_revision),
+        );
         Self {
             request,
-            operation_id: format!(
-                "{CONTROL_OPERATION_PREFIX}{}",
-                uuid::Uuid::new_v4().simple()
-            ),
+            operation_id: format!("{CONTROL_OPERATION_PREFIX}{key}"),
         }
     }
 
@@ -239,10 +256,15 @@ pub(super) fn consume_restart_predecessor(
     let ControlRequest::Stop(request) = &stop.request else {
         return Err(AgentControlStoreError::Conflict);
     };
+    let source = acceptance
+        .source
+        .as_ref()
+        .ok_or(AgentControlStoreError::Conflict)?;
     if request.reason != layer2_core::sandbox::AgentStopReason::Owner
         || receipts.delete.is_some()
+        || source.stop.operation_id != stop.operation_id
         || layer2_core::seconds_from_rfc3339(&request.requested_at).is_none_or(|requested_at| {
-            layer2_core::seconds_from_rfc3339(&acceptance.source.predecessor_close.completed_at)
+            layer2_core::seconds_from_rfc3339(&source.stop.completed_at)
                 .is_none_or(|closed_at| closed_at < requested_at)
         })
     {
@@ -289,48 +311,6 @@ pub(super) fn read_control_receipts(
         return Err(corrupt("stored agent control receipts are out of order"));
     }
     Ok(StoredControlReceipts { stop, delete })
-}
-
-pub(super) async fn observe_owner_stop_receipt(
-    store: &super::sandbox_mongo::MongoSandboxStore,
-    agent: &Agent,
-) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
-    use layer2_core::sandbox::store::SandboxStoreError;
-    use mongodb::bson::doc;
-
-    let revision = super::sandbox_mongo::signed(agent.revision, "owner Stop revision")
-        .map_err(SandboxStoreError::Corrupt)?;
-    let row = store
-        .agents
-        .find_one(doc! {"_id": agent.id.as_str(), "revision": revision})
-        .projection(doc! {(STOP_RECEIPT_FIELD): 1})
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    Ok(row
-        .as_ref()
-        .is_some_and(|row| has_owner_stop_receipt(row, agent)))
-}
-
-pub(super) fn has_owner_stop_receipt(row: &Document, agent: &Agent) -> bool {
-    let Ok(StoredControlReceipts {
-        stop: Some(receipt),
-        ..
-    }) = read_control_receipts(row, agent)
-    else {
-        return false;
-    };
-    let ControlRequest::Stop(request) = receipt.request else {
-        return false;
-    };
-    let Some(requested) = layer2_core::seconds_from_rfc3339(&request.requested_at) else {
-        return false;
-    };
-    request.reason == layer2_core::sandbox::AgentStopReason::Owner
-        && agent.work.receipts.iter().any(|close| {
-            close.step == layer2_core::sandbox::AgentWorkStep::CloseProcess
-                && layer2_core::seconds_from_rfc3339(&close.completed_at)
-                    .is_some_and(|completed| completed >= requested)
-        })
 }
 
 fn receipt_belongs_to_agent(receipt: &ControlReceipt, agent: &Agent) -> bool {
@@ -392,7 +372,7 @@ fn operation_id_is_valid(value: &str) -> bool {
     value
         .strip_prefix(CONTROL_OPERATION_PREFIX)
         .is_some_and(|suffix| {
-            suffix.len() == 32
+            matches!(suffix.len(), 32 | 64)
                 && suffix
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -444,4 +424,39 @@ fn delete_workflow_descendant(current: &Agent, scheduled_from: AgentStatus) -> b
 
 fn corrupt(detail: &str) -> AgentControlStoreError {
     AgentControlStoreError::Corrupt(detail.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_identity_is_reused_for_exact_revision_and_retains_historical_ids() {
+        let target = AgentControlTarget {
+            agent_id: layer2_core::AgentId("agent-test".into()),
+            worktree_id: layer2_core::WorktreeId("worktree-test".into()),
+            workspace_id: layer2_core::WorkspaceId("workspace-test".into()),
+            sandbox_id: layer2_core::SandboxId("sandbox-test".into()),
+            owner: layer2_core::SubjectId::new("test-owner"),
+            expected_status: AgentStatus::Stopped,
+            expected_revision: 10,
+        };
+        let mut delete = AgentDeleteRequest {
+            target,
+            requested_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let first = ControlOperation::new(ControlRequest::Delete(delete.clone()));
+        delete.requested_at = "2026-01-01T00:00:01Z".into();
+        let retried = ControlOperation::new(ControlRequest::Delete(delete.clone()));
+        assert_eq!(first.id(), retried.id());
+        delete.target.expected_revision += 1;
+        let successor = ControlOperation::new(ControlRequest::Delete(delete.clone()));
+        assert_ne!(first.id(), successor.id());
+        let request = ControlRequest::Delete(delete);
+        assert!(ControlOperation::restore(request.clone(), first.id().into()).is_ok());
+        assert!(
+            ControlOperation::restore(request.clone(), format!("ctl_{}", "a".repeat(32))).is_ok()
+        );
+        assert!(ControlOperation::restore(request, format!("ctl_{}", "g".repeat(64))).is_err());
+    }
 }

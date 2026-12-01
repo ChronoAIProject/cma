@@ -190,10 +190,13 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
     let successor = worker_with_config(&h, first.clone(), config("successor"));
     let takeover = stamp_time(&lease.expires_at);
     assert!(successor.run_one(&created.id, takeover).await.unwrap());
-    let installing = h.stored(&created.id).await;
-    assert_eq!(installing.status, SandboxStatus::Installing);
-    assert_eq!(installing.lifecycle.home.as_ref(), Some(home));
-    assert!(installing.work.next_fence > original.work.next_fence);
+    let recovered = h.stored(&created.id).await;
+    assert_eq!(recovered.lifecycle.home.as_ref(), Some(home));
+    assert_eq!(
+        recovered.runtime.as_ref().unwrap().runtime_id,
+        runtimes[0].handle.as_str()
+    );
+    assert!(recovered.work.next_fence > original.work.next_fence);
     let stale = worker_with_config(&h, first, config("first"));
     assert_eq!(
         stale.run_renewable_claim_for_test(original, takeover).await,
@@ -201,16 +204,16 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
     );
     let mut now = takeover;
     for _ in 0..5 {
-        now += Duration::from_secs(1);
-        successor.run_one(&created.id, now).await.unwrap();
         if h.stored(&created.id).await.status == SandboxStatus::Active {
             break;
         }
+        now += Duration::from_secs(1);
+        successor.run_one(&created.id, now).await.unwrap();
     }
     let active = h.stored(&created.id).await;
     assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.lifecycle.home, installing.lifecycle.home);
-    assert_eq!(active.runtime, installing.runtime);
+    assert_eq!(active.lifecycle.home, recovered.lifecycle.home);
+    assert_eq!(active.runtime, recovered.runtime);
     assert_eq!(h.backend.inventory().await.unwrap(), runtimes);
 }
 
