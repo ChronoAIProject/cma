@@ -75,8 +75,11 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                 WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
                 _ => SandboxReviveCause::WorkspaceCreation,
             };
+            let revive_lease = (sandbox.status == SandboxStatus::Paused)
+                .then(|| super::super::retained_reopen::revive_lease(sandbox))
+                .transpose()?;
             let event = next_sandbox
-                .record_creation_admission(cause, admission.event_at.clone())
+                .record_creation_admission(cause, admission.event_at.clone(), revive_lease)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             candidate
                 .sandboxes
