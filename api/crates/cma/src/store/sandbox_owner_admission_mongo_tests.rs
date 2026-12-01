@@ -90,6 +90,16 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
         SandboxLifecycleResult::observe(&retained, Some(NOW), std::time::SystemTime::now(), true)
             .unwrap();
     assert_eq!(lifecycle.owner_slot_released, Some(release_expected));
+    if release_expected {
+        assert_eq!(
+            left.sandboxes
+                .update_one(doc! {"_id": "sbx_outgoing_0"}, retirement_slot_release(),)
+                .await
+                .unwrap()
+                .modified_count,
+            1,
+        );
+    }
 
     let owner = SubjectId::new("owner");
     let snapshot = right.owner_capacity(&owner).await.unwrap();
@@ -120,6 +130,94 @@ async fn exercise_retirement_admission(debt: RetirementDebt) {
         2 - usize::from(release_expected),
     );
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn retirement_reuses_scalar_slot_release_before_external_settlement() {
+    use layer2_core::sandbox::SandboxStatus;
+
+    let (client, name) = database("owner_unsettled_retirement_slot").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let id = "sbx_outgoing_unsettled";
+    let SandboxAdmissionResult::Created(mut parent) = store
+        .admit_sandbox(admission(id, "launch-outgoing", 1))
+        .await
+        .unwrap()
+    else {
+        panic!("expected new Sandbox");
+    };
+    let previous = parent.revision;
+    parent.begin_retirement(NOW.into()).unwrap();
+    parent
+        .credential
+        .queue_revoke("fixture-key".into(), NOW.into());
+    assert!(!parent.retirement_released_owner_slot());
+    store.save_sandbox(previous, parent).await.unwrap();
+
+    let owner = SubjectId::new("owner");
+    let release = doc! {"$set": {"owner_slot_released": [true]}};
+    store
+        .sandboxes
+        .update_one(doc! {"_id": id}, release)
+        .await
+        .unwrap();
+    let snapshot = store.owner_capacity(&owner).await.unwrap();
+    assert_eq!(snapshot.counts, [(SandboxStatus::Retiring, 1)]);
+    assert_eq!(snapshot.retiring_released, 0);
+    assert!(matches!(
+        store
+            .admit_sandbox(admission("sbx_replacement", "launch-replacement", 1))
+            .await,
+        Err(SandboxStoreError::LimitReached { usage, .. })
+            if usage.retiring_charged == 1 && usage.retiring_released == 0
+    ));
+
+    store
+        .sandboxes
+        .update_one(doc! {"_id": id}, retirement_slot_release())
+        .await
+        .unwrap();
+    let snapshot = store.owner_capacity(&owner).await.unwrap();
+    assert!(snapshot.counts.is_empty());
+    assert_eq!(snapshot.retiring_released, 1);
+    assert!(matches!(
+        store
+            .admit_sandbox(admission("sbx_replacement", "launch-replacement", 1))
+            .await,
+        Ok(SandboxAdmissionResult::Created(_))
+    ));
+    let released = store
+        .sandboxes
+        .find_one(doc! {"_id": id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        released
+            .get_document("quota_release_acknowledgement")
+            .unwrap(),
+        &doc! {"origin_fence": 1_i64, "op_id": "fixture-retire"}
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+fn retirement_slot_release() -> mongodb::bson::Document {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-retire".into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    doc! {"$set": {
+        "owner_slot_released": true,
+        "owner_slot_release_origin": {"op_id": &lease.op_id, "op_fence": 1_i64},
+        "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+    }}
 }
 
 #[tokio::test]
