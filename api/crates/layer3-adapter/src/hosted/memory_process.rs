@@ -13,7 +13,7 @@ pub(super) fn open(
     request: &OpenAgentCompletePayload,
     fence: u64,
 ) -> crate::Result<OpenAgentCompleteReceipt> {
-    super::state::require_credential(runtime)?;
+    super::state::require_preparation(runtime)?;
     let resources =
         super::mutations::plan_resources(runtime, &request.resources, &request.rt_op_id)?;
     let conversation_name = format!(
