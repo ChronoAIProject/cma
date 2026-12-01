@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::SandboxAutoPauseService;
 use layer2_core::{
     ActivityQuery, ActivityRecord, ActivityService, ActivityStore, Authorization, Caller,
@@ -245,15 +246,14 @@ async fn operator_crash_after_pause_keeps_durable_actor_intent_and_restart_recon
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].appended_at, records[0].at);
     let admitted = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+    let lease = admitted.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::PauseSandbox);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    let deadline_ms = i64::try_from(lease.op_kind.hard_deadline().as_millis()).unwrap();
+    let admitted_at = u64::try_from((lease.deadline_at_ms - deadline_ms) / 1000).unwrap();
     assert_eq!(
-        admitted
-            .lifecycle
-            .operation
-            .as_ref()
-            .unwrap()
-            .authority()
-            .requested_at,
-        records[0].at
+        Some(admitted_at),
+        layer2_core::seconds_from_rfc3339(&records[0].at)
     );
     // A repeated bounded batch must not duplicate the admitted pause. Pausing
     // is no longer a candidate, so recovery is observed through its durable

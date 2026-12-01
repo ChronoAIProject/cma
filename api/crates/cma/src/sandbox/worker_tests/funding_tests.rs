@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::funding::{FundingError, SandboxFundingAdapter};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 
 struct Funding {
     adapter: Arc<dyn SandboxAdapter>,
@@ -78,18 +79,19 @@ async fn unfunded_provisioning_never_creates_runtime_and_publishes_failure() {
     worker.run_one(&sandbox.id, now).await.unwrap();
     assert_eq!(funding.admissions.load(Ordering::SeqCst), 1);
     assert!(h.adapter.runtime_inventory().await.unwrap().is_empty());
-    assert!(h.stored(&sandbox.id).await.runtime.is_none());
+    let pending = h.stored(&sandbox.id).await;
+    assert!(pending.runtime.is_none());
     let events = h.store.sandbox_events(&sandbox.id, 0, 20).await.unwrap();
-    assert_eq!(
-        h.stored(&sandbox.id).await.status,
-        SandboxStatus::Provisioning
-    );
+    assert_eq!(pending.status, SandboxStatus::Provisioning);
     assert!(!events
         .iter()
         .any(|event| matches!(event.kind, SandboxEventKind::Failed { .. })));
-    assert!(
-        matches!(&events.last().unwrap().kind, SandboxEventKind::WorkStepFailed { failure, .. } if failure.class == "resource_quota" && failure.detail.contains("prepaid"))
-    );
+    let admitted = sandbox.operation_lease().unwrap();
+    let rollback = pending.in_flight_operation().unwrap();
+    assert_eq!(rollback.op_kind, MajorOpKind::ProvisionSandbox);
+    assert_eq!(rollback.op_id, admitted.op_id);
+    assert_eq!(rollback.originating_fence(), admitted.originating_fence());
+    assert_eq!(rollback.phase, OpExecPhase::FencingRollback);
 }
 #[tokio::test]
 async fn unfunded_retirement_still_tears_down_and_retries_settlement_store_failure() {
@@ -98,9 +100,21 @@ async fn unfunded_retirement_still_tears_down_and_retries_settlement_store_failu
     let now = start_time(&created);
     let active = h.drive_active(&created.id, now).await;
     let mut retiring = active.clone();
-    retiring
-        .begin_retirement(rfc3339_at(now + Duration::from_secs(10)))
-        .unwrap();
+    let at = now + Duration::from_secs(10);
+    let lease = ActiveOpLease::successor(
+        active.operation_lease(),
+        "funding-fixture-retire".into(),
+        MajorOpKind::RetireSandbox,
+        "funding-test".into(),
+        i64::try_from(
+            at.duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    retiring.begin_retirement(rfc3339_at(at), lease).unwrap();
     h.store
         .save_sandbox(active.revision, retiring)
         .await
@@ -181,6 +195,7 @@ async fn non_cohort_user_creates_pauses_and_resumes_with_enabled_funding_adapter
     assert_eq!(resumed.lifecycle.home, home);
     assert_eq!(funding.renew_due(revive_at).await.unwrap(), 0);
     let events = h.store.sandbox_events(&active.id, 0, 100).await.unwrap();
-    assert!(!events.iter().any(|e| matches!(&e.kind,
-        SandboxEventKind::WorkStepFailed { failure, .. } if failure.detail.contains("prepaid"))));
+    assert!(!events
+        .iter()
+        .any(|event| matches!(event.kind, SandboxEventKind::Failed { .. })));
 }
