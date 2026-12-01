@@ -262,13 +262,11 @@ impl InMemoryHostedBackend {
         }
         let parent_superseded = match &scope {
             MutationScope::Agent { workspace, slot } => {
-                let different_parent = runtime.worktrees.iter().any(|((name, _), resources)| {
-                    &resources.agent_id == slot
-                        && runtime
-                            .workspaces
-                            .get(name)
-                            .is_some_and(|actual| &actual.workspace_id != workspace)
-                });
+                let different_parent = runtime
+                    .worktree_bindings
+                    .get(slot)
+                    .and_then(|binding| runtime.workspaces.get(&binding.workspace))
+                    .is_some_and(|actual| &actual.workspace_id != workspace);
                 let planned_parent_changed = envelope
                     .request
                     .workspace_name()
@@ -372,6 +370,39 @@ mod tests {
             admitted
         );
         assert_eq!(backend.snapshot(&handle).await.unwrap(), snapshot);
+    }
+
+    #[test]
+    fn workspace_lifecycle_replay_checks_both_rank_and_child_barrier() {
+        let mut ledger = MutationLedger::default();
+        let workspace = MutationScope::Workspace("workspace".into());
+        let agent = MutationScope::Agent {
+            workspace: "workspace".into(),
+            slot: AgentSlot::new("agent"),
+        };
+        let mut execute = |scope, action, key: char, origin, fence| {
+            ledger.execute(
+                Admission {
+                    scope,
+                    action,
+                    rt_op_id: &key.to_string().repeat(64),
+                    authority_fence: fence,
+                    originating_fence: origin,
+                    receiver: None,
+                    parent_superseded: false,
+                },
+                key.to_string(),
+                || Ok(()),
+            )
+        };
+        execute(workspace.clone(), "initialize_workspace", 'a', 1, 1).unwrap();
+        execute(agent.clone(), "install_skill", 'b', 1, 1).unwrap();
+        execute(workspace.clone(), "remove_workspace", 'c', 2, 2).unwrap();
+        assert!(execute(workspace.clone(), "initialize_workspace", 'a', 1, 4).is_err());
+        execute(workspace.clone(), "initialize_workspace", 'd', 3, 3).unwrap();
+        assert!(execute(workspace, "remove_workspace", 'c', 2, 4).is_err());
+        assert!(execute(agent.clone(), "install_skill", 'b', 1, 2).is_err());
+        execute(agent, "install_skill", 'e', 2, 2).unwrap();
     }
 
     #[test]

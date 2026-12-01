@@ -199,14 +199,11 @@ pub(super) fn purge_request(
                 "invalid agent worktree target".into(),
             ));
         }
-        let target = (worktree.workspace.clone(), worktree.name.clone());
-        let recorded = runtime
-            .worktrees
-            .iter()
-            .find_map(|(path, resource)| (resource.agent_id == request.slot).then_some(path));
-        let mismatch = match recorded {
-            Some(path) => path != &target,
-            None => runtime.worktrees.contains_key(&target),
+        let mismatch = match runtime.worktree_bindings.get(&request.slot) {
+            Some(recorded) => recorded != worktree,
+            None => runtime
+                .worktrees
+                .contains_key(&(worktree.workspace.clone(), worktree.name.clone())),
         };
         if mismatch {
             return Err(AdapterError::OperationIdentityConflict(
@@ -227,6 +224,7 @@ pub(super) fn purge(runtime: &mut MemoryRuntime, slot: &AgentSlot) {
         .worktrees
         .retain(|_, resource| &resource.agent_id != slot);
     runtime.homes.remove(slot);
+    runtime.worktree_bindings.remove(slot);
     runtime.restored_conversations.remove(slot);
     runtime.purged_slots.insert(slot.clone());
 }

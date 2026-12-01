@@ -540,6 +540,24 @@ async fn v4_hosted_worktree_tombstones_require_the_materialization_key() {
     assert!(after.worktrees.is_empty());
     assert_eq!(after.homes, before.homes);
     assert_eq!(after.workspaces, before.workspaces);
+    let purge = envelope(
+        &receiver,
+        Some("workspace-id"),
+        2,
+        PurgeAgentSlotPayload {
+            rt_op_id: state::digest(b"fixture-purge-missing-worktree"),
+            slot: opened.agent_id,
+            worktree: Some(WorktreeTarget {
+                workspace: "main".into(),
+                name: "sibling".into(),
+            }),
+        },
+    );
+    assert!(matches!(
+        adapter.purge_agent_slot(&handle, &purge).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), after);
     adapter
         .restore_and_reopen_batch(&handle, &make_batch(7, vec![malformed]))
         .await

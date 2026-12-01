@@ -152,6 +152,9 @@ pub(super) fn publish_resources(
     runtime
         .homes
         .insert(plan.agent_id.clone(), agent_home_plan(rt_op_id, plan));
+    runtime
+        .worktree_bindings
+        .insert(plan.agent_id.clone(), plan.worktree.clone());
     runtime.worktrees.insert(
         (plan.worktree.workspace.clone(), plan.worktree.name.clone()),
         resources.clone(),
