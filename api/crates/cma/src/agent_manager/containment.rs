@@ -1,7 +1,12 @@
 use super::retirement::{has_retirement_work, inactive_receiver};
 use super::*;
 use futures_util::{stream, StreamExt};
-use layer2_core::agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent};
+use layer2_core::{
+    agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
+    sandbox::Agent,
+    AgentId,
+};
+use std::collections::BTreeMap;
 
 #[cfg(test)]
 mod mongo_tests;
@@ -18,50 +23,85 @@ struct Timers {
 }
 
 impl IntentTimes {
-    fn eligible(&mut self, authority: &Authority, intent: RetirementIntent, active: bool) -> bool {
-        let timers = self
-            .entries
-            .entry(authority.token.agent_id.clone())
-            .or_insert_with(|| Timers {
-                token: authority.token.clone(),
-                cooperative: None,
-                inactive: None,
-            });
-        if timers.token != authority.token {
-            *timers = Timers {
-                token: authority.token.clone(),
-                cooperative: None,
-                inactive: None,
-            };
+    pub(super) fn eligible(
+        &mut self,
+        authority: &Authority,
+        intent: RetirementIntent,
+        observed: bool,
+    ) -> bool {
+        if !authority.is_current() {
+            return false;
         }
-        let timer = match intent {
-            RetirementIntent::Cooperative => &mut timers.cooperative,
-            RetirementIntent::Inactive => &mut timers.inactive,
-        };
-        if !active {
+        let timer = self.timer(&authority.token, intent);
+        if !observed {
             *timer = None;
             return false;
         }
         timer.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60)
     }
 
-    fn remove(&mut self, authority: &Authority) {
-        if self
+    fn timer(&mut self, token: &OwnershipToken, intent: RetirementIntent) -> &mut Option<Instant> {
+        let timers = self
             .entries
-            .get(&authority.token.agent_id)
-            .is_some_and(|entry| entry.token == authority.token)
-        {
-            self.entries.remove(&authority.token.agent_id);
+            .entry(token.agent_id.clone())
+            .or_insert_with(|| Timers::new(token));
+        if timers.token != *token {
+            *timers = Timers::new(token);
+        }
+        match intent {
+            RetirementIntent::Cooperative => &mut timers.cooperative,
+            RetirementIntent::Inactive => &mut timers.inactive,
         }
     }
 
-    fn retain(&mut self, owned: &[Arc<Authority>]) {
+    pub(super) fn remove(&mut self, token: &OwnershipToken) {
+        if self
+            .entries
+            .get(&token.agent_id)
+            .is_some_and(|entry| entry.token == *token)
+        {
+            self.entries.remove(&token.agent_id);
+        }
+    }
+
+    pub(super) fn retain(&mut self, owned: &[Arc<Authority>]) {
         self.entries
             .retain(|_, entry| owned.iter().any(|authority| authority.token == entry.token));
+    }
+
+    #[cfg(test)]
+    pub(super) fn seed_elapsed(&mut self, token: &OwnershipToken, intent: RetirementIntent) {
+        *self.timer(token, intent) = Some(Instant::now() - Duration::from_secs(61));
+    }
+}
+
+impl Timers {
+    fn new(token: &OwnershipToken) -> Self {
+        Self {
+            token: token.clone(),
+            cooperative: None,
+            inactive: None,
+        }
     }
 }
 
 impl AgentManager {
+    pub(super) fn cooperative_retirement_eligible(
+        &self,
+        authority: &Authority,
+        agent: Option<&Agent>,
+    ) -> bool {
+        let missing_elapsed = self.containment_times.lock().unwrap().eligible(
+            authority,
+            RetirementIntent::Cooperative,
+            agent.is_none(),
+        );
+        match agent {
+            Some(agent) => authority.is_current() && !has_retirement_work(agent),
+            None => missing_elapsed,
+        }
+    }
+
     pub(super) async fn service_retirements(
         &self,
         hints: Vec<Arc<Authority>>,
@@ -73,7 +113,11 @@ impl AgentManager {
             .map(|authority| async move {
                 self.registry.detach_owner(&authority.token);
                 match self.coordinator.retirement_background(&authority).await {
-                    Ok(Some(_)) => self.containment_times.lock().unwrap().remove(&authority),
+                    Ok(Some(_)) => self
+                        .containment_times
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token),
                     Ok(None) => {}
                     Err(error) => authority.log_retirement_pending(&error),
                 }
@@ -118,15 +162,7 @@ impl AgentManager {
                                 .eligible(&authority, intent, inactive)
                         }
                         RetirementIntent::Cooperative => {
-                            let missing_elapsed = self.containment_times.lock().unwrap().eligible(
-                                &authority,
-                                intent,
-                                agent.is_none(),
-                            );
-                            match agent.as_ref() {
-                                Some(agent) => !has_retirement_work(agent),
-                                None => missing_elapsed,
-                            }
+                            self.cooperative_retirement_eligible(&authority, agent.as_ref())
                         }
                     };
                     if eligible {
@@ -169,10 +205,10 @@ mod tests {
         assert!(!times.eligible(&old, RetirementIntent::Inactive, true));
         tokio::time::advance(Duration::from_secs(50)).await;
         assert!(!times.eligible(&next, RetirementIntent::Inactive, true));
-        times.remove(&old);
+        times.remove(&old.token);
         tokio::time::advance(Duration::from_secs(60)).await;
         assert!(times.eligible(&next, RetirementIntent::Inactive, true));
-        times.remove(&next);
+        times.remove(&next.token);
         assert!(times.entries.is_empty());
     }
 }

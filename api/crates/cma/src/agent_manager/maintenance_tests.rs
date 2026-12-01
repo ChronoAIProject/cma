@@ -3,15 +3,11 @@ use crate::auth::test_resources as resources;
 use layer2_core::{
     agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, OwnershipStore,
-        DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
+        RetirementIntent, DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
     },
     sandbox::{
-        lifecycle::MajorOpKind,
-        store::{
-            AgentControlStore, AgentControlTarget, AgentDeleteRequest, AgentStore,
-            InMemorySandboxStore,
-        },
-        AgentStatus,
+        store::{AgentStore, InMemorySandboxStore},
+        AgentStatus, AgentWorkStep,
     },
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
@@ -102,7 +98,7 @@ async fn legacy_manager(
 
 async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentId) {
     let worktree = format!("wkt-{}", id.as_str());
-    let agent = resources::agent(
+    let mut agent = resources::agent(
         id.as_str(),
         &worktree,
         "wsp-1",
@@ -110,20 +106,8 @@ async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentI
         "owner-1",
         AgentStatus::Stopped,
     );
-    store.create_agent(agent.clone()).await.unwrap();
-    store
-        .schedule_agent_delete(AgentDeleteRequest {
-            target: AgentControlTarget::from(&agent),
-            requested_at: layer2_core::now_rfc3339(),
-        })
-        .await
-        .unwrap();
-    let deleting = store.get_agent(id).await.unwrap().unwrap();
-    assert_eq!(deleting.status, AgentStatus::Deleting);
-    assert_eq!(
-        deleting.operation_lease().unwrap().op_kind,
-        MajorOpKind::DeleteAgent
-    );
+    agent.work.step = AgentWorkStep::EnsureProcessClosed;
+    store.create_agent(agent).await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -415,10 +399,10 @@ async fn retire_inactive_skips_retiring_authorities() {
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
 
     manager
-        .retired_since
+        .containment_times
         .lock()
         .unwrap()
-        .insert(id.clone(), Instant::now() - Duration::from_secs(61));
+        .seed_elapsed(&old.token, RetirementIntent::Inactive);
     manager.retire_inactive().await.unwrap();
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
     assert_eq!(manager.contained.pending(), 0);
@@ -442,10 +426,10 @@ async fn placement_change_does_not_revoke_a_live_turn_after_the_grace_period() {
     let receiver = ToggleReceiver::new("working-receiver", true);
     ToggleReceiver::install(&authority, &receiver);
     manager
-        .handoffs
+        .containment_times
         .lock()
         .unwrap()
-        .insert(id, Instant::now() - Duration::from_secs(61));
+        .seed_elapsed(&authority.token, RetirementIntent::Cooperative);
 
     manager
         .maintain_receivers(vec![authority.clone()])
@@ -454,4 +438,77 @@ async fn placement_change_does_not_revoke_a_live_turn_after_the_grace_period() {
 
     assert!(authority.is_current());
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cooperative_retirement_restarts_grace_for_replacement_epoch() {
+    assert_receiver_grace_follows_epoch(RetirementIntent::Cooperative).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn inactive_retirement_restarts_grace_for_replacement_epoch() {
+    assert_receiver_grace_follows_epoch(RetirementIntent::Inactive).await;
+}
+
+async fn assert_receiver_grace_follows_epoch(intent: RetirementIntent) {
+    let (ownership, agent_store, manager) = legacy_manager(false, true).await;
+    let id = AgentId("retirement-grace".into());
+    if matches!(intent, RetirementIntent::Inactive) {
+        agent_store
+            .create_agent(resources::agent(
+                id.as_str(),
+                "wkt-1",
+                "wsp-1",
+                "sbx-1",
+                "owner-1",
+                AgentStatus::Stopped,
+            ))
+            .await
+            .unwrap();
+    }
+    let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+    observe_retirement(&manager, &old, intent).await;
+    for _ in 0..21 {
+        tokio::time::advance(Duration::from_secs(3)).await;
+        manager.coordinator.maintain().await.unwrap();
+    }
+    // Release outside housekeeping, leaving the old timer to be observed by a successor.
+    manager
+        .coordinator
+        .handoff(&old, old.revoke_transports())
+        .await
+        .unwrap();
+    let next = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+    assert!(next.token.epoch > old.token.epoch);
+    let receiver = ToggleReceiver::new("replacement-receiver", true);
+    ToggleReceiver::install(&next, &receiver);
+
+    observe_retirement(&manager, &next, intent).await;
+    assert!(next.is_current());
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        ownership.owner(&id).await.unwrap().unwrap().token,
+        next.token
+    );
+
+    for _ in 0..20 {
+        tokio::time::advance(Duration::from_secs(3)).await;
+        manager.coordinator.maintain().await.unwrap();
+    }
+    assert!(next.is_current());
+    observe_retirement(&manager, &next, intent).await;
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
+    assert!(ownership.owner(&id).await.unwrap().is_none());
+}
+
+async fn observe_retirement(
+    manager: &AgentManager,
+    authority: &Arc<Authority>,
+    intent: RetirementIntent,
+) {
+    match intent {
+        RetirementIntent::Cooperative => manager.maintain_handoffs(vec![authority.clone()]).await,
+        RetirementIntent::Inactive => manager.retire_inactive().await,
+    }
+    .unwrap();
 }

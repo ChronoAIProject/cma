@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::{
-    agent_ownership::OwnershipError,
+    agent_ownership::{OwnershipError, RetirementIntent},
     sandbox::{Agent, AgentStatus},
 };
 
@@ -25,6 +25,7 @@ impl AgentManager {
     // Round-robin bounded inspection also covers owners acquired by maintenance.
     pub(super) async fn retire_inactive(&self) -> Result<(), OwnershipError> {
         let owned = self.coordinator.owned().await;
+        self.containment_times.lock().unwrap().retain(&owned);
         if owned.is_empty() {
             return Ok(());
         }
@@ -45,19 +46,11 @@ impl AgentManager {
                 Ok(Ok(agent)) => agent.as_ref().is_none_or(inactive_receiver),
                 _ => continue,
             };
-            let eligible = {
-                let mut since = self.retired_since.lock().unwrap();
-                if retired {
-                    since
-                        .entry(authority.token.agent_id.clone())
-                        .or_insert_with(Instant::now)
-                        .elapsed()
-                        >= Duration::from_secs(60)
-                } else {
-                    since.remove(&authority.token.agent_id);
-                    false
-                }
-            };
+            let eligible = self.containment_times.lock().unwrap().eligible(
+                authority,
+                RetirementIntent::Inactive,
+                retired,
+            );
             if eligible {
                 self.registry.detach_owner(&authority.token);
                 match self.handoff_receiver(authority).await {
@@ -69,10 +62,10 @@ impl AgentManager {
                         continue;
                     }
                 }
-                self.retired_since
+                self.containment_times
                     .lock()
                     .unwrap()
-                    .remove(&authority.token.agent_id);
+                    .remove(&authority.token);
             }
         }
         Ok(())

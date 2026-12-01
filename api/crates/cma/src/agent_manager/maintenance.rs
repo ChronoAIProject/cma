@@ -1,4 +1,3 @@
-use super::retirement::has_retirement_work;
 use super::*;
 use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
 
@@ -50,11 +49,17 @@ impl AgentManager {
                 self.handoff_receiver(&authority).await
             })
             .await?;
-        for id in completed {
-            self.handoffs.lock().unwrap().remove(&id);
-            self.retired_since.lock().unwrap().remove(&id);
+        for token in completed {
+            self.containment_times.lock().unwrap().remove(&token);
         }
         self.recover_unconfirmed_retirements().await?;
+        self.maintain_handoffs(candidates).await
+    }
+
+    async fn maintain_handoffs(
+        &self,
+        candidates: Vec<Arc<Authority>>,
+    ) -> Result<(), OwnershipError> {
         let cancelled = self.coordinator.cancelled_receivers().await;
         for authority in cancelled.into_iter().chain(candidates) {
             if authority.receiver_cancelled() {
@@ -66,14 +71,10 @@ impl AgentManager {
                     .await
                     .map_err(BackgroundHandoffError::into_ownership_error)?
                 {
-                    self.handoffs
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                 }
                 continue;
             }
@@ -88,25 +89,7 @@ impl AgentManager {
             let Ok(Ok(agent)) = observed else {
                 continue;
             };
-            let eligible = match agent.as_ref() {
-                Some(agent) => {
-                    self.handoffs
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
-                    !has_retirement_work(agent)
-                }
-                None => {
-                    self.handoffs
-                        .lock()
-                        .unwrap()
-                        .entry(authority.token.agent_id.clone())
-                        .or_insert_with(Instant::now)
-                        .elapsed()
-                        >= Duration::from_secs(60)
-                }
-            };
-            if !eligible {
+            if !self.cooperative_retirement_eligible(&authority, agent.as_ref()) {
                 continue;
             }
             self.registry.detach_owner(&authority.token);
@@ -119,10 +102,10 @@ impl AgentManager {
                     continue;
                 }
             }
-            self.handoffs
+            self.containment_times
                 .lock()
                 .unwrap()
-                .remove(&authority.token.agent_id);
+                .remove(&authority.token);
         }
         Ok(())
     }
@@ -153,14 +136,10 @@ impl AgentManager {
                 .await
             {
                 Ok(true) => {
-                    self.handoffs
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                     continue;
                 }
                 Ok(false) | Err(OwnershipError::Unavailable(_)) => {}
@@ -169,14 +148,10 @@ impl AgentManager {
             self.registry.detach_owner(&authority.token);
             match self.handoff_receiver(authority).await {
                 Ok(true) => {
-                    self.handoffs
+                    self.containment_times
                         .lock()
                         .unwrap()
-                        .remove(&authority.token.agent_id);
-                    self.retired_since
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token.agent_id);
+                        .remove(&authority.token);
                 }
                 Ok(false) => {}
                 Err(error) => {
