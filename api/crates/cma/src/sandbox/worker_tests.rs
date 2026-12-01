@@ -128,7 +128,6 @@ pub(crate) use profile_fixtures::seed_sandbox_profile_with_capacity;
 use profile_fixtures::*;
 mod base_creation;
 mod base_credential_rotation;
-mod base_failures;
 mod base_lease;
 mod base_retirement;
 mod retirement_credentials_tests;

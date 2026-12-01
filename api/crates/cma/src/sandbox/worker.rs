@@ -346,4 +346,7 @@ impl SandboxWorker {
 }
 
 #[cfg(test)]
+#[path = "worker_tests/base_failures.rs"]
+pub(in crate::sandbox) mod base_failures;
+#[cfg(test)]
 mod diagnostics;

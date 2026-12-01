@@ -62,6 +62,8 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
     let effects = RetryRevive {
         store: &fixture.store,
         action: admitted.keys().supervisor_operation_key("revive"),
+        attempt: 1,
+        paused: None,
     };
     assert_eq!(
         worker
@@ -91,6 +93,50 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
 struct RetryRevive<'a> {
     store: &'a MongoSandboxStore,
     action: DerivedOpKey,
+    attempt: u32,
+    paused: Option<(&'a tokio::sync::Notify, &'a tokio::sync::Notify)>,
+}
+
+pub(in crate::sandbox::worker_tests) async fn assert_live_revival_renews_during_the_effect() {
+    use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+    let worker = fixture.worker().await;
+    let entered = tokio::sync::Notify::new();
+    let release = tokio::sync::Notify::new();
+    let effects = RetryRevive {
+        store: &fixture.store,
+        action: fixture.ctx.keys().supervisor_operation_key("revive"),
+        attempt: 0,
+        paused: Some((&entered, &release)),
+    };
+    let renewal = async {
+        entered.notified().await;
+        let renewed = tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                let lease = fixture.read_lease().await;
+                if lease.lease_until_ms > fixture.ctx.lease.lease_until_ms {
+                    break lease;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(renewed.op_fence, fixture.ctx.lease.op_fence);
+        assert_eq!(renewed.deadline_at_ms, fixture.ctx.lease.deadline_at_ms);
+        assert_eq!(
+            renewed.effect_keys(fixture.ctx.resource_id()),
+            fixture.ctx.keys()
+        );
+        release.notify_one();
+    };
+    let (result, ()) = tokio::join!(
+        worker.execute_admitted(&fixture.store, &fixture.ctx, &effects),
+        renewal
+    );
+    assert_eq!(result.unwrap(), Outcome::Published);
+    fixture.drop_database().await;
 }
 
 pub(in crate::sandbox::worker_tests) async fn assert_sealed_retirement_retries() {
@@ -257,9 +303,13 @@ impl SandboxOperationEffects for RetryRevive<'_> {
         panic!("unexpected pause");
     }
     async fn revive(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
-        assert_eq!(ctx.attempt, 1);
+        assert_eq!(ctx.attempt, self.attempt);
         let action = ctx.keys().supervisor_operation_key("revive");
         assert_eq!(action, self.action);
+        if let Some((entered, release)) = self.paused {
+            entered.notify_one();
+            release.notified().await;
+        }
         Ok(action)
     }
     async fn update_image(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {

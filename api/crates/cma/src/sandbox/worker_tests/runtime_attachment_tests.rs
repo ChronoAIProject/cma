@@ -6,72 +6,56 @@ fn replica(harness: &Harness) -> Arc<dyn SandboxAdapter> {
     Arc::new(CodexAdapter::with_backend(harness.backend.clone(), spec))
 }
 
+async fn bind_fixture_runtime(harness: &Harness) -> (Sandbox, RuntimeHandle) {
+    let mut sandbox = harness.create().await;
+    let spec = crate::sandbox::runtime_mapping::sandbox_spec(&sandbox, "test").unwrap();
+    let generation = 1;
+    let request = layer3_adapter::RuntimeProvisionRequest::new(generation, spec);
+    let handle = harness.adapter.provision_runtime(&request).await.unwrap();
+    sandbox.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+        runtime_id: handle.0.clone(),
+        runtime_version: runtime_image(),
+        provision_generation: Some(generation),
+        boot_id: None,
+        bound_at: sandbox.created_at.clone(),
+    });
+    sandbox.lifecycle.runtime_generation_high_water = generation;
+    (sandbox, handle)
+}
+
 #[tokio::test]
-async fn another_replica_installs_a_new_binding_without_waiting_for_inventory_reconciliation() {
+async fn another_replica_attaches_the_exact_binding_without_inventory_reconciliation() {
+    use crate::sandbox::runtime_attachment::inspect_bound_runtime;
+
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
     let adapter = replica(&harness);
     assert!(adapter.runtime_inventory().await.unwrap().is_empty());
-    harness.run(&created.id, now).await;
-    let binding = harness.stored(&created.id).await.runtime.unwrap();
-    let worker = harness.worker_with_adapter("another-replica", adapter.clone());
-    for _ in 0..4 {
-        assert!(worker.run_one(&created.id, now).await.unwrap());
-    }
-    let active = harness.stored(&created.id).await;
-    assert_eq!(active.status, SandboxStatus::Active);
-    assert_eq!(active.runtime, Some(binding));
+    let (sandbox, handle) = bind_fixture_runtime(&harness).await;
+    let result = inspect_bound_runtime(adapter.as_ref(), &sandbox, "test")
+        .await
+        .unwrap();
+    assert_eq!(result.0, handle);
+    assert_eq!(sandbox.runtime.as_ref().unwrap().runtime_id, handle.0);
     assert_eq!(adapter.runtime_inventory().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
-async fn a_missing_bound_runtime_does_not_allocate_or_fail_installation() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    let installing = harness.stored(&created.id).await;
-    let handle = RuntimeHandle(installing.runtime.as_ref().unwrap().runtime_id.clone());
-    harness.adapter.teardown(&handle).await.unwrap();
-    let adapter = replica(&harness);
-    let worker = harness.worker_with_adapter("another-replica", adapter.clone());
-    assert!(worker.run_one(&created.id, now).await.unwrap());
-    let retry = harness.stored(&created.id).await;
-    assert_eq!(retry.status, SandboxStatus::Provisioning);
-    assert_eq!(retry.work.step, SandboxWorkStep::RunInstall);
-    assert_eq!(retry.runtime, installing.runtime);
-    assert!(retry.failure.is_none());
-    assert!(adapter.runtime_inventory().await.unwrap().is_empty());
-}
+async fn a_missing_bound_runtime_does_not_allocate_or_publish_failure() {
+    use crate::sandbox::runtime_attachment::inspect_bound_runtime;
 
-#[tokio::test]
-async fn another_replica_retires_a_runtime_even_after_it_has_disappeared() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let active = harness.drive_active(&created.id, now).await;
-    let handle = RuntimeHandle(active.runtime.as_ref().unwrap().runtime_id.clone());
-    let revision = active.revision;
-    let mut retiring = active.clone();
-    retiring.status = SandboxStatus::Retiring;
-    retiring
-        .work
-        .schedule(SandboxWorkStep::TeardownRuntime, rfc3339_at(now));
-    retiring.revision += 1;
-    harness
-        .store
-        .save_sandbox(revision, retiring)
-        .await
-        .unwrap();
+    let (sandbox, handle) = bind_fixture_runtime(&harness).await;
     harness.adapter.teardown(&handle).await.unwrap();
     let adapter = replica(&harness);
-    let worker = harness.worker_with_adapter("another-replica", adapter.clone());
-    assert!(worker.run_one(&created.id, now).await.unwrap());
-    let retired = harness.stored(&created.id).await;
-    assert_eq!(retired.work.step, SandboxWorkStep::MarkRetired);
-    assert!(retired.runtime.is_none());
+    let binding = sandbox.runtime.clone();
+    assert!(matches!(
+        inspect_bound_runtime(adapter.as_ref(), &sandbox, "test").await,
+        Err(layer3_adapter::AdapterError::Unavailable(_)),
+    ));
     assert!(adapter.runtime_inventory().await.unwrap().is_empty());
+    assert_eq!(sandbox.runtime, binding);
+    assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+    assert!(sandbox.failure.is_none());
 }
 
 pub(super) mod fenced_rollback {

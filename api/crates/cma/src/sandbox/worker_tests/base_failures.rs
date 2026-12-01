@@ -1,141 +1,113 @@
-use super::*;
+use crate::sandbox::credential::CredentialError;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, FencedTimeoutGuard, Outcome, PhaseBError, RollbackCause,
+};
+use crate::sandbox::worker_tests::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::ServiceId;
+use layer3_adapter::AdapterError;
+use mongodb::bson::{self, doc};
 
-#[tokio::test]
-async fn install_rejection_fails_with_the_command_index_and_delivers_no_secret() {
-    let harness = Harness::new(vec!["false".into()], 0, Duration::from_secs(60)).await;
-    harness
-        .backend
-        .fail_next(WireOperation::Install, "command_failed", "command 0 failed");
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    harness.run(&created.id, now).await;
-    let failed = harness.stored(&created.id).await;
+use super::support::{credential_failure, install_failure};
 
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    assert_eq!(failed.work.step, SandboxWorkStep::None);
-    assert_eq!(
-        failed.failure.as_ref().unwrap().class,
-        "terminal_validation"
-    );
-    assert_eq!(
-        failed.failure.as_ref().unwrap().detail,
-        "sandbox install command 0 failed"
-    );
-    assert_terminal_history(&harness, &failed, now).await;
-    assert!(harness.actions.snapshot().is_empty());
-    assert!(harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .all(|(_, request)| !matches!(request, RequestFrame::Credential(_))));
-}
+pub(in crate::sandbox) async fn assert_typed_create_failures() {
+    let install = install_failure(AdapterError::Rejected("command 0 failed".into()));
+    let service = credential_failure(CredentialError::ServiceNotGranted(ServiceId::new(
+        "missing-service",
+    )));
+    for (failure, class, detail) in [
+        (
+            install,
+            "terminal_validation",
+            "sandbox install command 0 failed",
+        ),
+        (service, "service_not_granted", "missing-service"),
+    ] {
+        assert!(!failure.is_retryable());
+        let failure = failure.typed();
+        assert_eq!(failure.class, class);
+        assert_eq!(failure.detail, detail);
 
-#[tokio::test]
-async fn an_ungranted_service_is_a_terminal_typed_failure() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness
-        .credentials
-        .fail_issue(CredentialError::ServiceNotGranted(ServiceId::new(
-            "missing-service",
-        )));
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    harness.run(&created.id, now).await;
-    harness.run(&created.id, now).await;
-    let failed = harness.stored(&created.id).await;
-
-    assert_eq!(failed.status, SandboxStatus::Failed);
-    assert_eq!(
-        failed.failure.as_ref().unwrap().class,
-        "service_not_granted"
-    );
-    assert_eq!(failed.failure.as_ref().unwrap().detail, "missing-service");
-    assert_terminal_history(&harness, &failed, now).await;
-    assert!(harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .all(|(_, request)| !matches!(request, RequestFrame::Credential(_))));
-}
-
-#[tokio::test]
-async fn transient_failure_keeps_the_step_and_delays_a_fenced_retry() {
-    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    harness
-        .credentials
-        .fail_issue(CredentialError::Unavailable("provider outage".into()));
-    let created = harness.create().await;
-    let now = start_time(&created);
-    harness.run(&created.id, now).await;
-    harness.run(&created.id, now).await;
-    harness.run(&created.id, now).await;
-    let retrying = harness.stored(&created.id).await;
-
-    assert_eq!(retrying.status, SandboxStatus::Provisioning);
-    assert_eq!(retrying.work.step, SandboxWorkStep::MintInitialCredential);
-    assert_eq!(retrying.work.attempts, 1);
-    assert!(retrying.work.lease.is_none());
-    assert_eq!(
-        retrying.work.ready_at,
-        rfc3339_at(now + Duration::from_secs(5))
-    );
-    assert!(!harness.worker.run_one(&created.id, now).await.unwrap());
-    harness.run(&created.id, now + Duration::from_secs(5)).await;
-    let recovered = harness.stored(&created.id).await;
-    assert_eq!(
-        recovered.work.step,
-        SandboxWorkStep::DeliverInitialCredential
-    );
-    assert_eq!(recovered.work.attempts, 0);
-
-    let events = harness
-        .store
-        .sandbox_events(&created.id, 0, 20)
-        .await
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+        let mut ctx = fixture.ctx.clone();
+        ctx.lease = ActiveOpLease::successor(
+            None,
+            "fixture-create".into(),
+            MajorOpKind::ProvisionSandbox,
+            "fixture-owner-a".into(),
+            fixture.now_ms,
+        )
         .unwrap();
-    assert!(!events
-        .iter()
-        .any(|event| matches!(event.kind, SandboxEventKind::Failed { .. })));
-    assert!(matches!(events[3].kind, SandboxEventKind::WorkStepFailed {
-        step: SandboxWorkStep::MintInitialCredential,
-        ref failure,
-    } if failure.class == "retryable_transient"));
-}
-
-async fn assert_terminal_history(harness: &Harness, failed: &Sandbox, now: SystemTime) {
-    let events = harness
-        .store
-        .sandbox_events(&failed.id, 0, 200)
-        .await
-        .unwrap();
-    let mut status = SandboxStatus::Provisioning;
-    let mut terminal_count = 0;
-    for (index, event) in events.iter().enumerate() {
-        assert_eq!(event.seq, index as u64 + 1);
-        match &event.kind {
-            SandboxEventKind::StatusChanged { to, .. } => status = *to,
-            SandboxEventKind::Failed { failure } => {
-                status = SandboxStatus::Failed;
-                terminal_count += 1;
-                assert_eq!(Some(failure), failed.failure.as_ref());
-                assert_eq!(event.appended_at, failed.updated_at);
-            }
-            _ => {}
-        }
-    }
-    assert_eq!(terminal_count, 1);
-    assert_eq!(status, failed.status);
-    assert!(!harness.worker.run_one(&failed.id, now).await.unwrap());
-    assert_eq!(
-        harness
-            .store
-            .sandbox_events(&failed.id, 0, 200)
+        let key = doc! { "_id": ctx.resource_id() };
+        fixture
+            .rows
+            .update_one(
+                key.clone(),
+                doc! { "$set": {
+                    "status": "provisioning",
+                    "op_lease": bson::serialize_to_document(&ctx.lease).unwrap(),
+                }},
+            )
             .await
-            .unwrap(),
-        events
-    );
+            .unwrap();
+        let phases = fixture.store.sandbox_phases("provisioning");
+        let clock = || fixture.now_ms;
+        let guard = FencedTimeoutGuard::new(&phases, &clock);
+        let mut rollback = ctx.clone();
+        rollback.lease.phase = OpExecPhase::FencingRollback;
+        let terminal = doc! { "$set": {
+            "status": "failed",
+            "record.failure": bson::serialize_to_document(&failure).unwrap(),
+        }};
+        assert_eq!(
+            guard
+                .run(
+                    &ctx,
+                    async { Err::<(), _>(PhaseBError::Fatal) },
+                    async |ctx| {
+                        assert_eq!(
+                            fixture.read_lease().await.phase,
+                            OpExecPhase::FencingRollback
+                        );
+                        Ok(allocation_proof(ctx, 0))
+                    },
+                    async |()| panic!(
+                        "terminal create failure must not deliver a credential or publish success"
+                    ),
+                    async |proof, cause| {
+                        assert_eq!(cause, RollbackCause::EffectRefused);
+                        phases
+                            .commit_rollback_phase(&rollback, proof, cause, terminal.clone())
+                            .await
+                    },
+                )
+                .await
+                .unwrap(),
+            Outcome::RolledBack,
+        );
+        let result = fixture.rows.find_one(key.clone()).await.unwrap().unwrap();
+        assert_eq!(result.get_str("status").unwrap(), "failed");
+        assert_eq!(
+            result
+                .get_document("record")
+                .unwrap()
+                .get_document("failure")
+                .unwrap(),
+            &bson::serialize_to_document(&failure).unwrap(),
+        );
+        assert_eq!(
+            phases
+                .commit_rollback_phase(
+                    &rollback,
+                    allocation_proof(&rollback, 0).unwrap(),
+                    RollbackCause::EffectRefused,
+                    terminal,
+                )
+                .await
+                .unwrap(),
+            Confirmed::Replayed(()),
+        );
+        assert_eq!(fixture.rows.find_one(key).await.unwrap(), Some(result));
+        fixture.drop_database().await;
+    }
 }

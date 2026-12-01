@@ -3,6 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget
 use crate::sandbox::worker_tests::harness::Harness;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Default)]
@@ -13,6 +14,8 @@ struct Pages {
     claim_error: bool,
     execution_error: bool,
     first_row_error: bool,
+    first_row_delay: Option<Duration>,
+    ready_claim_at: Mutex<Option<tokio::time::Instant>>,
 }
 
 #[async_trait::async_trait]
@@ -61,10 +64,17 @@ impl ScopedSandboxOperations for Pages {
         if self.first_row_error && candidate.id.as_str() == "sandbox-unavailable-00" {
             return Err(SandboxStoreError::Unavailable("first claim failed".into()));
         }
+        if let Some(delay) = self
+            .first_row_delay
+            .filter(|_| candidate.id.as_str() == "sandbox-unavailable-00")
+        {
+            tokio::time::sleep(delay).await;
+        }
         if candidate.id.as_str() != "sandbox-ready" {
             self.refused.fetch_add(1, Ordering::Relaxed);
             return Ok(None);
         }
+        *self.ready_claim_at.lock().unwrap() = Some(tokio::time::Instant::now());
         Ok(Some(OperationContext {
             sandbox_id: candidate.id.clone(),
             resource: OperationResource::Sandbox,
@@ -99,6 +109,27 @@ impl ScopedSandboxOperations for Pages {
         }
         Ok(Outcome::Published)
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn single_manager_claims_the_next_sandbox_after_a_delayed_first_page() {
+    let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+    let delay = Duration::from_secs(1);
+    let pages = Arc::new(Pages {
+        first_row_delay: Some(delay),
+        ..Pages::default()
+    });
+    assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+    let started = tokio::time::Instant::now();
+    assert_eq!(
+        worker
+            .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(*pages.ready_claim_at.lock().unwrap() >= Some(started + delay));
+    assert_eq!(pages.executed.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]

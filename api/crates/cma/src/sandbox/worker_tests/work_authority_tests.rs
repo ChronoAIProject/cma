@@ -533,6 +533,21 @@ mod b1_mongo_contracts {
                     &settled,
                 )
                 .await;
+            } else {
+                super::super::provided_credential_tests::assert_provided_custody_stays_active(
+                    &fixture,
+                    &worker,
+                    &routing,
+                    &work_scope,
+                    &settled,
+                    &pending,
+                )
+                .await;
+                assert!(!harness
+                    .actions
+                    .snapshot()
+                    .iter()
+                    .any(|action| action.starts_with("mint:")));
             }
         }
         fixture.drop_database().await;
@@ -984,129 +999,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn create_mint_reservation_keeps_one_identity_after_takeover() {
-        use crate::store::outbox_debts::{
-            DebtResource, DebtWriter, DispatchReservation, Origin, PreparedMintIdentity,
-        };
-        use layer2_core::SubjectId;
-
-        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
-        let mut ctx = fixture.ctx.clone();
-        ctx.lease = ActiveOpLease::successor(
-            None,
-            "fixture-create-mint".into(),
-            MajorOpKind::ProvisionSandbox,
-            "fixture-owner-a".into(),
-            fixture.now_ms,
-        )
-        .unwrap();
-        let owner = SubjectId::new("fixture-owner");
-        let filter = doc! { "_id": ctx.resource_id() };
-        fixture
-            .rows
-            .update_one(
-                filter.clone(),
-                doc! { "$set": {
-                    "owner": owner.as_str(),
-                    "status": "provisioning",
-                    "op_lease": bson::serialize_to_document(&ctx.lease).unwrap(),
-                }},
-            )
-            .await
-            .unwrap();
-        let origin = Origin {
-            resource: DebtResource::Sandbox(ctx.sandbox_id.clone()),
-            sandbox_id: ctx.sandbox_id.clone(),
-            owner_id: owner.clone(),
-            op_id: ctx.lease.op_id.clone(),
-            op_fence: ctx.lease.originating_fence(),
-            write_fence: ctx.lease.op_fence,
-        };
-        let mut tx = fixture.client.start_session().await.unwrap();
-        tx.start_transaction().await.unwrap();
-        let key = ctx.keys().credential_issuance_key();
-        let guard = fixture
-            .store
-            .outbox_debts()
-            .put_guard(&mut tx, &origin, &key, fixture.now_ms)
-            .await
-            .unwrap();
-        tx.commit_guarded().await.unwrap();
-        let phases = fixture.store.sandbox_phases("provisioning");
-        let prepared = PreparedMintIdentity {
-            provider_identity: "fixture-issuer".into(),
-            request_digest: "a".repeat(64),
-        };
-        assert_eq!(
-            phases
-                .reserve_create_mint(&ctx, &owner, &prepared)
-                .await
-                .unwrap(),
-            Confirmed::Applied(DispatchReservation::Reserved),
-        );
-        assert_eq!(
-            phases
-                .reserve_create_mint(&ctx, &owner, &prepared)
-                .await
-                .unwrap(),
-            Confirmed::Applied(DispatchReservation::Existing),
-        );
-
-        // Expire the first claim while preserving the admitted hard deadline.
-        ctx.lease.lease_until_ms = fixture.now_ms;
-        fixture
-            .rows
-            .update_one(
-                filter,
-                doc! { "$set": { "op_lease.lease_until_ms": fixture.now_ms } },
-            )
-            .await
-            .unwrap();
-        let Confirmed::Applied(successor) = phases
-            .claim_expired_operation(&ctx, "fixture-owner-b", 2)
-            .await
-            .unwrap()
-        else {
-            panic!("expected a successor mint custodian");
-        };
-        assert_eq!(successor.keys().credential_issuance_key(), key);
-        assert_eq!(
-            phases
-                .reserve_create_mint(&ctx, &owner, &prepared)
-                .await
-                .unwrap(),
-            Confirmed::StaleFence,
-        );
-        assert_eq!(
-            phases
-                .reserve_create_mint(&successor, &owner, &prepared)
-                .await
-                .unwrap(),
-            Confirmed::Applied(DispatchReservation::Existing),
-        );
-        let debts = fixture
-            .client
-            .database(&fixture.rows.namespace().db)
-            .collection::<bson::Document>("outbox_debts");
-        let row = debts
-            .find_one(doc! { "_id": &guard.debt_key })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            row.get_document("payload")
-                .unwrap()
-                .get_str("mint_op_id")
-                .unwrap(),
-            key.as_str()
-        );
-        assert_eq!(
-            debts
-                .count_documents(doc! { "sandbox_id": ctx.resource_id() })
-                .await
-                .unwrap(),
-            1
-        );
-        fixture.drop_database().await;
+        super::super::base_lease::assert_stale_mint_worker_is_fenced_after_lease_takeover().await;
         assert_create_mint_custody().await;
     }
 
@@ -1478,6 +1371,8 @@ mod b1_mongo_contracts {
         }
         super::super::lifecycle_failure_clock_tests::assert_standalone_retry_after_lease_expiry()
             .await;
+        super::super::lifecycle_failure_clock_tests::assert_live_revival_renews_during_the_effect()
+            .await;
     }
 
     #[tokio::test]
@@ -1533,6 +1428,7 @@ mod b1_mongo_contracts {
     async fn restart_between_r1_r2_r3_resumes_without_extending_deadline() {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
         fenced_rollback::assert_restarts_through_scoped_worker(&fixture).await;
+        crate::sandbox::worker::base_failures::assert_typed_create_failures().await;
         fixture.drop_database().await;
     }
 
@@ -1680,126 +1576,4 @@ fn production_builders_separate_authority_duration_from_effect_timeout() {
         assert!(duration <= Duration::from_secs(15));
     }
     const { assert!(WORK_RENEW_SECONDS <= 3) };
-}
-
-#[tokio::test(start_paused = true)]
-async fn composed_sandbox_worker_renews_while_credential_future_is_pending() {
-    let h = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let created = h.create().await;
-    let now = start_time(&created);
-    h.run(&created.id, now).await;
-    h.run(&created.id, now).await;
-    let mut protected = h.stored(&created.id).await;
-    let revision = protected.revision;
-    protected.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
-    protected.revision += 1;
-    h.store.save_sandbox(revision, protected).await.unwrap();
-    let blocked = BlockingCredentials::new(h.credentials.clone());
-    let worker = renewable(&h, blocked.clone());
-    let entered = blocked.entered.notified();
-    let id = created.id.clone();
-    let running = tokio::spawn(async move { worker.run_one(&id, now).await });
-    entered.await;
-    let initial = h.stored(&created.id).await.work.lease.unwrap();
-    for _ in 0..7 {
-        tokio::time::advance(Duration::from_secs(3)).await;
-        tokio::task::yield_now().await;
-    }
-    let extended = h.stored(&created.id).await.work.lease.unwrap();
-    assert_eq!(extended.holder, initial.holder);
-    assert_eq!(extended.fence, initial.fence);
-    assert!(extended.expires_at > rfc3339_at(now + Duration::from_secs(21)));
-    assert!(h
-        .store
-        .claim_sandbox_work(
-            &created.id,
-            "survivor",
-            rfc3339_at(now + Duration::from_secs(21)),
-            rfc3339_at(now + Duration::from_secs(36))
-        )
-        .await
-        .unwrap()
-        .is_none());
-    blocked.release.notify_one();
-    assert_eq!(running.await.unwrap(), Ok(true));
-    let finished = h.stored(&created.id).await;
-    assert_eq!(
-        finished.work.step,
-        SandboxWorkStep::DeliverInitialCredential
-    );
-    assert!(finished.work.lease.is_none());
-    assert_eq!(h.actions.snapshot(), ["mint:1"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn two_instance_owner_abort_is_taken_over_after_fifteen_seconds_once() {
-    let h = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    let (created, now) = prepare_renewable_sandbox(&h).await;
-
-    let owner_credentials = BlockingCredentials::new(h.credentials.clone());
-    let owner = renewable_for(&h, "owner-a", owner_credentials.clone());
-    let successor = renewable_for(&h, "owner-b", h.credentials.clone());
-    let id = created.id.clone();
-    let owner_task = tokio::spawn({
-        let owner = owner.clone();
-        async move { owner.run_one(&id, now).await }
-    });
-    owner_credentials.entered.notified().await;
-
-    // The owner is terminated while its credential effect is still pending.
-    // Aborting the task models process loss and drops its local authority.
-    let fault_at = tokio::time::Instant::now();
-    owner_task.abort();
-    assert!(owner_task.await.unwrap_err().is_cancelled());
-    tokio::time::advance(Duration::from_secs(WORK_LEASE_SECONDS)).await;
-    tokio::task::yield_now().await;
-    let takeover = successor.run_one(&created.id, now + Duration::from_secs(WORK_LEASE_SECONDS));
-    assert!(takeover.await.unwrap());
-    let takeover_at = tokio::time::Instant::now();
-
-    let takeover_time = takeover_at - fault_at;
-    assert!(takeover_time <= Duration::from_secs(WORK_LEASE_SECONDS));
-    let finished = h.stored(&created.id).await;
-    assert!(finished.work.lease.is_none());
-    assert_eq!(h.actions.snapshot(), ["mint:1"]);
-}
-
-async fn prepare_renewable_sandbox(h: &Harness) -> (Sandbox, SystemTime) {
-    let created = h.create().await;
-    let now = start_time(&created);
-    h.run(&created.id, now).await;
-    h.run(&created.id, now).await;
-    let mut protected = h.stored(&created.id).await;
-    let revision = protected.revision;
-    protected.work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
-    protected.revision += 1;
-    h.store.save_sandbox(revision, protected).await.unwrap();
-    (created, now)
-}
-
-fn renewable(h: &Harness, credentials: Arc<dyn SandboxCredentialController>) -> Arc<SandboxWorker> {
-    renewable_for(h, "renewed-worker", credentials)
-}
-
-fn renewable_for(
-    h: &Harness,
-    holder: &str,
-    credentials: Arc<dyn SandboxCredentialController>,
-) -> Arc<SandboxWorker> {
-    SandboxWorker::new(
-        SandboxWorkerDependencies {
-            store: h.store.clone(),
-            adapter: h.adapter.clone(),
-            credentials,
-            workspaces: Arc::new(WorkspaceRecorder {
-                actions: h.actions.clone(),
-            }),
-            registry: h.registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(h.store.clone()),
-            operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
-        },
-        SandboxWorkerConfig::new(holder, "test", runtime_image(), h.policy.clone())
-            .with_execution(Default::default())
-            .with_replicas(true),
-    )
 }
