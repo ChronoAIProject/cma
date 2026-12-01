@@ -351,7 +351,17 @@ impl Failure<'_> {
             appended_at: failure.at,
             ..*self
         };
-        let mut projection = FailedProjection::new(&claim.agent, &claim.worktree, &original)?;
+        let persisted = read_agent(&row)?;
+        let starting = super::notice::starting_agent_for_failed_readback(
+            store,
+            scope,
+            &row,
+            &persisted,
+            claim,
+            bound_reservation,
+        )
+        .await?;
+        let mut projection = FailedProjection::new(&starting, &claim.worktree, &original)?;
         let mut expected = projection.witness(&original, bound_reservation)?;
         let Some(event) = witness
             .get("sandbox_event")
@@ -360,7 +370,6 @@ impl Failure<'_> {
             return Ok(None);
         };
         expected.insert("sandbox_event", record_bson(&event).map_err(invalid)?);
-        let persisted = read_agent(&row)?;
         if witness != &expected
             || row.get(SETTLED_OPERATION) != expected.get(SETTLED_OPERATION)
             || !super::matches_agent_record(store, scope, &persisted, &projection.agent).await?

@@ -34,6 +34,14 @@ pub(crate) trait AgentStartupWriteCustody: Send + Sync {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<AgentPurgePlan>, SandboxStoreError>;
 
+    async fn publish_open_notice(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
+
     async fn schedule_startup_hold(
         &self,
         claim: &AgentStartupClaim,
@@ -77,6 +85,12 @@ pub(in crate::sandbox::agent_worker) trait StartupAttemptPersistence:
     async fn server_time_ms(&self) -> Result<Option<i64>, SandboxStoreError>;
 
     fn observe_startup_hold(&self, retry_not_before_ms: i64);
+
+    async fn publish_open_notice(
+        &self,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+    ) -> Result<Confirmed<()>, SandboxStoreError>;
 
     async fn confirmed_rollback_lease(
         &self,
@@ -446,6 +460,17 @@ impl AgentStartupWriteCustody
                     provenance: reserved.provenance,
                 })
             })
+    }
+
+    async fn publish_open_notice(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        notice: layer3_adapter::wire::v4::OpenAgentSignInNotice,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.publish_open_notice(claim, context, notice, scope_is_current)
+            .await
     }
 
     async fn schedule_startup_hold(

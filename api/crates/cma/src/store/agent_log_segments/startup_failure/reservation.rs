@@ -13,7 +13,57 @@ use crate::store::agents::agent_replacement_fields;
 
 const STARTUP_HOLD: &str = "startup_runtime_hold";
 
+pub(super) fn binding(
+    agent: &Agent,
+) -> Option<&layer2_core::sandbox::agent_io::TriggerFirstMessageBinding> {
+    agent
+        .conversation
+        .first_message
+        .as_ref()
+        .and_then(|first| first.common_binding.as_ref())
+}
+
+pub(super) async fn matches_agent_record(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    current: &Agent,
+    expected: &Agent,
+) -> Result<bool, ApplyError> {
+    // Custody is checked under the numbered fence. The first-message binding
+    // also lives outside the serialized Agent and has its own permanent row.
+    Ok(
+        record_bson(current).map_err(invalid)? == record_bson(expected).map_err(invalid)?
+            && binding_matches(store, scope, current, expected).await?,
+    )
+}
+
+async fn binding_matches(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    current: &Agent,
+    expected: &Agent,
+) -> Result<bool, ApplyError> {
+    if binding(current) != binding(expected) {
+        return Ok(false);
+    }
+    let receipt =
+        crate::store::trigger_first_messages::require_receipt(store, current, scope.session())
+            .await?;
+    Ok(receipt.as_ref() == binding(expected))
+}
+
 impl Rollback<'_> {
+    pub(super) async fn matches_claimed_agent(
+        &self,
+        store: &MongoSandboxStore,
+        scope: &mut TransactionScope<'_>,
+        row: &Document,
+        current: &Agent,
+    ) -> Result<bool, ApplyError> {
+        Ok(matches_startup_record(row, current, self.claim)?
+            && binding_matches(store, scope, current, &self.claim.agent).await?)
+    }
+
     pub(super) fn purge_plan(&self) -> Result<ReservedPurge, ApplyError> {
         let lease = &self.context.lease;
         let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
@@ -123,7 +173,9 @@ impl Rollback<'_> {
         };
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = read_agent(&row)?;
-        if !matches_agent_record(store, scope, &current, &self.claim.agent).await?
+        if !self
+            .matches_claimed_agent(store, scope, &row, &current)
+            .await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(TransitionOutcome::Superseded);
@@ -279,7 +331,9 @@ impl Rollback<'_> {
             return Ok(Confirmed::Superseded);
         };
         let current = read_agent(&row)?;
-        if !matches_agent_record(store, scope, &current, &self.claim.agent).await?
+        if !self
+            .matches_claimed_agent(store, scope, &row, &current)
+            .await?
             || !self.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(Confirmed::Superseded);
