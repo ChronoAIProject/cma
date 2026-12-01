@@ -174,6 +174,31 @@ async fn suspended_admission_refuses_changed_membership_and_organization_ownersh
         key_sha256: "b".repeat(64),
         requested_at: AT.into(),
     };
+    let incumbent = request.snapshot.retained.sandbox.operation_lease();
+    let successor = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
+        incumbent,
+        "fixture-new-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-worker".into(),
+        1_000,
+    )
+    .unwrap();
+    let filter = doc! { "_id": id.as_str() };
+    let original = row(&store, id).await;
+    let mut changed_parent = original.clone();
+    changed_parent.insert("op_lease", record_bson(&successor).unwrap());
+    store
+        .sandboxes
+        .replace_one(filter.clone(), &changed_parent)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.admit_suspended_reopen(request.clone()).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(row(&store, id).await, changed_parent);
+    store.sandboxes.replace_one(filter, original).await.unwrap();
+
     let mut workspace = store
         .get_workspace(&child.workspace_id)
         .await

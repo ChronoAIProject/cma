@@ -268,6 +268,7 @@ async fn apply(
             || durable.status != SandboxStatus::Failed
             || durable.revision <= latest
     }) || durable.revision != parent.revision
+        || durable.operation_lease() != parent.operation_lease()
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
