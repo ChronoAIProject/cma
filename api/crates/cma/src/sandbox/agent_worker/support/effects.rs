@@ -291,7 +291,7 @@ impl AgentOperationClaim {
             coordinator.track_lifecycle_lease(LifecycleLeaseClaim {
                 resource: LifecycleResource::Agent,
                 resource_id: context.resource_id().to_owned(),
-                status: self.status.name().to_owned(),
+                status: AgentStatus::Starting.as_str().to_owned(),
                 lease,
             })
         };
