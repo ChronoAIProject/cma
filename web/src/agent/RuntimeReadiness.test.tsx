@@ -129,7 +129,7 @@ it('refreshes unavailable files when readiness changes and preserves an edited f
     ...AGENT_DETAIL,
     status: 'starting' as const,
     readyAt: undefined,
-    sandbox: { ...AGENT_DETAIL.sandbox, status: 'installing' as const },
+    sandbox: { ...AGENT_DETAIL.sandbox, status: 'provisioning' as const },
   };
   const view = render(panel(client, 'files', vi.fn(), starting));
   await screen.findByText('File browsing is not available for this environment.');
