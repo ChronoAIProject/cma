@@ -30,8 +30,8 @@ const SEAL: &str = "retirement_seal";
 const EXPECTED_DEBTS: &str = "retirement_expected_debt_groups";
 const SLOT_RELEASE_ORIGIN: &str = "owner_slot_release_origin";
 
-struct Seal {
-    receipt: RetirementReceipt,
+pub(in crate::store) struct Seal {
+    pub receipt: RetirementReceipt,
     debts: ExpectedDebtGroups,
 }
 
@@ -80,36 +80,39 @@ impl Parent {
         }))
     }
 
-    fn seal(
-        &self,
+    fn archive_pending(&self) -> Result<bool, ApplyError> {
+        crate::store::retirement_archive::archive_pending(&self.row).map_err(corrupt)
+    }
+}
+
+impl Seal {
+    pub(in crate::store) fn read(
+        row: &Document,
         sandbox_id: &SandboxId,
         owner: &SubjectId,
         lease: &ActiveOpLease,
     ) -> Result<Seal, ApplyError> {
-        let receipt = self
-            .row
+        let receipt = row
             .get_document(SEAL)
             .and_then(|seal| seal.get_document("receipt"))
             .map_err(corrupt)?;
-        let debts = self.row.get_document(EXPECTED_DEBTS).map_err(corrupt)?;
+        let debts = row.get_document(EXPECTED_DEBTS).map_err(corrupt)?;
         let seal = Seal {
             receipt: mongodb::bson::deserialize_from_document(receipt.clone()).map_err(corrupt)?,
             debts: mongodb::bson::deserialize_from_document(debts.clone()).map_err(corrupt)?,
         };
         if seal.receipt.sandbox_id != *sandbox_id
             || seal.receipt.owner != *owner
+            || lease.op_kind != MajorOpKind::RetireSandbox
             || seal.receipt.op_id != lease.op_id
-            || seal.receipt.op_fence != retirement_origin_fence(&self.row, lease)?
-            || self.row.get_bool("owner_slot_released").ok() != Some(true)
+            || !(1..=lease.op_fence).contains(&seal.receipt.op_fence)
+            || seal.receipt.op_fence != retirement_origin_fence(row, lease)?
+            || row.get_bool("owner_slot_released").ok() != Some(true)
         {
             return Err(corrupt("retirement seal lineage disagrees"));
         }
         validate_expected_debts(&origin(&seal.receipt, lease.op_fence), &seal.debts)?;
         Ok(seal)
-    }
-
-    fn archive_pending(&self) -> Result<bool, ApplyError> {
-        crate::store::retirement_archive::archive_pending(&self.row).map_err(corrupt)
     }
 }
 
@@ -146,9 +149,8 @@ pub(in crate::store) async fn seal_in_transaction(
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
-            let receipt = parent
-                .seal(request.sandbox_id, request.owner, lease)?
-                .receipt;
+            let receipt =
+                Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
             return Ok(if parent.status == SandboxStatus::Retired {
                 RetirementOutcome::Retired {
                     receipt,
@@ -331,7 +333,7 @@ pub(in crate::store) async fn publish_in_transaction(
     ) {
         return Ok(Superseded);
     }
-    let seal = parent.seal(target.sandbox_id, target.owner, lease)?;
+    let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
     if parent.status == SandboxStatus::Retired {
         return Ok(Retired {
             purge_after: parent.row.get_str("purge_after").map_err(corrupt)?.into(),
@@ -446,7 +448,7 @@ pub(in crate::store) async fn retirement_allows_removal(
             return Ok(false);
         }
     }
-    let seal = parent.seal(target.sandbox_id, target.owner, lease)?;
+    let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
     Ok(store
         .outbox_debts()
         .settled_for_fence(tx, &origin(&seal.receipt, target.write_fence), &seal.debts)

@@ -406,3 +406,18 @@ async fn find(
         .await
         .map_err(ApplyError::Driver)
 }
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn retirement_readback(
+        &self,
+        filter: Document,
+    ) -> Result<bool, SandboxStoreError> {
+        self.sandboxes
+            .find_one(filter)
+            .projection(doc! { "_id": 1 })
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map(|row| row.is_some())
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+    }
+}

@@ -14,15 +14,15 @@ use mongodb::ClientSession;
 
 use super::evidence::{self, scoped::CapturedActivities, LogValidation};
 use super::transaction::ApplyError;
-use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome, RetirementReceipt};
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::lifecycle_execution::load_sandbox_agents;
-use crate::store::native_retirement_action::{retirement_origin_fence, retryable_body_error};
+use crate::store::native_retirement_action::retryable_body_error;
 use crate::store::sandbox_mongo::{
     commit_transaction, CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
-use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
+use crate::store::sandbox_transactions::atomic_retire::{seal_in_transaction, Seal};
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
@@ -294,43 +294,33 @@ fn replay_seal(
     sandbox: &Sandbox,
     op_id: &str,
 ) -> Result<Option<RetirementOutcome>, SandboxStoreError> {
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
     if sandbox.status != SandboxStatus::Retiring || !document.contains_key("retirement_seal") {
         return Ok(None);
     }
-    let corrupt = || SandboxStoreError::Corrupt("invalid reviewed retirement seal".into());
-    let sealed = document
-        .get_document("retirement_seal")
-        .map_err(|_| corrupt())?;
-    let seal: RetirementReceipt = mongodb::bson::deserialize_from_document(
-        sealed
-            .get_document("receipt")
-            .map_err(|_| corrupt())?
-            .clone(),
-    )
-    .map_err(|_| corrupt())?;
-    let lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
-        document.get("op_lease").cloned().ok_or_else(corrupt)?,
-    )
-    .map_err(|_| SandboxStoreError::Corrupt("invalid reviewed retirement lease".into()))?;
-    if seal.sandbox_id != sandbox.id
-        || seal.owner != sandbox.owner
-        || seal.op_id != op_id
-        || lease.op_kind != MajorOpKind::RetireSandbox
-        || lease.op_id != seal.op_id
-        || retirement_origin_fence(document, &lease).ok() != Some(seal.op_fence)
-        || document.get_bool("owner_slot_released").ok() != Some(true)
-    {
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_bson(document.get("op_lease").cloned().ok_or_else(
+            || SandboxStoreError::Corrupt("missing reviewed retirement lease".into()),
+        )?)
+        .map_err(|_| SandboxStoreError::Corrupt("invalid reviewed retirement lease".into()))?;
+    if lease.op_id != op_id {
         return Err(SandboxStoreError::Corrupt(
             "reviewed retirement lineage disagrees".into(),
         ));
     }
-    Ok(Some(RetirementOutcome::Replayed(seal)))
+    let seal =
+        Seal::read(document, &sandbox.id, &sandbox.owner, &lease).map_err(|error| match error {
+            crate::store::sandbox_transactions::ApplyError::Domain(error) => error,
+            crate::store::sandbox_transactions::ApplyError::Driver(error) => unavailable(error),
+        })?;
+    Ok(Some(RetirementOutcome::Replayed(seal.receipt)))
 }
 
 #[test]
 fn reviewed_replay_wakes_only_for_the_exact_in_flight_seal() {
+    use crate::sandbox::native_retire::RetirementReceipt;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox("sbx_reviewed_wake");
     sandbox.status = SandboxStatus::Retiring;
     let op_id = "reviewed-retire:fixture";
@@ -354,6 +344,26 @@ fn reviewed_replay_wakes_only_for_the_exact_in_flight_seal() {
         "retirement_seal": { "receipt": mongodb::bson::serialize_to_document(&receipt).unwrap() },
         "owner_slot_released": true,
     };
+    let field = "retirement_expected_debt_groups";
+    assert!(replay_seal(&row, &sandbox, op_id).is_err());
+    let keys = DeterministicKeyTree::new(sandbox.id.as_str(), op_id, lease.op_fence);
+    let proof = |kind| {
+        doc! {
+            "disposition": "no_effect", "evidence_id": keys.compensation_effect_key(kind, "no_effect", sandbox.owner.as_str()).as_str(),
+        }
+    };
+    let groups = doc! {
+        "credential": proof(CompensationDebtKind::CredentialRevoke),
+        "channel": proof(CompensationDebtKind::ChannelUnbind),
+        "home": proof(CompensationDebtKind::HomeStorageRelease),
+    };
+    row.insert(field, doc! { "home": false });
+    assert!(replay_seal(&row, &sandbox, op_id).is_err());
+    let mut foreign = groups.clone();
+    foreign.insert("credential", proof(CompensationDebtKind::ChannelUnbind));
+    row.insert(field, foreign);
+    assert!(replay_seal(&row, &sandbox, op_id).is_err());
+    row.insert(field, groups);
     assert_eq!(
         replay_seal(&row, &sandbox, op_id).unwrap(),
         Some(RetirementOutcome::Replayed(receipt))
@@ -375,7 +385,7 @@ impl MongoSandboxStore {
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
-            let (outcome, seal) = match apply(self, member, now, &mut session).await {
+            let (outcome, mut seal) = match apply(self, member, now, &mut session).await {
                 Ok(value) => value,
                 Err(error) => {
                     session.abort_guarded().await.map_err(unavailable)?;
@@ -399,14 +409,14 @@ impl MongoSandboxStore {
                         let ReviewedRetirementOutcome::Accepted(review) = &outcome else {
                             return Err(SandboxStoreError::Conflict);
                         };
-                        if !self.retirement_readback(doc! {
+                        let matched = self.sandboxes.find_one(doc! {
                             "_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
                             "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt).map_err(unavailable)?,
                             RECEIPT_FIELD: mongodb::bson::serialize_to_document(review).map_err(unavailable)?,
                             "owner_slot_released": true, "status": { "$in": ["retiring", "retired"] },
-                        }).await? {
-                            return Err(unavailable(error));
-                        }
+                        }).read_concern(mongodb::options::ReadConcern::majority())
+                            .await.map_err(unavailable)?.ok_or_else(|| unavailable(error))?;
+                        seal = replay_seal(&matched, &read_sandbox(&matched)?, &receipt.op_id)?;
                     }
                     CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
                         return Err(unavailable(error))
@@ -482,19 +492,5 @@ impl ReviewedRetirementStore for MongoSandboxStore {
             ));
         }
         Ok(Some(receipt))
-    }
-}
-impl MongoSandboxStore {
-    pub(in crate::store) async fn retirement_readback(
-        &self,
-        filter: Document,
-    ) -> Result<bool, SandboxStoreError> {
-        self.sandboxes
-            .find_one(filter)
-            .projection(doc! { "_id": 1 })
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map(|row| row.is_some())
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }
 }
