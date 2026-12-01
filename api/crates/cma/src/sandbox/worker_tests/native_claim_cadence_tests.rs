@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use std::sync::atomic::AtomicUsize;
 use tokio::time::Instant;
 
@@ -75,7 +76,14 @@ async fn claim_cadence_delayed_assignment_measurement() {
         let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
         assert!(result.unwrap());
         let stored = h.stored(&created.id).await;
-        assert_eq!(stored.work.step, SandboxWorkStep::RunInstall);
+        assert_eq!(stored.status, SandboxStatus::Provisioning);
+        let operation = stored.operation_lease().unwrap();
+        assert_eq!(operation.op_kind, MajorOpKind::ProvisionSandbox);
+        assert_eq!(operation.phase, OpExecPhase::Executing);
+        let binding = stored.runtime.as_ref().unwrap();
+        assert_eq!(binding.provision_generation, Some(1));
+        assert!(binding.boot_id.is_some());
+        assert!(!stored.credential.delivered);
         assert_eq!(stored.work.attempts, 0);
         let home = stored.lifecycle.home.unwrap();
         let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();
