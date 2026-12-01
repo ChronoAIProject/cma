@@ -476,6 +476,17 @@ mod lifecycle_mongo {
         let replay = harness.backend.snapshot(&harness.runtime).await.unwrap();
         assert_eq!(replay.agents, first.agents);
         assert_eq!(replay.worktrees, first.worktrees);
+        let worktree = harness
+            .store
+            .get_worktree(&ready.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(worktree.status, WorktreeStatus::Ready);
+        assert_eq!(
+            worktree.branch,
+            first.worktrees.values().next().unwrap().branch
+        );
         assert_eq!(
             ready.conversation.conversation_id.as_deref(),
             first.agents.values().next().map(|id| id.0.as_ref())
@@ -491,6 +502,20 @@ mod lifecycle_mongo {
                     }
                 ))
                 .count(),
+            1
+        );
+        let events = harness
+            .store
+            .sandbox_events(&ready.sandbox_id, 0, 32)
+            .await
+            .unwrap();
+        let expected = layer2_core::sandbox::SandboxEventKind::AgentStatusChanged {
+            agent_id: ready.id.clone(),
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        };
+        assert_eq!(
+            events.iter().filter(|event| event.kind == expected).count(),
             1
         );
         {
