@@ -212,9 +212,9 @@ pub(super) fn pending_startup(state: &State, command: &AdmittedAgentCommand) -> 
 
 pub(super) fn settle_pending_startup_for_stop(
     state: &mut State,
-    agent_id: &AgentId,
+    agent: &mut Agent,
 ) -> Result<(), SandboxStoreError> {
-    let Some(startup) = state.agent_startup.get_mut(agent_id) else {
+    let Some(startup) = state.agent_startup.get_mut(&agent.id) else {
         return Ok(());
     };
     if startup.lease.is_none() {
@@ -243,6 +243,15 @@ pub(super) fn settle_pending_startup_for_stop(
             .ok_or(SandboxStoreError::Conflict)?;
         command.status = crate::sandbox::agent_io::AgentResponseStatus::Cancelled;
         command.validate().map_err(command_error)?;
+        if let Some(message) = agent.conversation.first_message.as_mut() {
+            if message.common_binding.is_some() {
+                message
+                    .fail_common_before_dispatch(agent.updated_at.clone())
+                    .map_err(invalid)?;
+            } else {
+                agent.conversation.first_message = None;
+            }
+        }
         state.agent_commands.insert(id.clone(), command);
     }
     startup.lease = None;
