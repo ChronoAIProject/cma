@@ -1,7 +1,8 @@
 use super::background_checkpoint_tests::{export_dependencies, fixture};
 use super::*;
-use crate::sandbox::checkpoint_maintenance::SnapshotExportArchiveFactory;
-use crate::sandbox::{ExportDependencies, OfflineSnapshotExport};
+use crate::sandbox::checkpoint_maintenance::{
+    ExportDependencies, OfflineSnapshotExport, SnapshotExportArchiveFactory,
+};
 use crate::store::{MongoCheckpointObjectStore, MongoSandboxStore};
 use layer2_core::sandbox::{store::AgentStore, HierarchyReadStore, SandboxCheckpointRef};
 use layer3_adapter::{hosted::CheckpointArchiveStore, HomeSnapshotStore as _};

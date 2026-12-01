@@ -178,7 +178,7 @@ async fn concurrent_agui_and_v2_share_the_same_raw_key_receipt() {
         .unwrap();
     assert_eq!(
         conflict.status(),
-        StatusCode::CONFLICT,
+        StatusCode::UNPROCESSABLE_ENTITY,
         "AfterTurn(None) differs from Append"
     );
     assert!(body(conflict).await.contains("idempotency_key_reused"));

@@ -222,7 +222,15 @@ fn write_with_mode_change(
         }
         Err(error) => return Err(error),
     };
-    let stage_name = format!(".cma-write-{}", uuid::Uuid::new_v4().simple());
+    let stage_identity = (
+        &request.boot_id,
+        &request.path,
+        &request.expected_sha256,
+        &content_sha256,
+    );
+    let stage_identity = serde_json::to_vec(&stage_identity)
+        .map_err(|error| io_error(std::io::Error::other(error)))?;
+    let stage_prefix = format!(".cma-write-{}", digest(&stage_identity));
     if let Some(original) = &verified {
         original.require_staging_policy(&parent)?;
     }
@@ -238,12 +246,20 @@ fn write_with_mode_change(
     } else {
         libc::O_WRONLY
     };
-    let mut stage = open_at(
-        &parent,
-        &stage_name,
-        access | libc::O_CREAT | libc::O_EXCL,
-        mode,
-    )?;
+    let (stage_name, mut stage) = crate::agent_attachment::staging_names(stage_prefix)
+        .find_map(|name| {
+            match crate::agent_attachment::open_at(
+                &parent,
+                &name,
+                access | libc::O_CREAT | libc::O_EXCL | libc::O_NONBLOCK,
+                mode,
+            ) {
+                Ok(file) => Some(Ok((name, file))),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => Some(Err(io_error(error))),
+            }
+        })
+        .ok_or_else(conflict)??;
     let result = (|| {
         stage.write_all(&bytes).map_err(io_error)?;
         if let Some(original) = &verified {
@@ -291,14 +307,11 @@ fn write_with_mode_change(
         })
     })();
     if result.is_err() {
-        if verified.is_some() {
-            if let Err(error) = existing_file::cleanup_stage(&parent, &stage_name, &stage) {
-                if error.code != "file_not_found" {
-                    tracing::warn!(code = %error.code, "could not clean up file staging");
-                }
+        match existing_file::cleanup_stage(&parent, &stage_name, &stage) {
+            Err(error) if error.code != "file_not_found" => {
+                tracing::warn!(code = %error.code, "could not clean up file staging");
             }
-        } else {
-            let _ = unlink(&parent, &stage_name, false);
+            _ => {}
         }
     }
     result

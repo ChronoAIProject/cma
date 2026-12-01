@@ -48,7 +48,6 @@ pub(crate) struct RuntimeConfig {
     pub native_pool_audit_principal: Option<String>,
     pub native_pool_dispatch_marker: bool,
     pub agent_sandbox_runtime_transport: layer3_adapter::hosted::NativeRuntimeTransport,
-    pub legacy_receiver_image: Option<layer3_adapter::hosted::LegacyReceiverImage>,
     pub stale_turn_runtime_digest: Option<String>,
     pub(crate) staging_sandbox: super::StagingSandboxControls,
     pub(crate) inspection_refusal: Option<super::InspectionRefusalControl>,
@@ -291,7 +290,6 @@ impl RuntimeConfig {
             .into());
         }
 
-        let legacy_receiver_image = super::agent_sandbox::legacy_receiver_image(lookup)?;
         let (native_pool_audit_principal, native_pool_dispatch_marker) =
             super::agent_sandbox::dispatch_recording(lookup, agent_sandbox.is_some())?;
         let stale_turn_runtime_digest = lookup("CHRONO_STALE_TURN_RUNTIME_DIGEST")?;
@@ -315,16 +313,6 @@ impl RuntimeConfig {
             runtime_pointer.is_none() && allocate_agent_sandbox && agent_sandbox.is_some(),
             machine_sandbox_image.is_some(),
         )?;
-        if legacy_receiver_image.is_some()
-            && (agent_sandbox.is_none()
-                || agent_sandbox_runtime_transport
-                    == layer3_adapter::hosted::NativeRuntimeTransport::Direct)
-        {
-            return Err(
-                "CHRONO_LEGACY_RECEIVER_IMAGE_PROOF requires a Kubernetes-bound native transport"
-                    .into(),
-            );
-        }
         let github_repository_runtime_images = lookup("CHRONO_GITHUB_REPOSITORY_RUNTIME_IMAGES")?
             .map(|images| {
                 images
@@ -344,7 +332,6 @@ impl RuntimeConfig {
             native_pool_audit_principal,
             native_pool_dispatch_marker,
             agent_sandbox_runtime_transport,
-            legacy_receiver_image,
             stale_turn_runtime_digest,
             staging_sandbox: super::StagingSandboxControls::from_lookup(lookup)?,
             inspection_refusal: super::InspectionRefusalControl::from_lookup(

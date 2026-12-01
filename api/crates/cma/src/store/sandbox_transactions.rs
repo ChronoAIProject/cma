@@ -29,6 +29,7 @@ mod readback;
 mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
+pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 mod workspace_ready;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
