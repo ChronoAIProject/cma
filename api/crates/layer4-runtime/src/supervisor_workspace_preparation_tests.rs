@@ -265,7 +265,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     }
     let supervisor = Supervisor::start(
         config.clone(),
-        crate::writer_fence::SupervisorBoundary::default(),
+        crate::writer_fence::SupervisorBoundary::install().unwrap(),
     )
     .await
     .unwrap();
