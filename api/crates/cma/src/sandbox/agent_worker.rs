@@ -273,7 +273,7 @@ impl AgentWorker {
         self.install_agent_persistence(effects, Box::new(startup_writes), codex_config)
     }
 
-    fn install_agent_persistence(
+    pub(in crate::sandbox) fn install_agent_persistence(
         &self,
         effects: ScopedAgentOperations,
         startup_writes: Box<dyn AgentStartupPersistence>,
