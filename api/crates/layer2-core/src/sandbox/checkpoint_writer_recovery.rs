@@ -1,3 +1,4 @@
+use super::lifecycle::ActiveOpLease;
 use super::{
     Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
     SandboxPausePhase, TypedFailure,
@@ -23,14 +24,12 @@ impl Sandbox {
     pub fn park_runtime_update_after_writer_resume(
         &mut self,
         failure: TypedFailure,
-        holder: &str,
-        fence: u64,
+        lease: &ActiveOpLease,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        self.require_lifecycle_authority(holder, fence)?;
         let mut next = self.clone();
         next.renew_checkpoint_writer_authority()?;
-        next.park_failed_runtime_update(failure, holder, fence, at)?;
+        next.park_failed_runtime_update(failure, lease, at)?;
         *self = next;
         Ok(())
     }
