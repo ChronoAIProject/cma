@@ -2,7 +2,10 @@
 use super::{support::WorkerFailure, SandboxWorker};
 use crate::sandbox::work_retry::{sandbox_class, RetryTelemetry};
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
-use layer2_core::sandbox::{Sandbox, SandboxLifecycleOperation, SandboxStatus};
+use layer2_core::sandbox::{
+    lifecycle::{MajorOpKind, OpExecPhase},
+    Sandbox,
+};
 use layer3_adapter::{RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus};
 use std::time::{Duration, SystemTime};
 
@@ -22,7 +25,7 @@ impl SandboxWorker {
         if !self.config.native_create_retry_enabled
             || request.generation != 1
             || sandbox.runtime.is_some()
-            || sandbox.lifecycle.operation.is_some()
+            || !is_provisioning_execution(sandbox)
         {
             return status.await;
         }
@@ -40,11 +43,9 @@ impl SandboxWorker {
     }
 
     pub(super) fn is_image_rotation(sandbox: &Sandbox) -> bool {
-        sandbox.status == SandboxStatus::Rotating
-            && matches!(
-                sandbox.lifecycle.operation,
-                Some(SandboxLifecycleOperation::ImageRotation { .. })
-            )
+        sandbox
+            .in_flight_operation()
+            .is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
     }
 
     pub(super) fn retry_decision(
@@ -150,16 +151,14 @@ impl SandboxWorker {
     }
 
     fn initial_native_retry_class(&self, sandbox: &Sandbox) -> Option<&'static str> {
-        use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep};
         let home = sandbox.lifecycle.home.as_deref()?;
         let native = home.native_pool.as_deref()?;
         // Only expected initial readiness can spend this durable retry budget.
         // A transport outage or observed crash must retain the ordinary backoff.
         (self.config.native_create_retry_enabled
-            && sandbox.status == SandboxStatus::Provisioning
-            && sandbox.work.step == SandboxWorkStep::ProvisionRuntime
+            && is_provisioning_execution(sandbox)
+            && sandbox.runtime.is_none()
             && sandbox.work.attempts < 5
-            && sandbox.lifecycle.operation.is_none()
             && sandbox.lifecycle.suspended_runtime.is_none()
             && sandbox.lifecycle.retirement_archive.is_none()
             && sandbox.lifecycle.interruption.is_none()
@@ -222,6 +221,12 @@ impl SandboxWorker {
         )
         .delay
     }
+}
+
+fn is_provisioning_execution(sandbox: &Sandbox) -> bool {
+    sandbox.in_flight_operation().is_some_and(|lease| {
+        lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
+    })
 }
 
 fn rounded_observation(observed: SystemTime) -> SystemTime {

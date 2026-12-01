@@ -2,7 +2,9 @@ use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransactionError, WorkAuthority};
-use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::{
+    RuntimeBinding, Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep,
+};
 
 use super::{support::WorkerFailure, SandboxWorker};
 
@@ -11,7 +13,7 @@ const INSTALLING_ATTEMPTS: usize = 3;
 impl SandboxWorker {
     /// Retry the transaction using the verified provider result. A fresh work
     /// claim is required before redispatching the exact provider allocation.
-    pub(super) async fn publish_installing(
+    pub(super) async fn publish_runtime_binding(
         &self,
         observed: Sandbox,
         binding: RuntimeBinding,
@@ -32,7 +34,15 @@ impl SandboxWorker {
             next.runtime = Some(binding.clone());
             let at = now + started.elapsed();
             match self
-                .advance_status_with_outcome(next, SandboxStatus::Installing, step, at, at)
+                .advance_at(
+                    next,
+                    step,
+                    at,
+                    at,
+                    SandboxEventKind::WorkStepCompleted {
+                        step: SandboxWorkStep::ProvisionRuntime,
+                    },
+                )
                 .await
             {
                 Ok(()) => return Ok(()),
@@ -55,7 +65,7 @@ impl SandboxWorker {
         WorkAuthority::current()?;
         self.retry_failure(
             current,
-            WorkerFailure::retryable("Installing publication did not commit"),
+            WorkerFailure::retryable("Runtime binding publication did not commit"),
             now + started.elapsed(),
         )
         .await
@@ -64,7 +74,6 @@ impl SandboxWorker {
 
 fn same_provisioning(observed: &Sandbox, current: &Sandbox, at: SystemTime) -> bool {
     current.status == SandboxStatus::Provisioning
-        && current.work.step == SandboxWorkStep::ProvisionRuntime
         && matches!((&observed.work.lease, &current.work.lease),
             (Some(old), Some(new)) if new.holder == old.holder
                 && new.fence == old.fence && new.expires_at > rfc3339_at(at))
@@ -87,7 +96,7 @@ fn same_provisioning(observed: &Sandbox, current: &Sandbox, at: SystemTime) -> b
         && current.lifecycle.runtime_migration_admission
             == observed.lifecycle.runtime_migration_admission
         && current.lifecycle.suspended_runtime == observed.lifecycle.suspended_runtime
-        && current.lifecycle.operation == observed.lifecycle.operation
+        && current.operation_lease() == observed.operation_lease()
         && current.lifecycle.checkpoint_capture.is_none()
         && !current.retirement_archive_pending()
 }

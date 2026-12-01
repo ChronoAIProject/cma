@@ -66,7 +66,7 @@ impl SandboxWorker {
                         runtime_version: self.config.runtime_version.clone(),
                         bound_at: layer2_core::rfc3339_at(now),
                     };
-                    self.publish_installing(
+                    self.publish_runtime_binding(
                         claimed.clone(),
                         binding,
                         SandboxWorkStep::RunInstall,
@@ -226,10 +226,7 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
             max_agents_per_workspace: 4,
         },
         lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::ProvisionRuntime,
-            "2026-09-05T00:00:00Z".into(),
-        ),
+        work: SandboxWorkState::settled("2026-09-05T00:00:00Z".into()),
         revision: 1,
         created_at: "2026-09-05T00:00:00Z".into(),
         updated_at: "2026-09-05T00:00:00Z".into(),
