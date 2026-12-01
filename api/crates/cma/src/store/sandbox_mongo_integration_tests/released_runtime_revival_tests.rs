@@ -257,6 +257,23 @@ impl MongoSandboxStore {
         (reviving, agents)
     }
 
+    pub(crate) async fn reserve_retained_reopen_fixture_command(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> layer2_core::sandbox::agent_io::AdmittedAgentCommand {
+        use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
+            record, work_tests::live_request,
+        };
+        use layer2_core::sandbox::agent_io::AgentCommandStore;
+
+        record(
+            self.reserve_command(live_request(agent, sandbox, "fixture-reopen-input"))
+                .await
+                .unwrap(),
+        )
+    }
+
     pub(crate) async fn seed_retained_paused_sandbox(
         &self,
         id: &str,

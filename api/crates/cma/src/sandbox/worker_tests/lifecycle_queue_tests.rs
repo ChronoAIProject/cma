@@ -462,7 +462,15 @@ mod b3_mongo_contracts {
             .await
             .unwrap();
         let at = layer2_core::now_rfc3339();
-        let (reviving, lease, agent, command) = store.admit_reopen_fixture(&at).await;
+        let followup_image = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
+        let (reviving, agents) = store
+            .admit_retained_reopen_slots(&at, &followup_image)
+            .await;
+        let agent = &agents[0];
+        let command = store
+            .reserve_retained_reopen_fixture_command(&reviving, agent)
+            .await;
+        let lease = reviving.operation_lease().unwrap();
         let command_id = &command.receipt.envelope.command_id;
         let phases = store.sandbox_phases("reviving");
         let shard = layer2_core::sandbox_shard_id(reviving.id.as_str());
@@ -552,6 +560,7 @@ mod b3_mongo_contracts {
             );
             let waiting = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
             assert_eq!(waiting.status, SandboxStatus::Reviving);
+            assert_eq!(waiting.pending_followup_update(), Some(followup_image.as_str()));
             assert_eq!(peer.get_command(command_id).await.unwrap().as_ref(), Some(&command));
             adapter.compute_absent.notify_one();
             assert_eq!(publication.await.unwrap(), Confirmed::Applied(()));
@@ -562,6 +571,7 @@ mod b3_mongo_contracts {
         let paused = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
         assert_eq!(paused.status, SandboxStatus::Paused);
         assert!(paused.runtime.is_none());
+        assert!(paused.pending_followup_update().is_none());
         assert_eq!(
             paused.retained_runtime_binding(),
             reviving.retained_runtime_binding()
