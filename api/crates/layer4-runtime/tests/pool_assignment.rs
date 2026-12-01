@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 
 use layer3_adapter::{
     runtime_bootstrap::{
-        validate_bootstrap_receipt, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
+        validate_bootstrap_receipt_for_home, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
         RUNTIME_BOOTSTRAP_VERSION,
     },
     wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
@@ -233,7 +233,12 @@ impl Fixture {
             .unwrap();
         assert!(response.status().is_success());
         let receipt = response.json().await.unwrap();
-        validate_bootstrap_receipt(&request, &receipt).unwrap();
+        validate_bootstrap_receipt_for_home(
+            &request,
+            &receipt,
+            std::path::Path::new(&assignment.environment["CHRONO_RUNTIME_HOME"]),
+        )
+        .unwrap();
         receipt
     }
 }
