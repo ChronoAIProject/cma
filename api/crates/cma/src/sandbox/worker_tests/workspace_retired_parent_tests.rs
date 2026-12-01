@@ -285,7 +285,7 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
         Paused,
         Failed,
         Provisioning,
-        InstallingWithoutCredential,
+        ProvisioningWithoutCredential,
         RetiringArchivePending,
     }
 
@@ -293,7 +293,7 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
         ParentState::Paused,
         ParentState::Failed,
         ParentState::Provisioning,
-        ParentState::InstallingWithoutCredential,
+        ParentState::ProvisioningWithoutCredential,
         ParentState::RetiringArchivePending,
     ] {
         let f = Fixture::new().await;
@@ -335,8 +335,8 @@ async fn preparing_workspace_keeps_retrying_for_non_retiring_or_held_parents() {
                     ParentState::Paused => parent.status = SandboxStatus::Paused,
                     ParentState::Failed => parent.status = SandboxStatus::Failed,
                     ParentState::Provisioning => parent.status = SandboxStatus::Provisioning,
-                    ParentState::InstallingWithoutCredential => {
-                        parent.status = SandboxStatus::Installing;
+                    ParentState::ProvisioningWithoutCredential => {
+                        parent.status = SandboxStatus::Provisioning;
                         parent.credential.delivered = false;
                     }
                     _ => unreachable!(),
