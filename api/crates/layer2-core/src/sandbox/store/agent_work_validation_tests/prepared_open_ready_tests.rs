@@ -130,6 +130,7 @@ fn prepared_open_ready_requires_exact_startup_custody_and_independent_open_proof
             "generation" => mutation.agent.conversation.runtime_generation = Some(2),
             "missing log" => {
                 mutation.agent_logs.remove(0);
+                mutation.agent.conversation.last_seq -= 1;
             }
             "missing event" => mutation.sandbox_event = None,
             "missing worktree" => mutation.worktree = None,
