@@ -243,7 +243,8 @@ async fn post_work_and_continuation_read_failures_keep_inner_origin() {
             SandboxStoreError::Unavailable("private-read".into())
         );
         let saved = h.stored(&agent.id).await;
-        assert_eq!(saved.work.step, AgentWorkStep::MaterializeHome);
+        assert_eq!(saved.status, AgentStatus::Starting);
+        assert!(saved.conversation.conversation_id.is_none());
         assert_eq!(saved.work.receipts.len(), 1);
     }
 }
@@ -304,7 +305,8 @@ async fn sequential_claim_failure_retains_admission_context_and_prior_committed_
         Some(&2)
     );
     let saved = h.stored(&agent.id).await;
-    assert_eq!(saved.work.step, AgentWorkStep::MaterializeHome);
+    assert_eq!(saved.status, AgentStatus::Starting);
+    assert!(saved.conversation.conversation_id.is_none());
     assert_eq!(saved.work.receipts.len(), 1);
     assert!(saved.work.lease.is_none());
 }
@@ -327,7 +329,8 @@ async fn waiting_retry_publication_and_claim_loss_remain_successful_observed_res
         .unwrap());
     let pending = h.stored(&agent.id).await;
     assert_eq!(pending.work.attempts, 1);
-    assert_eq!(pending.work.step, AgentWorkStep::MaterializeHome);
+    assert_eq!(pending.status, AgentStatus::Starting);
+    assert!(pending.conversation.conversation_id.is_none());
     assert_eq!(pending.work.receipts.len(), 1);
     let lost_claim = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
     assert!(!h
