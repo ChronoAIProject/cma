@@ -10,7 +10,7 @@ use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
     SandboxStatus, SandboxWorkState, SandboxWorkStep, TypedFailure, Workspace, WorkspaceOrigin,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::{
     Authorization, Capability, SandboxId, SandboxProfileId, SubjectId, WorkspaceId,
@@ -145,7 +145,7 @@ fn workspace(parent: &Sandbox, id: &str, name: &str, status: WorkspaceStatus) ->
         source: WorkspaceSource::Empty,
         resolved_commit: Some("c".repeat(40)),
         status,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
+        work: WorkspaceWorkState::settled(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),

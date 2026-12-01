@@ -18,8 +18,7 @@ use layer2_core::sandbox::store::{
     WorkspaceAdmissionStore,
 };
 use layer2_core::sandbox::{
-    SandboxEvent, SandboxEventKind, SandboxReviveCause, Workspace, WorkspaceOrigin,
-    WorkspaceStatus, WorkspaceWorkStep,
+    SandboxEvent, SandboxEventKind, SandboxReviveCause, Workspace, WorkspaceOrigin, WorkspaceStatus,
 };
 use mongodb::bson::{doc, Bson};
 pub(super) use retry::ApplyError;
@@ -421,7 +420,8 @@ fn validate_fresh(
     if !origin_matches
         || workspace.revision != 1
         || workspace.status != WorkspaceStatus::Preparing
-        || workspace.work.step != WorkspaceWorkStep::Prepare
+        || !workspace.is_initial_preparation()
+        || workspace.work.lease.is_some()
         || workspace.resolved_commit.is_some()
         || workspace.ready_at.is_some()
         || workspace.failed.is_some()

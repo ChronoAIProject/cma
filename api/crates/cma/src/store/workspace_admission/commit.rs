@@ -131,11 +131,7 @@ pub(in crate::store) async fn admitted_candidate(
 }
 
 pub(in crate::store) fn legacy_initialize_candidate(workspace: &Workspace) -> bool {
-    workspace.status == WorkspaceStatus::Preparing
-        && workspace.work.step == WorkspaceWorkStep::Prepare
-        && workspace.work.attempts == 0
-        && workspace.work.prepare_recovery.is_none()
-        && workspace.resolved_commit.is_none()
+    workspace.is_initial_preparation() && workspace.work.attempts == 0
 }
 
 pub(in crate::store) async fn operation(
@@ -219,9 +215,7 @@ pub(in crate::store) async fn settle_workspace_removal(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    workspace
-        .work
-        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    workspace.work.finish(at.to_owned());
     workspace
         .transition(WorkspaceStatus::Removed, at.to_owned(), None)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;

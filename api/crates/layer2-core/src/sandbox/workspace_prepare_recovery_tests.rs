@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::workspace_prepare_recovery::RecordedWorkspaceCheckout;
 
 async fn fixture() -> (
     Arc<InMemorySandboxStore>,
@@ -161,7 +162,7 @@ async fn prepare_recovery_preserves_repository_snapshot_request_and_refuses_chan
         .schedule(WorkspaceWorkStep::Setup, NOW.into());
     completed.work.prepare_recovery.as_mut().unwrap().attempts[0].completion =
         Some(WorkspacePrepareRecoveryCompletion {
-            prepared: layer3_adapter::WorkspaceReceipt {
+            prepared: RecordedWorkspaceCheckout {
                 operation_id: "snapshot".into(),
                 request_sha256: "a".repeat(64),
                 workspace_id: original.id.to_string(),

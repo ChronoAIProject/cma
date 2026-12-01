@@ -136,13 +136,11 @@ impl Workspace {
 
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
-        let bootstrapping = match (&parent.status, &parent.origin) {
-            (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
-                parent.accepts_lifecycle_bootstrap(operation_id)
-            }
-            (SandboxStatus::Provisioning, _) => true,
-            _ => false,
-        };
+        let bootstrapping = matches!(
+            (&parent.status, &parent.origin),
+            (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id })
+                if parent.accepts_lifecycle_bootstrap(operation_id)
+        );
         bootstrapping
             && self.status == WorkspaceStatus::Preparing
             && self.sandbox_id == parent.id
@@ -365,7 +363,7 @@ pub(crate) mod tests {
         WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
     };
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
-    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState, WorkspaceWorkStep};
+    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState};
     use crate::WorkspaceProfileId;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
@@ -393,7 +391,7 @@ pub(crate) mod tests {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            work: WorkspaceWorkState::pending(NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,

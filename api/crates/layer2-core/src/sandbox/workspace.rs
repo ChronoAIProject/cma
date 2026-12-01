@@ -73,6 +73,29 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    pub fn has_pending_operation(&self) -> bool {
+        matches!(
+            self.status,
+            WorkspaceStatus::Preparing | WorkspaceStatus::Removing
+        )
+    }
+
+    pub fn is_initial_preparation(&self) -> bool {
+        self.status == WorkspaceStatus::Preparing
+            && self.resolved_commit.is_none()
+            && self.work.prepare_recovery.is_none()
+    }
+
+    pub fn operation_is_due(&self, now: &str) -> bool {
+        self.has_pending_operation()
+            && self.work.ready_at.as_str() <= now
+            && self
+                .work
+                .lease
+                .as_ref()
+                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+    }
+
     pub const REMOVAL_SANDBOX_PAUSED_CLASS: &'static str = "sandbox_paused";
     pub const PAUSED_REMOVAL_RECOVERY: &'static str =
         "Resume the Sandbox, then retry Delete workspace.";

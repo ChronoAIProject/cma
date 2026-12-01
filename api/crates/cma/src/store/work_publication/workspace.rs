@@ -7,7 +7,6 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     store::SandboxStoreError, Sandbox, SandboxEventKind, TypedFailure, Workspace, WorkspaceStatus,
-    WorkspaceWorkStep,
 };
 use mongodb::{bson::doc, options::ReadConcern};
 
@@ -301,9 +300,7 @@ async fn publish_effect(
             return Err(domain(SandboxStoreError::Conflict));
         }
     }
-    initialized
-        .work
-        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    initialized.work.finish(at.to_owned());
     initialized
         .transition(terminal, at.to_owned(), failure.clone())
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;

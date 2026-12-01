@@ -213,7 +213,7 @@ impl WorkspaceWorker {
         tracing::info!(
             workspace_id = %workspace.id,
             sandbox_id = %sandbox.id,
-            step = ?workspace.work.step,
+            workspace_status = ?workspace.status,
             elapsed_ms = inspection_started.elapsed().as_millis() as u64,
             succeeded = attached.is_ok(),
             "Workspace runtime inspection completed"

@@ -347,7 +347,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             let Some(mut workspace) = self.get_workspace(id).await? else {
                 return Ok(None);
             };
-            if !workspace.work.is_due(&now) {
+            if !workspace.operation_is_due(&now) {
                 return Ok(None);
             }
             let original = workspace.clone();
@@ -386,7 +386,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
                             .lease
                             .as_ref()
                             .map(|lease| (&lease.holder, lease.fence))
-                        || stored.work.step != workspace.work.step
+                        || stored.status != workspace.status
                         || stored.owner != workspace.owner
                     {
                         return Err(SandboxStoreError::Conflict);

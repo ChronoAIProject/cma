@@ -7,7 +7,7 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::ids::{SubjectId, WorkspaceId};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorkspaceWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -400,9 +400,7 @@ pub(super) async fn apply_removal(
     workspace
         .transition(WorkspaceStatus::Removing, now.to_string(), None)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    workspace
-        .work
-        .schedule(WorkspaceWorkStep::Remove, now.to_string());
+    workspace.work.queue_removal(now.to_owned());
     let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
             ApplyError::Domain(SandboxStoreError::InvalidTransaction(

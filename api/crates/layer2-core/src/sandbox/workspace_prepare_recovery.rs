@@ -2,16 +2,89 @@
 use super::store::SandboxStoreError;
 use super::{
     Sandbox, SandboxStatus, SandboxWorkStep, TypedFailure, Workspace, WorkspaceSource,
-    WorkspaceStatus, WorkspaceWorkStep,
+    WorkspaceStatus,
 };
 use crate::{profiles::content_digest, Caller, Capability, SubjectId};
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource as RuntimeSource};
+use layer3_adapter::WorkspaceSource as RuntimeSource;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Recorded identity of a preparation admitted before the runtime cutover.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedWorkspacePreparation {
+    pub operation_id: String,
+    pub request_sha256: String,
+    pub workspace_id: String,
+    pub name: String,
+    pub source: RuntimeSource,
+    pub clone_depth: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_connection_id: Option<String>,
+}
+
+impl RecordedWorkspacePreparation {
+    pub(crate) fn has_valid_sha256(&self) -> bool {
+        self.fingerprint() == self.request_sha256
+    }
+
+    fn fingerprint(&self) -> String {
+        fn field(digest: &mut Sha256, value: &str) {
+            digest.update(u32::try_from(value.len()).unwrap_or(u32::MAX).to_be_bytes());
+            digest.update(value.as_bytes());
+        }
+
+        // This fingerprint is part of the persisted recovery identity.
+        let mut digest = Sha256::new();
+        digest.update(b"chrono.workspace.prepare.v2\0");
+        digest.update(self.clone_depth.to_be_bytes());
+        field(&mut digest, &self.workspace_id);
+        field(&mut digest, &self.name);
+        match &self.source {
+            RuntimeSource::RepositorySnapshot { url, reference }
+            | RuntimeSource::Clone { url, reference } => {
+                digest.update([if matches!(self.source, RuntimeSource::Clone { .. }) {
+                    1
+                } else {
+                    3
+                }]);
+                field(&mut digest, url);
+                digest.update([u8::from(reference.is_some())]);
+                if let Some(reference) = reference {
+                    field(&mut digest, reference);
+                }
+            }
+            RuntimeSource::PublicRepositorySnapshot { url, commit } => {
+                digest.update([4]);
+                field(&mut digest, url);
+                field(&mut digest, commit);
+            }
+            RuntimeSource::Init => digest.update([2]),
+        }
+        if let Some(connection) = &self.repository_connection_id {
+            field(&mut digest, connection);
+        }
+        format!("{:x}", digest.finalize())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedWorkspaceCheckout {
+    pub operation_id: String,
+    pub request_sha256: String,
+    pub workspace_id: String,
+    pub name: String,
+    pub path: String,
+    pub resolved_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_commit: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspacePrepareRecoveryCompletion {
-    pub prepared: WorkspaceReceipt,
+    pub prepared: RecordedWorkspaceCheckout,
     pub preserved_path: String,
     pub original_journal_sha256: String,
 }
@@ -35,7 +108,7 @@ pub struct WorkspacePrepareRecoveryAttempt {
 #[serde(deny_unknown_fields)]
 pub struct WorkspacePrepareRecovery {
     pub binding_sha256: String,
-    pub original: WorkspaceRequest,
+    pub original: RecordedWorkspacePreparation,
     pub attempts: Vec<WorkspacePrepareRecoveryAttempt>,
 }
 
@@ -67,7 +140,9 @@ impl Workspace {
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
     }
 
-    pub fn original_prepare_request(&self) -> Result<WorkspaceRequest, SandboxStoreError> {
+    pub fn original_prepare_request(
+        &self,
+    ) -> Result<RecordedWorkspacePreparation, SandboxStoreError> {
         let execution = self
             .work
             .execution
@@ -97,14 +172,17 @@ impl Workspace {
             }
             _ => None,
         };
-        Ok(WorkspaceRequest::with_clone_depth(
-            self.operation_id(WorkspaceWorkStep::Prepare),
-            self.id.as_str(),
-            self.name.clone(),
+        let mut recorded = RecordedWorkspacePreparation {
+            operation_id: format!("workspace:{}:prepare:v1", self.id),
+            request_sha256: String::new(),
+            workspace_id: self.id.to_string(),
+            name: self.name.clone(),
             source,
-            execution.clone_depth,
-        )
-        .with_repository_connection(connection))
+            clone_depth: execution.clone_depth,
+            repository_connection_id: connection,
+        };
+        recorded.request_sha256 = recorded.fingerprint();
+        Ok(recorded)
     }
 
     pub fn validate_prepare_recovery_binding(&self) -> Result<(), SandboxStoreError> {
@@ -127,7 +205,8 @@ impl Workspace {
                     return Err(SandboxStoreError::WorkspaceRecoveryConflict);
                 }
             }
-            if recovery.binding_sha256 != self.prepare_recovery_binding()?
+            if !recovery.original.has_valid_sha256()
+                || recovery.binding_sha256 != self.prepare_recovery_binding()?
                 || recovery.original != self.original_prepare_request()?
                 || recovery.attempts.is_empty()
                 || recovery.attempts.len() > 64
@@ -202,8 +281,7 @@ impl Workspace {
             || self.ready_at.is_some()
             || self.resolved_commit.is_some()
             || self.removed_at.is_some()
-            || self.work.lease.is_some()
-            || self.work.step != WorkspaceWorkStep::None
+            || !self.work.is_settled()
             || self.next_worktree_number != 1
             || has_agents
             || has_worktrees
@@ -305,7 +383,7 @@ impl Workspace {
             observations: None,
         });
         self.work.prepare_recovery = Some(Box::new(recovery));
-        self.work.schedule(WorkspaceWorkStep::RecoverPrepare, now);
+        self.work.queue_historical_recovery(now);
         // This guarded admission is the only Failed -> Preparing path.
         self.status = WorkspaceStatus::Preparing;
         self.failed = None;

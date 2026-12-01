@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::sandbox::store::WorkspaceStore;
 use layer2_core::sandbox::{
     CreateInlineWorkspace, InlineWorkspaceSource, ProvisioningExecution, TypedFailure,
-    WorkspaceService, WorkspaceServiceError, WorkspaceStatus, WorkspaceWorkStep,
+    WorkspaceService, WorkspaceServiceError, WorkspaceStatus,
 };
 
 #[tokio::test]
@@ -42,7 +42,7 @@ async fn workspace_prepare_recovery_replays_only_the_original_actor_and_key() {
     let revision = failed.revision;
     let at = rfc3339_at(now);
     failed.work.execution = Some(ProvisioningExecution::default());
-    failed.work.schedule(WorkspaceWorkStep::None, at.clone());
+    failed.work.finish(at.clone());
     failed
         .transition(
             WorkspaceStatus::Failed,
