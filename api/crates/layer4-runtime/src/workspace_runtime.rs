@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{WorkspaceReceipt, WorkspaceRemoveReceipt};
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -12,7 +11,6 @@ use crate::workspace_journal::{self, Begin, Pending, Ticket};
 pub(crate) async fn dispatch(
     config: RuntimeConfig,
     operation_guard: OwnedMutexGuard<()>,
-    held_checkpoint: Arc<Mutex<Option<crate::supervisor::HeldCheckpoint>>>,
     removal_writer: Option<std::fs::File>,
     request: RequestFrame,
 ) -> Result<ResponseFrame> {
@@ -22,12 +20,6 @@ pub(crate) async fn dispatch(
         let _operation = operation_guard;
         let _removal_writer = removal_writer;
         crate::persistent_home::verify(&config)?;
-        if held_checkpoint.lock().await.is_some() {
-            return Err(RuntimeError::rejected(
-                "checkpoint_writers_held",
-                "operation is not permitted while checkpoint writers are held",
-            ));
-        }
         if !matches!(
             crate::install::recover(&config)?,
             crate::install_state::RecoveryState::Completed
@@ -47,11 +39,6 @@ pub(crate) async fn dispatch(
 async fn dispatch_locked(config: &RuntimeConfig, request: RequestFrame) -> Result<ResponseFrame> {
     match request {
         RequestFrame::PrepareWorkspace(request) => prepare(config, request).await,
-        RequestFrame::RecoverWorkspacePrepare(frame) => {
-            crate::workspace_prepare_recovery::execute(config, &frame.request)
-                .await
-                .map(ResponseFrame::RecoverWorkspacePrepare)
-        }
         RequestFrame::WorkspaceSetup(request) => setup(config, request).await,
         RequestFrame::RemoveWorkspace(request) => remove(config, request),
         _ => Err(RuntimeError::rejected(

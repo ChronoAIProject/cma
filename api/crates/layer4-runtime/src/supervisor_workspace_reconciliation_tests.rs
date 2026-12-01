@@ -5,7 +5,7 @@ use layer3_adapter::{
     WorkspaceRemovalRequest, WorkspaceRemoveReceipt,
 };
 
-fn persistent(name: &str) -> RuntimeConfig {
+pub(super) fn persistent(name: &str) -> RuntimeConfig {
     let config = RuntimeConfig {
         home_identity: Some("a".repeat(43)),
         ..RuntimeConfig::for_test(root(name))
@@ -22,7 +22,10 @@ fn identity(config: &RuntimeConfig) -> RuntimeStatusRequest {
     }
 }
 
-async fn current(config: &RuntimeConfig, supervisor: &Supervisor) -> layer3_adapter::RuntimeStatus {
+pub(super) async fn current(
+    config: &RuntimeConfig,
+    supervisor: &Supervisor,
+) -> layer3_adapter::RuntimeStatus {
     let response = dispatch_after_writer_contention(
         supervisor,
         RequestFrame::WorkspaceRemovalSupport(identity(config)),
@@ -35,7 +38,7 @@ async fn current(config: &RuntimeConfig, supervisor: &Supervisor) -> layer3_adap
     support.runtime
 }
 
-fn remove_request() -> WorkspaceRemoveRequest {
+pub(super) fn remove_request() -> WorkspaceRemoveRequest {
     WorkspaceRemoveRequest::new("workspace:wks_target:remove:v1", "wks_target", "target")
 }
 
@@ -50,7 +53,7 @@ async fn reconcile(config: &RuntimeConfig, supervisor: &Supervisor) -> ResponseF
     .await
 }
 
-async fn dispatch_after_writer_contention(
+pub(super) async fn dispatch_after_writer_contention(
     supervisor: &Supervisor,
     request: RequestFrame,
 ) -> ResponseFrame {
@@ -68,7 +71,7 @@ async fn dispatch_after_writer_contention(
     }
 }
 
-fn observed(response: ResponseFrame) -> WorkspaceRemovalObservation {
+pub(super) fn observed(response: ResponseFrame) -> WorkspaceRemovalObservation {
     let ResponseFrame::ReconcileWorkspaceRemoval(value) = response else {
         panic!("{response:?}")
     };
@@ -111,13 +114,10 @@ async fn completed_removal_reconciles_same_id_from_real_archive_and_preserves_ca
     let first = observed(reconcile(&config, &supervisor).await);
     assert_eq!(first.outcome, WorkspaceRemovalOutcome::CurrentlyAbsent);
     assert!(!config.home.join("target").exists());
-    crate::checkpoint::CheckpointStore::new(&config)
-        .restore(&layer3_adapter::RestoreRequest {
-            object_reference: archive.reference,
-            sha256: archive.sha256,
-        })
-        .await
+    let unpacked = config.checkpoint_root.join("captured-home");
+    crate::checkpoint_archive::extract(&archive.path, &archive.sha256, &config.home, &unpacked)
         .unwrap();
+    std::fs::rename(unpacked.join("target"), config.home.join("target")).unwrap();
     assert!(config
         .home
         .join("target/.git/info/cma-workspace-id")
@@ -317,52 +317,6 @@ async fn archive_scrub_requires_no_live_or_durable_target_agent() {
 }
 
 #[tokio::test]
-async fn held_checkpoint_excludes_reconciliation_before_any_journal_or_path_mutation() {
-    let config = persistent("workspace-reconcile-checkpoint");
-    let supervisor = provision(&config).await;
-    prepare(&config, &supervisor).await;
-    let held = supervisor
-        .dispatch(RequestFrame::CheckpointForTeardown(
-            layer3_adapter::CheckpointHoldRequest {
-                checkpoint: layer3_adapter::CheckpointRequest {
-                    epoch: 1,
-                    exclusions: vec![],
-                },
-                writer_resume_token: "a".repeat(64),
-            },
-        ))
-        .await;
-    assert!(
-        matches!(held, ResponseFrame::CheckpointForTeardown(_)),
-        "{held:?}"
-    );
-    assert_eq!(
-        failure(reconcile(&config, &supervisor).await).code,
-        "checkpoint_writers_held"
-    );
-    assert!(
-        !crate::workspace_removal_intent::requires_current(&config, &remove_request()).unwrap()
-    );
-    assert!(config.home.join("target").exists());
-    let resumed = supervisor
-        .dispatch(RequestFrame::ResumeCheckpointWriters(
-            layer3_adapter::CheckpointWriterResumeRequest {
-                writer_resume_token: "a".repeat(64),
-            },
-        ))
-        .await;
-    assert!(
-        matches!(resumed, ResponseFrame::ResumeCheckpointWriters(_)),
-        "{resumed:?}"
-    );
-    assert_eq!(
-        observed(reconcile(&config, &supervisor).await).outcome,
-        WorkspaceRemovalOutcome::CurrentlyAbsent
-    );
-    cleanup(&config);
-}
-
-#[tokio::test]
 async fn unsafe_identity_symlinks_and_ambiguous_staging_hold_without_effects() {
     for mode in [
         "missing",
@@ -436,36 +390,10 @@ async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_a
         generation: source.generation + 1,
         ..replacement
     };
-    let supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
-    let restore = layer3_adapter::RestoreRequest {
-        object_reference: archive.reference.clone(),
-        sha256: archive.sha256.clone(),
-    };
-    let bootstrap = supervisor
-        .dispatch(RequestFrame::BootstrapRestore(
-            layer3_adapter::RestoreBootstrapRequest::new(
-                "workspace-restore",
-                &config.sandbox_id,
-                restore.clone(),
-            ),
-        ))
-        .await;
-    assert!(
-        matches!(bootstrap, ResponseFrame::BootstrapRestore(_)),
-        "{bootstrap:?}"
-    );
-    credential(&supervisor).await;
-    std::fs::create_dir_all(&config.checkpoint_root).unwrap();
-    std::fs::copy(
-        &archive.path,
-        config.checkpoint_root.join(&archive.reference),
-    )
-    .unwrap();
-    let restored = supervisor.dispatch(RequestFrame::Restore(restore)).await;
-    assert!(
-        matches!(restored, ResponseFrame::Restore(_)),
-        "{restored:?}"
-    );
+    std::fs::remove_dir(&config.home).unwrap();
+    crate::checkpoint_archive::extract(&archive.path, &archive.sha256, &source.home, &config.home)
+        .unwrap();
+    let supervisor = provision(&config).await;
     assert!(config.home.join("target").exists());
     let slot = AgentSlot::new("agent-target");
     let closed = supervisor
@@ -496,63 +424,6 @@ async fn replacement_runtime_without_old_journal_reconciles_restored_workspace_a
         b"retain me"
     );
     cleanup(&source);
-    cleanup(&config);
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-#[ignore = "requires isolated supervisor process boundary; run explicitly in backend CI"]
-async fn real_linux_writer_boundary_reconciles_target_and_resumes_live_sibling() {
-    let config = persistent("workspace-reconcile-linux-writers");
-    let boundary = SupervisorBoundary::install().unwrap();
-    assert!(boundary.root.is_some());
-    let supervisor = Supervisor::new(config.clone(), boundary).unwrap();
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::new(
-            "install-linux-reconcile",
-            vec![],
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
-    credential(&supervisor).await;
-    prepare(&config, &supervisor).await;
-    let sibling = workspace_removal_tests::prepare_child(&config, &supervisor, "sibling").await;
-    workspace_removal_tests::open(&supervisor, &sibling).await;
-    let expected = current(&config, &supervisor).await;
-    assert_eq!(expected.agent_processes, 1);
-    let observation = observed(
-        dispatch_after_writer_contention(
-            &supervisor,
-            RequestFrame::ReconcileWorkspaceRemoval(WorkspaceRemovalRequest {
-                runtime: expected,
-                request: remove_request(),
-            }),
-        )
-        .await,
-    );
-    assert_eq!(
-        observation.outcome,
-        WorkspaceRemovalOutcome::CurrentlyAbsent
-    );
-    assert_eq!(observation.runtime.agent_processes, 1);
-    assert!(!config.home.join("target").exists());
-    assert_eq!(
-        std::fs::read(PathBuf::from(&sibling.cwd).join("sentinel")).unwrap(),
-        b"sibling"
-    );
-    let root_pid = {
-        let agents = supervisor.agents.read().await;
-        let process = agents.get(&sibling.agent_id).unwrap();
-        assert!(!process.bridge.is_ended());
-        process.bridge.writer_session_root().unwrap()
-    };
-    let table = crate::writer_process::process_table().unwrap();
-    assert!(table.contains_key(&root_pid));
-    assert!(!matches!(table[&root_pid].state, 'T' | 't' | 'Z'));
-    workspace_removal_tests::close(&supervisor, &sibling).await;
     cleanup(&config);
 }
 

@@ -32,7 +32,7 @@ fn authenticated_standard_runtime_defaults_to_stale_turn_seals() {
 }
 
 #[test]
-fn assigned_tmpdir_controls_checkpoint_and_installation_storage() {
+fn assigned_tmpdir_controls_historical_installation_storage() {
     let mut environment = runtime_environment();
     environment.insert("TMPDIR".into(), "/var/lib/cma-transfer".into());
     let config = RuntimeConfig::from_values(environment).unwrap();

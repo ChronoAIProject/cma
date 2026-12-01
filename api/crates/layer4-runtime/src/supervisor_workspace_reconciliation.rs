@@ -4,10 +4,11 @@ use layer3_adapter::{
     WorkspaceRemoveReceipt, WORKSPACE_REMOVAL_PROTOCOL,
 };
 
-use super::{writers_held_error, Supervisor, WriterFence};
+use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_journal::{self, Begin};
 use crate::workspace_removal_paths::{self, Presence};
+use crate::writer_fence::WriterFence;
 
 impl Supervisor {
     pub(crate) fn removal_writer_guard(&self) -> Result<Option<std::fs::File>> {
@@ -37,9 +38,6 @@ impl Supervisor {
         self.require_removal_process_boundary()?;
         let _operation = self.operation_gate.lock().await;
         self.mutations.require_serving().await?;
-        if self.held_checkpoint.lock().await.is_some() {
-            return Err(writers_held_error());
-        }
         self.require_credentialed().await?;
         let _writer = crate::workspace_removal_writer::guard(&self.config, &self.boot_id)?;
         let current = self.runtime_status(request.runtime_request()).await?;
