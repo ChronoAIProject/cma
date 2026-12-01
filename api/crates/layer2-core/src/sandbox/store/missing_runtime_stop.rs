@@ -164,15 +164,15 @@ mod tests {
             cleaned: false,
         }));
         home.bind(HomeVolumeReceipt {
-            native_authority: Some(Box::new(NativePoolHomeOrigin {
+            native_authority: Some(Box::new(NativePoolHomeOrigin::new(
                 claim,
-                sandbox_uid: "sandbox-uid".into(),
-                pvc_uid: "pvc-uid".into(),
-            })),
+                "sandbox-uid".into(),
+                "storage-uid".into(),
+            ))),
             volume_id: home.request.volume_id.clone(),
             request_sha256: home.request.computed_sha256(),
             storage_reference: "home-member".into(),
-            storage_generation: "pvc-uid".into(),
+            storage_generation: "storage-uid".into(),
         })
         .unwrap();
         home

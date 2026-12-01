@@ -174,11 +174,11 @@ pub(in crate::agent_lifecycle) async fn seed(store: &InMemorySandboxStore) -> Wo
     sandbox.name = "Existing".into();
     sandbox.profile.id = SandboxProfileId("sbp_existing".into());
     sandbox.profile.content.memory_mib = 1_024;
-    sandbox.profile.content.nyxid_services = ["github", "chrono-llm-public", "ornn-api"]
+    sandbox.profile.content.service_scopes = ["github", "chrono-llm-public", "ornn-api"]
         .into_iter()
         .map(ServiceId::new)
         .collect();
-    sandbox.credential.reaches = sandbox.profile.content.nyxid_services.clone();
+    sandbox.credential.reaches = sandbox.profile.content.service_scopes.clone();
     sandbox.profile.content.max_workspaces = 4;
     sandbox.profile.content.max_agents_per_workspace = 4;
     sandbox.limits = SandboxLimits {
