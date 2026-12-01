@@ -84,13 +84,11 @@ pub(crate) struct SandboxLifecycleConfig {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
-    pub native_install_fallback_enabled: bool,
     pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
-    pub confirmed_open_close_enabled: bool,
     pub bounded_live_fragments: bool,
     pub quiet_output: Option<layer2_core::sandbox::AgentOutputCoalescePolicy>,
     pub incremental_text: bool,
@@ -287,7 +285,6 @@ impl SandboxLifecycleComposition {
                 .with_managed_documents(config.managed_documents_enabled)
                 .with_access_transport_migration(config.access_transport_migration);
         agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
-        agent_config.confirmed_open_close_enabled = config.confirmed_open_close_enabled;
         agent_config.inspection_refusal = config.inspection_refusal;
         let scoped_agent_startup = agent_config.ownership.is_some();
         let agent_worker = AgentWorker::new(
@@ -333,7 +330,6 @@ impl SandboxLifecycleComposition {
         .with_home_policy(config.home_policy);
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
-        sandbox_config.native_install_fallback_enabled = config.native_install_fallback_enabled;
         sandbox_config.native_publisher_reopen_fallback_enabled =
             config.native_publisher_reopen_fallback_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
