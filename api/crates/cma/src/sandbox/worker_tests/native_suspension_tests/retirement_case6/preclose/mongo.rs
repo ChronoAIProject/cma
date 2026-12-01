@@ -1,462 +1,205 @@
 use super::*;
-use crate::store::{
-    agent_ownership::MongoAgentOwnership, native_retirement_action::capture::BoundCapture,
-    MongoSandboxStore,
-};
-use layer2_core::sandbox::store::{AgentStore, AgentWorkerStore, SandboxStore, SandboxWorkerStore};
-use layer3_adapter::hosted::HostedControlTransport;
-use layer3_adapter::wire::RequestFrame;
-use mongodb::{
-    bson::{doc, Bson, Document},
-    options::{ClientOptions, ReadConcern},
-    Client, Collection,
-};
-use uuid::Uuid;
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::store::{AgentStore, SandboxStore};
+use layer2_core::sandbox::Agent;
 
-const CAPTURE: &str = "native_retirement_capture_v1";
-const ACTION: &str = "native_retirement_action_v1";
+pub(in crate::sandbox::worker_tests::native_suspension_tests) mod composed;
+mod consumption;
+pub(in crate::sandbox::worker_tests::native_suspension_tests) mod controls;
+mod delivery;
+pub(in crate::sandbox::worker_tests::native_suspension_tests) mod process_crash;
+pub(in crate::sandbox::worker_tests::native_suspension_tests) mod reachable_close;
+mod starting_agent_tests;
+pub(in crate::sandbox::worker_tests::native_suspension_tests) use starting_agent_tests::exercise_worktree_intent;
 
-struct Fixture {
-    admin: Client,
-    store: MongoSandboxStore,
-    parent: Sandbox,
-    child: Agent,
-    authority: Arc<Authority>,
-    app: String,
-    name: String,
+pub(in crate::sandbox::worker_tests::native_suspension_tests) struct SealedFixture {
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) database: mongodb::Database,
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) store: MongoSandboxStore,
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) parent: Sandbox,
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) child: Agent,
 }
 
-fn member() -> Member {
-    Member {
-        instance_id: "child-owner".into(),
-        protocol: PROTOCOL_VERSION,
-        relay_address: "http://127.0.0.1:1".into(),
-        expires_at_ms: 0,
-        draining: false,
-        owned_agents: 0,
-        max_owned_agents: 2,
-    }
-}
-
-impl Fixture {
-    async fn new() -> Self {
-        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-        let name = format!("retirement_capture_{}", Uuid::new_v4().simple());
-        let app = name.clone();
-        let admin = Client::with_uri_str(&uri).await.unwrap();
-        let mut options = ClientOptions::parse(&uri).await.unwrap();
-        options.app_name = Some(app.clone());
-        options.retry_writes = Some(false);
-        let client = Client::with_options(options).unwrap();
-        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let (_, mut parent, children, _) = active_siblings().await;
-        let now = SystemTime::now();
-        let at = rfc3339_at(now);
-        parent.revision = 1;
-        store.create_sandbox(parent.clone()).await.unwrap();
-        parent.begin_retirement(at.clone()).unwrap();
-        store.save_sandbox(1, parent.clone()).await.unwrap();
+impl SealedFixture {
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn open(
+        label: &str,
+    ) -> Self {
+        let (database, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
+        let sandbox_id = format!("sbx_b5b_{label}");
+        let member = store.seed_native_retirement_fixture(&sandbox_id).await;
         let parent = store
-            .claim_sandbox_work(
-                &parent.id,
-                "parent-worker",
-                at.clone(),
-                rfc3339_at(now + Duration::from_secs(180)),
-            )
+            .get_sandbox(&member.sandbox_id)
             .await
             .unwrap()
             .unwrap();
-        let mut child = children.into_iter().next().unwrap();
-        child.revision = 1;
-        child.conversation.last_seq = 0;
-        child.requested_stop_reason = Some(layer2_core::sandbox::AgentStopReason::SandboxRetired);
-        child.work.schedule(AgentWorkStep::CloseProcess, at.clone());
+        let mut child = lifecycle_queue_tests::ready_agent(&parent, SystemTime::now());
+        child.conversation.runtime_generation = member.runtime.provision_generation;
         store.create_agent(child.clone()).await.unwrap();
-        let owners = MongoAgentOwnership::open(&admin, &name).await.unwrap();
-        let coordinator = OwnershipCoordinator::register(Arc::new(owners), member())
-            .await
-            .unwrap();
-        let authority = coordinator.acquire(&child.id).await.unwrap().unwrap();
-        let store = store
-            .enable_agent_ownership("child-owner".into())
-            .await
-            .unwrap();
-        let child = authority
-            .run(store.claim_agent_work(
-                &child.id,
-                "child-worker",
-                at,
-                rfc3339_at(now + Duration::from_secs(120)),
-            ))
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
         Self {
-            admin,
+            database,
             store,
             parent,
             child,
-            authority,
-            app,
-            name,
         }
     }
 
-    fn collection(&self, name: &str) -> Collection<Document> {
-        self.admin.database(&self.name).collection(name)
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) fn request<'a>(
+        &'a self,
+        member: &'a str,
+    ) -> crate::sandbox::native_retire::RetireRequest<'a> {
+        crate::sandbox::native_retire::RetireRequest {
+            sandbox_id: &self.parent.id,
+            owner: &self.parent.owner,
+            op_id: "fixture-owner-retirement",
+            member,
+            now_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+        }
     }
 
-    async fn parent_row(&self) -> Document {
-        self.collection("sandboxes")
-            .find_one(doc! {"_id":self.parent.id.as_str()})
-            .read_concern(ReadConcern::majority())
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn seal(
+        &self,
+    ) -> crate::sandbox::native_retire::RetirementReceipt {
+        use crate::sandbox::native_retire::RetirementOutcome;
+        let RetirementOutcome::Sealed(receipt) = self
+            .store
+            .seal_retirement(&self.request("fixture-first-manager"))
             .await
             .unwrap()
-            .unwrap()
+        else {
+            panic!("fixture must admit one initial seal");
+        };
+        receipt
     }
 
-    async fn fault(&self, times: i32, command: &str, mut data: Document) -> i64 {
-        data.insert("appName", self.app.clone());
-        data.insert("failCommands", [command]);
-        let reply = self
-            .admin
-            .database("admin")
-            .run_command(doc! {
-                "configureFailPoint":"failCommand", "mode":{"times":times}, "data":data,
-            })
-            .await
-            .unwrap();
-        reply
-            .get_i64("count")
-            .or_else(|_| reply.get_i32("count").map(i64::from))
-            .unwrap()
+    pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn snapshot(
+        &self,
+    ) -> crate::sandbox::worker_tests::base_retirement::RetirementSnapshot {
+        crate::sandbox::worker_tests::base_retirement::retirement_snapshot(
+            &self.database,
+            &self.parent,
+        )
+        .await
     }
-
-    async fn clear_fault(&self) {
-        self.admin
-            .database("admin")
-            .run_command(doc! {
-                "configureFailPoint":"failCommand", "mode":"off",
-            })
-            .await
-            .unwrap();
-    }
-
-    async fn cleanup(self) {
-        self.clear_fault().await;
-        self.admin.database(&self.name).drop().await.unwrap();
-    }
-}
-
-fn phase(row: &Document) -> &str {
-    row.get_document(CAPTURE)
-        .unwrap()
-        .get_array("slots")
-        .unwrap()[0]
-        .as_document()
-        .unwrap()
-        .get_document("state")
-        .unwrap()
-        .get_str("phase")
-        .unwrap()
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_capture_bind_checks_claim_owner_and_ambiguous_commit() {
-    let f = Fixture::new().await;
-    let mut unclaimed = f.parent.clone();
-    unclaimed.work.lease = None;
-    assert_eq!(
-        f.store
-            .offer_retirement_capture(&unclaimed, &f.child.id)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    let offer = f
-        .store
-        .offer_retirement_capture(&f.parent, &f.child.id)
-        .await
-        .unwrap();
-    assert_eq!(
-        f.store
-            .retirement_capture_offer(&f.parent, &f.child)
-            .await
-            .unwrap(),
-        offer
-    );
-    let attempt = Uuid::new_v4();
-    assert!(matches!(
-        f.store
-            .bind_retirement_capture(&f.child, offer, attempt)
-            .await,
-        Err(SandboxStoreError::Conflict)
-    ));
-    let mut stale = f.child.clone();
-    stale.work.lease.as_mut().unwrap().fence += 1;
-    assert!(matches!(
-        f.authority
-            .run(f.store.bind_retirement_capture(&stale, offer, attempt))
-            .await
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
-    let owners = f.collection("cma_agent_manager_owners");
-    let owner_filter = doc! {"_id":f.child.id.as_str()};
-    let saved_owner = owners
-        .find_one(owner_filter.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    owners
-        .update_one(
-            owner_filter.clone(),
-            doc! {"$set":{"expires_at":mongodb::bson::DateTime::from_millis(0)}},
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        f.authority
-            .run(f.store.bind_retirement_capture(&f.child, offer, attempt))
-            .await
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
-    owners.replace_one(owner_filter, saved_owner).await.unwrap();
-    assert_eq!(phase(&f.parent_row().await), "offered");
-
-    f.fault(
-        5,
-        "commitTransaction",
-        doc! {"errorCode":50, "errorLabels":["UnknownTransactionCommitResult"]},
-    )
-    .await;
-    let outcome = f
-        .authority
-        .run(f.store.bind_retirement_capture(&f.child, offer, attempt))
-        .await
-        .unwrap();
-    f.clear_fault().await;
-    assert!(matches!(outcome, Err(SandboxStoreError::Unavailable(_))));
-    assert_eq!(phase(&f.parent_row().await), "offered");
-
-    f.fault(
-        5,
-        "commitTransaction",
-        doc! {"writeConcernError":{"code":50,"errmsg":"fixture lost acknowledgement"}},
-    )
-    .await;
-    let bound = f
-        .authority
-        .run(f.store.bind_retirement_capture(&f.child, offer, attempt))
-        .await
-        .unwrap();
-    f.clear_fault().await;
-    assert!(bound.is_ok(), "{:?}", bound.err());
-    assert_eq!(phase(&f.parent_row().await), "bound");
-    assert!(f
-        .authority
-        .run(f.store.bind_retirement_capture(&f.child, offer, attempt))
-        .await
-        .unwrap()
-        .is_ok());
-    assert!(matches!(
-        f.authority
-            .run(
-                f.store
-                    .bind_retirement_capture(&f.child, offer, Uuid::new_v4())
-            )
-            .await
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    ));
-    f.cleanup().await;
+    crate::sandbox::worker_tests::native_suspension_tests::retirement_retry_tests::exercise_retirement_commit_uncertainty().await;
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_capture_completes_after_revocation_and_cancelled_waiter() {
-    let f = Fixture::new().await;
-    let offer = f
-        .store
-        .offer_retirement_capture(&f.parent, &f.child.id)
+    use crate::sandbox::native_retire::RetirementOutcome;
+    use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::open_manager;
+
+    let fixture = SealedFixture::open("cancelled_waiter").await;
+    let (store, manager) = open_manager(
+        &fixture.database,
+        "fixture-revoked-manager",
+        "http://127.0.0.1:1".into(),
+    )
+    .await;
+    let authority = manager
+        .coordinator
+        .acquire(&fixture.child.id)
         .await
+        .unwrap()
         .unwrap();
-    let bound = Arc::new(
-        f.authority
-            .run(
-                f.store
-                    .bind_retirement_capture(&f.child, offer, Uuid::new_v4()),
-            )
+    let sandbox = fixture.parent.clone();
+    let (sent, received) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let request = crate::sandbox::native_retire::RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: "fixture-owner-retirement",
+            member: "fixture-revoked-manager",
+            now_ms: mongodb::bson::DateTime::now().timestamp_millis(),
+        };
+        let result = store.seal_retirement(&request).await.unwrap();
+        sent.send(result).unwrap();
+        std::future::pending::<()>().await;
+    });
+    let RetirementOutcome::Sealed(receipt) =
+        tokio::time::timeout(Duration::from_secs(10), received)
             .await
             .unwrap()
-            .unwrap(),
-    );
-    let capture = Arc::new(receive(&f, &bound, f.authority.clone(), "404 Not Found").await);
-    let evidence = capture.sealed().unwrap();
-    let child = f.store.get_agent(&f.child.id).await.unwrap().unwrap();
-    let mut parent_before = f.parent_row().await;
-    parent_before.remove(CAPTURE);
-
-    f.fault(1, "update", doc! {"errorCode":2}).await;
-    let refused = f.store.complete_retirement_capture(&bound, evidence).await;
-    f.clear_fault().await;
-    assert!(matches!(refused, Err(SandboxStoreError::Unavailable(_))));
-    assert_eq!(phase(&f.parent_row().await), "bound");
-
-    let prior = f
-        .fault(
-            1,
-            "update",
-            doc! {"blockConnection":true, "blockTimeMS":500},
-        )
-        .await;
-    let waiter = {
-        let store = f.store.clone();
-        let capture = capture.clone();
-        let bound = bound.clone();
-        tokio::spawn(async move {
-            store
-                .complete_retirement_capture(&bound, capture.sealed().unwrap())
-                .await
-        })
+            .unwrap()
+    else {
+        panic!("seal must commit before cancellation");
     };
-    f.admin
-        .database("admin")
-        .run_command(doc! {
-            "waitForFailPoint":"failCommand", "timesEntered":prior+1, "maxTimeMS":5000,
-        })
+    let snapshot = fixture.snapshot().await;
+    authority.revoke();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    let survivor = MongoSandboxStore::open(fixture.database.client(), fixture.database.name())
         .await
         .unwrap();
-    waiter.abort();
-    assert!(waiter.await.unwrap_err().is_cancelled());
-    f.clear_fault().await;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while phase(&f.parent_row().await) != "observed" {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let receipt = f.parent_row().await;
     assert_eq!(
-        f.store.complete_retirement_capture(&bound, evidence).await,
-        Ok(())
-    );
-    assert_eq!(f.parent_row().await, receipt);
-    // A separate synthetic transport lease presents a different actual reply
-    // with the same tuple. It cannot replace the first durable observation.
-    let simulated =
-        OwnershipCoordinator::register(Arc::new(MemoryOwnershipStore::default()), member())
+        survivor
+            .seal_retirement(&fixture.request("fixture-survivor-manager"))
             .await
-            .unwrap();
-    let transport_authority = simulated.acquire(&f.child.id).await.unwrap().unwrap();
-    assert_eq!(transport_authority.token, f.authority.token);
-    let conflicting = receive(&f, &bound, transport_authority, "503 Service Unavailable").await;
-    assert_eq!(
-        f.store
-            .complete_retirement_capture(&bound, conflicting.sealed().unwrap())
-            .await,
-        Err(SandboxStoreError::Conflict)
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
     );
-    assert_eq!(f.parent_row().await, receipt);
-    let mut parent_after = receipt.clone();
-    parent_after.remove(CAPTURE);
-    assert_eq!(parent_before, parent_after);
-    assert_eq!(f.store.get_agent(&child.id).await.unwrap(), Some(child));
-
-    f.collection("sandboxes")
-        .update_one(
-            doc! {"_id": f.parent.id.as_str()},
-            doc! {"$set": {ACTION: Bson::Null}},
-        )
-        .await
-        .unwrap();
-    let held = f.parent_row().await;
-    assert_eq!(
-        f.store.complete_retirement_capture(&bound, evidence).await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(f.parent_row().await, held);
-    f.cleanup().await;
-}
-
-async fn receive(
-    f: &Fixture,
-    bound: &BoundCapture,
-    authority: Arc<Authority>,
-    response: &'static str,
-) -> receiver_failure::ReceiverFailureCapture {
-    receive_for(&f.parent, bound, authority, response).await
-}
-
-async fn receive_for(
-    parent: &Sandbox,
-    bound: &BoundCapture,
-    authority: Arc<Authority>,
-    response: &'static str,
-) -> receiver_failure::ReceiverFailureCapture {
-    let (transport, exchanges, server) = receiver_with_status(response).await;
-    let runtime = RuntimeHandle::new(&parent.runtime.as_ref().unwrap().runtime_id);
-    let request = RequestFrame::RuntimeStatus(layer3_adapter::RuntimeStatusRequest {
-        sandbox_id: parent.id.to_string(),
-        generation: 1,
-        home_identity: "fixture".into(),
-    });
-    let (capture, attempt) = bound.capture(authority.run(transport.exchange(&runtime, request)));
-    let _ = attempt.await;
-    assert!(authority.receiver_cancelled());
-    assert_eq!(&*exchanges.lock().unwrap(), &["challenge"]);
-    server.abort();
-    assert!(server.await.unwrap_err().is_cancelled());
-    capture
+    assert_eq!(fixture.snapshot().await, snapshot);
+    manager.drain().await.unwrap();
+    fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_capture_proves_lost_observation_acknowledgement() {
-    let f = Fixture::new().await;
-    let offer = f
+    use crate::sandbox::native_retire::RetirementOutcome;
+
+    let fixture = SealedFixture::open("unobserved_reply").await;
+    let request = fixture.request("fixture-original-manager");
+    let (sent, received) = tokio::sync::oneshot::channel::<()>();
+    drop(received);
+    let result = fixture
         .store
-        .offer_retirement_capture(&f.parent, &f.child.id)
+        .seal_retirement_with_wake(&request, |_, _| assert!(sent.send(()).is_err()))
         .await
         .unwrap();
-    let bound = f
-        .authority
-        .run(
-            f.store
-                .bind_retirement_capture(&f.child, offer, Uuid::new_v4()),
-        )
+    let RetirementOutcome::Sealed(receipt) = result else {
+        panic!("initial seal must commit");
+    };
+    let committed = fixture.snapshot().await;
+    let fresh = MongoSandboxStore::open(fixture.database.client(), fixture.database.name())
         .await
-        .unwrap()
         .unwrap();
-    let capture = receive(&f, &bound, f.authority.clone(), "404 Not Found").await;
-    f.fault(
-        1,
-        "update",
-        doc! {"writeConcernError":{"code":64,"errmsg":"fixture lost acknowledgement"}},
-    )
-    .await;
-    let result = f
-        .store
-        .complete_retirement_capture(&bound, capture.sealed().unwrap())
-        .await;
-    f.clear_fault().await;
-    assert_eq!(result, Ok(()));
-    assert_eq!(phase(&f.parent_row().await), "observed");
-    f.cleanup().await;
+    assert_eq!(
+        fresh
+            .seal_retirement(&fixture.request("fixture-restarted-manager"))
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    assert_eq!(fixture.snapshot().await, committed);
+    fixture.database.drop().await.unwrap();
 }
 
-mod consumption;
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owned_preclose_challenge_refusal_seals_capture_without_dispatching_close() {
+    Box::pin(super::owned_preclose_challenge_refusal_seals_capture_without_dispatching_close())
+        .await;
+}
 
-mod delivery;
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
+    Box::pin(super::super::receiver_tests::reachable_retirement_receiver_brings_only_its_failed_close_due()).await;
+}
 
-pub(in crate::sandbox::worker_tests) mod composed;
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn alternating_ownership_challenges_keep_retirement_on_graceful_close() {
+    Box::pin(super::super::receiver_tests::alternating_ownership_challenges_keep_retirement_on_graceful_close()).await;
+}
 
-#[cfg(unix)]
-mod process_crash;
-
-mod controls;
-mod reachable_close;
-mod starting_agent_tests;
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_removes_workspace_after_stopping_an_agent_with_first_worktree_debt() {
+    Box::pin(super::super::starting_worktree_cleanup::retirement_removes_workspace_after_stopping_an_agent_with_first_worktree_debt()).await;
+}

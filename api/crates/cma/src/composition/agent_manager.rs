@@ -11,7 +11,10 @@ use tokio::{
 };
 
 use crate::{
-    agent_manager::shard_router::{DispatchRouting, ShardRouter},
+    agent_manager::{
+        relay::{Relay, WakeAfterCommit},
+        shard_router::{DispatchRouting, ShardRouter},
+    },
     shutdown::{signalled, ShutdownCoordinator},
     store::MongoSandboxStore,
 };
@@ -117,6 +120,19 @@ pub(super) struct ShardMembership {
 impl ShardMembership {
     pub(super) fn router(&self) -> Arc<ShardRouter> {
         self.router.clone()
+    }
+
+    pub(super) fn post_commit_wake(
+        &self,
+        relay: Option<&Arc<Relay>>,
+        routing: DispatchRouting,
+        local: String,
+    ) -> Result<WakeAfterCommit, String> {
+        let lanes = self.wakes.clone();
+        match relay {
+            Some(relay) => relay.install_wake_after_commit(routing, lanes),
+            None => Ok(WakeAfterCommit::standalone(routing, local, lanes)),
+        }
     }
 
     pub(super) fn register(self, shutdown: &mut ShutdownCoordinator) {
@@ -248,8 +264,7 @@ pub(super) fn relay(
     {
         relay.enable_file_preview_peer_identity();
     }
-    relay.install_controls(stores.clone(), controls);
-    relay.install_reopen(lifecycle.reopen_worker.clone(), stores);
+    relay.install_controls(stores, controls);
     updates.install_live_source(relay.live_source());
     Ok(Some(relay))
 }
@@ -312,5 +327,125 @@ mod tests {
 
         assert_eq!(shutdown.drain().await, 0);
         assert!(routing.snapshot(Instant::now()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod outbox_mongo_tests {
+    use super::*;
+    use crate::agent_manager::relay::WorkKind;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn composition_registers_outbox_and_post_commit_wake_once() {
+        use crate::composition::state::tests::NoProviderEffects;
+        use crate::{
+            outbox::{
+                home::HomeRelease,
+                worker::{OutboxDependencies, OutboxWorker},
+            },
+            store::outbox_debts::OutboxDebtStore,
+            worker_supervision::Workers,
+        };
+        use layer2_core::{
+            sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree, SandboxId,
+        };
+        use mongodb::{
+            bson::{doc, Document},
+            options::WriteConcern,
+            Client,
+        };
+
+        let uri =
+            std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+        let client = Client::with_uri_str(uri).await.unwrap();
+        let db = client.database(&format!("s1_outbox_wake_{}", uuid::Uuid::new_v4().simple()));
+        let collection = cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+        db.create_collection(collection).await.unwrap();
+        let rows = db.collection::<Document>(collection);
+        let sandbox = SandboxId("fixture-sandbox".into());
+        let operation = "fixture-retirement";
+        let kind = CompensationDebtKind::ChannelUnbind;
+        let debt =
+            DeterministicKeyTree::new(sandbox.as_str(), operation, 1).compensation_debt_key(kind);
+        let now = mongodb::bson::DateTime::now().timestamp_millis();
+        let mut session = client.start_session().await.unwrap();
+        session
+            .start_transaction()
+            .write_concern(WriteConcern::majority())
+            .await
+            .unwrap();
+        rows.insert_one(doc! {
+            "_id": &debt, "debt_key": &debt, "kind": kind.as_str(), "status": "pending",
+            "resource_kind": "sandbox", "resource_id": sandbox.as_str(),
+            "sandbox_id": sandbox.as_str(), "owner_id": "fixture-owner",
+            "shard_id": i32::from(sandbox_shard_id(sandbox.as_str())),
+            "op_id": operation, "op_fence": 1_i64, "attempts": 0_i64,
+            "created_at_ms": now, "next_attempt_at_ms": now, "payload": {"targets": "malformed"},
+        })
+        .session(&mut session)
+        .await
+        .unwrap();
+
+        let local = "fixture-member";
+        let (router, routing, member) =
+            standalone_routing(local, "https://example.invalid").unwrap();
+        let membership = ShardMembership {
+            source: ShardSource::Standalone(member),
+            router,
+            wakes: std::array::from_fn(|_| Arc::new(Notify::new())),
+        };
+        let wake = membership
+            .post_commit_wake(None, routing.clone(), local.into())
+            .unwrap();
+        let [_, _, _, outbox_wake] = membership.wakes.clone();
+        let workers = Workers::new();
+        let activity = workers.get("outbox");
+        let mut shutdown = ShutdownCoordinator::new();
+        let mut registrations = 0;
+        ControlPlaneComposition::register_outbox_worker(&mut shutdown, |signal| {
+            registrations += 1;
+            OutboxWorker::spawn_with_delayed_patrol(
+                OutboxDependencies {
+                    store: OutboxDebtStore::new(&db),
+                    routing,
+                    wake: outbox_wake,
+                    retirement_wake: Arc::new(Notify::new()),
+                    activity: activity.clone(),
+                    credentials: None,
+                    channels: None,
+                    home_release: HomeRelease::new(
+                        Arc::new(NoProviderEffects),
+                        Arc::new(NoProviderEffects),
+                    ),
+                },
+                signal,
+                Instant::now() + Duration::from_secs(60),
+            )
+        });
+        assert!(rows.find_one(doc! {"_id": &debt}).await.unwrap().is_none());
+        session.commit_transaction().await.unwrap();
+        wake.committed(&sandbox, WorkKind::Outbox);
+        let observed = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(row) = rows
+                    .find_one(doc! {"_id": &debt, "status": "dead_letter"})
+                    .await
+                    .unwrap()
+                {
+                    return row;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let incomplete = shutdown.drain().await;
+        db.drop().await.unwrap();
+
+        assert_eq!(registrations, 1);
+        assert_eq!(incomplete, 0);
+        assert_eq!(activity.snapshot().state, "stopped");
+        let row = observed.expect("post-commit wake processed the debt before patrol");
+        assert_eq!(row.get_i64("claim_revision").unwrap(), 1);
     }
 }

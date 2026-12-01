@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
-    hosted::{HostedMutation, HostedMutationReceipt},
     provider::ProviderSandboxRequest,
     stale_turn::{StaleTurnEvidence, StaleTurnHold, StaleTurnProducer, StaleTurnTarget},
-    wire::{RequestFrame, ResponseFrame},
+    wire::{
+        v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse},
+        RequestFrame, ResponseFrame,
+    },
     Result,
 };
 
@@ -36,12 +38,12 @@ impl HostedBackend for QualifiedBackend {
         panic!("capability selection must not exchange control frames")
     }
 
-    async fn exchange_mutation(
+    async fn open_agent_complete(
         &self,
         _: &RuntimeHandle,
-        _: &HostedMutation,
-    ) -> Result<HostedMutationReceipt> {
-        panic!("capability selection must not issue a runtime mutation")
+        _: &OpenAgentCompleteRequest,
+    ) -> Result<OpenAgentCompleteResponse> {
+        panic!("capability selection must not open an agent")
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
