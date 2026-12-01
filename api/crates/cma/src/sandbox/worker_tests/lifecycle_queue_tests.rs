@@ -7,8 +7,8 @@ use layer2_core::sandbox::store::{AgentStore, SandboxWorkerStore};
 use layer2_core::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOrigin,
     AgentStatus, AgentUpdateRecorder, AgentWorkState, AgentWorkStep, ConversationState,
-    QueuedMessageState, SandboxCheckpointRef, SandboxLifecycleOperation, SandboxRevivePhase,
-    QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
+    QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS, QueuedMessageState, SandboxCheckpointRef,
+    SandboxLifecycleOperation, SandboxRevivePhase,
 };
 use layer2_core::{AgentId, AgentProfileId, RuntimeCapability};
 use layer3_adapter::{
@@ -17,6 +17,12 @@ use layer3_adapter::{
 };
 
 mod b3_mongo_contracts {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn all_revive_causes_pin_original_image_after_release_change() {
+        crate::store::MongoSandboxStore::verify_all_revive_causes_use_the_retained_image().await;
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn op7_admission_pins_retained_image_and_followup_in_one_write() {
