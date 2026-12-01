@@ -28,6 +28,7 @@ export default defineConfig({
     'home-simplification.check.ts',
     'preparation-simplification.check.ts',
     'preparation-route-transition.check.ts',
+    'preparation-timeline.check.ts',
   ],
   workers: 1,
   retries: 0,
