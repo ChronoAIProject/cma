@@ -288,7 +288,7 @@ async fn bootstrap_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agen
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
     workspace.ready_at = None;
-    workspace.work = WorkspaceWorkState::pending(NOW.into());
+    workspace.work = WorkspaceWorkState::new(NOW.into());
     let mut parent = sandbox("sandbox", "owner");
     parent.status = SandboxStatus::Provisioning;
     parent.origin = SandboxOrigin::Lifecycle {
