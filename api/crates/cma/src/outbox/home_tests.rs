@@ -430,3 +430,65 @@ async fn migrated_home_recovery_keeps_every_recorded_allocation_coordinate() {
         );
     }
 }
+
+#[tokio::test]
+async fn migrated_home_only_requires_every_stored_provider_coordinate() {
+    use mongodb::bson::doc;
+
+    let fixture = Fixture::new(Hold::None).await;
+    let request = bson::serialize_to_document(&fixture.attachment.request).unwrap();
+    let receipt = bson::serialize_to_document(&fixture.attachment.receipt).unwrap();
+    let cleanup = bson::serialize_to_document(&fixture.original).unwrap();
+    let claim = cleanup.get_document("claim").unwrap();
+    let stored = doc! {
+        "legacy_home": {
+            "request": &request,
+            "native_pool": {
+                "request": cleanup.get_document("request").unwrap(),
+                "claim": claim, "cleanup": cleanup.clone(),
+            },
+            "receipt": &receipt,
+        },
+    };
+    let confirmed = HomeReleaseTarget::Confirmed(Box::new(HomeTarget {
+        allocation_id: ALLOCATION.into(),
+        allocation_uid: "original-sandbox".into(),
+        home: fixture.attachment.request.clone(),
+        receipt: Some(fixture.attachment.receipt.clone()),
+    }));
+    for target in [
+        confirmed,
+        HomeReleaseTarget::Reservation(Box::new(fixture.original.clone())),
+    ] {
+        let recovered = RecoveredHome {
+            target,
+            reservation_operation: None,
+        };
+        verify_migrated_target(&stored, &recovered).unwrap();
+        let mutations = doc! {
+            "request.policy.capacity_gib": 32_i32,
+            "request.scope": "b".repeat(64),
+            "receipt.request_sha256": "b".repeat(64),
+            "receipt.native_authority.claim.uid": "replacement-claim",
+            "receipt.native_authority.sandbox_uid": "replacement-member",
+            "receipt.native_authority.pvc_uid": "replacement-pvc",
+            "native_pool.request.pool.uid": "replacement-pool",
+            "native_pool.cleanup.members": [{"name": "unrecorded-member", "uid": "unrecorded-uid"}],
+        };
+        for (path, value) in mutations {
+            let (parent, field) = path.rsplit_once('.').unwrap();
+            let mut changed = stored.clone();
+            let mut record = changed.get_document_mut("legacy_home").unwrap();
+            for key in parent.split('.') {
+                record = record.get_document_mut(key).unwrap();
+            }
+            record.insert(field, value);
+            assert_eq!(
+                verify_migrated_target(&changed, &recovered),
+                Err(AUTHORITY_MISMATCH),
+                "{path}"
+            );
+        }
+    }
+    assert!(fixture.calls().is_empty());
+}

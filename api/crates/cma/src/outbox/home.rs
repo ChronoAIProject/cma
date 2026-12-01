@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use layer3_adapter::{
-    agent_sandbox::{NativePoolCleanup, NativePoolControl, NativePoolMember},
-    AdapterError, HomeVolumeAttachment, HomeVolumeStore, SandboxAdapter,
+    agent_sandbox::{NativePoolCleanup, NativePoolControl, NativePoolHomeOrigin, NativePoolMember},
+    AdapterError, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeScope, HomeVolumeStore,
+    SandboxAdapter,
 };
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{self, Bson, Document};
+use serde::Deserialize;
 
 use crate::store::outbox_debts::{
     AttemptError, AttemptResult, ClaimToken, DebtCandidate, DebtPayload, HomeReleaseFinality,
@@ -19,6 +21,9 @@ pub(crate) enum HomeReleaseFailure {
     Permanent(AttemptError),
     CustodyLost,
 }
+
+const AUTHORITY_MISMATCH: HomeReleaseFailure =
+    HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch);
 
 /// Supply the original allocation's lasting admission fence and retained provider authority.
 /// The implementation must verify exact owner, Sandbox and effect custody.
@@ -146,9 +151,7 @@ impl HomeRelease {
         original.validate().map_err(provider_failure)?;
         let home = &original.request.home;
         if home.sandbox_id != debt.sandbox_id {
-            return Err(HomeReleaseFailure::Permanent(
-                AttemptError::AuthorityMismatch,
-            ));
+            return Err(AUTHORITY_MISMATCH);
         }
         if !home.policy.is_native_vct() {
             return Err(proof_unavailable());
@@ -164,9 +167,7 @@ impl HomeRelease {
             .as_ref()
             .is_some_and(|scope| storage.accepts_scope(scope))
         {
-            return Err(HomeReleaseFailure::Permanent(
-                AttemptError::AuthorityMismatch,
-            ));
+            return Err(AUTHORITY_MISMATCH);
         }
         let pools = self
             .adapter
@@ -220,36 +221,18 @@ fn verify_migrated_target(
     recorded: &Document,
     recovered: &RecoveredHome,
 ) -> Result<(), HomeReleaseFailure> {
-    let mismatch = HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch);
-    let (generation, member_identity, request, receipt) = match &recovered.target {
-        HomeReleaseTarget::Confirmed(target) => {
-            let receipt = target.receipt.as_ref().ok_or_else(proof_unavailable)?;
-            let origin = receipt
-                .native_authority
-                .as_ref()
-                .ok_or_else(proof_unavailable)?;
-            (
-                origin.claim.request.runtime_generation,
-                Some((
-                    target.allocation_id.as_str(),
-                    target.allocation_uid.as_str(),
-                )),
-                &target.home,
-                Some(receipt),
-            )
-        }
-        HomeReleaseTarget::Reservation(cleanup) => (
-            cleanup.request.runtime_generation,
-            cleanup
-                .claim
-                .as_ref()
-                .and_then(|claim| claim.sandbox_name.as_deref())
-                .and_then(|name| cleanup.members.iter().find(|member| member.name == name))
-                .map(|member| (member.name.as_str(), member.uid.as_str())),
-            &cleanup.request.home,
-            None,
-        ),
+    let cleanup = match &recovered.target {
+        HomeReleaseTarget::Confirmed(target) => confirmed(&target.home.sandbox_id, target)?.0,
+        HomeReleaseTarget::Reservation(cleanup) => cleanup.as_ref().clone(),
     };
+    cleanup.validate().map_err(provider_failure)?;
+    let member = cleanup
+        .claim
+        .as_ref()
+        .and_then(|claim| claim.sandbox_name.as_deref())
+        .and_then(|name| cleanup.members.iter().find(|member| member.name == name));
+    let generation = cleanup.request.runtime_generation;
+    let mismatch = AUTHORITY_MISMATCH;
     if let Ok(binding) = recorded.get_document("legacy_runtime") {
         let runtime_id = binding.get_str("runtime_id").map_err(|_| mismatch)?;
         let recorded_identity = runtime_id
@@ -257,7 +240,7 @@ fn verify_migrated_target(
             .and_then(|payload| payload.split_once(':'))
             .filter(|(name, uid)| !name.is_empty() && !uid.is_empty() && !uid.contains(':'))
             .ok_or(mismatch)?;
-        if member_identity != Some(recorded_identity)
+        if member.map(|m| (m.name.as_str(), m.uid.as_str())) != Some(recorded_identity)
             || binding
                 .get("provision_generation")
                 .is_some_and(|value| recorded_generation(value) != Some(generation))
@@ -273,20 +256,110 @@ fn verify_migrated_target(
             return Err(mismatch);
         }
     }
-    if let Ok(home) = recorded.get_document("legacy_home") {
-        let old = home.get_document("request").map_err(|_| mismatch)?;
-        if old.get_str("volume_id").ok() != Some(request.volume_id.as_str()) {
-            return Err(mismatch);
+    if let Some(home) = recorded.get("legacy_home") {
+        verify_recorded_home(home, &cleanup, member)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct RecordedHome {
+    request: RecordedHomeIdentity,
+    receipt: Option<RecordedHomeIdentity>,
+    native_pool: Option<layer2_core::sandbox::SandboxNativePool>,
+    #[serde(flatten)]
+    identity: RecordedHomeIdentity,
+}
+
+#[derive(Deserialize)]
+struct RecordedHomeIdentity {
+    sandbox_id: Option<String>,
+    volume_id: Option<String>,
+    scope: Option<HomeVolumeScope>,
+    policy: Option<HomeVolumePolicy>,
+    request_sha256: Option<String>,
+    storage_reference: Option<String>,
+    storage_generation: Option<String>,
+    native_authority: Option<NativePoolHomeOrigin>,
+}
+
+fn verify_recorded_home(
+    home: &Bson,
+    recovered: &NativePoolCleanup,
+    member: Option<&NativePoolMember>,
+) -> Result<(), HomeReleaseFailure> {
+    let home: RecordedHome =
+        bson::deserialize_from_bson(home.clone()).map_err(|_| AUTHORITY_MISMATCH)?;
+    let request = &recovered.request.home;
+    let digest = request.computed_sha256();
+    let reference = member.map(|member| format!("home-{}", member.name));
+    let generation = member.and_then(|member| member.pvc_uid.as_ref());
+    for identity in [Some(home.identity), Some(home.request), home.receipt]
+        .into_iter()
+        .flatten()
+    {
+        if identity
+            .sandbox_id
+            .as_ref()
+            .is_some_and(|id| id != &request.sandbox_id)
+            || identity
+                .volume_id
+                .as_ref()
+                .is_some_and(|id| id != &request.volume_id)
+            || identity
+                .scope
+                .as_ref()
+                .is_some_and(|scope| Some(scope) != request.scope.as_ref())
+            || identity
+                .policy
+                .as_ref()
+                .is_some_and(|policy| policy != &request.policy)
+            || identity
+                .request_sha256
+                .as_ref()
+                .is_some_and(|value| value != &digest)
+            || identity
+                .storage_reference
+                .as_ref()
+                .is_some_and(|value| Some(value) != reference.as_ref())
+            || identity
+                .storage_generation
+                .as_ref()
+                .is_some_and(|value| Some(value) != generation)
+        {
+            return Err(AUTHORITY_MISMATCH);
         }
-        if let Ok(original_receipt) = home.get_document("receipt") {
-            let receipt = receipt.ok_or(mismatch)?;
-            if original_receipt.get_str("storage_reference").ok()
-                != Some(receipt.storage_reference.as_str())
-                || original_receipt.get_str("storage_generation").ok()
-                    != Some(receipt.storage_generation.as_str())
-            {
-                return Err(mismatch);
-            }
+        if let Some(origin) = identity.native_authority {
+            let name = origin
+                .claim
+                .sandbox_name
+                .clone()
+                .ok_or(AUTHORITY_MISMATCH)?;
+            require_extension(
+                &NativePoolCleanup {
+                    request: origin.claim.request.clone(),
+                    claim: Some(origin.claim),
+                    members: vec![NativePoolMember {
+                        name,
+                        uid: origin.sandbox_uid,
+                        pvc_uid: Some(origin.pvc_uid),
+                    }],
+                },
+                recovered,
+            )?;
+        }
+    }
+    if let Some(pool) = home.native_pool {
+        require_extension(
+            &NativePoolCleanup {
+                request: pool.request,
+                claim: pool.claim,
+                members: Vec::new(),
+            },
+            recovered,
+        )?;
+        if let Some(cleanup) = pool.cleanup {
+            require_extension(&cleanup, recovered)?;
         }
     }
     Ok(())
@@ -338,9 +411,7 @@ fn confirmed(
     if origin.claim.sandbox_name.as_ref() != Some(&target.allocation_id)
         || origin.sandbox_uid != target.allocation_uid
     {
-        return Err(HomeReleaseFailure::Permanent(
-            AttemptError::AuthorityMismatch,
-        ));
+        return Err(AUTHORITY_MISMATCH);
     }
     Ok((
         NativePoolCleanup {
@@ -382,9 +453,7 @@ fn require_extension(
         })
     });
     if observed.request != prior.request || replaced_claim || lost_member {
-        return Err(HomeReleaseFailure::Permanent(
-            AttemptError::AuthorityMismatch,
-        ));
+        return Err(AUTHORITY_MISMATCH);
     }
     Ok(())
 }
@@ -405,7 +474,7 @@ fn provider_failure(error: AdapterError) -> HomeReleaseFailure {
     match error {
         AdapterError::AccessRevoked => HomeReleaseFailure::CustodyLost,
         AdapterError::Rejected(_) | AdapterError::NativePoolBindingUidMismatch => {
-            HomeReleaseFailure::Permanent(AttemptError::AuthorityMismatch)
+            AUTHORITY_MISMATCH
         }
         AdapterError::Unsupported(_) => proof_unavailable(),
         _ => HomeReleaseFailure::Retry(AttemptError::Unavailable),
