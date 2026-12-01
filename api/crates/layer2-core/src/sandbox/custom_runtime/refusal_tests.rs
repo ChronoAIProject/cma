@@ -132,12 +132,14 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
                 crate::sandbox::lifecycle_execution_tests::seed_pause(&mut value, None);
             }
             1 => {
-                value.work.lease = Some(SandboxWorkLease {
-                    holder: HOLDER.into(),
-                    fence: 1,
-                    expires_at: END.into(),
-                });
-                value.work.next_fence = 2;
+                value
+                    .work
+                    .claim(
+                        "fixture-maintenance".into(),
+                        NOW,
+                        "2026-09-05T00:31:00Z".into(),
+                    )
+                    .unwrap();
             }
             2 => {
                 let mut pending = value.credential.current.clone().unwrap();
