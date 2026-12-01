@@ -16,6 +16,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 use super::transaction_terminal::GuardedTerminal as _;
+use crate::startup::Dependency;
 
 pub(super) const FIELD: &str = "retained_sandbox_quarantine";
 
@@ -50,16 +51,22 @@ pub(super) async fn retained(
         doc! {"reason": "invalid_retained_sandbox", "detected_at": layer2_core::now_rfc3339()};
     let update = doc! {"$set": { (FIELD): marker }};
     for _ in 0..TRANSACTION_ATTEMPTS {
-        let mut session = rows
-            .client()
-            .start_session()
-            .await
-            .map_err(|_| "cannot start retained Sandbox quarantine session")?;
+        let mut session = rows.client().start_session().await.map_err(|error| {
+            quarantine_io(
+                &error,
+                false,
+                "cannot start retained Sandbox quarantine session",
+            )
+        })?;
         if let Err(error) = start_transaction(&mut session).await {
             if is_transient(&error) {
                 continue;
             }
-            return Err("cannot start retained Sandbox quarantine transaction".into());
+            return Err(quarantine_io(
+                &error,
+                false,
+                "cannot start retained Sandbox quarantine transaction",
+            ));
         }
         let current = match rows
             .find_one(exclude(identity.clone()))
@@ -71,9 +78,13 @@ pub(super) async fn retained(
                 let _ = session.abort_guarded().await;
                 continue;
             }
-            Err(_) => {
+            Err(error) => {
                 let _ = session.abort_guarded().await;
-                return Err("cannot recheck retained Sandbox before quarantine".into());
+                return Err(quarantine_io(
+                    &error,
+                    false,
+                    "cannot recheck retained Sandbox before quarantine",
+                ));
             }
         };
         let Some(current) = current else {
@@ -117,7 +128,11 @@ pub(super) async fn retained(
                 if is_transient(&error) {
                     continue;
                 }
-                return Err("cannot quarantine retained Sandbox".into());
+                return Err(quarantine_io(
+                    &error,
+                    true,
+                    "cannot quarantine retained Sandbox",
+                ));
             }
         }
         match commit_transaction(&mut session).await {
@@ -132,12 +147,22 @@ pub(super) async fn retained(
                 return Ok(None);
             }
             CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) => continue,
-            CommitOutcome::Failed(_) => {
-                return Err("cannot commit retained Sandbox quarantine".into());
+            CommitOutcome::Failed(error) => {
+                return Err(quarantine_io(
+                    &error,
+                    true,
+                    "cannot commit retained Sandbox quarantine",
+                ));
             }
         }
     }
+    Dependency::record_startup_io(true);
     Err("retained Sandbox changed during quarantine".into())
+}
+
+fn quarantine_io(error: &mongodb::error::Error, ambiguous_write: bool, message: &str) -> String {
+    Dependency::observe_bounded_startup_io(error, ambiguous_write);
+    message.into()
 }
 
 /// The failed recovery has already been aborted. A fresh snapshot must prove
