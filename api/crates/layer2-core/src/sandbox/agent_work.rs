@@ -140,6 +140,38 @@ pub struct AgentCleanupDebt {
     pub request_sha256: String,
 }
 
+impl AgentCleanupDebt {
+    /// Track the exact unresolved Open effect until its result or cleanup is proven.
+    pub fn open(operation_id: String, request_sha256: String) -> Self {
+        Self {
+            step: AgentWorkStep::OpenConversation,
+            operation_id,
+            request_sha256,
+        }
+    }
+
+    pub fn worktree(operation_id: String, request_sha256: String) -> Self {
+        Self {
+            step: AgentWorkStep::AddWorktree,
+            operation_id,
+            request_sha256,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.step == AgentWorkStep::OpenConversation
+    }
+
+    pub fn is_retirement_local(&self) -> bool {
+        matches!(
+            self.step,
+            AgentWorkStep::AddWorktree
+                | AgentWorkStep::MaterializeHome
+                | AgentWorkStep::OpenConversation
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentWorkState {
@@ -151,6 +183,10 @@ pub struct AgentWorkState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warm_conversation_id: Option<String>,
     pub step: AgentWorkStep,
+    #[serde(skip)]
+    pub(super) op_lease: Option<super::lifecycle::ActiveOpLease>,
+    #[serde(skip)]
+    pub(super) operation_fence: u64,
     pub ready_at: String,
     pub next_fence: u64,
     /// Commands through this order were admitted before the latest owner restart.
@@ -176,6 +212,8 @@ impl AgentWorkState {
             live_skills: Vec::new(),
             warm_conversation_id: None,
             step,
+            op_lease: None,
+            operation_fence: 0,
             ready_at,
             next_fence: 1,
             pre_restart_command_order: None,
@@ -186,6 +224,25 @@ impl AgentWorkState {
             cleanup_not_before: None,
             resolved_skills: None,
         }
+    }
+
+    pub fn settled(ready_at: String) -> Self {
+        Self::new(AgentWorkStep::None, ready_at)
+    }
+
+    pub fn is_settled(&self) -> bool {
+        self.op_lease.is_none()
+            && self.cleanup_debt.is_empty()
+            && self.cleanup_not_before.is_none()
+            && self
+                .live_skills
+                .last()
+                .is_none_or(|skill| skill.status != super::AgentSkillInstallStatus::Pending)
+    }
+
+    pub fn settle(&mut self, ready_at: String) {
+        self.schedule(AgentWorkStep::None, ready_at);
+        self.op_lease = None;
     }
 
     pub fn validate_resolved_skills(
