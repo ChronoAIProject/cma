@@ -1,3 +1,4 @@
+use super::super::workspace_worker::{WorkspaceDueKey, WorkspaceDuePage};
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::{SandboxReviveCause, WorkspaceOrigin, WorkspaceStatus, WorkspaceWorkStep};
@@ -284,6 +285,36 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         ids.sort_by(|left, right| left.as_str().cmp(right.as_str()));
         ids.truncate(usize::from(limit));
         Ok(ids)
+    }
+
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        after: Option<&WorkspaceDueKey>,
+        limit: u16,
+    ) -> Result<WorkspaceDuePage, SandboxStoreError> {
+        if limit == 0 || limit > MAX_PAGE_SIZE {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        let mut keys = self
+            .lock()
+            .workspaces
+            .values()
+            .filter(|workspace| {
+                workspace.work.is_due(now)
+                    && after.is_none_or(|key| {
+                        (&workspace.work.ready_at, &workspace.id) > (&key.0, &key.1)
+                    })
+            })
+            .map(|workspace| (workspace.work.ready_at.clone(), workspace.id.clone()))
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        keys.truncate(usize::from(limit));
+        let next = keys
+            .last()
+            .filter(|_| keys.len() == usize::from(limit))
+            .cloned();
+        Ok((keys.into_iter().map(|(_, id)| id).collect(), next))
     }
 
     async fn renew_workspace_authority(

@@ -7,6 +7,7 @@ mod authority;
 mod config;
 mod execute;
 
+use layer2_core::agent_ownership::ScopedCursor;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkspaceLifecycleStore};
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
@@ -33,6 +34,7 @@ mod support;
 pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 
 const WORK_BATCH_SIZE: u16 = 50;
+type WorkspaceDueKey = (String, WorkspaceId);
 
 pub(crate) struct WorkspaceWorkerDependencies {
     pub store: Arc<dyn WorkspaceLifecycleStore>,
@@ -44,6 +46,8 @@ pub(crate) use config::WorkspaceWorkerConfig;
 pub(crate) struct WorkspaceWorker {
     dependencies: WorkspaceWorkerDependencies,
     config: WorkspaceWorkerConfig,
+    due_after: tokio::sync::Mutex<Option<WorkspaceDueKey>>,
+    scoped_due_after: tokio::sync::Mutex<Option<ScopedCursor<WorkspaceDueKey>>>,
 }
 
 pub(crate) struct WorkspaceDrain {
@@ -59,16 +63,23 @@ impl WorkspaceWorker {
         Arc::new(Self {
             dependencies,
             config,
+            due_after: tokio::sync::Mutex::new(None),
+            scoped_due_after: tokio::sync::Mutex::new(None),
         })
     }
 
     pub async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        let due = self
-            .dependencies
-            .store
-            .due_workspace_work(&rfc3339_at(now), WORK_BATCH_SIZE)
-            .await?;
+        let due = {
+            let mut after = self.due_after.lock().await;
+            let (ids, next) = self
+                .dependencies
+                .store
+                .due_workspace_work_after(&rfc3339_at(now), after.as_ref(), WORK_BATCH_SIZE)
+                .await?;
+            *after = next;
+            ids
+        };
         let mut completed = 0;
         let mut first_error = None;
         for id in due {

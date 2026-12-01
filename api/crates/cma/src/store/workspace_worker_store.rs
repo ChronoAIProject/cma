@@ -29,6 +29,14 @@ pub(super) mod orphan;
 use orphan::OrphanDeferral;
 
 type DueKey = (String, WorkspaceId);
+type DueWorkPage = (Vec<WorkspaceId>, Option<DueKey>);
+
+fn after_workspace(filter: Document, (ready_at, id): &DueKey) -> Document {
+    doc! {"$and": [filter, {"$or": [
+        {"work_ready_at": {"$gt": ready_at}},
+        {"work_ready_at": ready_at, "_id": {"$gt": id.as_str()}},
+    ]}]}
+}
 
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
@@ -222,10 +230,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
             ],
         });
         if let Some(key) = after {
-            filter = doc! { "$and":[filter, {"$or":[
-                {"work_ready_at":{"$gt":&key.after.0}},
-                {"work_ready_at":&key.after.0, "_id":{"$gt":key.after.1.as_str()}},
-            ]}] };
+            filter = after_workspace(filter, &key.after);
         }
         let mut rows = self
             .workspaces
@@ -337,52 +342,74 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         now: &str,
         limit: u16,
     ) -> Result<Vec<WorkspaceId>, SandboxStoreError> {
+        self.due_workspace_work_after(now, None, limit)
+            .await
+            .map(|(ids, _)| ids)
+    }
+
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        after: Option<&DueKey>,
+        limit: u16,
+    ) -> Result<DueWorkPage, SandboxStoreError> {
         if limit == 0 || limit > MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
-        if self
-            .empty_discovery
-            .empty(
-                super::empty_discovery::Kind::Workspaces,
-                &self.workspaces,
-                doc! {"work_pending":true},
-            )
-            .await
+        if after.is_none()
+            && self
+                .empty_discovery
+                .empty(
+                    super::empty_discovery::Kind::Workspaces,
+                    &self.workspaces,
+                    doc! {"work_pending":true},
+                )
+                .await
         {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
+        }
+        let mut filter = work_schema::query(doc! {
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "work_pending": true,
+            "work_ready_at": { "$lte": now },
+            "$or": [
+                { "work_lease_expires_at": Bson::Null },
+                { "work_lease_expires_at": { "$lte": now } },
+            ],
+        });
+        if let Some(after) = after {
+            filter = after_workspace(filter, after);
         }
         let mut cursor = self
             .workspaces
-            .find(crate::store::work_schema::query(doc! {
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "work_pending": true,
-                "work_ready_at": { "$lte": now },
-                "$or": [
-                    { "work_lease_expires_at": Bson::Null },
-                    { "work_lease_expires_at": { "$lte": now } },
-                ],
-            }))
-            .projection(doc! { "_id": 1 })
+            .find(filter)
+            .projection(doc! { "_id": 1, "work_ready_at": 1 })
             .sort(doc! { "work_ready_at": 1, "_id": 1 })
             .limit(i64::from(limit))
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut ids = Vec::new();
-        while let Some(document) = cursor
-            .try_next()
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        {
-            ids.push(WorkspaceId(
+        let mut next = None;
+        while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
+            let id = WorkspaceId(
                 document
                     .get_str("_id")
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
                     .to_string(),
-            ));
+            );
+            if ids.len() + 1 == usize::from(limit) {
+                let ready_at = document
+                    .get_str("work_ready_at")
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                next = Some((ready_at.to_owned(), id.clone()));
+            }
+            ids.push(id);
         }
-        self.empty_discovery
-            .observed(super::empty_discovery::Kind::Workspaces, ids.is_empty());
-        Ok(ids)
+        if after.is_none() {
+            self.empty_discovery
+                .observed(super::empty_discovery::Kind::Workspaces, ids.is_empty());
+        }
+        Ok((ids, next))
     }
 
     async fn renew_workspace_work(

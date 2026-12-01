@@ -8,6 +8,7 @@ use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceSta
 use super::{Agent, Sandbox, SandboxStoreError, Workspace};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
+pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
 
 impl Workspace {
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
@@ -197,6 +198,15 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         now: &str,
         limit: u16,
     ) -> Result<Vec<WorkspaceId>, SandboxStoreError>;
+    /// Discover the next page in ascending due time and Workspace identity.
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        _after: Option<&WorkspaceDueKey>,
+        limit: u16,
+    ) -> Result<WorkspaceDuePage, SandboxStoreError> {
+        Ok((self.due_workspace_work(now, limit).await?, None))
+    }
     async fn claim_workspace_work(
         &self,
         id: &WorkspaceId,
