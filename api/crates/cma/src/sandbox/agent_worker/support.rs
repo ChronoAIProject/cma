@@ -18,7 +18,7 @@ use super::AgentWorker;
 mod context;
 pub(in crate::sandbox) mod effects;
 mod failures;
-pub(super) mod lifecycle_failure;
+pub(in crate::sandbox) mod lifecycle_failure;
 pub(super) use failures::{
     adapter_failure, cleanup_failure, receiver_close_failure, skill_failure,
 };

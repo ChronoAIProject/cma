@@ -85,7 +85,7 @@ mod startup_wait;
 use startup_wait::WorkspaceWaitOutcome;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;
-pub(crate) use support::lifecycle_failure::{AgentStartupWriteCustody, AgentStartupWrites};
+use support::lifecycle_failure::AgentStartupWrites;
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
 
@@ -326,23 +326,13 @@ impl AgentWorker {
     pub(crate) fn install_scoped_operations(
         &self,
         effects: Arc<dyn ScopedAgentOperations>,
-        mongo_client: mongodb::Client,
-        agents: mongodb::Collection<mongodb::bson::Document>,
-        startup_custody: Arc<dyn AgentStartupWriteCustody>,
-        ownership: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
-        commands: Arc<crate::store::MongoSandboxStore>,
+        startup_writes: AgentStartupWrites,
         codex_config: layer3_adapter::codex::CodexConfig,
     ) -> Result<(), SandboxStoreError> {
         self.scoped_operations
             .set(RegisteredAgentOperations {
                 effects,
-                startup_writes: AgentStartupWrites::new(
-                    mongo_client,
-                    agents,
-                    startup_custody,
-                    ownership,
-                    commands,
-                ),
+                startup_writes,
                 codex_config,
             })
             .map_err(|_| {
