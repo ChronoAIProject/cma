@@ -253,7 +253,7 @@ async fn exercise_setup_output_conflict() {
     assert_eq!(append.slot, slot);
     assert_eq!(
         append.conversation_id,
-        layer3_adapter::ConversationId::new(&target.conversation_id)
+        layer3_adapter::ConversationId::new(target.conversation_id.as_str())
     );
     assert!(matches!(append.content.as_slice(),
         [layer3_adapter::ContentBlock::Text(text)] if text.text == APPEND));

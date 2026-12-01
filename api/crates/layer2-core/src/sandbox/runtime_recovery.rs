@@ -129,11 +129,10 @@ impl Sandbox {
                     .and_then(|source| source.resume_pause.clone())
             };
         let kind = if previous.status == SandboxStatus::Rotating {
-            let target = previous
+            previous
                 .admitted_runtime_update_target()
                 .ok_or_else(invalid_recovery)?;
             SandboxRotationIdentity::capture(previous, agents)?;
-            self.sync_rotation_request_start(at, target);
             MajorOpKind::UpdateSandboxImage
         } else {
             if self.status != SandboxStatus::Reviving {
@@ -145,40 +144,38 @@ impl Sandbox {
             .and_then(|seconds| i64::try_from(seconds).ok())
             .and_then(|seconds| seconds.checked_mul(1000))
             .ok_or_else(invalid_recovery)?;
-        let next_revision = previous
-            .revision
-            .checked_add(1)
-            .ok_or_else(invalid_recovery)?;
-        let mut lease = ActiveOpLease::successor(
-            previous.operation_lease(),
-            format!("runtime-loss:{}:{next_revision}", self.id),
-            kind,
-            "unclaimed".into(),
-            admitted_at_ms,
-        )
-        .ok_or_else(invalid_recovery)?;
-        if let Some(previous) = in_flight.filter(|previous| previous.op_kind == kind) {
-            lease.phase = previous.phase;
+        let lease = match in_flight.filter(|lease| lease.op_kind == kind) {
+            // Exact runtime loss authorizes revoking the worker's write fence.
+            // Keep the original operation and effect keys through this handoff.
+            Some(lease) if lease.owner_member != "unclaimed" => {
+                lease.take_over("unclaimed".into(), admitted_at_ms)
+            }
+            Some(lease) if admitted_at_ms >= lease.lease_until_ms => {
+                lease.reacquire_expired(admitted_at_ms)
+            }
+            Some(lease) => Some(lease.clone()),
+            None => {
+                let next_revision = previous
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(invalid_recovery)?;
+                self.lifecycle.cancel_operation();
+                ActiveOpLease::successor(
+                    previous.operation_lease(),
+                    format!("runtime-loss:{}:{next_revision}", self.id),
+                    kind,
+                    "unclaimed".into(),
+                    admitted_at_ms,
+                )
+            }
         }
-        self.lifecycle.cancel_operation();
+        .ok_or_else(invalid_recovery)?;
         self.lifecycle.home_recovery = Some(home);
         self.hydrate_operation_lease(Some(lease));
         self.lifecycle.paused_notice = Some(
             "Your sandbox runtime was interrupted. Your saved environment and original conversations are being reconnected.".into(),
         );
         Ok(())
-    }
-
-    fn sync_rotation_request_start(&mut self, at: &str, target: &str) {
-        if let Some(request) = self
-            .lifecycle
-            .runtime_update
-            .as_mut()
-            .and_then(|state| state.request.as_mut())
-            .filter(|request| request.completed_at.is_none() && request.target_version == target)
-        {
-            request.started_at = Some(at.into());
-        }
     }
 }
 
