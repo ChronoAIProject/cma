@@ -30,7 +30,7 @@ impl Sandbox {
             .revision
             .checked_add(1)
             .ok_or_else(invalid_launch_recovery)?;
-        next.status = SandboxStatus::Installing;
+        next.status = SandboxStatus::Provisioning;
         next.failure = None;
         next.updated_at = requested_at.clone();
         next.work
@@ -67,7 +67,7 @@ impl Sandbox {
             && self.has_valid_retained_runtime()
             && self.has_structurally_valid_work()
             && match self.status {
-                SandboxStatus::Installing => match self.work.step {
+                SandboxStatus::Provisioning => match self.work.step {
                     SandboxWorkStep::MintInitialCredential => self.has_initial_credential_state(),
                     SandboxWorkStep::DeliverInitialCredential => {
                         self.has_pending_initial_credential()
