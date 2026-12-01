@@ -1,0 +1,171 @@
+use mongodb::bson::{doc, serialize_to_bson, Document};
+use mongodb::{Client, Database};
+
+use layer2_core::budget::{BudgetPolicy, BudgetSettings, OwnerBudgetPolicy, PlatformBudgetPolicy};
+use layer2_core::sandbox::store::AgentStartupClaim;
+use layer2_core::sandbox::{AgentLogKind, AgentStatus, SandboxEventKind, WorktreeStatus};
+use layer2_core::SubjectId;
+
+use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
+
+pub(crate) async fn configure_funding(database: &Database, owner: &SubjectId) {
+    let settings = layer2_core::PlatformSettings {
+        model_budget: BudgetSettings {
+            enabled: true,
+            platform: Some(PlatformBudgetPolicy {
+                period_cap: 1_000_000,
+                period_start: "2020-01-01T00:00:00Z".into(),
+                period_end: "2099-01-01T00:00:00Z".into(),
+                warning_percent: 80,
+                stop_percent: 100,
+                protected_reserve: 0,
+                lag_allowance: 0,
+                cloud: None,
+            }),
+            owners: vec![OwnerBudgetPolicy {
+                owner: owner.clone(),
+                policy: BudgetPolicy {
+                    owner_day_limit: 1_000,
+                    turn_limit: 100,
+                    max_calls_per_turn: 10,
+                    day_timezone: "UTC".into(),
+                    input_token_units: 1,
+                    output_token_units: 1,
+                    max_unobserved_units: 1,
+                    usage_timeout_seconds: 60,
+                },
+            }],
+            default_policy: None,
+            request_models: Vec::new(),
+        },
+        ..Default::default()
+    };
+    database
+        .collection::<Document>("platform_settings")
+        .replace_one(
+            doc! {"_id": "platform"},
+            doc! {
+                "_id": "platform", "revision": 1_i64,
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "settings": serialize_to_bson(&settings).unwrap(),
+            },
+        )
+        .upsert(true)
+        .await
+        .unwrap();
+}
+
+pub(crate) async fn assert_publication(
+    client: &Client,
+    database: &str,
+    claim: &AgentStartupClaim,
+    published: bool,
+) {
+    use layer2_core::sandbox::store::{
+        AgentLogStore as _, AgentStore as _, SandboxEventStore as _, WorktreeStore as _,
+    };
+
+    let store = crate::store::MongoSandboxStore::audit_handles(client, database);
+    let db = client.database(database);
+    let agent = store.get_agent(&claim.agent.id).await.unwrap().unwrap();
+    let tree = store
+        .get_worktree(&claim.worktree.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (agent.status, tree.status),
+        if published {
+            (AgentStatus::Failed, WorktreeStatus::Removed)
+        } else {
+            (AgentStatus::Starting, WorktreeStatus::Creating)
+        }
+    );
+    let row = db
+        .collection::<Document>("agents")
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.contains_key(super::WITNESS), published);
+    assert_eq!(row.contains_key("startup_open_payload"), !published);
+    assert_eq!(row.contains_key("startup_open_provenance"), !published);
+    let operation = doc! {
+        "operation_id": &claim.lease.op_id,
+        "op_fence": i64::try_from(claim.lease.op_fence).unwrap(),
+        "observation_generation": i64::try_from(agent.revision).unwrap(),
+    };
+    assert_eq!(
+        row.get_document(super::SETTLED_OPERATION).ok(),
+        published.then_some(&operation)
+    );
+    assert_eq!(
+        row.get_document("op_lease").unwrap().contains_key("op_id"),
+        !published
+    );
+
+    let commands = db.collection::<Document>("agent_commands");
+    let command = claim
+        .first_command
+        .as_ref()
+        .expect("original funded prompt");
+    let command = commands
+        .find_one(doc! {"_id": command.envelope.command_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        command.get_str("status").unwrap(),
+        if published {
+            "failed"
+        } else {
+            "pending_startup"
+        }
+    );
+    let holds = db.collection::<Document>("model_budget_reservations");
+    let hold = holds
+        .find_one(doc! {"_id": claim.first_command_hold.as_deref().expect("original hold")})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        hold.get_document("record")
+            .unwrap()
+            .get_document("reservation")
+            .unwrap()
+            .get_bool("settled")
+            .unwrap(),
+        published,
+    );
+    let logs = store
+        .agent_log(&agent.id, claim.agent.conversation.last_seq, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|log| matches!(
+                log.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Starting,
+                    to: AgentStatus::Failed,
+                }
+            ))
+            .count(),
+        usize::from(published),
+    );
+    let events = store
+        .sandbox_events(&agent.sandbox_id, 0, 30)
+        .await
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(
+                |event| matches!(&event.kind, SandboxEventKind::AgentStatusChanged {
+            agent_id, from: AgentStatus::Starting, to: AgentStatus::Failed,
+        } if agent_id == &agent.id)
+            )
+            .count(),
+        usize::from(published),
+    );
+}

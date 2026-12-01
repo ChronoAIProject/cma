@@ -19,6 +19,7 @@ mod agent_channel_usage;
 mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
 pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
+pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
 mod agent_connection_observations;
 mod agent_control_lineage;
 mod agent_control_receipt;
@@ -365,4 +366,21 @@ pub(crate) async fn open_pointer_fixture_lifecycle_store(
     let mut store = MongoAgentLifecycleStore::open(database).await?;
     store.released_lanes = Some(released.lanes.clone());
     Ok(store)
+}
+
+impl MongoSandboxStore {
+    pub(crate) fn scoped_agent_startup_writes(
+        self: &std::sync::Arc<Self>,
+    ) -> Option<crate::sandbox::AgentStartupWrites> {
+        let ownership = self.agent_ownership.clone()?;
+        let custody = std::sync::Arc::new(
+            agent_log_segments::startup_failure::MongoAgentStartupCustody::new(self.clone()),
+        );
+        Some(crate::sandbox::AgentStartupWrites::new(
+            self.client.clone(),
+            self.agents.clone(),
+            custody,
+            ownership,
+        ))
+    }
 }
