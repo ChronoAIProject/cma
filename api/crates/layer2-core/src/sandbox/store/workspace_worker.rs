@@ -2,6 +2,7 @@ use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::{AgentId, WorkspaceId, WorktreeId};
+use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
 use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
@@ -131,7 +132,7 @@ impl Workspace {
                 && !value.chars().any(char::is_control)
         };
         if !valid_segment(self.id.as_str())
-            || !valid_segment(&self.name)
+            || validate_workspace_name(&self.name).is_err()
             || self.path != format!("{SANDBOX_HOME}{}", self.name)
         {
             return Err(invalid());
