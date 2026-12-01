@@ -16,7 +16,6 @@ use crate::store::{
     },
     agents::read_agent,
     sandbox_mongo::record_bson,
-    work_publication::FenceError,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use layer2_core::{
@@ -27,7 +26,7 @@ use layer2_core::{
             AgentRestartTeardownProof, AgentRestartTeardownPublication,
             AgentWorkPublicationLineage,
         },
-        AgentStatus, AgentStopReason, AgentWorkStep,
+        AgentStatus, AgentStopReason,
     },
     seconds_from_rfc3339,
 };
@@ -55,7 +54,7 @@ pub(in crate::store) async fn load(
         .await
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    if read_agent(&row)? != *claimed || claimed.work.lease.is_none() {
+    if read_agent(&row)? != *claimed {
         return Err(SandboxStoreError::Conflict);
     }
     read(&row, claimed).map(|(teardown, _)| teardown)
@@ -65,7 +64,7 @@ pub(in crate::store) fn read(
     row: &Document,
     agent: &Agent,
 ) -> Result<(AgentRestartTeardown, ControlOperation), SandboxStoreError> {
-    if agent.status != AgentStatus::Starting || !row.contains_key(TEARDOWN) {
+    if agent.status != AgentStatus::Restarting || !row.contains_key(TEARDOWN) {
         return Err(SandboxStoreError::Conflict);
     }
     let corrupt =
@@ -86,7 +85,7 @@ pub(in crate::store) fn read(
         || target.sandbox_id != agent.sandbox_id
         || target.workspace_id != agent.workspace_id
         || target.worktree_id != agent.worktree_id
-        || target.expected_status != AgentStatus::Starting
+        || target.expected_status != AgentStatus::Restarting
         || target.expected_revision < work.acceptance.revision
         || target.expected_revision.checked_add(1) != u64::try_from(witness.revision).ok()
         || u64::try_from(witness.revision).map_or(true, |value| value > agent.revision)
@@ -199,7 +198,6 @@ async fn apply(
         .await
         .map_err(lineage)?;
     let (teardown, operation) = read(&current.row, &current.agent)?;
-    let lease = current.agent.work.lease.as_ref().ok_or_else(conflict)?;
     let source = teardown.acceptance.source.as_ref().ok_or_else(conflict)?;
     let pin = &source.stop.runtime;
     if teardown.lease.phase != OpExecPhase::FencingRollback {
@@ -221,7 +219,6 @@ async fn apply(
             .and_then(|home| home.identity().ok())
             .as_ref()
             != Some(&pin.home_identity)
-        || lease.fence.checked_add(1) != Some(current.agent.work.next_fence)
         || seconds_from_rfc3339(&input.published_at)
             .zip(seconds_from_rfc3339(&current.agent.updated_at))
             .is_none_or(|(published, updated)| published < updated)
@@ -280,12 +277,8 @@ async fn apply(
         "_id": current.agent.id.as_str(),
         "revision": number(current.agent.revision, "Agent revision")?,
         "last_seq": number(current.agent.conversation.last_seq, "Agent log head")?,
-        "work_lease_holder": &lease.holder,
-        "work_lease_fence": number(lease.fence, "Agent work fence")?,
-        "work_lease_expires_at": &lease.expires_at,
-        "op_lease.op_id": &teardown.lease.op_id,
-        "op_lease.op_fence": number(teardown.lease.op_fence, "Restart operation fence")?,
-        "op_lease.phase": "fencing_rollback",
+        "status": AgentStatus::Restarting.as_str(),
+        "op_lease": record_bson(&teardown.lease).map_err(SandboxStoreError::Corrupt)?,
         TEARDOWN: current.row.get(TEARDOWN).ok_or_else(conflict)?.clone(),
         ACTIVE_RESTART_FIELD: current.row.get(ACTIVE_RESTART_FIELD).ok_or_else(conflict)?.clone(),
         DISPATCH_FIELD: current.row.get(DISPATCH_FIELD).ok_or_else(conflict)?.clone(),
@@ -294,7 +287,6 @@ async fn apply(
         "channel_reuse_cleanup_execution": {"$exists": false},
         "$expr": live_lease_expression(),
     };
-    scope.fence_ordinary_work(store).await.map_err(fence)?;
     let segmented = if crate::store::agent_log_segments::read_format(&current.row)?.is_some() {
         let identity = PublicationIdentity {
             key: format!("{}:settled", operation.id()),
@@ -382,8 +374,7 @@ fn settled_agent(
         Some(reason),
     )
     .map_err(|_| SandboxStoreError::Conflict)?;
-    next.work
-        .schedule(AgentWorkStep::None, input.published_at.clone());
+    next.work.settle(input.published_at.clone());
     next.work.cleanup_debt.clear();
     let mut fields = Document::new();
     record_stop_receipt(current, operation, &mut fields)?;
@@ -428,13 +419,6 @@ fn lineage(error: LineageError) -> TransactionLogError {
         LineageError::Driver(error) => TransactionLogError::Driver(error),
         LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail).into(),
         LineageError::Domain(error) => control(error).into(),
-    }
-}
-
-fn fence(error: FenceError) -> TransactionLogError {
-    match error {
-        FenceError::Driver(error) => TransactionLogError::Driver(error),
-        FenceError::Domain(error) => error.into(),
     }
 }
 
