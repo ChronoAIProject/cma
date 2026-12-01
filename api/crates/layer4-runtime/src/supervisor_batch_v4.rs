@@ -39,6 +39,9 @@ impl Supervisor {
         let frame = self
             .validate_bootstrap_credential(&rt_op_id, credential)
             .await?;
+        if let Err(refusal) = self.clear_prior_batch_slot_writers(permit, &agents).await? {
+            return Ok(Err(refusal));
+        }
         let live = self.agents.read().await;
         let protected_paths = agents
             .iter()
