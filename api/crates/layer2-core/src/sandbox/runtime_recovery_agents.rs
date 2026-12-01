@@ -58,22 +58,10 @@ pub(super) fn recover_agent(
         next.validate_conversation()?;
         return Ok((next, logs));
     }
-    let covered = !retiring
+    let covered = retained_home
         && current.status != AgentStatus::Starting
         && current.requested_stop_reason.is_none()
-        && (retained_home && current.conversation.conversation_id.is_some()
-            || sandbox
-                .lifecycle
-                .checkpoints
-                .latest
-                .as_ref()
-                .is_some_and(|checkpoint| {
-                    checkpoint.conversations.iter().any(|conversation| {
-                        conversation.agent_id == current.id
-                            && Some(conversation.conversation_id.as_str())
-                                == current.conversation.conversation_id.as_deref()
-                    })
-                }));
+        && current.conversation.conversation_id.is_some();
     let mut next = current.clone();
     let mut logs = Vec::new();
     logs.extend(next.conversation.interrupt_active_turn());
