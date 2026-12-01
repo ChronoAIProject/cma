@@ -404,7 +404,8 @@ impl MongoSandboxStore {
         stopped.requested_stop_reason = None;
         stopped.stopped_at = Some(at.into());
         stopped.updated_at = at.into();
-        stopped.work.lease = None;
+        stopped.work.settle(at.into());
+        stopped.hydrate_operation_fence(response.authority_fence);
         stopped.work.cleanup_debt.clear();
         stopped.revision = stopped
             .revision

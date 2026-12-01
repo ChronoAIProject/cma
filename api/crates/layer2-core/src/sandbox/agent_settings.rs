@@ -145,7 +145,7 @@ impl AgentOperationService {
             {
                 return Err(AgentOperationError::PreferencesRevisionMismatch);
             }
-            if current.work.step != super::AgentWorkStep::None
+            if !current.work.is_settled()
                 || current.status != AgentStatus::Ready
                 || current.conversation.active_turn.is_some()
                 || current
