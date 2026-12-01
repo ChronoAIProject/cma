@@ -47,7 +47,7 @@ fn image(digit: char) -> String {
     )
 }
 
-fn paused(id: &str) -> Sandbox {
+async fn insert_paused(store: &MongoSandboxStore, id: &str) -> Sandbox {
     let mut value = active_sandbox(id);
     value.lifecycle.home = Some(Box::new(
         crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&value.id),
@@ -76,6 +76,16 @@ fn paused(id: &str) -> Sandbox {
     assert_eq!(value.operation_lease(), Some(&pause));
     value.revision = 1;
     value.validate().unwrap();
+    let mut row = crate::store::sandboxes::sandbox_document(&value, 0).unwrap();
+    row.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&pause).unwrap(),
+    );
+    store.sandboxes.insert_one(row).await.unwrap();
+    assert_eq!(
+        store.get_sandbox(&value.id).await.unwrap(),
+        Some(value.clone())
+    );
     value
 }
 
@@ -128,8 +138,7 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
     session.commit_transaction().await.unwrap();
 
     store.runtime_migration_enabled = true;
-    let original = paused("sbx_custom_atomic");
-    store.create_sandbox(original.clone()).await.unwrap();
+    let original = insert_paused(&store, "sbx_custom_atomic").await;
     let request = admission(&original);
     // Even the typed store port cannot admit without the installed policy.
     assert!(store
@@ -245,8 +254,7 @@ async fn custom_migration_mongo_is_atomic_and_retains_writer_floor_and_exact_rep
 async fn custom_migration_mongo_conflicts_with_parent_change_after_snapshot() {
     let (client, name, mut store) = database().await;
     store.runtime_migration_enabled = true;
-    let original = paused("sbx_custom_conflict");
-    store.create_sandbox(original.clone()).await.unwrap();
+    let original = insert_paused(&store, "sbx_custom_conflict").await;
     let request = admission(&original);
     install_policy(&mut store, &request);
     let mut session = client.start_session().await.unwrap();
@@ -296,8 +304,7 @@ async fn custom_migration_mongo_unknown_commit_reconciles_one_admission() {
     let client = Client::with_options(options).unwrap();
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.runtime_migration_enabled = true;
-    let original = paused("sbx_custom_unknown");
-    store.create_sandbox(original.clone()).await.unwrap();
+    let original = insert_paused(&store, "sbx_custom_unknown").await;
     let request = admission(&original);
     install_policy(&mut store, &request);
     admin.database("admin").run_command(doc! {"configureFailPoint":"failCommand","mode":{"times":5_i32},"data":{
@@ -332,8 +339,7 @@ async fn custom_migration_mongo_unknown_commit_reconciles_one_admission() {
 async fn paused_custom_admission_requires_settled_controls_and_valid_expired_desktop_evidence() {
     let (client, name, mut store) = database().await;
     store.runtime_migration_enabled = true;
-    let original = paused("sbx_custom_activity_guard");
-    store.create_sandbox(original.clone()).await.unwrap();
+    let original = insert_paused(&store, "sbx_custom_activity_guard").await;
     let request = admission(&original);
     install_policy(&mut store, &request);
     store
