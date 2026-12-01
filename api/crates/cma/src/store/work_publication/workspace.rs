@@ -221,7 +221,9 @@ async fn publish_effect(
         return Err(domain(SandboxStoreError::Conflict));
     }
     if terminal == WorkspaceStatus::Removed
-        && !crate::store::workspace_removal::validate_removal_children(store, claimed, tx).await?
+        && !crate::store::workspace_admission::commit::read_removal_children(store, claimed, tx)
+            .await?
+            .is_terminal()
     {
         return Err(domain(SandboxStoreError::Conflict));
     }

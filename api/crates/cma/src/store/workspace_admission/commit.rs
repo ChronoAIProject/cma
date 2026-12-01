@@ -1,12 +1,91 @@
 //! Retry catalogue and snapshot workspace admissions with the same transaction.
 use super::*;
-use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
+use crate::store::workspace_removal::TombstoneParent;
 use crate::store::workspaces::workspace_replacement_fields;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
 };
+use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::ScopedCandidate;
+use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 use mongodb::options::{ReadConcern, WriteConcern};
+use std::collections::BTreeMap;
+
+pub(in crate::store) struct RemovalChildren {
+    pub agents: Vec<Agent>,
+    pub worktrees: BTreeMap<layer2_core::WorktreeId, Worktree>,
+}
+
+impl RemovalChildren {
+    pub(in crate::store) fn is_terminal(&self) -> bool {
+        self.agents
+            .iter()
+            .all(|agent| agent.status == AgentStatus::Deleted)
+            && self
+                .worktrees
+                .values()
+                .all(|worktree| worktree.status == WorktreeStatus::Removed)
+    }
+}
+
+pub(in crate::store) async fn read_removal_children(
+    store: &MongoSandboxStore,
+    workspace: &Workspace,
+    tx: &mut mongodb::ClientSession,
+) -> Result<RemovalChildren, ApplyError> {
+    let filter = doc! {"workspace_id": workspace.id.as_str()};
+    let worktrees = {
+        let mut cursor = store
+            .worktrees
+            .find(filter.clone())
+            .session(&mut *tx)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let mut items = BTreeMap::new();
+        let mut rows = cursor.stream(&mut *tx);
+        while let Some(row) = rows.try_next().await.map_err(ApplyError::Driver)? {
+            let child = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
+            if child.owner != workspace.owner
+                || child.sandbox_id != workspace.sandbox_id
+                || child.workspace_id != workspace.id
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                    "Workspace child Worktree lineage is inconsistent".into(),
+                )));
+            }
+            items.insert(child.id.clone(), child);
+        }
+        items
+    };
+    let agents = {
+        let mut cursor = store
+            .agents
+            .find(filter)
+            .session(&mut *tx)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let mut rows = cursor.stream(tx);
+        let mut items = Vec::new();
+        while let Some(row) = rows.try_next().await.map_err(ApplyError::Driver)? {
+            let child = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
+            let linked = worktrees
+                .get(&child.worktree_id)
+                .is_some_and(|worktree| worktree.agent_id.as_ref() == Some(&child.id));
+            if child.owner != workspace.owner
+                || child.sandbox_id != workspace.sandbox_id
+                || child.workspace_id != workspace.id
+                || (!linked && child.status != AgentStatus::Deleted)
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                    "Workspace child Agent lineage is inconsistent".into(),
+                )));
+            }
+            items.push(child);
+        }
+        items
+    };
+    Ok(RemovalChildren { agents, worktrees })
+}
 
 pub(in crate::store) async fn admitted_candidate(
     store: &MongoSandboxStore,
@@ -123,6 +202,7 @@ pub(in crate::store) async fn settle_paused_workspace_removal(
     mut workspace: Workspace,
     lease: &ActiveOpLease,
     parent: &TombstoneParent<'_>,
+    children: &RemovalChildren,
     at: &str,
 ) -> Result<Workspace, ApplyError> {
     if parent.sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
@@ -141,16 +221,8 @@ pub(in crate::store) async fn settle_paused_workspace_removal(
             "Workspace directory does not match its admitted name".into(),
         )));
     }
-    store
-        .append_dir_tombstones(
-            tx,
-            parent,
-            &[IncarnationPath {
-                incarnation_id: workspace.id.to_string(),
-                path: workspace.path.clone(),
-            }],
-        )
-        .await?;
+    let paths = crate::store::workspace_removal::removal_tombstones(&workspace, children)?;
+    store.append_dir_tombstones(tx, parent, &paths).await?;
     workspace
         .work
         .schedule(WorkspaceWorkStep::None, at.to_owned());

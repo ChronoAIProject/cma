@@ -4,24 +4,19 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_fence, transition_with_fence, FenceCheck, GuardedWriteError,
     PreemptionOutcome, TransitionOutcome,
 };
-use futures_util::TryStreamExt as _;
 use layer2_core::ids::{SubjectId, WorkspaceId};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{
-    AgentStatus, Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorkspaceWorkStep,
-    WorktreeStatus,
-};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, WorkspaceWorkStep};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
 
-use super::agents::read_agent;
 use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
+use super::workspace_admission::commit::RemovalChildren;
 use super::workspace_admission::{lock_sandbox, ApplyError};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
-use super::worktrees::read_worktree;
 
 const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 
@@ -44,6 +39,47 @@ pub(super) struct DirTombstone {
     pub home_identity: String,
     pub incarnation_id: String,
     pub path: String,
+}
+
+pub(super) fn removal_tombstones(
+    workspace: &Workspace,
+    children: &RemovalChildren,
+) -> Result<Vec<IncarnationPath>, ApplyError> {
+    let mut paths = vec![IncarnationPath {
+        incarnation_id: workspace.id.to_string(),
+        path: workspace.path.clone(),
+    }];
+    let corrupt = || {
+        ApplyError::Domain(SandboxStoreError::Corrupt(
+            "Workspace child directory differs from its admitted identity".into(),
+        ))
+    };
+    for worktree in children.worktrees.values() {
+        if worktree
+            .name
+            .strip_prefix("wt-")
+            .and_then(|number| number.parse::<u64>().ok())
+            .is_none_or(|number| number == 0)
+            || worktree.path != format!("{}/.worktrees/{}", workspace.path, worktree.name)
+        {
+            return Err(corrupt());
+        }
+        paths.push(IncarnationPath {
+            incarnation_id: worktree.id.to_string(),
+            path: worktree.path.clone(),
+        });
+    }
+    for agent in &children.agents {
+        let slot = agent.id.as_str();
+        if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
+            return Err(corrupt());
+        }
+        paths.push(IncarnationPath {
+            incarnation_id: agent.id.to_string(),
+            path: format!("/home/cma/.cma/agents/{slot}"),
+        });
+    }
+    Ok(paths)
 }
 
 impl MongoSandboxStore {
@@ -315,7 +351,9 @@ pub(super) async fn apply_removal(
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
 
-    let children_terminal = validate_removal_children(store, &workspace, session).await?;
+    let children =
+        super::workspace_admission::commit::read_removal_children(store, &workspace, session)
+            .await?;
     let paused = if parent.status == SandboxStatus::Paused {
         let home_retained = parent
             .lifecycle
@@ -328,7 +366,8 @@ pub(super) async fn apply_removal(
             .and_then(|lease| lease.get_i64("op_fence").ok())
             .and_then(|value| u64::try_from(value).ok())
             .filter(|fence| *fence > 0);
-        let Some(op_fence) = current_fence.filter(|_| children_terminal && home_retained) else {
+        let Some(op_fence) = current_fence.filter(|_| children.is_terminal() && home_retained)
+        else {
             if removing {
                 return Ok(workspace);
             }
@@ -357,8 +396,10 @@ pub(super) async fn apply_removal(
     lock_workspace(store, &workspace, claimed, session).await?;
     use super::workspace_admission::commit::settle_paused_workspace_removal;
     if let (true, Some(parent), Some(lease)) = (removing, &paused, &previous) {
-        return settle_paused_workspace_removal(store, session, workspace, lease, parent, now)
-            .await;
+        return settle_paused_workspace_removal(
+            store, session, workspace, lease, parent, &children, now,
+        )
+        .await;
     }
     workspace
         .transition(WorkspaceStatus::Removing, now.to_string(), None)
@@ -396,8 +437,10 @@ pub(super) async fn apply_removal(
     {
         PreemptionOutcome::Applied { fence } if fence == lease.op_fence => match paused {
             Some(parent) => {
-                settle_paused_workspace_removal(store, session, workspace, &lease, &parent, now)
-                    .await
+                settle_paused_workspace_removal(
+                    store, session, workspace, &lease, &parent, &children, now,
+                )
+                .await
             }
             None => Ok(workspace),
         },
@@ -431,55 +474,6 @@ async fn lock_workspace(
     } else {
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     }
-}
-
-pub(super) async fn validate_removal_children(
-    store: &MongoSandboxStore,
-    workspace: &Workspace,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, ApplyError> {
-    let mut children_terminal = true;
-    let mut cursor = store
-        .agents
-        .find(doc! { "workspace_id": workspace.id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    {
-        let mut agents = cursor.stream(&mut *session);
-        while let Some(document) = agents.try_next().await.map_err(ApplyError::Driver)? {
-            let agent = read_agent(&document).map_err(ApplyError::Domain)?;
-            if agent.workspace_id != workspace.id
-                || agent.owner != workspace.owner
-                || agent.sandbox_id != workspace.sandbox_id
-            {
-                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "Workspace child Agent lineage is inconsistent".into(),
-                )));
-            }
-            children_terminal &= agent.status == AgentStatus::Deleted;
-        }
-    }
-    let mut cursor = store
-        .worktrees
-        .find(doc! {"workspace_id": workspace.id.as_str()})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    let mut worktrees = cursor.stream(session);
-    while let Some(document) = worktrees.try_next().await.map_err(ApplyError::Driver)? {
-        let worktree = read_worktree(&document).map_err(ApplyError::Domain)?;
-        if worktree.workspace_id != workspace.id
-            || worktree.owner != workspace.owner
-            || worktree.sandbox_id != workspace.sandbox_id
-        {
-            return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                "Workspace child Worktree lineage is inconsistent".into(),
-            )));
-        }
-        children_terminal &= worktree.status == WorktreeStatus::Removed;
-    }
-    Ok(children_terminal)
 }
 
 fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, ApplyError> {
