@@ -98,7 +98,7 @@ impl BindingResources {
         }
     }
 
-    fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
+    pub(super) fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
         // A conflicting handle can advertise a different logical owner. Protect
         // its claim/home too, rather than interpreting the mismatch as orphanhood.
         for runtime in inventory {

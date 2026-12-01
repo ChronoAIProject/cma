@@ -1,11 +1,13 @@
 use super::*;
 use crate::sandbox::reconciliation::homes::{
-    inventory_fixture::{policy, Homes, InventoryFailure},
     HomeInventory, HomeInventoryStep, OrphanLease, OrphanLeaseCheck,
+};
+use crate::sandbox::reconciliation::startup::targets::inventory_fixture::{
+    policy, Homes, InventoryFailure,
 };
 use layer3_adapter::{
     codex::{CodexAdapter, CodexSandboxSpec},
-    RoutedHomeVolumes,
+    RoutedHomeVolumes, SandboxSpec,
 };
 use std::sync::{Arc, Mutex};
 
@@ -180,7 +182,7 @@ impl OrphanLeaseCheck for ConfirmedLeader {
 }
 
 #[tokio::test(start_paused = true)]
-async fn rank_change_discards_incomplete_inventory_before_reclaiming_any_home() {
+async fn rank_change_invalidates_late_provision_proof_before_home_release() {
     let local = Homes::new("local", 2);
     let native = Homes::new("native", 1);
     let (_, reconciler) = reconciler(&local, &native).await;
@@ -195,8 +197,8 @@ async fn rank_change_discards_incomplete_inventory_before_reclaiming_any_home() 
         fence: 8,
     };
     let authority = ConfirmedLeader(Mutex::new(Some(original.clone())));
-    let mut inventory = HomeInventory::new(original, Default::default());
-    for _ in 0..2 {
+    let mut inventory = HomeInventory::new(original);
+    for _ in 0..3 {
         assert_eq!(
             inventory.advance(&reconciler, &authority).await.unwrap(),
             HomeInventoryStep::Yielded
@@ -204,24 +206,105 @@ async fn rank_change_discards_incomplete_inventory_before_reclaiming_any_home() 
     }
     assert_eq!(*local.calls.lock().unwrap(), [0]);
     assert!(local.removed.lock().unwrap().is_empty());
+    reconciler
+        .adapter
+        .provision(&SandboxSpec {
+            sandbox_id: local.rows[0].request.sandbox_id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for _ in 0..12 {
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+        if inventory.has_runtime_proof() {
+            break;
+        }
+    }
+    assert!(inventory.has_runtime_proof());
+    assert!(local.removed.lock().unwrap().is_empty());
     *authority.0.lock().unwrap() = Some(successor.clone());
     assert_eq!(
         inventory.advance(&reconciler, &authority).await.unwrap(),
         HomeInventoryStep::AuthorityLost
     );
-    assert_eq!(*local.calls.lock().unwrap(), [0]);
-    assert!(native.calls.lock().unwrap().is_empty());
+    assert_eq!(*local.calls.lock().unwrap(), [0, 1]);
+    assert_eq!(*native.calls.lock().unwrap(), [0]);
     assert!(local.removed.lock().unwrap().is_empty());
 
-    let mut inventory = HomeInventory::new(successor, Default::default());
+    let mut inventory = HomeInventory::new(successor);
     for _ in 0..20 {
         if inventory.advance(&reconciler, &authority).await.unwrap() == HomeInventoryStep::Complete
         {
             break;
         }
     }
-    assert_eq!(*local.calls.lock().unwrap(), [0, 0, 1]);
-    assert_eq!(*native.calls.lock().unwrap(), [0]);
-    assert_eq!(local.removed.lock().unwrap().len(), 2);
+    assert_eq!(*local.calls.lock().unwrap(), [0, 1, 0, 1]);
+    assert_eq!(*native.calls.lock().unwrap(), [0, 0]);
+    assert_eq!(
+        *local.removed.lock().unwrap(),
+        [local.rows[1].request.volume_id.clone()]
+    );
     assert_eq!(native.removed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupted_runtime_inventory_resumes_before_releasing_a_home() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let local = Homes::new("local", 1);
+    let native = Homes::new("native", 0);
+    let (_, reconciler) = reconciler(&local, &native).await;
+    let lease = OrphanLease {
+        member_instance_id: "fixture-manager".into(),
+        placement_revision: 1,
+        fence: 1,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(lease.clone())));
+    let mut inventory = HomeInventory::new(lease);
+    let (release, gate) = tokio::sync::oneshot::channel();
+    let scans = Arc::new(AtomicUsize::new(0));
+    let scans_in_provider = Arc::clone(&scans);
+    inventory.install_runtime_scan(Box::pin(async move {
+        scans_in_provider.fetch_add(1, Ordering::SeqCst);
+        gate.await.unwrap();
+        Ok(Vec::new())
+    }));
+    let mut interrupted = false;
+    for _ in 0..12 {
+        match tokio::time::timeout(
+            Duration::from_secs(3),
+            inventory.advance(&reconciler, &authority),
+        )
+        .await
+        {
+            Ok(result) => assert_eq!(result.unwrap(), HomeInventoryStep::Yielded),
+            Err(_) => {
+                interrupted = true;
+                break;
+            }
+        }
+    }
+    assert!(interrupted);
+    assert_eq!(scans.load(Ordering::SeqCst), 1);
+    assert!(!inventory.has_runtime_proof());
+    assert!(local.removed.lock().unwrap().is_empty());
+    release.send(()).unwrap();
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Yielded
+    );
+    assert!(inventory.has_runtime_proof());
+    assert_eq!(scans.load(Ordering::SeqCst), 1);
+    assert!(local.removed.lock().unwrap().is_empty());
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::Yielded
+    );
+    assert_eq!(
+        *local.removed.lock().unwrap(),
+        [local.rows[0].request.volume_id.clone()]
+    );
 }
