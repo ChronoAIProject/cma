@@ -1,5 +1,9 @@
 //! Atomically publish the qualified create rollback and its child outcomes.
-use super::{cold_home_dispatch, create_slot_release, record_create_rollback_debts, HOME_DISPATCH};
+use super::{
+    cold_home_dispatch, create_publication_at, create_slot_release, matches_prepared_agent,
+    matches_prepared_workspace, record_create_rollback_debts, settle_create_work,
+    CREATE_PUBLICATION_AT, HOME_DISPATCH,
+};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceProof, RollbackCause,
 };
@@ -15,8 +19,8 @@ use cma_am_mongo_primitives::guarded::{
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{
-    AgentOrigin, AgentStatus, AgentWorkStep, Sandbox, SandboxOrigin, SandboxStatus,
-    SandboxStoreError, TypedFailure, WorkspaceStatus, WorktreeStatus,
+    AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError,
+    TypedFailure, WorkspaceStatus, WorktreeStatus,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -44,6 +48,7 @@ async fn guard_rollback_snapshot(
     if row.get_str("status").ok() == Some("provisioning") {
         let current = crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
         if current.owner != parent.owner
+            || current.origin != parent.origin
             || current.revision != parent.revision
             || current.runtime != parent.runtime
             || current.lifecycle.home != parent.lifecycle.home
@@ -76,7 +81,7 @@ impl CreateStartup {
                 (SandboxOrigin::Lifecycle { operation_id: parent },
                     AgentOrigin::Lifecycle { operation_id: agent }) if parent == agent)
             || agent.status != AgentStatus::Starting
-            || self.lease.op_kind != MajorOpKind::StartAgent
+            || !matches_prepared_agent(agent, &self.lease)
             || self
                 .receipt
                 .as_ref()
@@ -112,6 +117,8 @@ impl MongoSandboxStore {
         if (ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox) != startup.is_some() {
             return Err(SandboxStoreError::Conflict);
         }
+        let committed_at = create_publication_at(self, ctx, at).await?;
+        let at = committed_at.as_str();
         let mut failed = parent.clone();
         let unreconciled_home =
             failed.lifecycle.home.as_deref_mut().filter(|home| {
@@ -126,9 +133,7 @@ impl MongoSandboxStore {
             (None, None) => {}
         }
         failed.runtime = None;
-        failed
-            .work
-            .schedule(layer2_core::sandbox::SandboxWorkStep::None, at.to_owned());
+        settle_create_work(&mut failed, at);
         let failure = layer2_core::sandbox::TypedFailure {
             class: match cause {
                 RollbackCause::Deadline => "sandbox_create_timeout",
@@ -145,6 +150,7 @@ impl MongoSandboxStore {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut fields = crate::store::sandboxes::sandbox_replacement_fields(&failed)?;
         fields.extend(commit_error(create_slot_release(ctx))?);
+        fields.insert(CREATE_PUBLICATION_AT, at);
         if failed.lifecycle.home.is_none() {
             fields.insert("op_create_no_home", true);
         }
@@ -218,6 +224,7 @@ impl MongoSandboxStore {
                     self,
                     &mut session,
                     parent,
+                    ctx,
                     startup,
                     &failure,
                     &command_failure,
@@ -283,6 +290,7 @@ async fn fail_create_startup(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     parent: &Sandbox,
+    ctx: &OperationContext,
     startup: &CreateStartup,
     failure: &TypedFailure,
     command_failure: &CommandFailure,
@@ -320,7 +328,7 @@ async fn fail_create_startup(
     let child_authority: layer2_core::sandbox::lifecycle::ActiveOpLease =
         mongodb::bson::deserialize_from_document(child_lease.clone())
             .map_err(|error| corrupt(&error))?;
-    if child_authority.op_kind != MajorOpKind::CreateWorkspace || child_authority.op_fence != 1 {
+    if !matches_prepared_workspace(ctx, &child_authority) {
         return Err(conflict());
     }
     workspace
@@ -338,9 +346,7 @@ async fn fail_create_startup(
     let worktree_fields = crate::store::worktrees::worktree_replacement_fields(&worktree)
         .map_err(ApplyError::Domain)?;
     let mut agent = agent.clone();
-    agent
-        .work
-        .schedule(AgentWorkStep::None, command_failure.at.clone());
+    agent.work.settle(command_failure.at.clone());
     agent
         .transition(AgentStatus::Failed, command_failure.at.clone(), None)
         .map_err(|error| corrupt(&error))?;

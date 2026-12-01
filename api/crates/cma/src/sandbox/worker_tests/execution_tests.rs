@@ -3,9 +3,7 @@ use crate::sandbox::workspace_worker::{
     WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
 };
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore, WorkspaceStore};
-use layer2_core::sandbox::{
-    CreateWorkspace, ProvisioningExecution, WorkspaceService, WorkspaceWorkStep,
-};
+use layer2_core::sandbox::{CreateWorkspace, ProvisioningExecution, WorkspaceService};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::ResponseFrame;
@@ -224,7 +222,7 @@ async fn workspace_clone_and_setup_replay_the_first_persisted_policy() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(current.work.step, WorkspaceWorkStep::None);
+    assert!(current.work.is_settled());
     let mut changed = current.clone();
     changed.revision += 1;
     changed.work.execution = Some(ProvisioningExecution::default());
@@ -326,4 +324,126 @@ fn cold_workspace_seed_uses_the_reserved_binding_workspace() {
     let mut invalid = seed;
     invalid.profile.content.name.clear();
     assert!(matches!(invalid.plan(12), Err(PhaseBError::Fatal)));
+}
+
+pub(super) async fn seed_cold_workspace_profiles(
+    store: &crate::store::MongoProfileStore,
+    sandbox: &mut Sandbox,
+) {
+    use layer2_core::profiles::store::WorkspaceProfileStore as _;
+    let at = layer2_core::now_rfc3339();
+    sandbox.profile.content.workspace_profiles.clear();
+    for index in 0..2 {
+        let id = WorkspaceProfileId::generate();
+        let name = format!("cold-profile-{index}");
+        store
+            .create_workspace_profile(WorkspaceProfile {
+                internal: false,
+                id: id.clone(),
+                owner: sandbox.owner.clone(),
+                name: name.clone(),
+                description: "Cold publication fixture".into(),
+                visibility: ProfileVisibility::Private,
+                forked_from: None,
+                uses_count: 0,
+                draft: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory { name: name.clone() },
+                    name,
+                    setup_commands: Vec::new(),
+                    agent_profiles: Vec::new(),
+                },
+                draft_version: 1,
+                created_at: at.clone(),
+                updated_at: at.clone(),
+                retired_at: None,
+            })
+            .await
+            .unwrap();
+        let published = store
+            .publish_workspace_profile(&id, 1, at.clone())
+            .await
+            .unwrap();
+        sandbox
+            .profile
+            .content
+            .workspace_profiles
+            .push(WorkspaceProfileRef::new(id, published.revision));
+    }
+    sandbox.profile.digest =
+        layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
+}
+
+pub(super) async fn assert_cold_create_replay(
+    client: &mongodb::Client,
+    database: &str,
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    receipt: crate::sandbox::worker::native_create::ColdCreateReceipt,
+    original_at: &str,
+) {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+    use crate::store::MongoSandboxStore;
+    use mongodb::bson::{doc, Document};
+    let fresh = MongoSandboxStore::open(client, database).await.unwrap();
+    let custody = fresh.create_credential_custody_fixture().await;
+    let rows = client
+        .database(database)
+        .collection::<Document>("workspaces");
+    let filter = doc! {"sandbox_id": ctx.sandbox_id.as_str()};
+    let default_id = receipt
+        .bootstrap
+        .receipt
+        .default_workspace
+        .workspace_id
+        .clone();
+    let default = rows
+        .find_one(doc! {"_id": &default_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(default.get_str("status").unwrap(), "ready");
+    let next = rows
+        .find_one(doc! {
+            "sandbox_id": ctx.sandbox_id.as_str(), "origin_index": 1,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.get_str("status").unwrap(), "preparing");
+    let lease = next.get_document("op_lease").unwrap();
+    assert_eq!(lease.get_str("op_kind").unwrap(), "create_workspace");
+    assert_eq!(rows.count_documents(filter.clone()).await.unwrap(), 2);
+    let events = fresh.sandbox_events(&ctx.sandbox_id, 0, 100).await.unwrap();
+    let debts = client
+        .database(database)
+        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let debt_count = debts.count_documents(filter.clone()).await.unwrap();
+    let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(60));
+    assert_ne!(later, original_at);
+    assert_eq!(
+        fresh
+            .commit_cold_create(ctx, &custody, receipt, &later)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    );
+    assert_eq!(rows.count_documents(filter.clone()).await.unwrap(), 2);
+    assert_eq!(
+        rows.find_one(doc! {"_id": default_id})
+            .await
+            .unwrap()
+            .unwrap(),
+        default
+    );
+    assert_eq!(
+        rows.find_one(doc! {"_id": next.get_str("_id").unwrap()})
+            .await
+            .unwrap()
+            .unwrap(),
+        next
+    );
+    assert_eq!(
+        fresh.sandbox_events(&ctx.sandbox_id, 0, 100).await.unwrap(),
+        events
+    );
+    assert_eq!(debts.count_documents(filter).await.unwrap(), debt_count);
 }

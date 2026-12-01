@@ -2,7 +2,7 @@ use layer2_core::profiles::{content_digest, WorkspaceLocation};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
     SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState, WorkspaceWorkStep,
+    WorkspaceWorkState,
 };
 
 use super::native_create::ColdCreateReceipt;
@@ -96,7 +96,7 @@ impl ColdCreateReceipt {
             source,
             resolved_commit: None,
             status: WorkspaceStatus::Ready,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::None, at.to_owned()),
+            work: WorkspaceWorkState::settled(at.to_owned()),
             next_worktree_number: 1,
             created_at: at.to_owned(),
             ready_at: Some(at.to_owned()),

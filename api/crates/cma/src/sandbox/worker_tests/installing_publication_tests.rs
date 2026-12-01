@@ -105,6 +105,9 @@ async fn installing_publication_recovers_under_both_worker_modes() {
             custody.insert(material).await.unwrap();
             sandbox.name = case.into();
             sandbox.work.execution = Some(Default::default());
+            if case == "death" {
+                super::execution_tests::seed_cold_workspace_profiles(&profiles, &mut sandbox).await;
+            }
             let id = sandbox.id.clone();
             let at = layer2_core::now_rfc3339();
             let bucket = layer2_core::sandbox_shard_id(id.as_str());
@@ -319,6 +322,16 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                     .await
                     .unwrap();
                 assert_eq!(replay.bootstrap.receipt.rt_op_id, original_key);
+                let later_receipt = if case == "death" {
+                    Some(
+                        replacement
+                            .execute_cold_create(&store, None, &custody, &ctx)
+                            .await
+                            .unwrap(),
+                    )
+                } else {
+                    None
+                };
                 assert_eq!(
                     store
                         .commit_cold_create(&ctx, &custody, replay, &at)
@@ -326,6 +339,12 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                         .unwrap(),
                     Confirmed::Applied(())
                 );
+                if let Some(receipt) = later_receipt {
+                    super::execution_tests::assert_cold_create_replay(
+                        &client, &database, &ctx, receipt, &at,
+                    )
+                    .await;
+                }
             }
             let active = store.get_sandbox(&id).await.unwrap().unwrap();
             assert_eq!(active.status, SandboxStatus::Active);
@@ -334,7 +353,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
             assert_eq!(adapter.runtime_inventory().await.unwrap(), inventory);
             assert_eq!(
                 workspaces.count_documents(workspace_filter).await.unwrap(),
-                1
+                if case == "death" { 2 } else { 1 }
             );
             let events = store.sandbox_events(&id, 0, 100).await.unwrap();
             assert_eq!(
