@@ -188,6 +188,7 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
     };
     use super::super::super::{StartupPage, BINDING_CONCURRENCY, PAGE_SIZE};
     use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::sandbox::reconciliation::authority::StartupCheckpoint;
     use crate::shutdown::ShutdownCoordinator;
     use crate::store::{
         agent_ownership::MongoAgentOwnership,
@@ -257,7 +258,7 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                     routing_generation: generation,
                     membership: store.membership().await.unwrap(),
                     sample_started_at: now,
-                    valid_until: now + Duration::from_secs(5),
+                    valid_until: now + Duration::from_secs(12),
                 }),
                 now,
             )
@@ -315,10 +316,19 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
         );
         let shutdown = ShutdownCoordinator::new();
         let signal = shutdown.subscribe();
+        let checkpoints = db.collection("cma_agent_manager_members");
+        assert!(matches!(
+            reconciler
+                .advance_startup_recovery(&routing, &control, &checkpoints, &signal)
+                .await
+                .unwrap(),
+            StartupPage::AuthorityLost
+        ));
+        assert_eq!(control.attempts.load(SeqCst), 0);
         publish(&router, &members, 1).await;
         let view = routing.snapshot(Instant::now()).unwrap();
         let scope = view.work_scope().unwrap();
-        let page = reconciler.recover_binding_page(&routing, &scope, None, &control, &signal);
+        let page = reconciler.advance_startup_recovery(&routing, &control, &checkpoints, &signal);
         let result = if stopping {
             tokio::pin!(page);
             tokio::select! {
@@ -339,6 +349,10 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
         if stopping {
             assert!(matches!(result, StartupPage::AuthorityLost));
             assert_eq!(control.attempts.load(SeqCst), BINDING_CONCURRENCY);
+            assert!(matches!(
+                StartupCheckpoint::load(&checkpoints, &scope).await.unwrap(),
+                StartupCheckpoint::Beginning
+            ));
             assert_eq!(
                 sandboxes
                     .count_documents(doc! {"record.runtime.boot_id": {"$exists": true}})
@@ -351,11 +365,33 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                 panic!("expected bounded discovery to return its next cursor");
             };
             assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE));
+            let StartupCheckpoint::After(resumed) =
+                StartupCheckpoint::load(&checkpoints, &scope).await.unwrap()
+            else {
+                panic!("expected Mongo to retain the settled page cursor");
+            };
+            assert_eq!(cursor, resumed);
+            let tail = reconciler
+                .advance_startup_recovery(&routing, &control, &checkpoints, &signal)
+                .await
+                .unwrap();
+            assert!(matches!(tail, StartupPage::Settled { next: None }));
+            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE) + 2);
+            assert!(matches!(
+                StartupCheckpoint::load(&checkpoints, &scope).await.unwrap(),
+                StartupCheckpoint::Complete
+            ));
             members.heartbeat(instance_id, false).await.unwrap();
             publish(&router, &members, 2).await;
             let view = routing.snapshot(Instant::now()).unwrap();
             let replacement = view.work_scope().unwrap();
             assert_ne!(replacement.placement_revision, cursor.placement_revision);
+            assert!(matches!(
+                StartupCheckpoint::load(&checkpoints, &replacement)
+                    .await
+                    .unwrap(),
+                StartupCheckpoint::Beginning
+            ));
             assert!(matches!(
                 reconciler
                     .recover_binding_page(&routing, &replacement, Some(&cursor), &control, &signal)
@@ -363,7 +399,7 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                     .unwrap(),
                 StartupPage::AuthorityLost
             ));
-            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE));
+            assert_eq!(control.attempts.load(SeqCst), usize::from(PAGE_SIZE) + 2);
         }
         db.drop().await.unwrap();
     }

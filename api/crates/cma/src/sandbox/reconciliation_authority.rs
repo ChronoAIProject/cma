@@ -1,13 +1,129 @@
 //! Page acceptance is atomic; an incomplete scan never grants cleanup authority.
 use super::corrupt;
 use layer2_core::{
+    agent_ownership::{ScopedCursor, WorkScope},
     sandbox::{
         store::{Page, PageRequest},
         Sandbox, SandboxStoreError,
     },
     SandboxId,
 };
+use mongodb::{
+    bson::{doc, Bson, Document},
+    Collection,
+};
 use std::collections::BTreeMap;
+
+const STARTUP_CURSOR: &str = "startup_binding_cursor";
+
+pub(super) enum StartupCheckpoint {
+    Beginning,
+    After(ScopedCursor<String>),
+    Complete,
+}
+
+impl StartupCheckpoint {
+    pub(super) async fn load(
+        members: &Collection<Document>,
+        scope: &WorkScope<'_>,
+    ) -> Result<Self, SandboxStoreError> {
+        let row = members
+            .find_one(active_member(scope))
+            .projection(doc! { STARTUP_CURSOR: 1 })
+            .await
+            .map_err(mongo_unavailable)?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let Some(cursor) = row.get(STARTUP_CURSOR) else {
+            return Ok(Self::Beginning);
+        };
+        let cursor = cursor
+            .as_document()
+            .ok_or_else(|| corrupt("invalid startup cursor"))?;
+        let revision = cursor
+            .get_i64("placement_revision")
+            .ok()
+            .and_then(|revision| u64::try_from(revision).ok())
+            .ok_or_else(|| corrupt("invalid startup cursor placement revision"))?;
+        if revision < scope.placement_revision {
+            return Ok(Self::Beginning);
+        }
+        if revision > scope.placement_revision {
+            return Err(SandboxStoreError::Conflict);
+        }
+        match cursor.get("after") {
+            Some(Bson::Null) => Ok(Self::Complete),
+            Some(Bson::String(after)) if !after.is_empty() => Ok(Self::After(ScopedCursor {
+                placement_revision: revision,
+                after: after.clone(),
+            })),
+            _ => Err(corrupt("invalid startup cursor position")),
+        }
+    }
+
+    /// Keep progress on the expiring membership row. A restarted child in the
+    /// same serving generation resumes here. A newer placement starts a fresh
+    /// scan and ignores pages collected under the predecessor's authority.
+    pub(super) async fn advance(
+        members: &Collection<Document>,
+        scope: &WorkScope<'_>,
+        previous: Option<&ScopedCursor<String>>,
+        next: Option<&ScopedCursor<String>>,
+    ) -> Result<(), SandboxStoreError> {
+        if previous.is_some_and(|cursor| !scope.accepts_cursor(cursor))
+            || next.is_some_and(|cursor| {
+                !scope.accepts_cursor(cursor)
+                    || cursor.after.is_empty()
+                    || previous.is_some_and(|previous| previous.after >= cursor.after)
+            })
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let revision =
+            cma_am_mongo_primitives::signed(scope.placement_revision, "placement revision")
+                .map_err(|detail| corrupt(&detail))?;
+        let mut filter = active_member(scope);
+        if let Some(previous) = previous {
+            filter.insert("startup_binding_cursor.placement_revision", revision);
+            filter.insert("startup_binding_cursor.after", &previous.after);
+        } else {
+            filter.insert(
+                "$or",
+                [
+                    doc! { STARTUP_CURSOR: { "$exists": false } },
+                    doc! { "startup_binding_cursor.placement_revision": { "$lt": revision } },
+                ],
+            );
+        }
+        let after = next.map_or(Bson::Null, |cursor| Bson::String(cursor.after.clone()));
+        let result = members
+            .update_one(
+                filter,
+                doc! { "$set": { STARTUP_CURSOR: {
+                    "placement_revision": revision,
+                    "after": after,
+                } } },
+            )
+            .await
+            .map_err(mongo_unavailable)?;
+        if result.matched_count != 1 {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(())
+    }
+}
+
+fn active_member(scope: &WorkScope<'_>) -> Document {
+    doc! {
+        "_id": scope.member_instance_id,
+        "protocol": i64::from(scope.protocol),
+        "draining": false,
+        "$expr": { "$gt": ["$expires_at", "$$NOW"] },
+    }
+}
+
+fn mongo_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
 
 #[derive(Default)]
 pub(super) struct Authority {

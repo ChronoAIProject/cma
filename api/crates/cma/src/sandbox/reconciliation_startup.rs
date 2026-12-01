@@ -1,5 +1,6 @@
 //! Binding recovery runs under lifecycle worker supervision.
 
+use super::authority::StartupCheckpoint;
 use super::binding_holds::observation::{BindingObservation, Publication};
 use super::{corrupt, SandboxReconciler};
 use crate::agent_manager::shard_router::DispatchRouting;
@@ -12,6 +13,7 @@ use layer2_core::{
     },
     sandbox_shard_id, SandboxId,
 };
+use mongodb::{bson::Document, Collection};
 use std::time::SystemTime;
 use tokio::{sync::watch, time::Instant};
 
@@ -51,6 +53,40 @@ pub(super) enum StartupPage {
 }
 
 impl SandboxReconciler {
+    pub(super) async fn advance_startup_recovery(
+        &self,
+        routing: &DispatchRouting,
+        publisher: &dyn ScopedBindingStore,
+        members: &Collection<Document>,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<StartupPage, SandboxStoreError> {
+        let Some(view) = routing.snapshot(Instant::now()) else {
+            return Ok(StartupPage::AuthorityLost);
+        };
+        let Some(scope) = view.work_scope() else {
+            return Ok(StartupPage::AuthorityLost);
+        };
+        if !scope_is_current(routing, &scope, shutdown) {
+            return Ok(StartupPage::AuthorityLost);
+        }
+        let position = StartupCheckpoint::load(members, &scope).await?;
+        let after = match &position {
+            StartupCheckpoint::Beginning => None,
+            StartupCheckpoint::After(cursor) => Some(cursor),
+            StartupCheckpoint::Complete => return Ok(StartupPage::Settled { next: None }),
+        };
+        let page = self
+            .recover_binding_page(routing, &scope, after, publisher, shutdown)
+            .await?;
+        if let StartupPage::Settled { next } = &page {
+            if !scope_is_current(routing, &scope, shutdown) {
+                return Ok(StartupPage::AuthorityLost);
+            }
+            StartupCheckpoint::advance(members, &scope, after, next.as_ref()).await?;
+        }
+        Ok(page)
+    }
+
     /// Run one bounded page. The supervisor records its next cursor only on
     /// settlement and retains the current cursor on failure or interrupted drain.
     pub(super) async fn recover_binding_page(
@@ -61,13 +97,7 @@ impl SandboxReconciler {
         publisher: &dyn ScopedBindingStore,
         shutdown: &watch::Receiver<bool>,
     ) -> Result<StartupPage, SandboxStoreError> {
-        let current = || {
-            !*shutdown.borrow()
-                && routing.snapshot(Instant::now()).is_some_and(|view| {
-                    view.work_scope()
-                        .is_some_and(|active| same_scope(scope, &active))
-                })
-        };
+        let current = || scope_is_current(routing, scope, shutdown);
         if !current() || after.is_some_and(|after| !scope.accepts_cursor(after)) {
             return Ok(StartupPage::AuthorityLost);
         }
@@ -123,6 +153,18 @@ impl SandboxReconciler {
             }),
         })
     }
+}
+
+fn scope_is_current(
+    routing: &DispatchRouting,
+    scope: &WorkScope<'_>,
+    shutdown: &watch::Receiver<bool>,
+) -> bool {
+    !*shutdown.borrow()
+        && routing.snapshot(Instant::now()).is_some_and(|view| {
+            view.work_scope()
+                .is_some_and(|active| same_scope(scope, &active))
+        })
 }
 
 fn same_scope(left: &WorkScope<'_>, right: &WorkScope<'_>) -> bool {
