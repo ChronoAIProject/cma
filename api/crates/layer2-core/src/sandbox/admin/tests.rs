@@ -162,7 +162,7 @@ fn workspace(sandbox: &Sandbox, id: &str) -> Workspace {
         source: super::super::WorkspaceSource::Empty,
         resolved_commit: Some("a".repeat(40)),
         status: WorkspaceStatus::Ready,
-        work: super::super::WorkspaceWorkState::settled(NOW.into()),
+        work: super::super::WorkspaceWorkState::new(NOW.into()),
         next_worktree_number: 1,
         created_at: NOW.into(),
         ready_at: Some(NOW.into()),
