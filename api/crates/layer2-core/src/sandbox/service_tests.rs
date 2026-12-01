@@ -1602,12 +1602,10 @@ async fn reads_require_capability_and_hide_another_owner() {
 async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
     let statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
     ];
@@ -1651,6 +1649,15 @@ async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
         assert_eq!(
             service.delete(&deleter, &sandbox.id).await.unwrap(),
             retiring
+        );
+        let foreign = caller("foreign-owner", [Capability::DeleteOwnSandbox]);
+        assert_eq!(
+            service.delete(&foreign, &sandbox.id).await,
+            Err(SandboxServiceError::NotFound)
+        );
+        assert_eq!(
+            store.get_sandbox(&sandbox.id).await.unwrap(),
+            Some(retiring)
         );
     }
 }
@@ -1771,9 +1778,10 @@ async fn lease_takeover_fences_a_stale_worker_commit() {
                     expected_revision: stale_revision,
                     sandbox: Box::new(first),
                     event_at: LATER.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::ProvisionRuntime,
-                    },
+                    event: SandboxEventKind::Historical(serde_json::json!({
+                        "type": "work_step_completed",
+                        "step": { "kind": "provision_runtime" },
+                    })),
                 }
             )
             .await
@@ -1810,4 +1818,62 @@ fn service_error_codes_are_stable_typed_refusals() {
     for (error, code) in cases {
         assert_eq!(error.code(), code);
     }
+}
+
+#[tokio::test]
+async fn owner_events_fill_the_page_past_filtered_history_using_raw_sequences() {
+    let mut value = super::lifecycle_test_support::sandbox();
+    value.revision = 1;
+    let id = value.id.clone();
+    let store = Arc::new(InMemorySandboxStore::default());
+    store.create_sandbox(value.clone()).await.unwrap();
+    let service = SandboxService::new(
+        store.clone(),
+        Arc::new(InMemoryProfileStore::default()),
+        SandboxPolicy::default(),
+        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+    );
+    let caller = Caller::new(
+        value.owner,
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let start = store
+        .append_sandbox_event(&id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
+    for _ in 0..super::store::MAX_PAGE_SIZE {
+        store
+            .append_sandbox_event(
+                &id,
+                NOW.into(),
+                SandboxEventKind::Historical(serde_json::json!({
+                    "type": "checkpoint_sealed",
+                    "object_reference": "historical-checkpoint"
+                })),
+            )
+            .await
+            .unwrap();
+    }
+    let expected = store
+        .append_sandbox_event(
+            &id,
+            NOW.into(),
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Provisioning,
+                to: SandboxStatus::Active,
+            },
+        )
+        .await
+        .unwrap();
+    let visible = service.events(&caller, &id, start.seq, 1).await.unwrap();
+    assert_eq!(visible.as_slice(), std::slice::from_ref(&expected));
+    assert!(service
+        .events(&caller, &id, expected.seq, 1)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store.sandbox_events(&id, start.seq, 1).await.unwrap()[0].seq,
+        start.seq + 1
+    );
 }

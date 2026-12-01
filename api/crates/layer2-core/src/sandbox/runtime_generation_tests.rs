@@ -210,14 +210,9 @@ async fn store_reservation_is_guarded_exact_and_atomic_with_its_event() {
         .await
         .unwrap();
     assert_eq!(store.get_sandbox(&current.id).await.unwrap(), Some(next));
-    assert_eq!(
-        store
-            .sandbox_events(&current.id, 0, 10)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    let events = store.sandbox_events(&current.id, 0, 10).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, mutation.events[0]);
     assert_eq!(
         store.commit_sandbox_lifecycle(mutation).await,
         Err(SandboxStoreError::Conflict)
@@ -290,9 +285,10 @@ async fn generic_store_writes_cannot_lower_high_water_or_forget_a_bound_generati
                     expected_revision: 1,
                     sandbox: Box::new(next),
                     event_at: LATER.into(),
-                    event: SandboxEventKind::WorkStepCompleted {
-                        step: SandboxWorkStep::ProvisionRuntime
-                    },
+                    event: SandboxEventKind::Historical(serde_json::json!({
+                        "type": "work_step_completed",
+                        "step": { "kind": "provision_runtime" },
+                    })),
                 })
                 .await,
             Err(SandboxStoreError::Conflict)
@@ -356,8 +352,9 @@ fn reservation_mutation(current: &Sandbox, sandbox: Sandbox) -> SandboxLifecycle
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![SandboxEventKind::WorkStepCompleted {
-            step: SandboxWorkStep::RunLifecycleOperation,
-        }],
+        events: vec![SandboxEventKind::Historical(serde_json::json!({
+            "type": "work_step_completed",
+            "step": { "kind": "run_lifecycle_operation" },
+        }))],
     }
 }

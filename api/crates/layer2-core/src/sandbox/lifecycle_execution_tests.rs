@@ -29,7 +29,7 @@ fn retained_home_pause_skips_checkpoint_capture_and_keeps_pv_recovery_authority(
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "sandbox-home".into(),
-        storage_generation: "pvc-generation".into(),
+        storage_generation: "home-storage-generation".into(),
     })
     .unwrap();
     value.lifecycle.home = Some(Box::new(home));
@@ -256,10 +256,11 @@ fn lifecycle_retry_keeps_the_exact_phase_and_increments_attempts() {
         agents: vec![],
         agent_scope: SandboxLifecycleAgentScope::Touched,
         appended_at: LATER.into(),
-        events: vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure: failure.clone(),
-        }],
+        events: vec![SandboxEventKind::Historical(serde_json::json!({
+            "type": "work_step_failed",
+            "step": { "kind": "run_lifecycle_operation" },
+            "failure": failure,
+        }))],
     };
     validate_lifecycle_mutation(&before, &[], &mutation).unwrap();
     mutation.events = vec![SandboxEventKind::Failed { failure }];
@@ -306,10 +307,11 @@ fn lifecycle_failure_uses_the_phase_class_and_retains_both_checkpoints() {
     for events in [
         vec![],
         vec![terminal.clone(), terminal],
-        vec![SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::RunLifecycleOperation,
-            failure,
-        }],
+        vec![SandboxEventKind::Historical(serde_json::json!({
+            "type": "work_step_failed",
+            "step": { "kind": "run_lifecycle_operation" },
+            "failure": failure,
+        }))],
         vec![SandboxEventKind::Failed {
             failure: TypedFailure {
                 class: "wrong".into(),

@@ -61,6 +61,13 @@ async fn stopped_retirement_retries_only_at_the_current_revision_and_original_st
     assert_eq!(result.sandbox.work.attempts, 0);
     assert_eq!(result.sandbox.runtime, parent.runtime);
     assert_eq!(result.sandbox.credential, parent.credential);
+    let replay = fixture
+        .service
+        .retire_sandbox(&operator, &parent.id, None)
+        .await
+        .unwrap();
+    assert!(!replay.changed);
+    assert_eq!(replay.sandbox, result.sandbox);
 }
 
 #[tokio::test]
@@ -142,12 +149,10 @@ async fn retirement_uses_the_sandbox_transition_and_never_stops_an_agent_directl
 async fn any_nonterminal_sandbox_can_enter_retirement() {
     for status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
     ] {

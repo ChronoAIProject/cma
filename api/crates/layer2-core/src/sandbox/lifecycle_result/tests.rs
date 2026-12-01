@@ -34,7 +34,8 @@ fn exhausted_retirement_preserves_the_original_operation_and_reports_terminal_fa
     let failed = SandboxLifecycleResult::observe(&sandbox, Some(admitted), at(120), true).unwrap();
     assert_eq!(failed.state, SandboxLifecycleResultState::Failed);
     assert_eq!(failed.code, Some("retirement_retry_exhausted"));
-    assert_eq!(failed.blocked_retirement_step, Some("stop_agents"));
+    let payload = serde_json::to_value(&failed).unwrap();
+    assert!(payload.get("blocked_retirement_step").is_none());
     assert_eq!(failed.owner_slot_released, Some(false));
     assert!(!failed.continuing);
     assert_eq!(failed.retry_after_seconds, None);
@@ -314,12 +315,25 @@ fn history_recovers_admission_and_rejects_ambiguous_or_completed_work() {
 }
 
 #[test]
-fn provisioning_and_installing_share_the_creation_deadline() {
+fn runtime_binding_does_not_reset_the_provisioning_deadline() {
     let mut sandbox = lifecycle_test_support::sandbox();
+    let runtime = sandbox.runtime.take().expect("fixture runtime binding");
     sandbox.created_at = lifecycle_test_support::NOW.into();
     sandbox.status = SandboxStatus::Provisioning;
+    let before_deadline = SandboxLifecycleResult::observe(&sandbox, None, at(89), true).unwrap();
+    assert_eq!(
+        before_deadline.state,
+        SandboxLifecycleResultState::InProgress
+    );
     let first = SandboxLifecycleResult::observe(&sandbox, None, at(90), true).unwrap();
-    sandbox.status = SandboxStatus::Installing;
+    assert_eq!(first.state, SandboxLifecycleResultState::RecoverablePending);
+    assert_eq!(first.code, Some("lifecycle_wait_exceeded"));
+    assert_eq!(
+        first.started_at.as_deref(),
+        Some(lifecycle_test_support::NOW)
+    );
+    assert_eq!(first.operation_id, before_deadline.operation_id);
+    sandbox.runtime = Some(runtime);
     sandbox.updated_at = crate::rfc3339_at(at(200));
     assert_eq!(
         SandboxLifecycleResult::observe(&sandbox, None, at(200), true).unwrap(),
