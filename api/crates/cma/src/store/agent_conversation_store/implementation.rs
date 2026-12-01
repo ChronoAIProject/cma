@@ -351,7 +351,10 @@ pub(super) mod mongo_cases {
         );
         let state = layer1_public::AgentConversationState::new(
             layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
-            AgentReadService::new(store.clone(), store.clone()),
+            AgentReadService::new(
+                store.clone(),
+                Arc::new(crate::projections::UnavailableSandboxResources),
+            ),
             AgentOperationService::new(store, runtimes),
             context,
         )

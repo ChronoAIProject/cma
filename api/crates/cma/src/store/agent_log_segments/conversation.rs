@@ -33,6 +33,16 @@ pub(in crate::store) enum PublicationSource {
     TurnPolicy,
 }
 
+pub(in crate::store) async fn fence_checkpoint_writer(
+    store: &MongoSandboxStore,
+    id: &layer2_core::AgentId,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(), crate::store::agent_ownership::FenceError> {
+    store
+        .fence_agent_effect_transaction(id, scope.session())
+        .await
+}
+
 pub(in crate::store) struct RetirementPublication<'a> {
     pub current: &'a Agent,
     pub next: &'a Agent,

@@ -7,6 +7,8 @@ use layer2_core::sandbox::{Agent, AgentLogEntry};
 use mongodb::bson::{doc, Binary, Bson, Document, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 
+#[cfg(test)]
+use super::agent_log::log_document;
 use super::agent_log::{log_id, read_entry};
 use super::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, unsigned, MongoSandboxStore};

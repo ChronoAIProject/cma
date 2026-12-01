@@ -182,10 +182,7 @@ async fn commit_inner(
             }
             Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
         };
-        if let Err(error) = store
-            .fence_agent_effect_transaction(&current.id, scope.session())
-            .await
-        {
+        if let Err(error) = scoped::fence_checkpoint_writer(store, &current.id, &mut scope).await {
             let _ = scope.release().abort_guarded().await;
             match error {
                 crate::store::agent_ownership::FenceError::Domain(error) => return Err(error),
