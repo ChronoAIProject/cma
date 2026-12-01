@@ -1,5 +1,7 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::{
     sandbox::{
         apply_suspended_reopen, store::SandboxRuntimeLossRequest, RetainedReopenReplay,
@@ -8,7 +10,8 @@ use layer2_core::{
     },
     seconds_from_rfc3339,
 };
-use mongodb::bson::Document;
+use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
+use mongodb::bson::{Bson, Document};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -104,12 +107,7 @@ pub(super) fn validate_receipt(
         || receipt.event_seq == 0
         || receipt.event_seq > last_seq
         || receipt.authority_generation == 0
-        || receipt.authority_generation >= parent.lifecycle.next_authority
-        || accepted.operation_id
-            != format!(
-                "sandbox-lifecycle-v1:{}:{}",
-                parent.id, receipt.authority_generation
-            )
+        || !matches_reopen_authority(receipt, parent)
         || seconds_from_rfc3339(&accepted.accepted_at).is_none()
         || [
             receipt.key_sha256.as_str(),
@@ -123,26 +121,54 @@ pub(super) fn validate_receipt(
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         })
-        || parent
-            .lifecycle
-            .operation
-            .as_ref()
-            .is_some_and(|operation| {
+    {
+        return Err(corrupt());
+    }
+    Ok(())
+}
+
+fn operation_id(parent: &Sandbox, revision: u64, key_sha256: &str, fence: u64) -> String {
+    DeterministicKeyTree::ingress_scope_key(
+        parent.owner.as_str(),
+        "suspended-retained-reopen",
+        &format!("{}:{revision}:{key_sha256}:{fence}", parent.id),
+    )
+    .to_string()
+}
+
+fn matches_reopen_authority(receipt: &RetainedSuspendedReopenReceipt, parent: &Sandbox) -> bool {
+    let accepted = &receipt.accepted;
+    let fence = receipt.authority_generation;
+    if accepted.operation_id.starts_with("sandbox-lifecycle-v1:") {
+        return fence < parent.lifecycle.next_authority
+            && accepted.operation_id == format!("sandbox-lifecycle-v1:{}:{fence}", parent.id)
+            && parent.lifecycle.operation.as_ref().is_none_or(|operation| {
                 let authority = operation.authority();
-                authority.generation == receipt.authority_generation
-                    && (!matches!(
+                authority.generation != fence
+                    || (matches!(
                         operation,
                         SandboxLifecycleOperation::Revive {
                             cause: SandboxReviveCause::RuntimeLost,
                             ..
                         }
-                    ) || authority.operation_id != accepted.operation_id
-                        || authority.requested_at != accepted.accepted_at)
-            })
-    {
-        return Err(corrupt());
+                    ) && authority.operation_id == accepted.operation_id
+                        && authority.requested_at == accepted.accepted_at)
+            });
     }
-    Ok(())
+    accepted.operation_id
+        == operation_id(
+            parent,
+            receipt.expected_revision,
+            &receipt.key_sha256,
+            fence,
+        )
+        && parent.operation_lease().is_some_and(|lease| {
+            if lease.op_id == accepted.operation_id {
+                lease.op_kind == MajorOpKind::ReviveSandbox && lease.originating_fence() == fence
+            } else {
+                accepted.revision < parent.revision && lease.originating_fence() > fence
+            }
+        })
 }
 
 pub(in crate::store) async fn replay(
@@ -263,6 +289,7 @@ async fn apply(
             || durable.status != SandboxStatus::Failed
             || durable.revision <= latest
     }) || durable.revision != parent.revision
+        || durable.operation_lease() != parent.operation_lease()
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -274,8 +301,38 @@ async fn apply(
             IntegrityFailurePolicy::Quarantine,
         )
         .await?;
+    let previous = &current.retained.sandbox;
+    let shard = sandbox_shard_id(previous.id.as_str());
+    let member = store
+        .sandbox_admission_routing()
+        .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+        .and_then(|view| {
+            view.owner_of(shard)
+                .map(|member| member.instance_id.clone())
+        })
+        .ok_or_else(|| {
+            ApplyError::Domain(unavailable("suspended reopening placement unavailable"))
+        })?;
+    let now_ms = store
+        .sandbox_phases("failed")
+        .server_time_ms()
+        .await
+        .map_err(ApplyError::Domain)?;
+    let predecessor = previous.operation_lease();
+    let fence = predecessor
+        .map_or(0, |lease| lease.op_fence)
+        .checked_add(1)
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let lease = ActiveOpLease::successor(
+        predecessor,
+        operation_id(previous, previous.revision, &request.key_sha256, fence),
+        MajorOpKind::ReviveSandbox,
+        member,
+        now_ms,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let (settlement, receipt) =
-        apply_suspended_reopen(&current, request).map_err(ApplyError::Domain)?;
+        apply_suspended_reopen(&current, request, lease.clone()).map_err(ApplyError::Domain)?;
     let loss = SandboxRuntimeLossRequest {
         sandbox_id: parent.id.clone(),
         expected_revision: parent.revision,
@@ -301,10 +358,20 @@ async fn apply(
         signed(value, "suspended reopening fence")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))
     };
+    let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+        .expect("fixed lease duration fits in i64");
     let mut filter = doc! {
-        "_id": parent.id.as_str(), "owner": parent.owner.as_str(),
+        "owner": parent.owner.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": number(parent.revision)?,
         "last_seq": number(last_seq)?,
+        "op_lease": row.get("op_lease").cloned().unwrap_or(Bson::Null),
+        "owner_epoch": row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+        "runtime_generation": row.get("runtime_generation").cloned().unwrap_or(Bson::Null),
+        "shard_id": row.get("shard_id").cloned().unwrap_or(Bson::Null),
+        "$expr": { "$and": [
+            { "$lt": [{ "$toLong": "$$NOW" }, lease.lease_until_ms] },
+            { "$lte": [lease.lease_until_ms, { "$add": [{ "$toLong": "$$NOW" }, duration] }] },
+        ] },
         "channel_reuse_cleanup_execution": { "$exists": false },
         "channel_retirement_finalization": { "$exists": false },
     };
@@ -330,6 +397,20 @@ async fn apply(
         filter.insert(SUSPENDED_FIELD, doc! { "$exists": false });
         None
     };
+    next.insert(
+        "op_lease",
+        record_bson(&lease).map_err(|_| domain("suspended reopening lease cannot be encoded"))?,
+    );
+    let filter = lifecycle_admission_filter(
+        parent.id.as_str(),
+        predecessor.map(|lease| lease.op_fence),
+        SandboxStatus::Failed.as_str(),
+        filter,
+    )
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(error) => ApplyError::Domain(SandboxStoreError::Corrupt(error)),
+    })?;
     let written = store
         .sandboxes
         .update_one(

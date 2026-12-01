@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use layer2_core::sandbox::store::{
-    AgentConnectionRecoveryCandidate, AgentWorkMutation, AgentWorkerStore,
-};
+use layer2_core::sandbox::store::AgentLogStore;
 use layer2_core::sandbox::{
     AgentUpdateRecorder, DurableAgentUpdateRecorder, Worktree, WorktreeStatus,
 };
@@ -50,38 +48,17 @@ pub(super) async fn publish_legacy_connection(store: &MongoSandboxStore, id: &Ag
 
 pub(super) async fn publish_connection(store: &MongoSandboxStore, id: &AgentId) {
     let current = store.get_agent(id).await.unwrap().unwrap();
-    store
-        .schedule_agent_connection_recovery(
-            AgentConnectionRecoveryCandidate::from_agent(&current)
-                .unwrap()
-                .restart_request(NOW.into()),
-        )
+    // Reproduce a retained predecessor publication through the atomic log/anchor writer.
+    let entry = store
+        .append_agent_log(id, NOW.into(), retained_connection_publication())
         .await
         .unwrap();
-    let claimed = store
-        .claim_agent_work(id, "reconnector", NOW.into(), "2999-01-01T00:00:00Z".into())
-        .await
-        .unwrap()
-        .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut next = claimed.clone();
-    next.work.settle(NOW.into());
-    next.revision += 1;
-    next.conversation.last_seq += 1;
-    next.updated_at = NOW.into();
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "reconnector".into(),
-            fence,
-            agent: next,
-            worktree: None,
-            appended_at: NOW.into(),
-            sandbox_event: None,
-            agent_logs: vec![retained_connection_publication()],
-        })
-        .await
-        .unwrap();
+    assert_eq!(entry.seq, current.conversation.last_seq + 1);
+    assert_eq!(entry.kind, retained_connection_publication());
+    let published = store.get_agent(id).await.unwrap().unwrap();
+    let mut expected = current.conversation.clone();
+    expected.last_seq += 1;
+    assert_eq!(published.conversation, expected);
 }
 
 pub(super) async fn working_with_worktree(store: &MongoSandboxStore, id: &str) -> Agent {
