@@ -33,7 +33,7 @@ pub(super) struct PredecessorLifecycle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_capture_completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation: Option<Map<String, Value>>,
+    operation: Option<OperationRecord>,
     #[serde(default)]
     pub checkpoints: SandboxCheckpointHistory,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,12 +49,119 @@ pub(super) struct PredecessorLifecycle {
     pub unpublished_recovery_attempted: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "purpose", rename_all = "snake_case", deny_unknown_fields)]
+enum OperationRecord {
+    Pause {
+        authority: OperationAuthority,
+        phase: PausePhase,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint_epoch: Option<u64>,
+    },
+    Revive {
+        authority: OperationAuthority,
+        phase: RevivePhase,
+        cause: ReviveCause,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint_epoch: Option<u64>,
+    },
+    ImageRotation {
+        authority: OperationAuthority,
+        phase: RotationPhase,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checkpoint_epoch: Option<u64>,
+        target_runtime_version: String,
+        identity: RotationIdentity,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperationAuthority {
+    operation_id: String,
+    generation: u64,
+    requested_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writer_resume_token: Option<String>,
+    #[serde(default)]
+    writer_resume_generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PausePhase {
+    CaptureAndPublishCheckpoint,
+    PauseAgents,
+    TeardownRuntime,
+    PublishPaused,
+    ResumeWriters,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RevivePhase {
+    CheckpointVerification,
+    RuntimeProvisioning,
+    CredentialDelivery,
+    HomeRestore,
+    ConversationReopen,
+    QueuedMessageDelivery,
+    PublishActive,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReviveCause {
+    AgentMessage,
+    WorkspaceCreation,
+    AgentCreation,
+    ExplicitRequest,
+    TriggerLaunch,
+    ImageDrift,
+    RuntimeLost,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RotationPhase {
+    CaptureAndPublishCheckpoint,
+    PauseAgents,
+    TeardownRuntime,
+    CheckpointVerification,
+    RuntimeProvisioning,
+    CredentialDelivery,
+    HomeRestore,
+    ConversationReopen,
+    QueuedMessageDelivery,
+    PublishActive,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotationIdentity {
+    sandbox_id: String,
+    owner: String,
+    profile_id: String,
+    profile_revision: u32,
+    profile_digest: String,
+    agents: Vec<RotationAgentIdentity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotationAgentIdentity {
+    agent_id: String,
+    workspace_id: String,
+    worktree_id: String,
+    conversation_id: String,
+}
+
 /// The predecessor's stored capture envelope remains readable after the online
 /// checkpoint worker and its work state are removed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckpointCaptureRecord {
-    authority: Map<String, Value>,
+    authority: OperationAuthority,
     runtime: RuntimeBinding,
     checkpoint_epoch: u64,
     phase: CheckpointCapturePhase,
@@ -98,6 +205,18 @@ fn predecessor_retains_the_stored_operation_fields() {
         serde_json::to_value(record).unwrap()["operation"],
         document["operation"]
     );
+
+    let mut unknown_purpose = document.clone();
+    unknown_purpose["operation"]["purpose"] = "unknown".into();
+    assert!(serde_json::from_value::<PredecessorLifecycle>(unknown_purpose).is_err());
+
+    let mut missing_authority = document;
+    missing_authority["operation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("authority")
+        .unwrap();
+    assert!(serde_json::from_value::<PredecessorLifecycle>(missing_authority).is_err());
 }
 
 #[test]
