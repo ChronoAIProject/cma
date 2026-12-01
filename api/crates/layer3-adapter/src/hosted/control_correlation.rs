@@ -1,7 +1,182 @@
 use sha2::{Digest as _, Sha256};
 
 use crate::wire::{RequestFrame, ResponseFrame};
-use crate::{AdapterError, CommandReceipt, WriterState};
+use crate::AdapterError;
+
+use super::reply::{valid_git_commit, valid_sha256, validate_command_receipts};
+
+use super::{HostedMutation, HostedMutationReceipt};
+use crate::wire::v4;
+
+pub(super) fn validate_mutation(
+    request: &HostedMutation,
+    receipt: &HostedMutationReceipt,
+) -> crate::Result<()> {
+    let (expected_fence, expected_operation, _) = request.authority();
+    let (actual_fence, actual_operation) = match receipt {
+        HostedMutationReceipt::Bootstrap(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::InitializeWorkspace(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::RemoveWorkspace(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::OpenComplete(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::PurgeSlot(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::RestoreAndReopen(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::PrepareResources(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::Restart(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::Stop(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::InstallSkill(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+        HostedMutationReceipt::RotateCredential(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
+    };
+    if expected_fence != actual_fence
+        || expected_operation != actual_operation
+        || !mutation_evidence_matches(request, receipt)
+    {
+        return Err(AdapterError::Rejected(
+            "runtime returned an uncorrelated v4 mutation receipt".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationReceipt) -> bool {
+    match (request, receipt) {
+        (HostedMutation::Bootstrap(request), HostedMutationReceipt::Bootstrap(response)) => {
+            let request = &request.request;
+            let receipt = &response.receipt;
+            workspace_matches(&request.default_workspace, &receipt.default_workspace)
+                && validate_command_receipts(
+                    &receipt.install_commands,
+                    request.install.commands.len(),
+                )
+                .is_ok()
+        }
+        (
+            HostedMutation::InitializeWorkspace(request),
+            HostedMutationReceipt::InitializeWorkspace(response),
+        ) => {
+            let request = &request.request;
+            let receipt = &response.receipt;
+            workspace_matches(&request.workspace, &receipt.workspace)
+                && validate_command_receipts(&receipt.setup_commands, request.setup.commands.len())
+                    .is_ok()
+        }
+        (
+            HostedMutation::RemoveWorkspace(request),
+            HostedMutationReceipt::RemoveWorkspace(response),
+        ) => request.request.workspace_id == response.receipt.workspace_id,
+        (HostedMutation::OpenComplete(request), HostedMutationReceipt::OpenComplete(response)) => {
+            let receipt = &response.receipt;
+            resources_match(&request.request.resources, &receipt.resources)
+                && super::acp_session_identity::validate(&receipt.conversation_id.0).is_ok()
+        }
+        (HostedMutation::PurgeSlot(request), HostedMutationReceipt::PurgeSlot(response)) => {
+            request.request.slot == response.receipt.slot
+        }
+        (
+            HostedMutation::RestoreAndReopen(request),
+            HostedMutationReceipt::RestoreAndReopen(response),
+        ) => {
+            let plans = &request.request.agents;
+            let outcomes = &response.receipt.agents;
+            let mut seen = std::collections::BTreeSet::new();
+            plans.len() == outcomes.len()
+                && plans.iter().zip(outcomes).all(|(plan, outcome)| {
+                    seen.insert(&plan.agent_id)
+                        && match outcome {
+                            v4::AgentReopenOutcome::Reopened(reopened) => {
+                                reopened_matches(plan, reopened)
+                            }
+                            v4::AgentReopenOutcome::AgentFault(fault) => {
+                                fault.agent_id == plan.agent_id && !fault.code.is_empty()
+                            }
+                        }
+                })
+        }
+        (
+            HostedMutation::PrepareResources(request),
+            HostedMutationReceipt::PrepareResources(response),
+        ) => {
+            resources_match(&request.request.resources, &response.receipt.resources)
+                && request.request.conversation_id == response.receipt.conversation_id
+                && !response.receipt.output_stream_id.is_nil()
+        }
+        (HostedMutation::Restart(request), HostedMutationReceipt::Restart(response)) => {
+            reopened_matches(&request.request.agent, &response.receipt.reopened)
+        }
+        (HostedMutation::Stop(request), HostedMutationReceipt::Stop(response)) => {
+            request.request.slot == response.receipt.slot && response.receipt.live_processes == 0
+        }
+        (HostedMutation::InstallSkill(request), HostedMutationReceipt::InstallSkill(response)) => {
+            response.receipt.installed.matches(&request.request.install)
+        }
+        (
+            HostedMutation::RotateCredential(_),
+            HostedMutationReceipt::RotateCredential(response),
+        ) => response.receipt.installed,
+        _ => false,
+    }
+}
+
+fn workspace_matches(plan: &v4::WorkspacePlan, workspace: &v4::PublishedWorkspace) -> bool {
+    workspace.workspace_id == plan.workspace_id
+        && workspace.name == plan.name
+        && std::path::Path::new(&workspace.path).is_absolute()
+        && valid_git_commit(&workspace.resolved_commit)
+        && match &plan.source {
+            crate::WorkspaceSource::RepositorySnapshot { .. } => workspace
+                .source_commit
+                .as_deref()
+                .is_some_and(valid_git_commit),
+            crate::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+                workspace.source_commit.as_ref() == Some(commit)
+            }
+            _ => workspace.source_commit.is_none(),
+        }
+}
+
+fn resources_match(plan: &v4::AgentResourcePlan, resources: &v4::PreparedAgentResources) -> bool {
+    resources.agent_id == plan.agent_id
+        && std::path::Path::new(&resources.worktree_path).is_absolute()
+        && std::path::Path::new(&resources.home).is_absolute()
+        && resources.branch == format!("cma/{}", plan.worktree.name)
+        && valid_git_commit(&resources.base_commit)
+        && (!valid_git_commit(&plan.base) || resources.base_commit == plan.base)
+        && std::path::Path::new(&resources.worktree_path).ends_with(
+            std::path::Path::new(&plan.worktree.workspace)
+                .join(".worktrees")
+                .join(&plan.worktree.name),
+        )
+        && std::path::Path::new(&resources.home).ends_with(
+            std::path::Path::new(".cma/agents")
+                .join(plan.agent_id.as_str())
+                .join("home"),
+        )
+}
+
+fn reopened_matches(plan: &v4::ReopenAgent, reopened: &v4::Reopened) -> bool {
+    plan.agent_id == reopened.agent_id && plan.conversation_id == reopened.conversation_id
+}
 
 pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crate::Result<()> {
     let correlated = match (request, response) {
@@ -72,10 +247,6 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
         (RequestFrame::DeleteAgentFile(request), ResponseFrame::DeleteAgentFile(receipt)) => {
             receipt.path == request.path
         }
-        (RequestFrame::InstallAgentSkill(request), ResponseFrame::InstallAgentSkill(receipt)) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.matches(&request.request)
-        }
         (RequestFrame::CacheSkillArchive(request), ResponseFrame::CacheSkillArchive { sha256 }) => {
             sha256 == &request.sha256
         }
@@ -85,195 +256,6 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
         (RequestFrame::RuntimeStatus(request), ResponseFrame::RuntimeStatus(receipt)) => {
             receipt.validate_for(request).is_ok()
         }
-        (
-            RequestFrame::WorkspaceRemovalSupport(request),
-            ResponseFrame::WorkspaceRemovalSupport(receipt),
-        ) => receipt.validate_for(request).is_ok(),
-        (
-            RequestFrame::ReconcileWorkspaceRemoval(request),
-            ResponseFrame::ReconcileWorkspaceRemoval(receipt),
-        ) => receipt.validate_for(request).is_ok(),
-        (RequestFrame::Install(request), ResponseFrame::Install(receipt)) => {
-            receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && valid_commands(&receipt.commands, request.commands.len())
-        }
-        (RequestFrame::BootstrapRestore(request), ResponseFrame::BootstrapRestore(receipt)) => {
-            receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && receipt.restore_request_sha256 == request.checkpoint.computed_sha256()
-                && receipt.installation_inherited
-        }
-        (RequestFrame::PrepareWorkspace(request), ResponseFrame::PrepareWorkspace(receipt)) => {
-            receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && receipt.workspace_id == request.workspace_id
-                && receipt.name == request.name
-                && !receipt.path.is_empty()
-                && valid_git_commit(&receipt.resolved_commit)
-        }
-        (
-            RequestFrame::RecoverWorkspacePrepare(frame),
-            ResponseFrame::RecoverWorkspacePrepare(receipt),
-        ) => {
-            let request = &frame.request;
-            receipt.prepared.operation_id == request.operation_id
-                && receipt.prepared.request_sha256 == request.request_sha256
-                && receipt.prepared.workspace_id == request.original.workspace_id
-                && receipt.prepared.name == request.original.name
-                && receipt.preserved_path == request.preserved_path()
-                && valid_sha256(&receipt.original_journal_sha256)
-                && valid_git_commit(&receipt.prepared.resolved_commit)
-        }
-        (RequestFrame::WorkspaceSetup(request), ResponseFrame::WorkspaceSetup(receipt)) => {
-            receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && receipt.workspace_id == request.workspace_id
-                && valid_commands(&receipt.commands, request.commands.len())
-        }
-        (RequestFrame::RemoveWorkspace(request), ResponseFrame::RemoveWorkspace(receipt)) => {
-            receipt.operation_id == request.operation_id
-                && receipt.request_sha256 == request.request_sha256
-                && receipt.workspace_id == request.workspace_id
-        }
-        (
-            RequestFrame::PrepareAgentResources(request),
-            ResponseFrame::PrepareAgentResources(receipt),
-        ) => {
-            let fence = request.authority_fence;
-            receipt.authority_fence == fence
-                && validate(
-                    &RequestFrame::AddWorktree(crate::wire::FencedRequest::new(
-                        fence,
-                        request.request.worktree.clone(),
-                    )),
-                    &ResponseFrame::AddWorktree(crate::wire::FencedReceipt::new(
-                        fence,
-                        receipt.receipt.worktree.clone(),
-                    )),
-                )
-                .is_ok()
-                && validate(
-                    &RequestFrame::MaterializeAgentHome(crate::wire::FencedRequest::new(
-                        fence,
-                        request.request.home.clone(),
-                    )),
-                    &ResponseFrame::MaterializeAgentHome(crate::wire::FencedReceipt::new(
-                        fence,
-                        receipt.receipt.home.clone(),
-                    )),
-                )
-                .is_ok()
-        }
-        (RequestFrame::AddWorktree(request), ResponseFrame::AddWorktree(receipt)) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == request.request.operation_id
-                && receipt.receipt.request_sha256 == request.request.request_sha256
-                && receipt.receipt.workspace == request.request.workspace
-                && receipt.receipt.name == request.request.name
-                && !receipt.receipt.path.is_empty()
-                && !receipt.receipt.branch.is_empty()
-                && valid_git_commit(&receipt.receipt.base_commit)
-        }
-        (RequestFrame::RemoveWorktree(request), ResponseFrame::RemoveWorktree(receipt)) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == request.request.operation_id
-                && receipt.receipt.request_sha256 == request.request.request_sha256
-                && receipt.receipt.workspace == request.request.workspace
-                && receipt.receipt.name == request.request.name
-        }
-        (
-            RequestFrame::MaterializeAgentHome(request),
-            ResponseFrame::MaterializeAgentHome(receipt),
-        ) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == request.request.operation_id
-                && receipt.receipt.request_sha256 == request.request.request_sha256
-                && receipt.receipt.agent_id == request.request.agent_id
-                && !receipt.receipt.path.is_empty()
-        }
-        (RequestFrame::RemoveAgentHome(request), ResponseFrame::RemoveAgentHome(receipt)) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == request.request.operation_id
-                && receipt.receipt.request_sha256 == request.request.request_sha256
-                && receipt.receipt.agent_id == request.request.agent_id
-        }
-        (RequestFrame::OpenAgent(request), ResponseFrame::OpenAgent(receipt)) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == request.request.operation_id
-                && receipt.receipt.request_sha256 == request.request.request_sha256
-                && receipt.receipt.agent_id == request.request.agent_id
-                && receipt.receipt.cwd == request.request.cwd
-                && receipt.receipt.home == request.request.home
-                && receipt.receipt.conversation_id.is_none()
-        }
-        (RequestFrame::CloseAgent(request), ResponseFrame::CloseAgent(receipt)) => {
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == request.request.operation_id
-                && receipt.receipt.request_sha256 == request.request.request_sha256
-                && receipt.receipt.agent_id == request.request.agent_id
-        }
-        (
-            RequestFrame::ProveAgentProcessClosed(request),
-            ResponseFrame::ProveAgentProcessClosed(proof),
-        ) => request == proof,
-        (
-            RequestFrame::CloseConfirmedAgentOpen(request),
-            ResponseFrame::CloseConfirmedAgentOpen(receipt),
-        ) => {
-            let close = &request.request.close;
-            receipt.authority_fence == request.authority_fence
-                && receipt.receipt.operation_id == close.operation_id
-                && receipt.receipt.request_sha256 == close.request_sha256
-                && receipt.receipt.agent_id == close.agent_id
-        }
-        (RequestFrame::FenceAgentRestart(request), ResponseFrame::FenceAgentRestart(receipt)) => {
-            request == receipt
-        }
-        (RequestFrame::CaptureAgent(_), ResponseFrame::CaptureAgent(snapshot)) => {
-            !snapshot.conversation_id.is_empty()
-                && valid_sha256(&snapshot.archive_sha256)
-                && hex(&Sha256::digest(&snapshot.archive)) == snapshot.archive_sha256
-        }
-        (RequestFrame::Checkpoint(request), ResponseFrame::Checkpoint(receipt)) => {
-            receipt.epoch == request.epoch
-                && valid_checkpoint(&receipt.object_reference, &receipt.sha256)
-                && receipt.writers == WriterState::Resumed
-        }
-        (
-            RequestFrame::CheckpointForTeardown(request),
-            ResponseFrame::CheckpointForTeardown(receipt),
-        ) => {
-            receipt.checkpoint.epoch == request.checkpoint.epoch
-                && valid_checkpoint(
-                    &receipt.checkpoint.object_reference,
-                    &receipt.checkpoint.sha256,
-                )
-                && receipt.checkpoint.writers == WriterState::Held
-                && crate::writer_resume_tokens_match(
-                    &receipt.writer_resume_token,
-                    &request.writer_resume_token,
-                )
-        }
-        (
-            RequestFrame::ResumeCheckpointWriters(request),
-            ResponseFrame::ResumeCheckpointWriters(receipt),
-        ) => {
-            receipt.writers_resumed
-                && crate::writer_resume_tokens_match(
-                    &receipt.writer_resume_token,
-                    &request.writer_resume_token,
-                )
-        }
-        (RequestFrame::Restore(_), ResponseFrame::Restore(receipt)) => receipt.accepted,
-        (RequestFrame::Credential(request), ResponseFrame::Credential(receipt))
-        | (
-            RequestFrame::CredentialForReceiver {
-                credential: request,
-                ..
-            },
-            ResponseFrame::Credential(receipt),
-        ) => receipt.operation_id == request.operation_id && receipt.installed,
         (RequestFrame::Resources, ResponseFrame::Resources(reading)) => reading
             .stall_permille
             .is_none_or(|permille| permille <= 1_000),
@@ -288,48 +270,6 @@ pub(super) fn validate(request: &RequestFrame, response: &ResponseFrame) -> crat
             request.operation()
         )))
     }
-}
-
-fn valid_commands(receipts: &[CommandReceipt], expected: usize) -> bool {
-    receipts.len() == expected
-        && receipts.iter().enumerate().all(|(index, receipt)| {
-            receipt.index == u32::try_from(index).unwrap_or(u32::MAX)
-                && receipt.exit_code == 0
-                && valid_sha256(&receipt.stdout_sha256)
-                && valid_sha256(&receipt.stderr_sha256)
-        })
-}
-
-fn valid_checkpoint(reference: &str, sha256: &str) -> bool {
-    valid_sha256(sha256)
-        && reference
-            .strip_prefix("home-")
-            .and_then(|value| value.strip_suffix(".cma"))
-            == Some(sha256)
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn valid_git_commit(value: &str) -> bool {
-    matches!(value.len(), 40 | 64)
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }
 
 #[cfg(test)]

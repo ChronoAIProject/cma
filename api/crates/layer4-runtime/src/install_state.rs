@@ -1,14 +1,14 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use layer3_adapter::{InstallReceipt, InstallRequest, RestoreBootstrapReceipt};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::command::{validate_commands, CommandLimits};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
+use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
 use crate::paths::path_is_directory;
 
 pub(crate) const RECORD_VERSION: u8 = 2;
@@ -18,7 +18,6 @@ const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_STATE_ENTRIES: usize = 32;
 const TEMP_PREFIX: &str = ".install-";
 const TEMP_SUFFIX: &str = ".tmp";
-static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
@@ -26,18 +25,18 @@ pub(crate) enum InstallRecord {
     Started {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: InstallIntent,
     },
     Completed {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
-        receipt: InstallReceipt,
+        request: InstallIntent,
+        receipt: InstallCompletion,
     },
     Failed {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: InstallIntent,
         code: String,
         detail: String,
         retryable: bool,
@@ -45,12 +44,12 @@ pub(crate) enum InstallRecord {
     Indeterminate {
         version: u8,
         sandbox_id: String,
-        request: InstallRequest,
+        request: InstallIntent,
     },
     Inherited {
         version: u8,
         sandbox_id: String,
-        receipt: RestoreBootstrapReceipt,
+        receipt: InheritedInstallProof,
     },
 }
 
@@ -58,12 +57,12 @@ pub(crate) enum InstallRecord {
 pub(crate) enum RecoveryState {
     Absent,
     Completed,
-    Inherited(RestoreBootstrapReceipt),
+    Inherited(InheritedInstallProof),
     Terminal,
 }
 
 impl InstallRecord {
-    pub(crate) fn started(config: &RuntimeConfig, request: &InstallRequest) -> Self {
+    pub(crate) fn started(config: &RuntimeConfig, request: &InstallIntent) -> Self {
         Self::Started {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -73,8 +72,8 @@ impl InstallRecord {
 
     pub(crate) fn completed(
         config: &RuntimeConfig,
-        request: &InstallRequest,
-        receipt: InstallReceipt,
+        request: &InstallIntent,
+        receipt: InstallCompletion,
     ) -> Self {
         Self::Completed {
             version: RECORD_VERSION,
@@ -86,7 +85,7 @@ impl InstallRecord {
 
     pub(crate) fn failed(
         config: &RuntimeConfig,
-        request: &InstallRequest,
+        request: &InstallIntent,
         error: &RuntimeError,
     ) -> Self {
         Self::Failed {
@@ -99,7 +98,7 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn indeterminate(config: &RuntimeConfig, request: &InstallRequest) -> Self {
+    pub(crate) fn indeterminate(config: &RuntimeConfig, request: &InstallIntent) -> Self {
         Self::Indeterminate {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -107,7 +106,8 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn inherited(config: &RuntimeConfig, receipt: RestoreBootstrapReceipt) -> Self {
+    #[cfg(test)]
+    pub(crate) fn inherited(config: &RuntimeConfig, receipt: InheritedInstallProof) -> Self {
         Self::Inherited {
             version: RECORD_VERSION,
             sandbox_id: config.sandbox_id.clone(),
@@ -115,20 +115,13 @@ impl InstallRecord {
         }
     }
 
-    pub(crate) fn install_request(&self) -> Option<&InstallRequest> {
+    pub(crate) fn install_request(&self) -> Option<&InstallIntent> {
         match self {
             Self::Started { request, .. }
             | Self::Completed { request, .. }
             | Self::Failed { request, .. }
             | Self::Indeterminate { request, .. } => Some(request),
             Self::Inherited { .. } => None,
-        }
-    }
-
-    pub(crate) fn bootstrap_receipt(&self) -> Option<&RestoreBootstrapReceipt> {
-        match self {
-            Self::Inherited { receipt, .. } => Some(receipt),
-            _ => None,
         }
     }
 
@@ -167,7 +160,7 @@ impl InstallRecord {
     }
 }
 
-pub(crate) fn validate_request(request: &InstallRequest) -> Result<()> {
+pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
     if request.operation_id.trim().is_empty()
         || request.operation_id.len() > 256
         || request.operation_id.chars().any(char::is_control)
@@ -240,10 +233,7 @@ pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
 
 pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> Result<bool> {
     crate::install_state_validation::validate_record(config, record)?;
-    if !matches!(
-        record,
-        InstallRecord::Started { .. } | InstallRecord::Inherited { .. }
-    ) {
+    if !matches!(record, InstallRecord::Started { .. }) {
         return Err(invalid("initial installation state is not admissible"));
     }
     let directory = ensure_state_directory(config)?;
@@ -255,7 +245,7 @@ pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> R
     };
     if let Err(error) = write_record(&mut file, record) {
         drop(file);
-        let _ = crate::fs_durability::remove_file(&path);
+        remove_temporary(&path)?;
         return Err(error);
     }
     crate::fs_durability::sync_directory(&directory)
@@ -269,22 +259,34 @@ pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<
         return Err(invalid("replacement installation state is not terminal"));
     }
     let directory = ensure_state_directory(config)?;
-    let temporary = directory.join(format!(
-        "{TEMP_PREFIX}{}-{}{TEMP_SUFFIX}",
-        std::process::id(),
-        NEXT_TEMPORARY.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut file = OpenOptions::new()
+    let operation = record
+        .install_request()
+        .ok_or_else(|| invalid("historical installation authority cannot be replaced"))?;
+    let key = Sha256::digest(operation.operation_id.as_bytes());
+    let temporary = directory.join(format!("{TEMP_PREFIX}{key:x}{TEMP_SUFFIX}"));
+    match OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temporary)
-        .map_err(|error| state_io("create installation state replacement", error))?;
-    if let Err(error) = write_record(&mut file, record) {
-        drop(file);
-        let _ = crate::fs_durability::remove_file(&temporary);
-        return Err(error);
+    {
+        Ok(mut file) => {
+            if let Err(error) = write_record(&mut file, record) {
+                drop(file);
+                remove_temporary(&temporary)?;
+                return Err(error);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if &read_record(&temporary)? != record {
+                return Err(invalid(
+                    "staged installation outcome names a different receipt",
+                ));
+            }
+            crate::fs_durability::sync_file(&temporary)
+                .map_err(|error| state_io("sync staged installation outcome", error))?;
+        }
+        Err(error) => return Err(state_io("create installation state replacement", error)),
     }
-    drop(file);
     crate::fs_durability::rename(&temporary, &directory.join(STATE_FILE))
         .map_err(|error| state_io("publish installation state", error))
 }

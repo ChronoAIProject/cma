@@ -7,16 +7,17 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::acp::{Bridge, OpenedBridge, Socket, MAX_FRAME_BYTES};
-use super::checkpoint_store::{CheckpointArchiveStore, CheckpointArchiveStoreFactory};
-use super::checkpoint_transport::{restore_request, successful_checkpoint};
+#[cfg(test)]
+use super::checkpoint_store::CheckpointArchiveStore;
+use super::checkpoint_store::CheckpointArchiveStoreFactory;
 use super::provider_endpoint::{NativeRuntimeIdentity, RuntimeEndpoint};
-use super::{checkpoint_transport, control_correlation, HostedAgentOpenSettings};
+use super::{control_correlation, HostedAgentOpenSettings};
 use crate::agent_sandbox::{RuntimeCapacityAuthority, RuntimeStreamKind, RuntimeWorkloadClass};
 use crate::provider::SandboxClient;
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{
-    AdapterError, AgentLaunch, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeHandle,
-};
+#[cfg(test)]
+use crate::wire::{FencedReceipt, FencedRequest};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{AdapterError, AgentSlot, ConversationChannel, ConversationUpdate, RuntimeHandle};
 
 const SUPERVISOR_PORT: u16 = 9090;
 const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
@@ -44,7 +45,6 @@ pub struct ProviderHostedControlTransport {
     subscriptions: Option<Arc<dyn super::HostedSubscriptionSource>>,
     open_reply_loss: Option<(String, Arc<dyn super::HostedOpenReplyLoss>)>,
     native_transport: NativeRuntimeTransport,
-    legacy_receiver_image: Option<LegacyReceiverImage>,
     stale_turn_image: Option<String>,
     runtime_capacity: Arc<RuntimeCapacityAuthority>,
     #[cfg(test)]
@@ -73,6 +73,7 @@ struct TransportState {
     slot_epochs: BTreeMap<(RuntimeHandle, AgentSlot), u64>,
     bindings: BTreeMap<RuntimeHandle, BoundRuntime>,
     links: BTreeMap<(RuntimeHandle, AgentSlot), ActiveLink>,
+    attachment_receipts: BTreeMap<(RuntimeHandle, AgentSlot), AttachmentReceipt>,
     native_http:
         BTreeMap<(RuntimeHandle, native_pool::NativeHttpLane), Arc<native_pool::NativeHttpSlot>>,
 }
@@ -81,16 +82,41 @@ struct TransportState {
 struct BoundRuntime {
     sandbox_id: String,
     request_sha256: Option<String>,
+    #[cfg(test)]
     store: Option<Arc<dyn CheckpointArchiveStore>>,
+}
+
+struct AttachmentReceipt {
+    originating_fence: u64,
+    identity: super::HostedAttachmentIdentity,
+    stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
 }
 
 #[derive(Clone)]
 struct ActiveLink {
     id: u64,
+    authority_fence: Option<u64>,
     bridge: Arc<Bridge>,
     reader: tokio::task::AbortHandle,
     relay: tokio::task::AbortHandle,
     _ownership: Option<Arc<ownership::ReceiverLease>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct LinkStamp {
+    runtime_epoch: u64,
+    slot_epoch: u64,
+    attachment: Option<u64>,
+}
+
+impl TransportState {
+    fn link_stamp(&self, key: &(RuntimeHandle, AgentSlot)) -> LinkStamp {
+        LinkStamp {
+            runtime_epoch: self.runtime_epochs.get(&key.0).copied().unwrap_or(0),
+            slot_epoch: self.slot_epochs.get(key).copied().unwrap_or(0),
+            attachment: self.links.get(key).map(|link| link.id),
+        }
+    }
 }
 
 impl ActiveLink {
@@ -159,99 +185,6 @@ impl ProviderHostedControlTransport {
         self
     }
 
-    async fn exchange_at(
-        &self,
-        handle: &RuntimeHandle,
-        endpoint: &RuntimeEndpoint,
-        request: RequestFrame,
-    ) -> crate::Result<ResponseFrame> {
-        self.require_supported_operation(&request)?;
-        if let Some(restore) = restore_request(&request) {
-            let archive = self.archive(handle).await?;
-            checkpoint_transport::import(
-                &self.http,
-                endpoint.checkpoint(&restore.object_reference)?,
-                self.auth_header(endpoint),
-                restore,
-                &archive,
-            )
-            .await?;
-        }
-
-        let response = self.control_with_hold_recovery(endpoint, &request).await?;
-
-        if let Some(checkpoint) = successful_checkpoint(&response) {
-            let archive = self.archive(handle).await?;
-            let exported = checkpoint_transport::export(
-                &self.http,
-                endpoint.checkpoint(&checkpoint.object_reference)?,
-                self.auth_header(endpoint),
-                checkpoint,
-                &archive,
-            )
-            .await;
-            if let Err(error) = exported {
-                if matches!(request, RequestFrame::CheckpointForTeardown(_))
-                    && !error.is_runtime_loss()
-                {
-                    return Err(self.recover_rejected_hold(endpoint, &request, error).await);
-                }
-                return Err(error);
-            }
-        }
-
-        if let (RequestFrame::CloseAgent(request), ResponseFrame::CloseAgent(_)) =
-            (&request, &response)
-        {
-            self.close_link(handle, &request.request.agent_id).await;
-        }
-        Ok(response)
-    }
-
-    async fn control_with_hold_recovery(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        request: &RequestFrame,
-    ) -> crate::Result<ResponseFrame> {
-        match self.control(endpoint, request).await {
-            Err(error)
-                if matches!(request, RequestFrame::CheckpointForTeardown(_))
-                    && !error.is_runtime_loss() =>
-            {
-                Err(self.recover_rejected_hold(endpoint, request, error).await)
-            }
-            result => result,
-        }
-    }
-
-    async fn recover_rejected_hold(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        request: &RequestFrame,
-        original: AdapterError,
-    ) -> AdapterError {
-        let RequestFrame::CheckpointForTeardown(held) = request else {
-            return original;
-        };
-        let recovery =
-            RequestFrame::ResumeCheckpointWriters(crate::CheckpointWriterResumeRequest {
-                writer_resume_token: held.writer_resume_token.clone(),
-            });
-        match self.control(endpoint, &recovery).await {
-            Ok(ResponseFrame::ResumeCheckpointWriters(_)) => original,
-            Ok(ResponseFrame::Failure(failure)) => AdapterError::Unavailable(format!(
-                "checkpoint export failed ({original}) and writer recovery was refused: {}",
-                failure.detail
-            )),
-            Ok(_) => AdapterError::Unavailable(format!(
-                "checkpoint export failed ({original}) and writer recovery was uncorrelated"
-            )),
-            Err(recovery) => AdapterError::Unavailable(format!(
-                "checkpoint export failed ({original}) and writer recovery failed: {recovery}"
-            )),
-        }
-    }
-
     async fn open_epochs(&self, key: &(RuntimeHandle, AgentSlot)) -> (u64, u64) {
         let state = self.state.lock().await;
         (
@@ -260,12 +193,25 @@ impl ProviderHostedControlTransport {
         )
     }
 
+    #[cfg(test)]
     async fn register_link(
         &self,
         key: (RuntimeHandle, AgentSlot),
         epochs: (u64, u64),
         opened: OpenedBridge,
         ownership: Option<ownership::ReceiverLease>,
+    ) -> crate::Result<ConversationChannel> {
+        self.register_link_with_fence(key, epochs, opened, ownership, None)
+            .await
+    }
+
+    async fn register_link_with_fence(
+        &self,
+        key: (RuntimeHandle, AgentSlot),
+        epochs: (u64, u64),
+        opened: OpenedBridge,
+        ownership: Option<ownership::ReceiverLease>,
+        authority_fence: Option<u64>,
     ) -> crate::Result<ConversationChannel> {
         let OpenedBridge {
             channel,
@@ -296,6 +242,7 @@ impl ProviderHostedControlTransport {
                 key.clone(),
                 ActiveLink {
                     id,
+                    authority_fence,
                     bridge: Arc::clone(&bridge),
                     reader: reader_abort,
                     relay: relay_abort,
@@ -322,10 +269,30 @@ impl ProviderHostedControlTransport {
         Ok(channel)
     }
 
-    async fn close_link(&self, handle: &RuntimeHandle, agent_id: &AgentSlot) {
-        let key = (handle.clone(), agent_id.clone());
+    async fn mutation_close_stamp(
+        &self,
+        key: &(RuntimeHandle, AgentSlot),
+        originating_fence: u64,
+    ) -> Option<LinkStamp> {
+        let state = self.state.lock().await;
+        let fence = state.links.get(key)?.authority_fence?;
+        // Only a strictly older link is a proven target. A receipt replay
+        // carries renewed authority and cannot identify a same-fence link.
+        (fence < originating_fence).then(|| state.link_stamp(key))
+    }
+
+    async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {
         let link = {
             let mut state = self.state.lock().await;
+            let current = state.link_stamp(&key);
+            if current.runtime_epoch != stamp.runtime_epoch
+                || current.slot_epoch != stamp.slot_epoch
+                || current
+                    .attachment
+                    .is_some_and(|id| Some(id) != stamp.attachment)
+            {
+                return;
+            }
             let epoch = state.slot_epochs.entry(key.clone()).or_default();
             *epoch = epoch.wrapping_add(1);
             state.links.remove(&key)
@@ -335,6 +302,14 @@ impl ProviderHostedControlTransport {
         }
     }
 
+    #[cfg(test)]
+    async fn close_link(&self, handle: &RuntimeHandle, agent_id: &AgentSlot) {
+        let key = (handle.clone(), agent_id.clone());
+        let stamp = self.state.lock().await.link_stamp(&key);
+        self.close_link_at(key, stamp).await;
+    }
+
+    #[cfg(test)]
     async fn connect(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -346,23 +321,6 @@ impl ProviderHostedControlTransport {
             agent_id,
             url,
             None,
-            RuntimeWorkloadClass::Ordinary,
-        )
-        .await
-    }
-
-    async fn connect_with_prepared_stream(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        agent_id: &AgentSlot,
-        prepared: Option<crate::agent_sandbox::RuntimeStream>,
-    ) -> crate::Result<Socket> {
-        let url = endpoint.conversation(agent_id.as_str())?;
-        self.connect_url(
-            endpoint,
-            agent_id,
-            url,
-            prepared,
             RuntimeWorkloadClass::Ordinary,
         )
         .await
@@ -447,15 +405,12 @@ impl ProviderHostedControlTransport {
 
 #[path = "provider_control.rs"]
 mod control;
-#[path = "provider_ownership_legacy.rs"]
-mod legacy_receiver;
 #[path = "native_http_pool.rs"]
 mod native_pool;
 #[path = "provider_open.rs"]
 mod open;
 #[path = "provider_ownership.rs"]
 mod ownership;
-pub use legacy_receiver::LegacyReceiverImage;
 
 #[path = "native_status.rs"]
 mod native_status;

@@ -1,8 +1,8 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
 use crate::ingress_budget::{ClassBounds, IngressBudget};
-use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, WireFailure, WireOperation};
-use crate::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use crate::wire::{WireFailure, WireOperation};
+use crate::RuntimeObservation;
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -79,16 +79,6 @@ impl HostedBackend for Source {
         unreachable!()
     }
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
-        unreachable!()
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: crate::hosted::HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
         unreachable!()
     }
 }

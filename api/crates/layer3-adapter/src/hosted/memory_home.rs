@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::authority::ResourceKey;
 use super::{provider_request_identity, MemoryRuntime};
-use crate::wire::ResponseFrame;
 use crate::{AdapterError, RuntimeHandle};
 
 fn identity(runtime: &MemoryRuntime) -> Option<&str> {
@@ -32,15 +30,9 @@ pub(super) fn retain(
             ));
         }
     }
-    for (slot, agent) in &runtime.agents {
-        runtime
-            .restored_conversations
-            .insert(slot.clone(), agent.conversation_id.clone());
-    }
     runtime.agents.clear();
     runtime.credential_delivered = false;
-    runtime.held_checkpoint = None;
-    runtime.resumed_checkpoint_tokens.clear();
+    runtime.credential = None;
     homes.insert(home, runtime);
     Ok(())
 }
@@ -73,16 +65,5 @@ pub(super) fn attach(
     *runtime = saved.clone();
     runtime.request = request;
     runtime.boot_id = boot_id;
-    if next.generation > previous.generation {
-        runtime
-            .authorities
-            .retain(|resource, _| !matches!(resource, ResourceKey::AgentProcess(..)));
-        runtime.operations.retain(|_, operation| {
-            !matches!(
-                operation.response,
-                ResponseFrame::OpenAgent(_) | ResponseFrame::CloseAgent(_)
-            )
-        });
-    }
     Ok(())
 }

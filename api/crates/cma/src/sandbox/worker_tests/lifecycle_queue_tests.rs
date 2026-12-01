@@ -16,6 +16,22 @@ use layer3_adapter::{
     PromptResponse, TurnStopReason, WriterState,
 };
 
+mod b3_mongo_contracts {
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn op7_admission_pins_retained_image_and_followup_in_one_write() {
+        crate::store::MongoSandboxStore::verify_op7_admission_pins_retained_image_and_followup()
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn op6_admission_keeps_the_running_generation_and_home() {
+        crate::store::MongoSandboxStore::verify_op6_admission_keeps_the_running_generation_and_home()
+            .await;
+    }
+}
+
 #[tokio::test]
 async fn reopened_agent_settlement_rechecks_promptly_without_duplicate_runtime_work() {
     for delay in [1, 60] {

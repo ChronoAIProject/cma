@@ -29,7 +29,14 @@ impl HostedDeployment {
         &self,
         request: &RuntimeProvisionRequest,
     ) -> crate::Result<ProviderSandboxRequest> {
-        self.render_runtime(&request.released_spec(), request.generation)
+        let mut rendered = self.render_runtime(&request.released_spec(), request.generation)?;
+        if let Some(key) = &request.native_allocation_key {
+            rendered.metadata.insert(
+                ProviderSandboxRequest::NATIVE_ALLOCATION_KEY.into(),
+                key.clone(),
+            );
+        }
+        Ok(rendered)
     }
 }
 

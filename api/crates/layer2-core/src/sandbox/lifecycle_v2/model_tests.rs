@@ -213,6 +213,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     )
     .unwrap();
     original.phase = OpExecPhase::FencingRollback;
+    assert_eq!(original.originating_fence(), 1);
     let original_keys = original.effect_keys("sandbox-a");
     let first = original.take_over("member-b".into(), 51_000).unwrap();
     assert_eq!(first.op_fence, 2);
@@ -227,6 +228,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     assert_eq!(restored, first);
     let second = restored.take_over("member-c".into(), 57_000).unwrap();
     assert_eq!(second.op_fence, 3);
+    assert_eq!(second.originating_fence(), 1);
     assert_eq!(second.op_id, original.op_id);
     assert_eq!(second.op_kind, original.op_kind);
     assert_eq!(second.phase, original.phase);
@@ -243,6 +245,7 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
     )
     .unwrap();
     assert_eq!(next.op_fence, 4);
+    assert_eq!(next.originating_fence(), 4);
     assert_eq!(
         next.effect_keys("sandbox-a"),
         crate::operation_keys::DeterministicKeyTree::new("sandbox-a", "revive", 4)

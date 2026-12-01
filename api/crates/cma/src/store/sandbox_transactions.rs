@@ -12,6 +12,8 @@ use super::sandbox_mongo::{
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
+use crate::sandbox::worker::fenced_timeout::Confirmed;
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -27,6 +29,120 @@ mod workspace_ready;
 pub(super) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<TransitionOutcome> for Confirmed<()> {
+    fn from(outcome: TransitionOutcome) -> Self {
+        match outcome {
+            TransitionOutcome::Applied => Self::Applied(()),
+            TransitionOutcome::StaleFence => Self::StaleFence,
+            TransitionOutcome::Superseded => Self::Superseded,
+        }
+    }
+}
+
+mod operation_renewal {
+    use super::sandbox_save::operation_phase::{guarded_error, unavailable, MongoSandboxPhases};
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+    use crate::store::transaction_terminal::GuardedTerminal;
+    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+
+    impl MongoSandboxPhases<'_> {
+        pub(crate) async fn renew_operation_lease(
+            &self,
+            ctx: &OperationContext,
+            now_ms: i64,
+        ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError> {
+            let mut session = self
+                .store
+                .client
+                .start_session()
+                .await
+                .map_err(unavailable)?;
+            start_transaction(&mut session).await.map_err(unavailable)?;
+            let result = self.renew_in_session(ctx, now_ms, &mut session).await;
+            let Ok(Confirmed::Applied(renewed)) = result else {
+                session.abort_guarded().await.map_err(unavailable)?;
+                return result;
+            };
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Confirmed::Applied(renewed)),
+                CommitOutcome::Unknown(error) => {
+                    let mut receipt = ctx.clone();
+                    receipt.lease = renewed.clone();
+                    let mut predicate = self.filters(&receipt, renewed.phase, true)?;
+                    predicate.insert("op_lease.lease_until_ms", renewed.lease_until_ms);
+                    self.store
+                        .read_sandbox_operation_commit(&session, predicate, error)
+                        .await?;
+                    Ok(Confirmed::Replayed(renewed))
+                }
+                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                    Err(unavailable(error))
+                }
+            }
+        }
+
+        async fn renew_in_session(
+            &self,
+            ctx: &OperationContext,
+            now_ms: i64,
+            session: &mut mongodb::ClientSession,
+        ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError> {
+            let collection = &self.store.sandboxes;
+            match check_fence(collection, session, ctx.resource_id(), ctx.lease.op_fence)
+                .await
+                .map_err(guarded_error)?
+            {
+                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+                FenceCheck::Current => {}
+            }
+            let Some(mut renewed) = ctx.lease.renew(now_ms) else {
+                return Ok(Confirmed::Superseded);
+            };
+            let mut predicate = self.filters(ctx, renewed.phase, true)?;
+            predicate.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
+            let current = collection
+                .find_one(predicate)
+                .session(&mut *session)
+                .await
+                .map_err(unavailable)?;
+            if current.is_none() {
+                // R1 preserves this lease as it advances the operation phase.
+                if ctx.lease.phase != OpExecPhase::Executing {
+                    return Ok(Confirmed::Superseded);
+                }
+                let mut rollback = self.filters(ctx, OpExecPhase::FencingRollback, true)?;
+                rollback.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
+                if collection
+                    .find_one(rollback)
+                    .session(&mut *session)
+                    .await
+                    .map_err(unavailable)?
+                    .is_none()
+                {
+                    return Ok(Confirmed::Superseded);
+                }
+                renewed.phase = OpExecPhase::FencingRollback;
+            }
+            let outcome = self
+                .write_phase(
+                    ctx,
+                    session,
+                    doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } },
+                )
+                .await?;
+            Ok(match outcome {
+                Confirmed::Applied(()) => Confirmed::Applied(renewed),
+                Confirmed::Replayed(()) => Confirmed::Replayed(renewed),
+                Confirmed::StaleFence => Confirmed::StaleFence,
+                Confirmed::Superseded => Confirmed::Superseded,
+            })
+        }
+    }
 }
 
 pub(super) async fn save_reviewed_retirement(

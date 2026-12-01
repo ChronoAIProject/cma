@@ -1,144 +1,232 @@
-use super::state::{fingerprint, refused, replay_operation, safe_identity, valid_sha256};
-use super::{authority, mutations::validate, MemoryRuntime};
-use crate::wire::{AgentCloseReceipt, FencedReceipt, FencedRequest, ResponseFrame, WireOperation};
-use crate::AgentProcessAction::{Close, Open};
-use crate::{AgentCloseRequest, AgentLaunch};
+use super::state::{runtime_home, safe_identity};
+use super::{MemoryAgent, MemoryRuntime};
+use crate::wire::v4::{
+    AgentProcessPlan, OpenAgentCompletePayload, OpenAgentCompleteReceipt,
+    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, PreparedAgentResources,
+    PurgeAgentSlotPayload, PurgeAgentSlotReceipt, ReopenAgent, Reopened,
+};
+use crate::{AdapterError, AgentSlot, ConversationId};
+use uuid::Uuid;
 
-pub(super) fn authorize_open(
-    runtime: &MemoryRuntime,
-    request: &FencedRequest<AgentLaunch>,
-) -> crate::Result<u64> {
-    let launch = &request.request;
-    let agent = launch.agent_id.as_str();
-    let Some(incarnation) = Open.incarnation(agent, &launch.operation_id) else {
-        return refused(WireOperation::OpenAgent, "operation_request_invalid");
-    };
-    if !valid_sha256(&launch.request_sha256) || request.authority_fence == 0 {
-        return refused(WireOperation::OpenAgent, "operation_request_invalid");
-    }
-    if incarnation == 1 {
-        if request.restart_runtime.is_some() {
-            return refused(
-                WireOperation::OpenAgent,
-                "agent_process_restart_runtime_unexpected",
-            );
-        }
-        return Ok(incarnation);
-    }
-    let Some(writer) = &request.restart_runtime else {
-        return refused(
-            WireOperation::OpenAgent,
-            "agent_process_restart_runtime_missing",
-        );
-    };
-    let ResponseFrame::RuntimeStatus(status) =
-        super::status::inspect(runtime, writer.runtime.clone())?
-    else {
-        return refused(
-            WireOperation::OpenAgent,
-            "agent_process_restart_runtime_changed",
-        );
-    };
-    if status.boot_id != writer.boot_id {
-        return refused(
-            WireOperation::OpenAgent,
-            "agent_process_restart_runtime_changed",
-        );
-    }
-    if runtime.operations.contains_key(&launch.operation_id) {
-        return Ok(incarnation);
-    }
-    let predecessor = Open.operation_id(agent, incarnation - 1);
-    let close = Close.operation_id(agent, incarnation - 1);
-    let previous_open = runtime.operations.get(&predecessor).map(|op| &op.response);
-    let previous_close = runtime.operations.get(&close).map(|op| &op.response);
-    if !matches!(previous_close, Some(ResponseFrame::CloseAgent(_)))
-        || !matches!(previous_open, Some(ResponseFrame::OpenAgent(open)) if open.receipt.cwd == launch.cwd && open.receipt.home == launch.home)
-    {
-        return refused(
-            WireOperation::OpenAgent,
-            "agent_process_predecessor_unclosed",
-        );
-    }
-    if authority::completed_close_fence(runtime, &launch.agent_id, incarnation - 1, &close)
-        .is_none_or(|fence| fence >= request.authority_fence)
-    {
-        return refused(WireOperation::OpenAgent, "mutation_authority_stale");
-    }
-    Ok(incarnation)
+pub(super) fn open(
+    runtime: &mut MemoryRuntime,
+    request: &OpenAgentCompletePayload,
+) -> crate::Result<OpenAgentCompleteReceipt> {
+    super::state::require_credential(runtime)?;
+    validate_launch(&request.launch)?;
+    let resources =
+        super::mutations::plan_resources(runtime, &request.resources, &request.rt_op_id)?;
+    let conversation_id =
+        ConversationId::new(format!("conversation-{}", resources.agent_id.as_str()));
+    super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
+    publish_process(runtime, &request.rt_op_id, &resources, &conversation_id);
+    Ok(OpenAgentCompleteReceipt {
+        rt_op_id: request.rt_op_id.clone(),
+        resources,
+        conversation_id,
+    })
 }
 
-pub(super) fn close_agent(
+pub(super) fn adopt_prepared(
     runtime: &mut MemoryRuntime,
-    request: FencedRequest<AgentCloseRequest>,
-) -> crate::Result<ResponseFrame> {
-    let operation = WireOperation::CloseAgent;
-    let authority_fence = request.authority_fence;
-    let request = request.request;
-    let Some(incarnation) = Close.incarnation(request.agent_id.as_str(), &request.operation_id)
-    else {
-        return refused(operation, "operation_request_invalid");
+    request: &PrepareAgentResourcesPayload,
+) -> crate::Result<PrepareAgentResourcesReceipt> {
+    super::bootstrap::validate_replacement(runtime, &request.credential)?;
+    validate_launch(&request.launch)?;
+    validate_conversation(&request.conversation_id)?;
+    let target = &request.resources.worktree;
+    let mismatch = || {
+        AdapterError::OperationIdentityConflict(
+            "prepared agent resources or conversation differ from the retained identity".into(),
+        )
     };
-    validate(
-        request.has_valid_sha256(),
-        safe_identity(request.agent_id.as_str()),
-        operation,
-    )?;
-    if incarnation > 1 {
-        let open = Open.operation_id(request.agent_id.as_str(), incarnation);
-        if !matches!(
-            runtime.operations.get(&open).map(|op| &op.response),
-            Some(ResponseFrame::OpenAgent(_))
-        ) {
-            return refused(operation, "agent_process_incarnation_unknown");
+    let stored = runtime
+        .worktrees
+        .get(&(target.workspace.clone(), target.name.clone()))
+        .ok_or_else(mismatch)?;
+    let worktree_operation =
+        super::super::agent_resources::worktree_branch_operation(&target.name, &stored.branch)
+            .ok_or_else(mismatch)?;
+    let resources =
+        super::mutations::expected_resources(runtime, &request.resources, worktree_operation)?;
+    if !runtime.installation_ready
+        || stored != &resources
+        || !runtime.homes.contains_key(&resources.agent_id)
+        || runtime.restored_conversations.get(&resources.agent_id) != Some(&request.conversation_id)
+    {
+        return Err(mismatch());
+    }
+    super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
+    let output_stream_id = if let Some(agent) = runtime
+        .agents
+        .get(&resources.agent_id)
+        .filter(|agent| agent.running)
+    {
+        agent.output_stream_id
+    } else {
+        publish_process(
+            runtime,
+            &request.rt_op_id,
+            &resources,
+            &request.conversation_id,
+        )
+    };
+    super::bootstrap::publish_credential(runtime, &request.credential);
+    Ok(PrepareAgentResourcesReceipt {
+        rt_op_id: request.rt_op_id.clone(),
+        resources,
+        conversation_id: request.conversation_id.clone(),
+        output_stream_id,
+    })
+}
+
+pub(super) fn reopen(
+    runtime: &mut MemoryRuntime,
+    rt_op_id: &str,
+    agent: &ReopenAgent,
+) -> crate::Result<Reopened> {
+    super::state::require_credential(runtime)?;
+    validate_launch(&agent.launch)?;
+    validate_conversation(&agent.conversation_id)?;
+    let resource = runtime.worktrees.values().find(|resource| {
+        resource.agent_id == agent.agent_id
+            && resource.worktree_path == agent.cwd
+            && resource.home == agent.home
+    });
+    let Some(resource) = resource.cloned() else {
+        return Err(AdapterError::Rejected(
+            "retained agent paths do not match".into(),
+        ));
+    };
+    if !runtime.homes.contains_key(&agent.agent_id)
+        || runtime.restored_conversations.get(&agent.agent_id) != Some(&agent.conversation_id)
+    {
+        return Err(AdapterError::Rejected(
+            "retained agent conversation does not match".into(),
+        ));
+    }
+    if runtime
+        .agents
+        .get(&agent.agent_id)
+        .is_some_and(|agent| agent.running)
+    {
+        return Err(AdapterError::OperationIdentityConflict(
+            "agent slot is already live".into(),
+        ));
+    }
+    publish_process(runtime, rt_op_id, &resource, &agent.conversation_id);
+    Ok(Reopened {
+        agent_id: agent.agent_id.clone(),
+        conversation_id: agent.conversation_id.clone(),
+    })
+}
+
+fn publish_process(
+    runtime: &mut MemoryRuntime,
+    rt_op_id: &str,
+    resources: &PreparedAgentResources,
+    conversation: &ConversationId,
+) -> Uuid {
+    let stream_name = format!(
+        "{}\0{}\0{}",
+        runtime.boot_id,
+        rt_op_id,
+        resources.agent_id.as_str()
+    );
+    let output_stream_id = Uuid::new_v5(&Uuid::NAMESPACE_OID, stream_name.as_bytes());
+    runtime
+        .restored_conversations
+        .insert(resources.agent_id.clone(), conversation.clone());
+    runtime.agents.insert(
+        resources.agent_id.clone(),
+        MemoryAgent {
+            conversation_id: conversation.clone(),
+            output_stream_id,
+            running: true,
+            connection_fence: 0,
+            updates: tokio::sync::mpsc::channel(1).0,
+        },
+    );
+    output_stream_id
+}
+
+pub(super) fn purge_request(
+    runtime: &mut MemoryRuntime,
+    request: &PurgeAgentSlotPayload,
+) -> crate::Result<PurgeAgentSlotReceipt> {
+    if !safe_identity(request.slot.as_str()) {
+        return Err(AdapterError::Rejected("invalid agent slot".into()));
+    }
+    if let Some(worktree) = &request.worktree {
+        if !safe_identity(&worktree.workspace) || !safe_identity(&worktree.name) {
+            return Err(AdapterError::Rejected(
+                "invalid agent worktree target".into(),
+            ));
         }
-    }
-    let payload = fingerprint(&request)?;
-    authority::admit(
-        runtime,
-        authority::ResourceKey::AgentProcess(request.agent_id.clone(), incarnation),
-        authority::Disposition::Absent,
-        authority_fence,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )?;
-    if let Some(response) = replay_operation(
-        runtime,
-        &request.operation_id,
-        &request.request_sha256,
-        &payload,
-        operation,
-    )? {
-        let ResponseFrame::CloseAgent(mut response) = response else {
-            return refused(operation, "operation_replay_mismatch");
-        };
-        response.authority_fence = authority_fence;
-        return Ok(ResponseFrame::CloseAgent(response));
-    }
-    if let Some(agent) = runtime.agents.get_mut(&request.agent_id) {
-        if agent.running
-            && Open.incarnation(request.agent_id.as_str(), &agent.launch.operation_id)
-                != Some(incarnation)
+        if runtime
+            .worktrees
+            .get(&(worktree.workspace.clone(), worktree.name.clone()))
+            .is_some_and(|resource| resource.agent_id != request.slot)
         {
-            return refused(operation, "agent_process_incarnation_changed");
+            return Err(AdapterError::OperationIdentityConflict(
+                "agent worktree belongs to another slot".into(),
+            ));
         }
+    }
+    purge(runtime, &request.slot);
+    Ok(PurgeAgentSlotReceipt {
+        rt_op_id: request.rt_op_id.clone(),
+        slot: request.slot.clone(),
+    })
+}
+
+pub(super) fn purge(runtime: &mut MemoryRuntime, slot: &AgentSlot) {
+    runtime.agents.remove(slot);
+    runtime
+        .worktrees
+        .retain(|_, resource| &resource.agent_id != slot);
+    runtime.homes.remove(slot);
+    runtime.restored_conversations.remove(slot);
+    runtime.purged_slots.insert(slot.clone());
+}
+
+pub(super) fn validate_launch(launch: &AgentProcessPlan) -> crate::Result<()> {
+    if launch.program.trim().is_empty()
+        || launch.program.contains('\0')
+        || launch.args.iter().any(|arg| arg.contains('\0'))
+        || launch.env.iter().any(|(name, value)| {
+            name.is_empty() || name.contains(['=', '\0']) || value.contains('\0')
+        })
+    {
+        return Err(AdapterError::Rejected("invalid agent process plan".into()));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_conversation(conversation: &ConversationId) -> crate::Result<()> {
+    let id: &str = conversation.0.as_ref();
+    if id.is_empty() || id.len() > 512 || id.trim() != id || id.chars().any(char::is_control) {
+        return Err(AdapterError::Rejected(
+            "invalid agent conversation identity".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn expected_home(runtime: &MemoryRuntime, slot: &AgentSlot) -> String {
+    format!(
+        "{}/.cma/agents/{}/home",
+        runtime_home(runtime),
+        slot.as_str()
+    )
+}
+
+pub(super) fn stop(runtime: &mut MemoryRuntime, slot: &AgentSlot) -> crate::Result<()> {
+    if !safe_identity(slot.as_str()) {
+        return Err(AdapterError::Rejected("invalid agent slot".into()));
+    }
+    if let Some(agent) = runtime.agents.get_mut(slot) {
         agent.running = false;
     }
-    let response = ResponseFrame::CloseAgent(FencedReceipt::new(
-        authority_fence,
-        AgentCloseReceipt {
-            operation_id: request.operation_id.clone(),
-            request_sha256: request.request_sha256.clone(),
-            agent_id: request.agent_id,
-        },
-    ));
-    super::mutations::finish(
-        runtime,
-        request.operation_id,
-        request.request_sha256,
-        payload,
-        response,
-    )
+    Ok(())
 }

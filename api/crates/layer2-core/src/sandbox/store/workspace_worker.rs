@@ -1,8 +1,47 @@
 use async_trait::async_trait;
 
+use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
+use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus};
 
-use super::{Sandbox, SandboxStoreError, Workspace};
+use super::{Agent, Sandbox, SandboxStoreError, Workspace};
+
+pub type WorkspaceDueKey = (String, WorkspaceId);
+
+impl Workspace {
+    /// Allow the declared profile child to initialize once its parent has a bound runtime.
+    pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
+        let bootstrapping = match (&parent.status, &parent.origin) {
+            (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
+                parent.accepts_lifecycle_bootstrap(operation_id)
+            }
+            (SandboxStatus::Installing, _) => true,
+            _ => false,
+        };
+        bootstrapping
+            && self.status == WorkspaceStatus::Preparing
+            && self.sandbox_id == parent.id
+            && self.owner == parent.owner
+            && matches!(self.origin, WorkspaceOrigin::SandboxProfile { .. })
+            && self.origin_matches_sandbox_profile(parent)
+            && parent.credential.delivered
+            && parent
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.receipt.is_some() && !home.released)
+            && parent.runtime.as_ref().is_some_and(|binding| {
+                let generation = parent.lifecycle.runtime_generation_high_water;
+                generation > 0
+                    && binding.provision_generation == Some(generation)
+                    && binding
+                        .boot_id
+                        .as_ref()
+                        .is_some_and(|boot| !boot.is_empty())
+            })
+    }
+}
 
 /// Exact receipts for a Workspace whose preparation completed before admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +53,124 @@ pub struct WorkspacePreparationCompletion {
 /// Durable workspace lifecycle discovery and lease fencing.
 #[async_trait]
 pub trait WorkspaceWorkerStore: Send + Sync {
+    /// Read current custody and the fence that originally admitted the operation.
+    async fn workspace_operation(
+        &self,
+        _workspace: &Workspace,
+    ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace operation custody is unavailable",
+        ))
+    }
+
+    /// Convert an in-flight removal when the persisted parent proves it is offline.
+    async fn settle_offline_workspace_work(
+        &self,
+        _workspace: &Workspace,
+        _at: String,
+    ) -> Result<bool, SandboxStoreError> {
+        Ok(false)
+    }
+
+    /// Read the agents named by the admitted Workspace removal.
+    async fn workspace_removal_agents(
+        &self,
+        _claimed: &Workspace,
+    ) -> Result<Vec<Agent>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace removal victim inventory is unavailable",
+        ))
+    }
+
+    /// Fence normal completion after the original operation budget expires.
+    async fn fence_expired_workspace_effect(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace rollback is unavailable",
+        ))
+    }
+
+    /// Bind the first effect to one parent incarnation across worker takeovers.
+    async fn pin_workspace_effect_target(
+        &self,
+        _claimed: &Workspace,
+        _lease: &ActiveOpLease,
+        _parent: &Sandbox,
+        _removal_agents: &[Agent],
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace effect target custody is unavailable",
+        ))
+    }
+
+    /// Publish a verified initialization and its event under the same operation.
+    async fn publish_workspace_initialization(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _initialized: Workspace,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace initialization publication is unavailable",
+        ))
+    }
+
+    /// Publish failed initialization after the admitted effect has been cleared.
+    async fn publish_workspace_initialization_discard(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace discard publication is unavailable",
+        ))
+    }
+
+    /// Publish completion after the runtime confirms the requested removal.
+    async fn publish_workspace_removal(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace removal publication is unavailable",
+        ))
+    }
+
+    /// Carry the due record through claim so stale selections cannot claim a successor.
+    async fn due_workspace_work_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _now: &str,
+        _after: Option<&ScopedCursor<WorkspaceDueKey>>,
+        _limit: u16,
+    ) -> Result<DuePage<Workspace, WorkspaceDueKey>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped Workspace discovery is unavailable",
+        ))
+    }
+
+    async fn claim_workspace_work_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _candidate: &ScopedCandidate<Workspace>,
+        _now: String,
+        _lease_expires_at: String,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped Workspace claims are unavailable",
+        ))
+    }
+
     /// Carry the persistence adapter's publication context into dependent stores.
     /// The captured claim and monotonic validity remain in WorkAuthority.
     async fn scope_workspace_publication<'a>(
@@ -62,5 +219,103 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         _requested_until: &str,
     ) -> Result<Option<super::WorkLeaseGrant>, SandboxStoreError> {
         Err(SandboxStoreError::Conflict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
+    };
+    use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
+    use crate::sandbox::{SandboxHome, WorkspaceSource, WorkspaceWorkState, WorkspaceWorkStep};
+    use crate::WorkspaceProfileId;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    #[test]
+    fn provisioning_profile_workspace_requires_its_declared_slot_and_bound_runtime() {
+        let mut parent = sandbox();
+        parent.status = SandboxStatus::Provisioning;
+        parent.origin = SandboxOrigin::Lifecycle {
+            operation_id: "create-fixture".into(),
+        };
+        let profile = WorkspaceProfileRef {
+            id: WorkspaceProfileId("wkp_provisioning".into()),
+            revision: 1,
+        };
+        parent
+            .profile
+            .content
+            .workspace_profiles
+            .push(profile.clone());
+        let mut workspace = Workspace {
+            id: WorkspaceId("wks_provisioning".into()),
+            sandbox_id: parent.id.clone(),
+            owner: parent.owner.clone(),
+            origin: WorkspaceOrigin::SandboxProfile { index: 0 },
+            profile: WorkspaceProfileSnapshot {
+                id: profile.id,
+                revision: profile.revision,
+                digest: "a".repeat(64),
+                content: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory {
+                        name: "project".into(),
+                    },
+                    name: "project".into(),
+                    setup_commands: Vec::new(),
+                    agent_profiles: Vec::new(),
+                },
+            },
+            name: "project".into(),
+            path: "/home/cma/project".into(),
+            source: WorkspaceSource::Empty,
+            resolved_commit: None,
+            status: WorkspaceStatus::Preparing,
+            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            next_worktree_number: 1,
+            created_at: NOW.into(),
+            ready_at: None,
+            failed: None,
+            removed_at: None,
+            revision: 1,
+        };
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+
+        let mut home = SandboxHome::reserve(
+            &parent.id,
+            HomeVolumePolicy {
+                mode: Default::default(),
+                storage_class: "fixture-storage".into(),
+                capacity_gib: 64,
+                template_name: "fixture".into(),
+                template_generation: "fixture-generation".into(),
+            },
+        )
+        .unwrap();
+        home.bind(HomeVolumeReceipt {
+            native_authority: None,
+            volume_id: home.request.volume_id.clone(),
+            request_sha256: home.request.computed_sha256(),
+            storage_reference: "fixture-reference".into(),
+            storage_generation: "fixture-generation".into(),
+        })
+        .unwrap();
+        parent.lifecycle.home = Some(Box::new(home));
+        parent.lifecycle.runtime_generation_high_water = 1;
+        let binding = parent.runtime.as_mut().unwrap();
+        binding.provision_generation = Some(1);
+        binding.boot_id = Some("b".repeat(32));
+        assert!(workspace.profile_bootstrap_is_ready(&parent));
+        parent.credential.delivered = false;
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+        parent.credential.delivered = true;
+        parent.lifecycle.runtime_generation_high_water = 2;
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+        parent.lifecycle.runtime_generation_high_water = 1;
+        workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+        workspace.origin = WorkspaceOrigin::Manual;
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
     }
 }

@@ -8,6 +8,7 @@ use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, Respo
 use layer3_adapter::{
     AdapterError, AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation,
 };
+pub(super) use work_retry_policy_tests::assert_standalone_retry_after_lease_expiry;
 
 #[derive(Clone, Copy)]
 enum FailurePoint {

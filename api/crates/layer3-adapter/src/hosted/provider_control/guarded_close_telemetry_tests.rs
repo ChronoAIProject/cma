@@ -1,74 +1,54 @@
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use crate::agent_sandbox::PodBinding;
-use crate::wire::{
-    AgentCloseReceipt, AgentProcessCloseProof, FencedReceipt, FencedRequest, WireFailure,
-    WireOperation,
+use http::StatusCode;
+use tokio::io::AsyncWriteExt;
+
+use super::super::super::tests::{json_response, listener, read_request};
+use super::super::{ProviderHostedControlTransport, SandboxClient};
+use super::{decode_guarded_mutation, sha256, FencedReceipt, MutationRefusal, RuntimeEndpoint};
+use crate::owner_protocol::{
+    scope, test_support::TestAuthority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
+    OwnershipFailureReason, OwnershipPhase, TransportAuthority, OWNER_PROTOCOL_VERSION,
+    RECEIVER_LEASE_MS,
 };
-use crate::{
-    AgentCloseRequest, AgentRestartRuntime, AgentSlot, RuntimeHandle, RuntimeStatusRequest,
-};
+use crate::wire::v4::{Reopened, RestartAgentReceipt};
 
-use super::super::decode_native_control_reply;
-use super::{sha256, RequestFrame, ResponseFrame, RuntimeEndpoint};
+const OPERATION: &str = "restart_agent";
+const RT_OP_ID: &str = "synthetic-derived-restart";
+const REQUEST_FENCE: u64 = 10;
+const CONVERSATION: &str = "synthetic-conversation";
+const NONCE: &str = "e8b3d674-2ef7-4f0e-87f0-772e9a7580a5";
 
-const AGENT: &str = "agt_fixture";
-const SANDBOX: &str = "sbx_fixture";
-const BOOT: &str = "fixture-boot";
-const POD: &str = "fixture-pod";
-const CLOSE_ID: &str = "agent:agt_fixture:close:v1";
-const TOKEN: &str = "fixture-control-token";
-const DETAIL: &str = "fixture-private-detail";
-
-fn close() -> AgentCloseRequest {
-    AgentCloseRequest::new(CLOSE_ID, AgentSlot::new(AGENT))
-}
-
-fn guarded() -> RequestFrame {
-    RequestFrame::CloseConfirmedAgentOpen(FencedRequest::new(
-        10,
-        AgentProcessCloseProof {
-            runtime: AgentRestartRuntime {
-                runtime: RuntimeStatusRequest {
-                    sandbox_id: SANDBOX.into(),
-                    generation: 3,
-                    home_identity: "fixture-home".into(),
-                },
-                boot_id: BOOT.into(),
-            },
-            close: close(),
-            open_request_sha256: "a".repeat(64),
-            worktree_path: "/home/cma/fixture".into(),
-        },
-    ))
-}
-
-fn receipt(fence: u64) -> FencedReceipt<AgentCloseReceipt> {
+fn receipt(fence: u64) -> FencedReceipt<RestartAgentReceipt> {
     FencedReceipt::new(
         fence,
-        AgentCloseReceipt {
-            operation_id: CLOSE_ID.into(),
-            request_sha256: close().request_sha256,
-            agent_id: AgentSlot::new(AGENT),
+        RestartAgentReceipt {
+            rt_op_id: RT_OP_ID.into(),
+            reopened: Reopened {
+                agent_id: crate::AgentSlot::new("synthetic-agent"),
+                conversation_id: CONVERSATION.into(),
+            },
         },
     )
 }
 
-fn failure(operation: WireOperation, code: &str, retryable: bool) -> ResponseFrame {
-    ResponseFrame::Failure(WireFailure {
-        operation,
-        code: code.into(),
-        detail: format!("{DETAIL} {TOKEN}"),
-        retryable,
-    })
+fn validate(candidate: &RestartAgentReceipt) -> crate::Result<()> {
+    if *candidate == receipt(REQUEST_FENCE).receipt {
+        Ok(())
+    } else {
+        Err(crate::AdapterError::Rejected(
+            "wrong restart identity".into(),
+        ))
+    }
 }
 
 struct LogWriter(Arc<Mutex<Vec<u8>>>);
 
 impl Write for LogWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().write(bytes)
+        Write::write(&mut *self.0.lock().unwrap(), bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -76,131 +56,347 @@ impl Write for LogWriter {
     }
 }
 
-fn capture(
-    request: &RequestFrame,
-    status: http::StatusCode,
-    response: &ResponseFrame,
-) -> (crate::Result<ResponseFrame>, String) {
+type Reply = crate::Result<Result<FencedReceipt<RestartAgentReceipt>, MutationRefusal>>;
+
+fn capture(status: StatusCode, body: &impl serde::Serialize) -> (Reply, String) {
     let endpoint = RuntimeEndpoint::parse("http://localhost", "localhost")
         .unwrap()
         .with_native_binding(
-            RuntimeHandle("fixture-handle".into()),
-            PodBinding {
+            crate::RuntimeHandle("fixture-handle".into()),
+            crate::agent_sandbox::PodBinding {
                 sandbox_name: "fixture-sandbox".into(),
                 sandbox_uid: "fixture-sandbox-uid".into(),
                 pod_name: "fixture-pod-name".into(),
-                pod_uid: POD.into(),
+                pod_uid: "fixture-pod".into(),
                 pod_ip: std::net::Ipv4Addr::LOCALHOST.into(),
                 runtime_container_id: None,
                 runtime_restart_count: None,
             },
-        );
-    let bytes = serde_json::to_vec(response).unwrap();
+        )
+        .with_native_identity(super::super::super::NativeRuntimeIdentity {
+            epoch: 2,
+            sandbox_id: Some("fixture-sandbox".into()),
+            request_sha256: None,
+        });
+    let bytes = serde_json::to_vec(body).unwrap();
     let output = Arc::new(Mutex::new(Vec::new()));
     let sink = output.clone();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
         .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
         .with_writer(move || LogWriter(sink.clone()))
         .finish();
     let result = tracing::subscriber::with_default(subscriber, || {
-        decode_native_control_reply(&endpoint, request, status, &bytes, TOKEN)
+        decode_guarded_mutation(
+            &endpoint,
+            OPERATION,
+            RT_OP_ID,
+            REQUEST_FENCE,
+            status,
+            &bytes,
+            validate,
+        )
     });
     let log = String::from_utf8(output.lock().unwrap().clone()).unwrap();
     (result, log)
 }
 
-fn assert_correlated_fields(log: &str) {
+fn assert_correlated_fields(log: &str, outcome: &str) {
     assert_eq!(log.lines().count(), 1, "{log}");
     for field in [
-        "guarded Agent Close response".into(),
-        "operation=\"close_confirmed_agent_open\"".into(),
+        "guarded runtime response".into(),
+        "operation=\"restart_agent\"".into(),
         "request_fence=10".into(),
-        "runtime_generation=3".into(),
-        format!("agent_id_sha256={}", sha256(AGENT)),
-        format!("sandbox_id_sha256={}", sha256(SANDBOX)),
-        format!("runtime_boot_id_sha256={}", sha256(BOOT)),
-        format!("close_operation_id_sha256={}", sha256(CLOSE_ID)),
-        format!("close_request_sha256=\"{}\"", close().request_sha256),
-        format!("runtime_pod_uid={POD}"),
+        format!("outcome=\"{outcome}\""),
+        format!("rt_op_id_sha256={}", sha256(RT_OP_ID)),
+        sha256("fixture-sandbox"),
+        "runtime_pod_uid=\"fixture-pod\"".into(),
     ] {
         assert!(log.contains(&field), "missing {field} in {log}");
     }
-    for private in [AGENT, SANDBOX, BOOT, CLOSE_ID, TOKEN, DETAIL] {
+    for private in [RT_OP_ID, CONVERSATION, "synthetic-agent", "fixture-sandbox"] {
         assert!(!log.contains(private), "{log}");
     }
 }
 
 #[test]
 fn matching_guarded_receipt_records_its_fence() {
-    let response = ResponseFrame::CloseConfirmedAgentOpen(receipt(10));
-    let (result, log) = capture(&guarded(), http::StatusCode::OK, &response);
-    assert_eq!(result.unwrap(), response);
-    assert_correlated_fields(&log);
-    assert!(log.contains("response_tag=\"close_confirmed_agent_open\""));
-    assert!(log.contains("receipt_fence=10"));
-    assert!(!log.contains("code="));
+    let expected = receipt(REQUEST_FENCE);
+    let (result, log) = capture(StatusCode::OK, &expected);
+    assert_eq!(result.unwrap().unwrap(), expected);
+    assert_correlated_fields(&log, "acknowledged");
+    assert!(log.contains("response_fence=10"));
 }
 
 #[test]
 fn matching_guarded_failure_records_only_bounded_codes_and_retryability() {
-    for (wire_code, logged_code, retryable) in [
-        (
-            "agent_process_close_unproved",
-            "agent_process_close_unproved",
-            false,
-        ),
-        ("fixture-untrusted-code", "other", true),
-    ] {
-        let response = failure(WireOperation::CloseConfirmedAgentOpen, wire_code, retryable);
-        let (result, log) = capture(&guarded(), http::StatusCode::OK, &response);
-        let sanitized = result.unwrap();
-        assert_eq!(sanitized.failure().unwrap().code, wire_code);
-        assert_eq!(
-            sanitized.failure().unwrap().detail,
-            format!("{DETAIL} [redacted]")
-        );
-        assert_correlated_fields(&log);
-        assert!(log.contains("response_tag=\"failure\""));
-        assert!(log.contains(&format!("code=\"{logged_code}\"")));
-        assert!(log.contains(&format!("retryable={retryable}")));
-        assert!(!log.contains("receipt_fence"));
-        assert!(!log.contains("fixture-untrusted-code"));
-    }
+    let expected = MutationRefusal::StaleFence { current_fence: 11 };
+    let (result, log) = capture(StatusCode::CONFLICT, &expected);
+    assert_eq!(result.unwrap(), Err(expected));
+    assert_correlated_fields(&log, "stale_fence");
+    assert!(log.contains("response_fence=11"));
+    assert!(!log.contains("retryable"));
 }
 
 #[test]
 fn uncorrelated_and_unavailable_replies_do_not_record_a_guarded_decision() {
-    for (response, status) in [
+    let mut wrong_identity = receipt(REQUEST_FENCE);
+    wrong_identity.receipt.rt_op_id = "different-effect".into();
+    for (status, body) in [
+        (StatusCode::OK, serde_json::to_value(receipt(9)).unwrap()),
         (
-            ResponseFrame::CloseConfirmedAgentOpen(receipt(9)),
-            http::StatusCode::OK,
+            StatusCode::OK,
+            serde_json::to_value(wrong_identity).unwrap(),
         ),
         (
-            failure(
-                WireOperation::CloseAgent,
-                "agent_process_close_unproved",
-                false,
-            ),
-            http::StatusCode::OK,
+            StatusCode::CONFLICT,
+            serde_json::json!({"code": "other_operation", "detail": "raw-peer-text"}),
         ),
         (
-            ResponseFrame::CloseConfirmedAgentOpen(receipt(10)),
-            http::StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
+            serde_json::json!({"code": "stale_fence", "current_fence": 10}),
+        ),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::to_value(receipt(10)).unwrap(),
         ),
     ] {
-        let (result, log) = capture(&guarded(), status, &response);
-        assert!(result.is_err());
+        let (result, log) = capture(status, &body);
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            assert!(matches!(result, Err(crate::AdapterError::Unavailable(_))));
+        } else {
+            assert!(matches!(result, Err(crate::AdapterError::Rejected(_))));
+        }
         assert!(log.is_empty(), "{log}");
     }
 }
 
 #[test]
-fn ordinary_close_does_not_record_a_guarded_decision() {
-    let request = RequestFrame::CloseAgent(FencedRequest::new(10, close()));
-    let response = ResponseFrame::CloseAgent(receipt(10));
-    let (result, log) = capture(&request, http::StatusCode::OK, &response);
-    assert_eq!(result.unwrap(), response);
+fn unguarded_response_does_not_record_a_guarded_decision() {
+    let (result, log) = capture(StatusCode::OK, &receipt(REQUEST_FENCE).receipt);
+    assert!(result.is_err());
     assert!(log.is_empty(), "{log}");
+}
+
+async fn accept(
+    server: &tokio::net::TcpListener,
+    expected_path: &str,
+) -> (tokio::net::TcpStream, String) {
+    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), server.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let request = String::from_utf8(read_request(&mut socket).await).unwrap();
+    assert!(request.starts_with(&format!("POST {expected_path} HTTP/1.1")));
+    (socket, request)
+}
+
+fn payload(request: &str) -> &str {
+    request.split_once("\r\n\r\n").unwrap().1
+}
+
+fn transport(address: std::net::SocketAddr) -> (ProviderHostedControlTransport, RuntimeEndpoint) {
+    let endpoint =
+        RuntimeEndpoint::parse("http://fixture.invalid", &format!("http://{address}")).unwrap();
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        "http://fixture.invalid",
+        "synthetic-provider-key",
+    ))
+    .unwrap();
+    (transport, endpoint)
+}
+
+async fn challenge(listener: &tokio::net::TcpListener, authority: &TestAuthority) {
+    let (mut socket, request) = accept(
+        listener,
+        "/runtime/agents/agent-1/manager-ownership/challenge",
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<crate::owner_protocol::TransportOwner>(payload(&request)).unwrap(),
+        authority.owner()
+    );
+    socket
+        .write_all(&json_response(&OwnerChallenge {
+            protocol: OWNER_PROTOCOL_VERSION,
+            nonce: NONCE.into(),
+            valid_for_ms: RECEIVER_LEASE_MS,
+        }))
+        .await
+        .unwrap();
+}
+
+async fn confirm(
+    listener: &tokio::net::TcpListener,
+    authority: &TestAuthority,
+) -> tokio::net::TcpStream {
+    let (socket, request) = accept(
+        listener,
+        "/runtime/agents/agent-1/manager-ownership/confirm",
+    )
+    .await;
+    let confirmation: OwnerConfirmation = serde_json::from_str(payload(&request)).unwrap();
+    assert_eq!(confirmation.owner, authority.owner());
+    assert_eq!(confirmation.nonce, NONCE);
+    assert_eq!(&*authority.events.lock().unwrap(), &["renew"]);
+    socket
+}
+
+async fn quiet(listener: &tokio::net::TcpListener) {
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn tagged_control_rejects_a_different_agent_before_negotiation() {
+    let listener = listener().await;
+    let (transport, endpoint) = transport(listener.local_addr().unwrap());
+    let authority = TestAuthority::new(12);
+    let request = super::super::RequestFrame::Browser(crate::BrowserRequest {
+        sandbox_id: "synthetic-home".into(),
+        runtime_generation: 1,
+        boot_id: "a".repeat(32),
+        agent_id: crate::AgentSlot::new("different-agent"),
+        operation: crate::BrowserOperation::Status,
+        observer: None,
+        context_id: None,
+    });
+    assert!(matches!(
+        scope(authority.clone(), transport.control(&endpoint, &request)).await,
+        Err(crate::AdapterError::AccessRevoked)
+    ));
+    assert!(authority.receivers.lock().unwrap().is_empty());
+    assert!(authority.is_current());
+    quiet(&listener).await;
+}
+
+#[tokio::test]
+async fn v4_receiver_requires_post_challenge_confirmation_after_transfer() {
+    for loses_proof in [true, false] {
+        let listener = listener().await;
+        let (transport, endpoint) = transport(listener.local_addr().unwrap());
+        let expected_authority = TestAuthority::new(12);
+        let authority = expected_authority.clone();
+        let server = tokio::spawn(async move {
+            // The successor already has an epoch. A cached pre-challenge proof is insufficient.
+            authority
+                .fail_renewal
+                .store(loses_proof, std::sync::atomic::Ordering::SeqCst);
+            challenge(&listener, &authority).await;
+            if !loses_proof {
+                // The receiver may have installed the lease before losing this acknowledgement.
+                drop(confirm(&listener, &authority).await);
+            }
+            quiet(&listener).await;
+        });
+        let result = scope(
+            expected_authority.clone(),
+            transport.receiver_lease(&endpoint),
+        )
+        .await;
+        assert!(result.is_err());
+        server.await.unwrap();
+        assert!(!expected_authority.is_current());
+        assert!(expected_authority
+            .confirmed_bindings
+            .lock()
+            .unwrap()
+            .is_empty());
+        let failure = expected_authority.failure.get().unwrap();
+        let expected = if loses_proof {
+            (OwnershipPhase::Renew, OwnershipFailureReason::AuthorityLost)
+        } else {
+            (
+                OwnershipPhase::Confirm,
+                OwnershipFailureReason::TransportUnavailable,
+            )
+        };
+        assert_eq!((failure.phase, failure.reason), expected);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_confirmation_revokes_uncertain_receiver_custody() {
+    let listener = listener().await;
+    let (transport, endpoint) = transport(listener.local_addr().unwrap());
+    let authority = TestAuthority::new(12);
+    let (sent, observed) = tokio::sync::oneshot::channel();
+    let server_authority = authority.clone();
+    let server = tokio::spawn(async move {
+        challenge(&listener, &server_authority).await;
+        let mut reply = confirm(&listener, &server_authority).await;
+        sent.send(()).unwrap();
+        let mut byte = [0];
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::io::AsyncReadExt::read(&mut reply, &mut byte),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result, 0);
+        quiet(&listener).await;
+    });
+    tokio::select! {
+        _ = scope(authority.clone(), transport.receiver_lease(&endpoint)) => {
+            panic!("confirm published a lease without a reply");
+        }
+        result = observed => result.unwrap(),
+    }
+    assert!(!authority.is_current());
+    assert!(authority.confirmed_bindings.lock().unwrap().is_empty());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn v4_old_epoch_refuses_queued_control_without_legacy_retry() {
+    let listener = listener().await;
+    let (transport, endpoint) = transport(listener.local_addr().unwrap());
+    let old = TestAuthority::new(12);
+    let successor = TestAuthority::new(13);
+    let server_old = old.clone();
+    let server_successor = successor.clone();
+    let server = tokio::spawn(async move {
+        for authority in [server_old, server_successor] {
+            challenge(&listener, &authority).await;
+            confirm(&listener, &authority)
+                .await
+                .write_all(&json_response(&OwnerAcknowledgement {
+                    owner: authority.owner(),
+                    protocol: OWNER_PROTOCOL_VERSION,
+                }))
+                .await
+                .unwrap();
+        }
+        quiet(&listener).await;
+    });
+    let lease = scope(old.clone(), transport.receiver_lease(&endpoint))
+        .await
+        .unwrap()
+        .unwrap();
+    let current = scope(successor.clone(), transport.receiver_lease(&endpoint))
+        .await
+        .unwrap()
+        .unwrap();
+
+    // A queued exchange cannot borrow the new scope or keep using the old lease.
+    old.revoke();
+    for authority in [old, successor] {
+        let result = scope(
+            authority,
+            transport.exchange_on_receiver(&endpoint, Some(&lease), None, || async {
+                panic!("stale receiver reached the mutation exchange")
+            }),
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err::<(), _>(crate::AdapterError::Rejected(_))
+        ));
+    }
+    server.await.unwrap();
+    drop(current);
 }

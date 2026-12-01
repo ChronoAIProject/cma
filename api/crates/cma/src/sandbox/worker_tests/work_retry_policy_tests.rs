@@ -1,5 +1,154 @@
 use super::*;
 
+use crate::sandbox::worker::execution::{CreatePath, SandboxOperationEffects};
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, ExecError, OperationContext, Outcome, PhaseBError, QuiescenceProof, RollbackCause,
+    TimeoutPersistence,
+};
+use crate::store::MongoSandboxStore;
+use layer2_core::operation_keys::DerivedOpKey;
+
+pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_lease_expiry() {
+    use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
+    use mongodb::bson::doc;
+
+    let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", LeaseTiming::ActiveBudget).await;
+    let admitted = &fixture.ctx;
+    let phases = fixture.store.sandbox_phases("reviving");
+    let due_at_ms = admitted.lease.lease_until_ms + 100;
+    let shard = layer2_core::sandbox_shard_id(admitted.resource_id());
+    assert_eq!(
+        phases
+            .mark_fencing_rollback(admitted, Some(RollbackCause::Deadline))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    assert_eq!(
+        phases.schedule_retry(admitted, due_at_ms).await.unwrap(),
+        Confirmed::Applied(())
+    );
+    assert!(fixture
+        .store
+        .read_admitted_sandbox_operation(&admitted.sandbox_id, shard)
+        .await
+        .unwrap()
+        .is_none());
+    let now_ms = phases.server_time_ms().await.unwrap();
+    let remaining_ms = u64::try_from(due_at_ms.saturating_sub(now_ms).max(0)).unwrap();
+    tokio::time::sleep(Duration::from_millis(remaining_ms + 20)).await;
+
+    let expired = fixture
+        .store
+        .read_admitted_sandbox_operation(&admitted.sandbox_id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(expired.attempt, 1);
+    assert_eq!(expired.lease, admitted.lease);
+    let Confirmed::Applied(resumed) = phases
+        .claim_expired_operation(&expired, &admitted.lease.owner_member, admitted.owner_epoch)
+        .await
+        .unwrap()
+    else {
+        panic!("the standalone member did not recover its due operation");
+    };
+    assert_eq!(resumed.lease.op_fence, expired.lease.op_fence + 1);
+    assert_eq!(resumed.lease.op_id, admitted.lease.op_id);
+    assert_eq!(resumed.owner_epoch, admitted.owner_epoch);
+    assert_eq!(resumed.lease.deadline_at_ms, admitted.lease.deadline_at_ms);
+    assert_eq!(resumed.keys(), admitted.keys());
+    let worker = fixture.worker().await;
+    let effects = RetryRevive {
+        store: &fixture.store,
+        action: admitted.keys().supervisor_operation_key("revive"),
+    };
+    assert_eq!(
+        worker
+            .execute_admitted(&fixture.store, &expired, &effects)
+            .await
+            .unwrap(),
+        Outcome::StaleFence
+    );
+    assert_eq!(
+        worker
+            .execute_admitted(&fixture.store, &resumed, &effects)
+            .await
+            .unwrap(),
+        Outcome::Published
+    );
+    let row = fixture
+        .rows
+        .find_one(doc! { "_id": admitted.resource_id() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("status").unwrap(), "active");
+    assert_eq!(row.get_str("op_committed_phase").unwrap(), "executing");
+    fixture.drop_database().await;
+}
+
+struct RetryRevive<'a> {
+    store: &'a MongoSandboxStore,
+    action: DerivedOpKey,
+}
+
+#[async_trait::async_trait]
+impl SandboxOperationEffects for RetryRevive<'_> {
+    type Receipt = DerivedOpKey;
+
+    async fn create(
+        &self,
+        _: &OperationContext,
+        _: CreatePath,
+    ) -> Result<Self::Receipt, PhaseBError> {
+        panic!("unexpected creation");
+    }
+    async fn pause(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+        panic!("unexpected pause");
+    }
+    async fn revive(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+        assert_eq!(ctx.attempt, 1);
+        let action = ctx.keys().supervisor_operation_key("revive");
+        assert_eq!(action, self.action);
+        Ok(action)
+    }
+    async fn update_image(&self, _: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
+        panic!("unexpected image update");
+    }
+    async fn resume_retirement(
+        &self,
+        _: &OperationContext,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        panic!("unexpected retirement");
+    }
+    async fn fence_and_confirm(
+        &self,
+        _: &OperationContext,
+    ) -> Result<Option<QuiescenceProof>, ExecError> {
+        panic!("retry remains inside the original hard deadline");
+    }
+    async fn commit_phase_c(
+        &self,
+        ctx: &OperationContext,
+        receipt: Self::Receipt,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        assert_eq!(receipt, self.action);
+        self.store
+            .sandbox_phases("reviving")
+            .commit_success_phase(ctx, mongodb::bson::doc! { "$set": { "status": "active" } })
+            .await
+    }
+    async fn commit_phase_r(
+        &self,
+        _: &OperationContext,
+        _: QuiescenceProof,
+        _: RollbackCause,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        panic!("unexpected rollback");
+    }
+}
+
 struct RetryStopper {
     fail: AtomicBool,
     external: bool,

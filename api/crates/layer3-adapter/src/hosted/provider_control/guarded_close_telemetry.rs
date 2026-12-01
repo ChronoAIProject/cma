@@ -1,53 +1,84 @@
-use sha2::{Digest as _, Sha256};
+use http::StatusCode;
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 
-use super::{RequestFrame, ResponseFrame, RuntimeEndpoint};
+use super::RuntimeEndpoint;
+use crate::wire::{v4::MutationRefusal, FencedReceipt};
+use crate::AdapterError;
 
-pub(super) fn record(endpoint: &RuntimeEndpoint, request: &RequestFrame, response: &ResponseFrame) {
-    let (RequestFrame::CloseConfirmedAgentOpen(request), Some((_, pod))) =
-        (request, endpoint.native_binding())
-    else {
-        return;
-    };
+type MutationReply<T> = crate::Result<Result<FencedReceipt<T>, MutationRefusal>>;
 
-    const OPERATION: &str = "close_confirmed_agent_open";
-    let (response_tag, receipt_fence, code, retryable) = match response {
-        ResponseFrame::CloseConfirmedAgentOpen(receipt) => {
-            (OPERATION, Some(receipt.authority_fence), None, None)
+/// Decode after transport admission and validate the receipt before recording
+/// a decision. The caller validates the route-specific identities in the body.
+pub(in crate::hosted) fn decode_guarded_mutation<T: DeserializeOwned>(
+    endpoint: &RuntimeEndpoint,
+    operation: &'static str,
+    rt_op_id: &str,
+    request_fence: u64,
+    status: StatusCode,
+    bytes: &[u8],
+    validate: impl FnOnce(&T) -> crate::Result<()>,
+) -> MutationReply<T> {
+    let invalid = || AdapterError::Rejected("invalid guarded runtime response".into());
+    if status == StatusCode::CONFLICT {
+        let refusal = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        let MutationRefusal::StaleFence { current_fence } = refusal;
+        if current_fence <= request_fence {
+            return Err(invalid());
         }
-        ResponseFrame::Failure(failure) => (
-            "failure",
-            None,
-            Some(match failure.code.as_str() {
-                "agent_process_close_unproved" => "agent_process_close_unproved",
-                "agent_process_close_runtime_changed" => "agent_process_close_runtime_changed",
-                _ => "other",
-            }),
-            Some(failure.retryable),
-        ),
-        _ => return,
-    };
+        record(
+            endpoint,
+            operation,
+            rt_op_id,
+            request_fence,
+            "stale_fence",
+            current_fence,
+        );
+        return Ok(Err(refusal));
+    }
+    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(AdapterError::Unavailable(format!(
+            "guarded runtime request returned {status}"
+        )));
+    }
+    if !status.is_success() {
+        return Err(invalid());
+    }
+    let receipt: FencedReceipt<T> = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if receipt.authority_fence != request_fence {
+        return Err(invalid());
+    }
+    validate(&receipt.receipt)?;
+    record(
+        endpoint,
+        operation,
+        rt_op_id,
+        request_fence,
+        "acknowledged",
+        receipt.authority_fence,
+    );
+    Ok(Ok(receipt))
+}
 
-    let close = &request.request.close;
-    let runtime = &request.request.runtime;
-    // Correlation has checked that the receipt echoes the Close operation ID,
-    // digest, Agent slot and fence. The shared fields identify both frames.
+fn record(
+    endpoint: &RuntimeEndpoint,
+    operation: &'static str,
+    rt_op_id: &str,
+    request_fence: u64,
+    outcome: &'static str,
+    response_fence: u64,
+) {
     tracing::info!(
         parent: None,
-        operation = OPERATION,
-        response_tag,
-        request_fence = request.authority_fence,
-        receipt_fence,
-        code,
-        retryable,
-        close_operation_id_sha256 = %sha256(&close.operation_id),
-        close_request_sha256 = crate::hosted::reply::valid_sha256(&close.request_sha256)
-            .then_some(close.request_sha256.as_str()),
-        sandbox_id_sha256 = %sha256(&runtime.runtime.sandbox_id),
-        agent_id_sha256 = %sha256(close.agent_id.as_str()),
-        runtime_pod_uid = %pod.pod_uid,
-        runtime_boot_id_sha256 = %sha256(&runtime.boot_id),
-        runtime_generation = runtime.runtime.generation,
-        "guarded Agent Close response"
+        operation,
+        outcome,
+        request_fence,
+        response_fence,
+        rt_op_id_sha256 = %sha256(rt_op_id),
+        sandbox_id_sha256 = ?endpoint.native_identity()
+            .and_then(|identity| identity.sandbox_id.as_deref()).map(sha256),
+        runtime_pod_uid = endpoint.native_binding().map(|(_, pod)| pod.pod_uid.as_str()),
+        "guarded runtime response"
     );
 }
 

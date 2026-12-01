@@ -1,20 +1,18 @@
 use std::sync::{Arc, Mutex};
 
+use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
-use super::{HostedAgentOpenSettings, HostedBackend, InMemoryHostedBackend};
+use super::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+    InMemoryHostedBackend,
+};
 use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::{
-    AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame, WireOperation,
-};
+use crate::wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame};
 use crate::{
-    AdapterError, AgentCloseRequest, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
-    AgentOpenRequest, AgentSlot, CheckpointHoldRequest, CheckpointRequest, ConversationChannel,
-    ConversationUpdate, CredentialFrame, InstallRequest, RuntimeCredential, RuntimeHandle,
-    RuntimeOptions, SandboxAdapter, SandboxSpec, WorkspaceReceipt, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource, WorktreeReceipt, WorktreeRef,
-    WorktreeRequest,
+    AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel, ConversationUpdate,
+    RuntimeCredential, RuntimeHandle, RuntimeOptions, SandboxAdapter, SandboxSpec, WorkspaceSource,
 };
 
 #[path = "reconnect_tests.rs"]
@@ -25,109 +23,28 @@ mod tool_confirmation_tests;
 
 #[derive(Clone, Copy)]
 enum Corruption {
-    Credential,
     WorkspacePath,
     WorkspaceCommit,
     SetupHash,
+    Credential,
     WorktreePath,
-    WorktreeRemovalIdentity,
     AgentHomePath,
-    AgentOpenIdentity,
-    AgentCloseIdentity,
-    AgentHomeRemovalIdentity,
+    OpenConversation,
+    StopSlot,
+    PurgeSlot,
     RemovalIdentity,
-    CheckpointReference,
-    HeldCheckpointToken,
     AuthorityFence,
-}
-
-enum RestartReply {
-    Conflict,
-    WrongConversation,
 }
 
 #[derive(Clone, Default)]
 struct CorruptingBackend {
     inner: InMemoryHostedBackend,
     next: Arc<Mutex<Option<Corruption>>>,
-    expected_reconnect: Arc<Mutex<Option<String>>>,
-    opens: Arc<std::sync::atomic::AtomicUsize>,
-    restart_reply: Arc<Mutex<Option<(crate::AgentRestartRuntime, RestartReply)>>>,
+    lost_reply: Arc<Mutex<bool>>,
+    mutations: Arc<Mutex<Vec<HostedMutation>>>,
+    attachments: Arc<Mutex<Vec<(u64, String)>>>,
+    attach_error: Arc<Mutex<Option<AdapterError>>>,
     opened_access: Arc<Mutex<Option<super::HostedAccessToolBinding>>>,
-}
-
-impl CorruptingBackend {
-    fn corrupt_next(&self, corruption: Corruption) {
-        *self.next.lock().expect("corruption lock") = Some(corruption);
-    }
-
-    fn corrupt_response(&self, response: &mut ResponseFrame) {
-        let Some(corruption) = self.next.lock().expect("corruption lock").take() else {
-            return;
-        };
-        if matches!(corruption, Corruption::AuthorityFence) {
-            match response {
-                ResponseFrame::AddWorktree(receipt) => receipt.authority_fence += 1,
-                ResponseFrame::RemoveWorktree(receipt) => receipt.authority_fence += 1,
-                ResponseFrame::MaterializeAgentHome(receipt) => receipt.authority_fence += 1,
-                ResponseFrame::RemoveAgentHome(receipt) => receipt.authority_fence += 1,
-                ResponseFrame::CloseAgent(receipt) => receipt.authority_fence += 1,
-                _ => panic!("authority corruption did not match a fenced runtime response"),
-            }
-            return;
-        }
-        match (corruption, response) {
-            (Corruption::Credential, ResponseFrame::Credential(receipt)) => {
-                receipt.installed = false;
-            }
-            (Corruption::WorkspacePath, ResponseFrame::PrepareWorkspace(receipt)) => {
-                receipt.path.push_str("-renamed");
-            }
-            (Corruption::WorkspaceCommit, ResponseFrame::PrepareWorkspace(receipt)) => {
-                receipt.resolved_commit = "A".repeat(64);
-            }
-            (Corruption::SetupHash, ResponseFrame::WorkspaceSetup(receipt)) => {
-                receipt.commands[0].stdout_sha256 = "A".repeat(64);
-            }
-            (Corruption::WorktreePath, ResponseFrame::AddWorktree(receipt)) => {
-                receipt.receipt.path.push_str("-renamed");
-            }
-            (Corruption::WorktreeRemovalIdentity, ResponseFrame::RemoveWorktree(receipt)) => {
-                receipt.receipt.name.push_str("-other");
-            }
-            (Corruption::AgentHomePath, ResponseFrame::MaterializeAgentHome(receipt)) => {
-                receipt.receipt.path.push_str("-other");
-            }
-            (Corruption::AgentCloseIdentity, ResponseFrame::CloseAgent(receipt)) => {
-                receipt.receipt.agent_id = AgentSlot::new("agent-other");
-            }
-            (Corruption::AgentHomeRemovalIdentity, ResponseFrame::RemoveAgentHome(receipt)) => {
-                receipt.receipt.agent_id = AgentSlot::new("agent-other");
-            }
-            (Corruption::RemovalIdentity, ResponseFrame::RemoveWorkspace(receipt)) => {
-                receipt.workspace_id.push_str("-other");
-            }
-            (Corruption::CheckpointReference, ResponseFrame::Checkpoint(receipt)) => {
-                receipt.object_reference = format!("renamed-{}", receipt.object_reference);
-            }
-            (Corruption::HeldCheckpointToken, ResponseFrame::CheckpointForTeardown(receipt)) => {
-                receipt.writer_resume_token = "f".repeat(64)
-            }
-            (Corruption::AuthorityFence, _) => unreachable!(),
-            _ => panic!("corruption did not match the runtime response"),
-        }
-    }
-
-    fn corrupt_open_receipt(&self, receipt: &mut FencedReceipt<AgentOpenReceipt>) {
-        let Some(corruption) = self.next.lock().expect("corruption lock").take() else {
-            return;
-        };
-        match corruption {
-            Corruption::AgentOpenIdentity => receipt.receipt.cwd.push_str("-other"),
-            Corruption::AuthorityFence => receipt.authority_fence += 1,
-            _ => panic!("corruption did not match the runtime open response"),
-        }
-    }
 }
 
 #[async_trait::async_trait]
@@ -141,54 +58,82 @@ impl HostedBackend for CorruptingBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> crate::Result<ResponseFrame> {
-        let mut response = self.inner.exchange(handle, request).await?;
-        self.corrupt_response(&mut response);
-        Ok(response)
+        self.inner.exchange(handle, request).await
     }
 
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        request: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        use HostedMutationReceipt as Reply;
+        self.mutations.lock().unwrap().push(request.clone());
+        let mut receipt = self.inner.exchange_mutation(handle, request).await?;
+        if std::mem::take(&mut *self.lost_reply.lock().unwrap()) {
+            return Err(AdapterError::Unavailable("runtime reply lost".into()));
+        }
+        if let Some(corruption) = self.next.lock().unwrap().take() {
+            match (corruption, &mut receipt) {
+                (Corruption::WorkspacePath, Reply::Bootstrap(reply)) => {
+                    reply.receipt.default_workspace.path.push_str("-other");
+                }
+                (Corruption::WorkspaceCommit, Reply::InitializeWorkspace(reply)) => {
+                    reply.receipt.workspace.resolved_commit = "A".repeat(64);
+                }
+                (Corruption::SetupHash, Reply::InitializeWorkspace(reply)) => {
+                    reply.receipt.setup_commands[0].stdout_sha256 = "A".repeat(64);
+                }
+                (Corruption::Credential, Reply::RotateCredential(reply)) => {
+                    reply.receipt.installed = false;
+                }
+                (Corruption::WorktreePath, Reply::OpenComplete(reply)) => {
+                    reply.receipt.resources.worktree_path.push_str("-other");
+                }
+                (Corruption::AgentHomePath, Reply::OpenComplete(reply)) => {
+                    reply.receipt.resources.home.push_str("-other");
+                }
+                (Corruption::OpenConversation, Reply::OpenComplete(reply)) => {
+                    reply.receipt.conversation_id = crate::ConversationId::new("\ninvalid");
+                }
+                (Corruption::StopSlot, Reply::Stop(reply)) => {
+                    reply.receipt.slot = AgentSlot::new("other");
+                }
+                (Corruption::PurgeSlot, Reply::PurgeSlot(reply)) => {
+                    reply.receipt.slot = AgentSlot::new("other");
+                }
+                (Corruption::RemovalIdentity, Reply::RemoveWorkspace(reply)) => {
+                    reply.receipt.workspace_id.push_str("-other");
+                }
+                (Corruption::AuthorityFence, Reply::OpenComplete(reply)) => {
+                    reply.authority_fence += 1;
+                }
+                _ => panic!("corruption did not match runtime mutation"),
+            }
+        }
+        Ok(receipt)
+    }
+
+    async fn attach_agent(
+        &self,
+        handle: &RuntimeHandle,
+        slot: &AgentSlot,
+        fence: u64,
+        conversation: &str,
+        cwd: &str,
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if let Some((expected, reply)) = self.restart_reply.lock().unwrap().take() {
-            assert_eq!(launch.restart_runtime.as_ref(), Some(&expected));
-            return match reply {
-                RestartReply::Conflict => Err(AdapterError::OperationIdentityConflict(
-                    "restart fixture conflict".into(),
-                )),
-                RestartReply::WrongConversation => {
-                    let wrong = Some("another-conversation".into());
-                    let channel = ConversationChannel {
-                        input: crate::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
-                        conversation_id: wrong.clone(),
-                    };
-                    let receipt = AgentOpenReceipt {
-                        operation_id: launch.request.operation_id,
-                        request_sha256: launch.request.request_sha256,
-                        agent_id: launch.request.agent_id,
-                        cwd: launch.request.cwd,
-                        home: launch.request.home,
-                        conversation_id: wrong,
-                    };
-                    Ok((channel, FencedReceipt::new(launch.authority_fence, receipt)))
-                }
-            };
-        }
+    ) -> crate::Result<ConversationChannel> {
+        self.attachments
+            .lock()
+            .unwrap()
+            .push((fence, conversation.into()));
         *self.opened_access.lock().unwrap() = settings.access_tool.clone();
-        if let Some(expected) = self.expected_reconnect.lock().unwrap().as_deref() {
-            assert_eq!(resume_conversation.as_deref(), Some(expected));
+        if let Some(error) = self.attach_error.lock().unwrap().take() {
+            return Err(error);
         }
-        let (channel, mut receipt) = self
-            .inner
-            .open_agent(handle, launch, resume_conversation, settings, updates)
-            .await?;
-        self.corrupt_open_receipt(&mut receipt);
-        Ok((channel, receipt))
+        self.inner
+            .attach_agent(handle, slot, fence, conversation, cwd, settings, updates)
+            .await
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> crate::Result<()> {
@@ -204,538 +149,283 @@ fn unavailable<T>(result: crate::Result<T>) {
     assert!(matches!(result, Err(AdapterError::Unavailable(_))));
 }
 
-async fn ready_runtime(
-    adapter: &CodexAdapter,
-    sandbox_id: &str,
-    workspace: &str,
-) -> (RuntimeHandle, WorkspaceReceipt) {
-    let handle = adapter
+fn operation_id(name: &str) -> String {
+    format!("{:x}", Sha256::digest(name.as_bytes()))
+}
+
+fn workspace(id: &str, name: &str) -> WorkspacePlan {
+    WorkspacePlan {
+        workspace_id: id.into(),
+        name: name.into(),
+        source: WorkspaceSource::Init,
+        clone_depth: 1,
+        repository_connection_id: None,
+    }
+}
+
+fn commands() -> CommandPlan {
+    CommandPlan {
+        commands: vec!["true".into()],
+        timeout_seconds: 10,
+        total_timeout_seconds: 10,
+        output_limit_bytes: 1024,
+    }
+}
+
+fn credential() -> CredentialPlan {
+    CredentialPlan {
+        value: RuntimeCredential::new("fixture-runtime-credential"),
+        custody_generation: Some(1),
+        github_route: None,
+    }
+}
+
+fn envelope<T>(
+    receiver: &RuntimeIdentity,
+    fence: u64,
+    workspace_id: Option<&str>,
+    payload: T,
+) -> FencedRequest<T> {
+    FencedRequest::new_v4(
+        fence,
+        payload,
+        MutationProvenance {
+            originating_fence: fence,
+            runtime: receiver.clone(),
+            workspace_id: workspace_id.map(str::to_owned),
+        },
+    )
+}
+
+async fn corrupting_fixture() -> (
+    CorruptingBackend,
+    CodexAdapter,
+    RuntimeHandle,
+    RuntimeIdentity,
+) {
+    let (_, inner, handle, receiver) = super::memory::lifecycle_tests::fixture().await;
+    let backend = CorruptingBackend {
+        inner,
+        ..Default::default()
+    };
+    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
+    let adopted = adapter
         .provision(&SandboxSpec {
-            sandbox_id: sandbox_id.into(),
+            sandbox_id: receiver.sandbox_id.clone(),
             ..SandboxSpec::default()
         })
         .await
         .unwrap();
-    adapter
-        .run_install(
-            &handle,
-            &InstallRequest::new(format!("sandbox-install-v1:{workspace}"), Vec::new()),
-        )
-        .await
-        .unwrap();
-    adapter
-        .deliver_credential(
-            &handle,
-            CredentialFrame {
-                operation_id: format!("credential-{workspace}"),
-                value: RuntimeCredential::new("opaque-runtime-credential"),
-                custody_generation: Some(1),
-                github_route: None,
+    assert_eq!(adopted, handle);
+    (backend, adapter, handle, receiver)
+}
+
+fn bootstrap_request(receiver: &RuntimeIdentity) -> BootstrapRuntimeRequest {
+    envelope(
+        receiver,
+        1,
+        None,
+        BootstrapRuntimePayload {
+            rt_op_id: operation_id("bootstrap"),
+            credential: credential(),
+            install: commands(),
+            default_workspace: workspace("workspace-id", "main"),
+        },
+    )
+}
+
+pub(super) fn open_request(receiver: &RuntimeIdentity) -> OpenAgentCompleteRequest {
+    envelope(
+        receiver,
+        1,
+        Some("workspace-id"),
+        OpenAgentCompletePayload {
+            rt_op_id: operation_id("open"),
+            resources: AgentResourcePlan {
+                agent_id: AgentSlot::new("agent-1"),
+                worktree: WorktreeTarget {
+                    workspace: "main".into(),
+                    name: "agent-1".into(),
+                },
+                base: "HEAD".into(),
+                files: vec![],
+                symlinks: vec![],
+                skills: vec![],
             },
-        )
-        .await
-        .unwrap();
-    let workspace_id = format!("wks-{workspace}");
-    let receipt = adapter
-        .prepare_workspace(
-            &handle,
-            &WorkspaceRequest::new(
-                format!("workspace:{workspace_id}:prepare:v1"),
-                workspace_id,
-                workspace,
-                WorkspaceSource::Init,
-            ),
-        )
-        .await
-        .unwrap();
-    (handle, receipt)
+            launch: AgentProcessPlan {
+                program: "fixture-agent".into(),
+                args: vec![],
+                env: Default::default(),
+            },
+        },
+    )
 }
 
-fn runtime_options(worktree: &WorktreeReceipt, agent_id: &str) -> RuntimeOptions {
-    RuntimeOptions {
-        working_directory: worktree.path.clone(),
-        home_directory: format!("/home/cma/.cma/agents/{agent_id}/home"),
-        slot: AgentSlot::new(agent_id),
-        ..RuntimeOptions::default()
-    }
-}
-
-#[tokio::test]
-async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let (handle, workspace) = ready_runtime(&adapter, "sandbox-reconnect", "reconnect").await;
-    let agent_id = "agent-reconnect";
-    let worktree = adapter
-        .add_worktree(
-            &handle,
-            1,
-            &WorktreeRequest::new(
-                format!("worktree:reconnect:{agent_id}:add:v1"),
-                "reconnect",
-                agent_id,
-                workspace.resolved_commit,
-            ),
-        )
-        .await
-        .unwrap();
-    let options = runtime_options(&worktree, agent_id);
-    adapter
-        .materialize_agent_home(
-            &handle,
-            1,
-            &AgentHomeRequest::new(
-                format!("agent:{agent_id}:home:create:v1"),
-                options.clone(),
-                "prompt",
-                Vec::new(),
-            ),
-        )
-        .await
-        .unwrap();
-    let open = AgentOpenRequest::new(format!("agent:{agent_id}:open:v1"), options, None);
-    let (updates, _receiver) = mpsc::channel(1);
-    let initial = adapter
-        .open_agent(&handle, 1, &open, updates)
-        .await
-        .unwrap();
-    let conversation = initial.conversation_id.unwrap();
-    let original = backend.inner.snapshot(&handle).await.unwrap().agents;
-    *backend.expected_reconnect.lock().unwrap() = Some(conversation.clone());
-    let (updates, _receiver) = mpsc::channel(1);
-    let attached = adapter
-        .reconnect_agent(&handle, 2, &open, &conversation, updates)
-        .await
-        .unwrap();
-    assert_eq!(
-        attached.conversation_id.as_deref(),
-        Some(conversation.as_str())
-    );
-    assert_eq!(
-        backend.inner.snapshot(&handle).await.unwrap().agents,
-        original
-    );
-    assert!(open.resume_conversation.is_none());
-    assert!(open.has_valid_sha256());
-
-    for invalid in ["", " ", "conversation\n", "other-conversation"] {
-        *backend.expected_reconnect.lock().unwrap() = Some(invalid.into());
-        let (updates, _receiver) = mpsc::channel(1);
-        rejected(
-            adapter
-                .reconnect_agent(&handle, 3, &open, invalid, updates)
-                .await,
-        );
-    }
-    let resumed =
-        AgentOpenRequest::new(open.operation_id.clone(), open.options, Some(conversation));
-    let (updates, _receiver) = mpsc::channel(1);
-    rejected(
-        adapter
-            .reconnect_agent(&handle, 4, &resumed, "different-conversation", updates)
-            .await,
-    );
+pub(super) fn attachment(receipt: &OpenAgentCompleteReceipt) -> AgentOpenRequest {
+    AgentOpenRequest::new(
+        receipt.rt_op_id.clone(),
+        RuntimeOptions {
+            slot: receipt.resources.agent_id.clone(),
+            working_directory: receipt.resources.worktree_path.clone(),
+            home_directory: receipt.resources.home.clone(),
+            ..RuntimeOptions::default()
+        },
+        None,
+    )
 }
 
 #[tokio::test]
 async fn hosted_adapter_rejects_semantically_corrupt_runtime_receipts() {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let spec = SandboxSpec {
-        sandbox_id: "sandbox-receipt-validation".into(),
-        ..SandboxSpec::default()
-    };
-    let handle = adapter.provision(&spec).await.unwrap();
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
+    let bootstrap = bootstrap_request(&receiver);
+
+    *backend.next.lock().unwrap() = Some(Corruption::WorkspacePath);
+    rejected(adapter.bootstrap_runtime(&handle, &bootstrap).await);
     adapter
-        .run_install(
-            &handle,
-            &InstallRequest::new("sandbox-install-v1:receipt-validation", Vec::new()),
-        )
+        .bootstrap_runtime(&handle, &bootstrap)
         .await
         .unwrap();
 
-    backend.corrupt_next(Corruption::Credential);
-    rejected(
-        adapter
-            .deliver_credential(
-                &handle,
-                CredentialFrame {
-                    operation_id: "credential-receipt-validation".into(),
-                    value: RuntimeCredential::new("opaque-runtime-credential"),
-                    custody_generation: Some(1),
-                    github_route: None,
-                },
-            )
-            .await,
+    let initialize = envelope(
+        &receiver,
+        1,
+        None,
+        InitializeWorkspacePayload {
+            rt_op_id: operation_id("initialize"),
+            workspace: workspace("secondary-id", "secondary"),
+            setup: commands(),
+        },
     );
-
-    let workspace_request = WorkspaceRequest::new(
-        "workspace:wks-receipt:prepare:v1",
-        "wks-receipt",
-        "receipt",
-        WorkspaceSource::Init,
-    );
-    backend.corrupt_next(Corruption::WorkspacePath);
-    rejected(adapter.prepare_workspace(&handle, &workspace_request).await);
-    let workspace = adapter
-        .prepare_workspace(&handle, &workspace_request)
-        .await
-        .unwrap();
-
-    backend.corrupt_next(Corruption::WorkspaceCommit);
-    rejected(
-        adapter
-            .prepare_workspace(
-                &handle,
-                &WorkspaceRequest::new(
-                    "workspace:wks-commit:prepare:v1",
-                    "wks-commit",
-                    "commit",
-                    WorkspaceSource::Init,
-                ),
-            )
-            .await,
-    );
-
-    backend.corrupt_next(Corruption::SetupHash);
-    rejected(
-        adapter
-            .run_workspace_setup(
-                &handle,
-                &WorkspaceSetupRequest::new(
-                    "workspace:wks-receipt:setup:v1",
-                    "wks-receipt",
-                    "receipt",
-                    vec!["true".into()],
-                ),
-            )
-            .await,
-    );
-
-    let add_worktree = WorktreeRequest::new(
-        "worktree:receipt:agent-1:add:v1",
-        "receipt",
-        "agent-1",
-        workspace.resolved_commit,
-    );
-    backend.corrupt_next(Corruption::WorktreePath);
-    rejected(adapter.add_worktree(&handle, 1, &add_worktree).await);
-    let worktree = adapter
-        .add_worktree(&handle, 1, &add_worktree)
-        .await
-        .unwrap();
-
-    let options = RuntimeOptions {
-        working_directory: worktree.path,
-        home_directory: "/home/cma/.cma/agents/agent-1/home".into(),
-        slot: AgentSlot::new("agent-1"),
-        ..RuntimeOptions::default()
-    };
-    let home = AgentHomeRequest::new(
-        "agent:agent-1:home:create:v1",
-        options.clone(),
-        "prompt",
-        Vec::new(),
-    );
-    backend.corrupt_next(Corruption::AgentHomePath);
-    rejected(adapter.materialize_agent_home(&handle, 1, &home).await);
+    for corruption in [Corruption::WorkspaceCommit, Corruption::SetupHash] {
+        *backend.next.lock().unwrap() = Some(corruption);
+        rejected(adapter.initialize_workspace(&handle, &initialize).await);
+    }
     adapter
-        .materialize_agent_home(&handle, 1, &home)
+        .initialize_workspace(&handle, &initialize)
         .await
         .unwrap();
 
-    let open = AgentOpenRequest::new("agent:agent-1:open:v1", options.clone(), None);
-    backend.corrupt_next(Corruption::AgentOpenIdentity);
-    let (updates, _updates_rx) = mpsc::channel(1);
-    rejected(adapter.open_agent(&handle, 1, &open, updates).await);
-    let (updates, _updates_rx) = mpsc::channel(1);
-    adapter
-        .open_agent(&handle, 1, &open, updates)
-        .await
-        .unwrap();
-
-    let close = AgentCloseRequest::new("agent:agent-1:close:v1", options.slot.clone());
-    backend.corrupt_next(Corruption::AgentCloseIdentity);
-    rejected(adapter.close_agent(&handle, 1, &close).await);
-    adapter.close_agent(&handle, 1, &close).await.unwrap();
-    assert!(backend
-        .inner
-        .snapshot(&handle)
-        .await
-        .unwrap()
-        .homes
-        .contains_key(&options.slot));
-
-    let remove_home =
-        AgentHomeRemoveRequest::new("agent:agent-1:home:remove:v1", options.slot.clone());
-    backend.corrupt_next(Corruption::AgentHomeRemovalIdentity);
-    rejected(adapter.remove_agent_home(&handle, 1, &remove_home).await);
-    adapter
-        .remove_agent_home(&handle, 1, &remove_home)
-        .await
-        .unwrap();
-
-    let remove_worktree =
-        WorktreeRef::new("worktree:receipt:agent-1:remove:v1", "receipt", "agent-1");
-    backend.corrupt_next(Corruption::WorktreeRemovalIdentity);
-    rejected(adapter.remove_worktree(&handle, 1, &remove_worktree).await);
-    adapter
-        .remove_worktree(&handle, 1, &remove_worktree)
-        .await
-        .unwrap();
-
-    backend.corrupt_next(Corruption::RemovalIdentity);
-    rejected(
-        adapter
-            .remove_workspace(
-                &handle,
-                &WorkspaceRemoveRequest::new(
-                    "workspace:wks-commit:remove:v1",
-                    "wks-commit",
-                    "commit",
-                ),
-            )
-            .await,
+    let rotate = envelope(
+        &receiver,
+        1,
+        None,
+        RotateCredentialPayload {
+            rt_op_id: operation_id("credential"),
+            credential: CredentialPlan {
+                custody_generation: Some(2),
+                ..credential()
+            },
+        },
     );
+    *backend.next.lock().unwrap() = Some(Corruption::Credential);
+    rejected(adapter.rotate_credential(&handle, &rotate).await);
+    adapter.rotate_credential(&handle, &rotate).await.unwrap();
 
-    backend.corrupt_next(Corruption::CheckpointReference);
-    rejected(
-        adapter
-            .checkpoint(
-                &handle,
-                &CheckpointRequest {
-                    epoch: 7,
-                    exclusions: Vec::new(),
-                },
-            )
-            .await,
-    );
+    let open = open_request(&receiver);
+    for corruption in [
+        Corruption::WorktreePath,
+        Corruption::AgentHomePath,
+        Corruption::OpenConversation,
+    ] {
+        *backend.next.lock().unwrap() = Some(corruption);
+        rejected(adapter.open_agent_complete(&handle, &open).await);
+    }
+    adapter.open_agent_complete(&handle, &open).await.unwrap();
 
-    backend.corrupt_next(Corruption::HeldCheckpointToken);
-    rejected(
-        adapter
-            .checkpoint_for_teardown(
-                &handle,
-                &CheckpointHoldRequest {
-                    checkpoint: CheckpointRequest {
-                        epoch: 8,
-                        exclusions: Vec::new(),
-                    },
-                    writer_resume_token: "e".repeat(64),
-                },
-            )
-            .await,
+    let slot = open.request.resources.agent_id.clone();
+    let stop = envelope(
+        &receiver,
+        1,
+        Some("workspace-id"),
+        StopAgentPayload {
+            rt_op_id: operation_id("stop"),
+            slot: slot.clone(),
+        },
     );
-    assert!(!backend.inner.snapshot(&handle).await.unwrap().writers_held);
+    *backend.next.lock().unwrap() = Some(Corruption::StopSlot);
+    rejected(adapter.stop_agent(&handle, &stop).await);
+    adapter.stop_agent(&handle, &stop).await.unwrap();
+    let stopped = backend.inner.snapshot(&handle).await.unwrap();
+    assert!(stopped.homes.contains_key(&slot));
+
+    let purge = envelope(
+        &receiver,
+        1,
+        Some("workspace-id"),
+        PurgeAgentSlotPayload {
+            rt_op_id: operation_id("purge"),
+            slot: slot.clone(),
+            worktree: Some(open.request.resources.worktree),
+        },
+    );
+    *backend.next.lock().unwrap() = Some(Corruption::PurgeSlot);
+    rejected(adapter.purge_agent_slot(&handle, &purge).await);
+    adapter.purge_agent_slot(&handle, &purge).await.unwrap();
+    let purged = backend.inner.snapshot(&handle).await.unwrap();
+    assert!(!purged.homes.contains_key(&slot));
+    assert!(purged.worktrees.is_empty());
+
+    let remove = envelope(
+        &receiver,
+        1,
+        None,
+        RemoveWorkspacePayload {
+            rt_op_id: operation_id("remove"),
+            workspace_id: "secondary-id".into(),
+            name: "secondary".into(),
+            agent_slots: vec![],
+        },
+    );
+    *backend.next.lock().unwrap() = Some(Corruption::RemovalIdentity);
+    rejected(adapter.remove_workspace(&handle, &remove).await);
+    adapter.remove_workspace(&handle, &remove).await.unwrap();
 }
 
 #[tokio::test]
 async fn higher_fence_retries_recover_lost_mutation_responses_without_duplicate_effects() {
-    let (adapter, backend) = CodexAdapter::in_memory(CodexSandboxSpec::default());
-    let (handle, workspace) =
-        ready_runtime(&adapter, "sandbox-lost-fenced-responses", "lost").await;
-    let agent_id = "agent-lost";
-    let add = WorktreeRequest::new(
-        format!("worktree:lost:{agent_id}:add:v1"),
-        "lost",
-        agent_id,
-        workspace.resolved_commit,
-    );
-
-    backend.lose_next_response(WireOperation::AddWorktree);
-    unavailable(adapter.add_worktree(&handle, 7, &add).await);
-    let applied_worktree = backend
-        .snapshot(&handle)
-        .await
-        .unwrap()
-        .worktrees
-        .get(&("lost".into(), agent_id.into()))
-        .unwrap()
-        .clone();
-    let replayed_worktree = adapter.add_worktree(&handle, 8, &add).await.unwrap();
-    assert_eq!(replayed_worktree, applied_worktree);
-    assert_eq!(backend.snapshot(&handle).await.unwrap().worktrees.len(), 1);
-
-    let options = runtime_options(&replayed_worktree, agent_id);
-    let home = AgentHomeRequest::new(
-        format!("agent:{agent_id}:home:create:v1"),
-        options.clone(),
-        "prompt",
-        Vec::new(),
-    );
-    backend.lose_next_response(WireOperation::MaterializeAgentHome);
-    unavailable(adapter.materialize_agent_home(&handle, 7, &home).await);
-    let applied_home = backend
-        .snapshot(&handle)
-        .await
-        .unwrap()
-        .homes
-        .get(&options.slot)
-        .unwrap()
-        .clone();
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
     adapter
-        .materialize_agent_home(&handle, 8, &home)
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
         .await
         .unwrap();
-    let snapshot = backend.snapshot(&handle).await.unwrap();
-    assert_eq!(snapshot.homes.len(), 1);
-    assert_eq!(snapshot.homes.get(&options.slot), Some(&applied_home));
+    let mut open = open_request(&receiver);
+    *backend.lost_reply.lock().unwrap() = true;
+    unavailable(adapter.open_agent_complete(&handle, &open).await);
+    let published = backend.inner.snapshot(&handle).await.unwrap();
 
-    let open = AgentOpenRequest::new(format!("agent:{agent_id}:open:v1"), options.clone(), None);
-    backend.lose_next_response(WireOperation::OpenAgent);
-    let (lost_updates, _lost_updates_rx) = mpsc::channel(1);
-    unavailable(adapter.open_agent(&handle, 7, &open, lost_updates).await);
-    let applied_launch = backend
-        .snapshot(&handle)
-        .await
-        .unwrap()
-        .agents
-        .get(&options.slot)
-        .unwrap()
-        .clone();
-    let (replay_updates, _replay_updates_rx) = mpsc::channel(1);
-    let channel = adapter
-        .open_agent(&handle, 8, &open, replay_updates)
-        .await
-        .unwrap();
+    open.authority_fence = 2;
+    let receipt = adapter.open_agent_complete(&handle, &open).await.unwrap();
+    assert_eq!(receipt.authority_fence, 2);
+    assert_eq!(receipt.receipt.rt_op_id, open.request.rt_op_id);
     assert_eq!(
-        channel.conversation_id.as_deref(),
-        Some("conversation-agent-lost")
+        published.agents[&open.request.resources.agent_id],
+        receipt.receipt.conversation_id
     );
-    let snapshot = backend.snapshot(&handle).await.unwrap();
-    assert_eq!(snapshot.agents.len(), 1);
-    assert_eq!(snapshot.agents.get(&options.slot), Some(&applied_launch));
+    assert_eq!(published.agents.len(), 1);
+    assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), published);
 
-    let close = AgentCloseRequest::new(format!("agent:{agent_id}:close:v1"), options.slot.clone());
-    adapter.close_agent(&handle, 9, &close).await.unwrap();
-    let remove_home = AgentHomeRemoveRequest::new(
-        format!("agent:{agent_id}:home:remove:v1"),
-        options.slot.clone(),
-    );
-    adapter
-        .remove_agent_home(&handle, 10, &remove_home)
-        .await
-        .unwrap();
-    let remove_worktree = WorktreeRef::new(
-        format!("worktree:lost:{agent_id}:remove:v1"),
-        "lost",
-        agent_id,
-    );
-    adapter
-        .remove_worktree(&handle, 11, &remove_worktree)
-        .await
-        .unwrap();
-
-    rejected(adapter.add_worktree(&handle, 10, &add).await);
-    rejected(adapter.materialize_agent_home(&handle, 9, &home).await);
-    let (stale_updates, _stale_updates_rx) = mpsc::channel(1);
-    rejected(adapter.open_agent(&handle, 8, &open, stale_updates).await);
-    let snapshot = backend.snapshot(&handle).await.unwrap();
-    assert!(snapshot.worktrees.is_empty());
-    assert!(snapshot.homes.is_empty());
-    assert_eq!(snapshot.agents.len(), 1);
-    assert_eq!(snapshot.agents.get(&options.slot), Some(&applied_launch));
+    open.request.launch.args.push("changed".into());
+    assert!(matches!(
+        adapter.open_agent_complete(&handle, &open).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), published);
 }
 
 #[tokio::test]
 async fn corrupt_outer_fences_are_rejected_and_higher_retries_do_not_repeat_effects() {
-    let backend = CorruptingBackend::default();
-    let adapter = CodexAdapter::with_backend(backend.clone(), CodexSandboxSpec::default());
-    let (handle, workspace) =
-        ready_runtime(&adapter, "sandbox-corrupt-authority-fence", "fence").await;
-    let agent_id = "agent-fence";
-    let add = WorktreeRequest::new(
-        format!("worktree:fence:{agent_id}:add:v1"),
-        "fence",
-        agent_id,
-        workspace.resolved_commit,
-    );
-    let worktree = adapter.add_worktree(&handle, 1, &add).await.unwrap();
-    backend.corrupt_next(Corruption::AuthorityFence);
-    rejected(adapter.add_worktree(&handle, 2, &add).await);
-    assert_eq!(
-        adapter.add_worktree(&handle, 3, &add).await.unwrap(),
-        worktree
-    );
-    assert_eq!(
-        backend
-            .inner
-            .snapshot(&handle)
-            .await
-            .unwrap()
-            .worktrees
-            .len(),
-        1
-    );
+    let (backend, adapter, handle, receiver) = corrupting_fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver))
+        .await
+        .unwrap();
+    let mut open = open_request(&receiver);
+    *backend.next.lock().unwrap() = Some(Corruption::AuthorityFence);
+    rejected(adapter.open_agent_complete(&handle, &open).await);
+    let published = backend.inner.snapshot(&handle).await.unwrap();
 
-    let options = runtime_options(&worktree, agent_id);
-    let home = AgentHomeRequest::new(
-        format!("agent:{agent_id}:home:create:v1"),
-        options.clone(),
-        "prompt",
-        Vec::new(),
-    );
-    adapter
-        .materialize_agent_home(&handle, 1, &home)
-        .await
-        .unwrap();
-    backend.corrupt_next(Corruption::AuthorityFence);
-    rejected(adapter.materialize_agent_home(&handle, 2, &home).await);
-    adapter
-        .materialize_agent_home(&handle, 3, &home)
-        .await
-        .unwrap();
-    assert_eq!(
-        backend.inner.snapshot(&handle).await.unwrap().homes.len(),
-        1
-    );
-
-    let open = AgentOpenRequest::new(format!("agent:{agent_id}:open:v1"), options.clone(), None);
-    let (initial_updates, _initial_updates_rx) = mpsc::channel(1);
-    let initial = adapter
-        .open_agent(&handle, 1, &open, initial_updates)
-        .await
-        .unwrap();
-    backend.corrupt_next(Corruption::AuthorityFence);
-    let (corrupt_updates, _corrupt_updates_rx) = mpsc::channel(1);
-    rejected(adapter.open_agent(&handle, 2, &open, corrupt_updates).await);
-    let (retry_updates, _retry_updates_rx) = mpsc::channel(1);
-    let retried = adapter
-        .open_agent(&handle, 3, &open, retry_updates)
-        .await
-        .unwrap();
-    assert_eq!(retried.conversation_id, initial.conversation_id);
-    assert_eq!(
-        backend.inner.snapshot(&handle).await.unwrap().agents.len(),
-        1
-    );
-
-    adapter
-        .close_agent(
-            &handle,
-            4,
-            &AgentCloseRequest::new(format!("agent:{agent_id}:close:v1"), options.slot.clone()),
-        )
-        .await
-        .unwrap();
-    adapter
-        .remove_agent_home(
-            &handle,
-            5,
-            &AgentHomeRemoveRequest::new(format!("agent:{agent_id}:home:remove:v1"), options.slot),
-        )
-        .await
-        .unwrap();
-    adapter
-        .remove_worktree(
-            &handle,
-            6,
-            &WorktreeRef::new(
-                format!("worktree:fence:{agent_id}:remove:v1"),
-                "fence",
-                agent_id,
-            ),
-        )
-        .await
-        .unwrap();
+    open.authority_fence = 2;
+    let receipt = adapter.open_agent_complete(&handle, &open).await.unwrap();
+    assert_eq!(receipt.authority_fence, 2);
+    assert_eq!(backend.inner.snapshot(&handle).await.unwrap(), published);
 }

@@ -4,6 +4,228 @@ use layer2_core::sandbox::store::{WorkAuthorityProtocol, WORK_LEASE_SECONDS, WOR
 
 mod workspace;
 
+mod b1_mongo_contracts {
+    use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
+    use super::super::runtime_attachment_tests::fenced_rollback;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+    use mongodb::bson::{self, doc};
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn sandbox_takeover_continues_the_budget_and_fences_the_old_holder() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
+        fenced_rollback::assert_withdrawn_placement_cannot_take_over(&fixture).await;
+        fixture.drop_database().await;
+
+        for (member, epoch) in [("fixture-owner-a", 1), ("fixture-owner-b", 2)] {
+            let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
+            let successor = fixture.take_over(member, epoch).await;
+            assert_eq!(successor.lease.owner_member, member);
+            assert_eq!(successor.owner_epoch, epoch);
+            assert_eq!(successor.lease.op_id, fixture.ctx.lease.op_id);
+            assert_eq!(successor.lease.op_fence, fixture.ctx.lease.op_fence + 1);
+            assert_eq!(successor.quiescence_key(), fixture.ctx.quiescence_key());
+            assert_eq!(
+                successor.lease.deadline_at_ms,
+                fixture.ctx.lease.deadline_at_ms
+            );
+            let phases = fixture.store.sandbox_phases("reviving");
+            assert_eq!(
+                phases
+                    .commit_success_phase(&successor, doc! { "$set": { "status": "active" } })
+                    .await
+                    .unwrap(),
+                Confirmed::Superseded
+            );
+            let mut stale_expiry = successor.clone();
+            stale_expiry.lease.lease_until_ms = fixture.ctx.lease.lease_until_ms;
+            assert_eq!(
+                phases
+                    .claim_expired_operation(&stale_expiry, member, epoch)
+                    .await
+                    .unwrap(),
+                Confirmed::Superseded
+            );
+            assert_eq!(fixture.read_lease().await, successor.lease);
+            let cause = RollbackCause::Deadline;
+            assert_eq!(
+                phases
+                    .mark_fencing_rollback(&fixture.ctx, Some(cause))
+                    .await
+                    .unwrap(),
+                Confirmed::StaleFence
+            );
+            assert_eq!(
+                phases
+                    .mark_fencing_rollback(&successor, Some(cause))
+                    .await
+                    .unwrap(),
+                Confirmed::Applied(cause)
+            );
+            fixture.drop_database().await;
+        }
+        super::super::lifecycle_failure_clock_tests::assert_standalone_retry_after_lease_expiry()
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn diagnostic_renewal_conflict_keeps_execution_origin_and_stale_worker_fenced() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ExpiredLease).await;
+        let successor = fixture.take_over("fixture-owner-b", 2).await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        let renewal_ms = successor.lease.lease_until_ms - 4_999;
+        assert_eq!(
+            phases
+                .renew_operation_lease(&fixture.ctx, renewal_ms)
+                .await
+                .unwrap(),
+            Confirmed::StaleFence
+        );
+        let expected = successor.lease.renew(renewal_ms).unwrap();
+        assert_eq!(
+            phases
+                .renew_operation_lease(&successor, renewal_ms)
+                .await
+                .unwrap(),
+            Confirmed::Applied(expected.clone())
+        );
+        let stale = phases
+            .commit_success_phase(&fixture.ctx, doc! { "$set": { "status": "active" } })
+            .await
+            .unwrap();
+        assert_eq!(stale, Confirmed::StaleFence);
+        assert_eq!(fixture.read_lease().await, expected);
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn late_running_request_cannot_recreate_after_fence() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
+        super::super::harness::fenced_mongo::assert_late_allocation_refused(&fixture).await;
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn elapsed_never_commits_before_exact_pod_absence() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
+        fenced_rollback::assert_elapsed_waits_for_pods(&fixture).await;
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn restart_between_r1_r2_r3_resumes_without_extending_deadline() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
+        fenced_rollback::assert_restarts_through_scoped_worker(&fixture).await;
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+    async fn b1_recovery_resolves_ambiguous_r1_commit_and_refuses_late_c() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
+        let admin = fixture.client.database("admin");
+        admin.run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": { "times": 15_i32 },
+            "data": {
+                "failCommands": ["commitTransaction"],
+                "appName": fixture.rows.namespace().db,
+                "writeConcernError": { "code": 64, "errmsg": "fixture lost commit acknowledgement" },
+                "errorLabels": ["UnknownTransactionCommitResult"],
+            },
+        }).await.unwrap();
+        let phases = fixture.store.sandbox_phases("reviving");
+        let marker = phases
+            .mark_fencing_rollback(&fixture.ctx, Some(RollbackCause::EffectRefused))
+            .await;
+        admin
+            .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+            .await
+            .unwrap();
+        assert_eq!(
+            marker.unwrap(),
+            Confirmed::Replayed(RollbackCause::EffectRefused)
+        );
+        let lease = fixture.read_lease().await;
+        assert_eq!(lease.op_fence, fixture.ctx.lease.op_fence);
+        assert_eq!(lease.phase, OpExecPhase::FencingRollback);
+        assert_eq!(
+            phases
+                .commit_success_phase(&fixture.ctx, doc! { "$set": { "status": "active" } })
+                .await
+                .unwrap(),
+            Confirmed::Superseded
+        );
+        assert_eq!(fixture.read_lease().await, lease);
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn superseding_retire_invalidates_old_proof() {
+        use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        let cause = RollbackCause::Deadline;
+        assert_eq!(
+            phases
+                .mark_fencing_rollback(&fixture.ctx, Some(cause))
+                .await
+                .unwrap(),
+            Confirmed::Applied(cause)
+        );
+        let mut rollback = fixture.ctx.clone();
+        rollback.lease = fixture.read_lease().await;
+        let proof = allocation_proof(&rollback, 0).unwrap();
+        let retire = ActiveOpLease::successor(
+            Some(&rollback.lease),
+            "fixture-retire".into(),
+            MajorOpKind::RetireSandbox,
+            "fixture-owner-a".into(),
+            fixture.now_ms,
+        )
+        .unwrap();
+        let mut tx = fixture.client.start_session().await.unwrap();
+        tx.start_transaction().await.unwrap();
+        let next = preempt_with_fence(
+            &fixture.rows,
+            &mut tx,
+            rollback.resource_id(),
+            bson::serialize_to_document(&retire).unwrap(),
+            doc! { "$set": { "status": "retiring" } },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            next,
+            PreemptionOutcome::Applied {
+                fence: rollback.lease.op_fence + 1
+            }
+        );
+        tx.commit_guarded().await.unwrap();
+        assert_eq!(
+            phases
+                .commit_rollback_phase(
+                    &rollback,
+                    proof,
+                    cause,
+                    doc! { "$set": { "status": "paused" } }
+                )
+                .await
+                .unwrap(),
+            Confirmed::StaleFence
+        );
+        assert_eq!(fixture.read_lease().await.op_id, retire.op_id);
+        fixture.drop_database().await;
+    }
+}
+
 #[test]
 fn production_builders_separate_authority_duration_from_effect_timeout() {
     let sandbox =

@@ -1,3 +1,4 @@
+use crate::install::InstallIntent;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -5,10 +6,8 @@ use std::time::Duration;
 use layer3_adapter::wire::{AgentRef, FencedRequest, ResponseFrame, WireOperation};
 use layer3_adapter::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
-    CheckpointHoldRequest, CheckpointRequest, CheckpointWriterResumeRequest, CredentialFrame,
-    HomeFile, InstallRequest, RestoreRequest, RuntimeCredential, WorkspaceRemoveRequest,
-    WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
-    WriterState,
+    CredentialFrame, HomeFile, RuntimeCredential, WorkspaceRemoveRequest, WorkspaceRequest,
+    WorkspaceSetupRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
 };
 
 use super::*;
@@ -100,6 +99,23 @@ async fn wait_for_contents(path: &Path, expected: &[u8]) {
     .expect("agent produced its complete fixture file");
 }
 
+fn bounded_install(
+    operation: &str,
+    commands: Vec<String>,
+    timeout_seconds: u64,
+    output_limit_bytes: u32,
+) -> InstallIntent {
+    InstallIntent::from_plan(
+        operation,
+        layer3_adapter::wire::v4::CommandPlan {
+            commands,
+            timeout_seconds,
+            total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+            output_limit_bytes,
+        },
+    )
+}
+
 #[tokio::test]
 async fn credential_is_refused_until_install_completes() {
     let home = root("credential-order");
@@ -108,299 +124,6 @@ async fn credential_is_refused_until_install_completes() {
     assert_eq!(rejected.operation, WireOperation::Credential);
     assert_eq!(rejected.code, "install_not_completed");
     assert_eq!(supervisor.phase().await, Phase::Provisioned);
-    cleanup(&home);
-}
-
-#[tokio::test]
-async fn writer_resume_is_an_idempotent_noop_without_an_active_hold() {
-    let home = root("writer-resume-noop");
-    let supervisor = supervisor(RuntimeConfig::for_test(home.clone()));
-    let token = "a".repeat(64);
-    let response = supervisor
-        .dispatch(RequestFrame::ResumeCheckpointWriters(
-            CheckpointWriterResumeRequest {
-                writer_resume_token: token.clone(),
-            },
-        ))
-        .await;
-    match response {
-        ResponseFrame::ResumeCheckpointWriters(receipt) => {
-            assert_eq!(receipt.writer_resume_token, token);
-            assert!(receipt.writers_resumed);
-        }
-        other => panic!("writer resume no-op failed: {other:?}"),
-    }
-    assert_eq!(supervisor.phase().await, Phase::Provisioned);
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "delayed-hold",
-                Vec::new()
-            )))
-            .await,
-        ResponseFrame::Install(_)
-    ));
-    assert!(matches!(
-        supervisor.dispatch(credential("delayed-hold")).await,
-        ResponseFrame::Credential(_)
-    ));
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::CheckpointForTeardown(CheckpointHoldRequest {
-                    checkpoint: CheckpointRequest {
-                        epoch: 1,
-                        exclusions: Vec::new()
-                    },
-                    writer_resume_token: token,
-                }))
-                .await
-        )
-        .code,
-        "checkpoint_hold_retired"
-    );
-    assert!(supervisor.held_checkpoint.lock().await.is_none());
-    cleanup(&home);
-}
-
-#[tokio::test]
-async fn checkpoint_writer_tokens_reject_nonempty_and_symlink_records() {
-    let home = root("invalid-writer-tokens");
-    let config = RuntimeConfig::for_test(home.clone());
-    let directory = config.checkpoint_root.join("checkpoint-writer-state");
-    let supervisor = supervisor(config);
-    std::fs::create_dir_all(&directory).unwrap();
-    let token = "f".repeat(64);
-    let marker = directory.join(&token);
-    std::fs::write(&marker, b"not-an-empty-token-record").unwrap();
-    let request = RequestFrame::ResumeCheckpointWriters(CheckpointWriterResumeRequest {
-        writer_resume_token: token,
-    });
-    assert_eq!(
-        failure(supervisor.dispatch(request.clone()).await).code,
-        "checkpoint_writer_state_invalid"
-    );
-    std::fs::remove_file(&marker).unwrap();
-    let target = directory.join("empty-target");
-    std::fs::write(&target, b"").unwrap();
-    std::os::unix::fs::symlink(&target, &marker).unwrap();
-    assert_eq!(
-        failure(supervisor.dispatch(request.clone()).await).code,
-        "checkpoint_writer_state_invalid"
-    );
-    std::fs::remove_file(&marker).unwrap();
-    assert!(matches!(
-        supervisor.dispatch(request).await,
-        ResponseFrame::ResumeCheckpointWriters(receipt) if receipt.writers_resumed
-    ));
-    cleanup(&home);
-}
-
-#[tokio::test]
-async fn held_checkpoint_fences_mutations_and_replays_until_exact_resume() {
-    let home = root("held-checkpoint");
-    let config = RuntimeConfig::for_test(home.clone());
-    let agent_home = config.agent_home("agent-held");
-    let supervisor = supervisor(config);
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "install-held-checkpoint",
-                Vec::new(),
-            )))
-            .await,
-        ResponseFrame::Install(_)
-    ));
-    assert!(matches!(
-        supervisor.dispatch(credential("held-checkpoint")).await,
-        ResponseFrame::Credential(_)
-    ));
-    std::fs::create_dir_all(agent_home.join("sessions")).unwrap();
-    std::fs::write(
-        agent_home.join("sessions/rollout.jsonl"),
-        b"{\"payload\":{\"id\":\"conversation-held\"}}\n",
-    )
-    .unwrap();
-
-    #[cfg(unix)]
-    {
-        let aliases = agent_home.join("tmp/arg0-linux");
-        std::fs::create_dir_all(&aliases).unwrap();
-        for name in ["apply_patch", "applypatch", "codex-linux-sandbox"] {
-            std::os::unix::fs::symlink("/usr/local/bin/provider", aliases.join(name)).unwrap();
-        }
-    }
-    let hold = CheckpointHoldRequest {
-        checkpoint: CheckpointRequest {
-            epoch: 31,
-            exclusions: layer3_adapter::codex::checkpoint_exclusions(&[AgentSlot::new(
-                "agent-held",
-            )])
-            .unwrap(),
-        },
-        writer_resume_token: "b".repeat(64),
-    };
-    let first = supervisor
-        .dispatch(RequestFrame::CheckpointForTeardown(hold.clone()))
-        .await;
-    let receipt = match &first {
-        ResponseFrame::CheckpointForTeardown(receipt) => {
-            assert_eq!(receipt.checkpoint.writers, WriterState::Held);
-            receipt.clone()
-        }
-        other => panic!("held checkpoint failed: {other:?}"),
-    };
-    assert!(supervisor.held_checkpoint.lock().await.is_some());
-    assert_eq!(
-        supervisor
-            .dispatch(RequestFrame::CheckpointForTeardown(hold.clone()))
-            .await,
-        first
-    );
-
-    let mut expanded_wire = hold.clone();
-    expanded_wire.checkpoint.exclusions =
-        layer3_adapter::codex::checkpoint_archive_exclusions(&hold.checkpoint.exclusions);
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::CheckpointForTeardown(expanded_wire))
-                .await
-        )
-        .code,
-        "checkpoint_hold_conflict"
-    );
-    let mut conflict = hold.clone();
-    conflict.checkpoint.epoch += 1;
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::CheckpointForTeardown(conflict))
-                .await
-        )
-        .code,
-        "checkpoint_hold_conflict"
-    );
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::Checkpoint(CheckpointRequest {
-                    epoch: 32,
-                    exclusions: Vec::new(),
-                }))
-                .await
-        )
-        .code,
-        "checkpoint_writers_held"
-    );
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::Restore(RestoreRequest {
-                    object_reference: receipt.checkpoint.object_reference.clone(),
-                    sha256: receipt.checkpoint.sha256.clone(),
-                }))
-                .await
-        )
-        .code,
-        "checkpoint_writers_held"
-    );
-    assert_eq!(
-        failure(supervisor.dispatch(credential("blocked-rotation")).await).code,
-        "checkpoint_writers_held"
-    );
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-                    "workspace:wks_held:prepare:v1",
-                    "wks_held",
-                    "held",
-                    WorkspaceSource::Init,
-                )))
-                .await
-        )
-        .code,
-        "checkpoint_writers_held"
-    );
-    assert!(matches!(
-        supervisor.dispatch(RequestFrame::Resources).await,
-        ResponseFrame::Resources(_)
-    ));
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::CaptureAgent(AgentRef {
-                agent_id: AgentSlot::new("agent-held"),
-            }))
-            .await,
-        ResponseFrame::CaptureAgent(_)
-    ));
-
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::ResumeCheckpointWriters(
-                    CheckpointWriterResumeRequest {
-                        writer_resume_token: "c".repeat(64),
-                    },
-                ))
-                .await
-        )
-        .code,
-        "checkpoint_hold_conflict"
-    );
-    assert!(supervisor.held_checkpoint.lock().await.is_some());
-    let resumed = supervisor
-        .dispatch(RequestFrame::ResumeCheckpointWriters(
-            CheckpointWriterResumeRequest {
-                writer_resume_token: hold.writer_resume_token.clone(),
-            },
-        ))
-        .await;
-    assert!(matches!(
-        resumed,
-        ResponseFrame::ResumeCheckpointWriters(receipt) if receipt.writers_resumed
-    ));
-    assert!(supervisor.held_checkpoint.lock().await.is_none());
-    assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::CheckpointForTeardown(hold.clone()))
-                .await
-        )
-        .code,
-        "checkpoint_hold_retired"
-    );
-    let restarted = Supervisor::new(
-        RuntimeConfig::for_test(home.clone()),
-        SupervisorBoundary::default(),
-    )
-    .unwrap();
-    assert!(matches!(
-        restarted.dispatch(credential("held-restarted")).await,
-        ResponseFrame::Credential(_)
-    ));
-    assert_eq!(
-        failure(
-            restarted
-                .dispatch(RequestFrame::CheckpointForTeardown(hold))
-                .await
-        )
-        .code,
-        "checkpoint_hold_retired"
-    );
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::Checkpoint(CheckpointRequest {
-                epoch: 32,
-                exclusions: layer3_adapter::codex::checkpoint_exclusions(&[AgentSlot::new(
-                    "agent-held",
-                )])
-                .unwrap(),
-            }))
-            .await,
-        ResponseFrame::Checkpoint(_)
-    ));
     cleanup(&home);
 }
 
@@ -425,15 +148,13 @@ async fn install_and_credential_validate_workspace_journals_before_mutating() {
     let supervisor = supervisor(config.clone());
     corrupt_workspace_journal(&config);
 
-    let install = failure(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "install-blocked-by-journal",
-                vec!["touch must-not-run".into()],
-            )))
-            .await,
-    );
-    assert_eq!(install.operation, WireOperation::Install);
+    let install = supervisor
+        .prepare_installation_for_test(&InstallIntent::new(
+            "install-blocked-by-journal",
+            vec!["touch must-not-run".into()],
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(install.code, "workspace_journal_corrupt");
     assert!(!home.join("must-not-run").exists());
 
@@ -447,7 +168,7 @@ async fn install_and_credential_validate_workspace_journals_before_mutating() {
 async fn an_identical_install_replay_returns_the_receipt_without_rerunning_commands() {
     let home = root("install-replay");
     let supervisor = supervisor(RuntimeConfig::for_test(home.clone()));
-    let request = InstallRequest::bounded(
+    let request = bounded_install(
         "install-replay",
         vec!["printf 'ran\\n' >> install-runs".into()],
         5,
@@ -455,11 +176,13 @@ async fn an_identical_install_replay_returns_the_receipt_without_rerunning_comma
     );
 
     let first = supervisor
-        .dispatch(RequestFrame::Install(request.clone()))
-        .await;
+        .prepare_installation_for_test(&request)
+        .await
+        .unwrap();
     let replay = supervisor
-        .dispatch(RequestFrame::Install(request.clone()))
-        .await;
+        .prepare_installation_for_test(&request)
+        .await
+        .unwrap();
     assert_eq!(replay, first);
     assert_eq!(
         std::fs::read_to_string(home.join("install-runs")).unwrap(),
@@ -471,20 +194,20 @@ async fn an_identical_install_replay_returns_the_receipt_without_rerunning_comma
         ResponseFrame::Credential(_)
     ));
     let credentialed_replay = supervisor
-        .dispatch(RequestFrame::Install(request.clone()))
-        .await;
+        .prepare_installation_for_test(&request)
+        .await
+        .unwrap();
     assert_eq!(credentialed_replay, first);
 
-    let mismatch = failure(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::bounded(
-                "install-replay",
-                vec!["touch must-not-run".into()],
-                5,
-                32 * 1024,
-            )))
-            .await,
-    );
+    let mismatch = supervisor
+        .prepare_installation_for_test(&bounded_install(
+            "install-replay",
+            vec!["touch must-not-run".into()],
+            5,
+            32 * 1024,
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(mismatch.code, "install_replay_mismatch");
     assert!(!home.join("must-not-run").exists());
     cleanup(&home);
@@ -495,16 +218,13 @@ async fn recreated_supervisor_recovers_completed_install_before_credential_deliv
     let home = root("recreated-install");
     let config = RuntimeConfig::for_test(home.clone());
     let first = supervisor(config.clone());
-    let installed = first
-        .dispatch(RequestFrame::Install(InstallRequest::new(
+    first
+        .prepare_installation_for_test(&InstallIntent::new(
             "install-before-recreation",
             vec!["printf 'ran\\n' >> install-runs".into()],
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
+        ))
+        .await
+        .unwrap();
     drop(first);
 
     let recreated = supervisor(config);
@@ -527,30 +247,23 @@ async fn post_start_install_corruption_fences_every_mutation() {
     let home = root("install-corrupt-after-start");
     let config = RuntimeConfig::for_test(home.clone());
     let supervisor = supervisor(config.clone());
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::new(
-            "install-before-corruption",
-            Vec::new(),
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new("install-before-corruption", Vec::new()))
+        .await
+        .unwrap();
     assert!(matches!(
         supervisor.dispatch(credential("before-corruption")).await,
         ResponseFrame::Credential(_)
     ));
     corrupt_install_journal(&config);
 
-    let blocked_install = failure(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "install-after-corruption",
-                vec!["touch must-not-install".into()],
-            )))
-            .await,
-    );
+    let blocked_install = supervisor
+        .prepare_installation_for_test(&InstallIntent::new(
+            "install-after-corruption",
+            vec!["touch must-not-install".into()],
+        ))
+        .await
+        .unwrap_err();
     assert_eq!(blocked_install.code, "install_state_invalid");
     assert!(!home.join("must-not-install").exists());
 
@@ -597,18 +310,15 @@ if (exec 3<>/dev/tcp/127.0.0.1/{}) 2>/dev/null; then exit 12; fi
 touch install-complete"#,
         proxy_bind.port()
     );
-    let response = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::bounded(
+    supervisor
+        .prepare_installation_for_test(&bounded_install(
             "install-proxy",
             vec![command],
             5,
             32 * 1024,
-        )))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+        ))
+        .await
+        .unwrap();
     assert!(home.join("install-complete").is_file());
     assert!(tokio::net::TcpStream::connect(proxy_bind).await.is_err());
 
@@ -628,7 +338,7 @@ touch install-complete"#,
 }
 
 #[tokio::test]
-async fn complete_frame_sequence_uses_real_git_home_process_and_checkpoint() {
+async fn complete_frame_sequence_uses_real_git_home_and_process() {
     let home = root("frame-sequence");
     let mut config = RuntimeConfig::for_test(home.clone());
     config
@@ -640,18 +350,15 @@ async fn complete_frame_sequence_uses_real_git_home_process_and_checkpoint() {
     let agent_home = config.agent_home("agent-1");
     let supervisor = supervisor(config);
 
-    let response = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::bounded(
+    supervisor
+        .prepare_installation_for_test(&bounded_install(
             "install-sequence",
             vec!["touch installed".into()],
             5,
             32 * 1024,
-        )))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+        ))
+        .await
+        .unwrap();
     assert!(matches!(
         supervisor.dispatch(credential("initial")).await,
         ResponseFrame::Credential(_)
@@ -772,30 +479,6 @@ while IFS= read -r line; do printf '%s\n' "$line"; done"#
         other => panic!("conversation capture failed: {other:?}"),
     }
 
-    let restore_while_open = failure(
-        supervisor
-            .dispatch(RequestFrame::Restore(RestoreRequest {
-                object_reference: format!("home-{}.cma", "0".repeat(64)),
-                sha256: "0".repeat(64),
-            }))
-            .await,
-    );
-    assert_eq!(restore_while_open.code, "restore_agents_open");
-
-    #[cfg(target_os = "linux")]
-    {
-        let checkpoint = supervisor
-            .dispatch(RequestFrame::Checkpoint(CheckpointRequest {
-                epoch: 6,
-                exclusions: vec![".cache".into()],
-            }))
-            .await;
-        assert!(
-            matches!(checkpoint, ResponseFrame::Checkpoint(_)),
-            "{checkpoint:?}"
-        );
-    }
-
     let closed = supervisor
         .dispatch(close_agent_request(AgentCloseRequest::new(
             "agent:agent-1:close:v1",
@@ -815,33 +498,6 @@ while IFS= read -r line; do printf '%s\n' "$line"; done"#
         "{removed_home:?}"
     );
     assert!(!agent_home.exists());
-
-    std::fs::write(home.join("durable"), "before checkpoint").unwrap();
-    let checkpoint = match supervisor
-        .dispatch(RequestFrame::Checkpoint(CheckpointRequest {
-            epoch: 7,
-            exclusions: vec![".cache".into()],
-        }))
-        .await
-    {
-        ResponseFrame::Checkpoint(receipt) => receipt,
-        other => panic!("checkpoint failed: {other:?}"),
-    };
-    std::fs::write(home.join("durable"), "after checkpoint").unwrap();
-    let restored = supervisor
-        .dispatch(RequestFrame::Restore(RestoreRequest {
-            object_reference: checkpoint.object_reference,
-            sha256: checkpoint.sha256,
-        }))
-        .await;
-    assert!(
-        matches!(restored, ResponseFrame::Restore(_)),
-        "{restored:?}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(home.join("durable")).unwrap(),
-        "before checkpoint"
-    );
 
     let removed = supervisor
         .dispatch(remove_worktree_request(WorktreeRef::new(

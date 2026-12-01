@@ -7,9 +7,8 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame, WireOperation};
 use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CheckpointRequest, CredentialFrame,
-    InstallRequest, RestoreRequest, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
-    WorktreeRequest,
+    AgentCloseRequest, AgentHomePlan, AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential,
+    WorkspaceRequest, WorkspaceSource, WorktreeRequest,
 };
 use tokio_tungstenite::tungstenite::Message as ClientMessage;
 
@@ -20,6 +19,7 @@ use crate::lanes;
 mod agent_resources;
 #[path = "link_workspace_recovery_tests.rs"]
 mod workspace_recovery;
+use sha2::{Digest as _, Sha256};
 
 fn add_worktree_request(request: WorktreeRequest) -> RequestFrame {
     RequestFrame::AddWorktree(FencedRequest::new(1, request))
@@ -105,19 +105,15 @@ fn credential() -> RequestFrame {
     })
 }
 
+async fn prepare_test_installation(supervisor: &Supervisor, operation: &str) {
+    supervisor
+        .prepare_installation_for_test(&crate::install::InstallIntent::new(operation, Vec::new()))
+        .await
+        .unwrap();
+}
+
 async fn install_and_credential(supervisor: &Supervisor) {
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::bounded(
-            "install-link",
-            Vec::new(),
-            5,
-            1024,
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
+    prepare_test_installation(supervisor, "install-link").await;
     let credentialed = supervisor.dispatch(credential()).await;
     assert!(
         matches!(credentialed, ResponseFrame::Credential(_)),
@@ -126,26 +122,13 @@ async fn install_and_credential(supervisor: &Supervisor) {
 }
 
 #[tokio::test]
-async fn shared_control_frames_round_trip_over_http() {
+async fn retained_control_frames_round_trip_over_http() {
     let home = root("control");
     let supervisor = supervisor(home.clone());
     let (address, server) = serve(Arc::clone(&supervisor)).await;
     let client = reqwest::Client::new();
 
-    let installed = exchange(
-        &client,
-        address,
-        &RequestFrame::Install(InstallRequest::bounded(
-            "install-frame",
-            Vec::new(),
-            5,
-            1024,
-        )),
-    )
-    .await;
-    assert!(matches!(installed, ResponseFrame::Install(_)));
-    let credentialed = exchange(&client, address, &credential()).await;
-    assert!(matches!(credentialed, ResponseFrame::Credential(_)));
+    install_and_credential(&supervisor).await;
     let resources = exchange(&client, address, &RequestFrame::Resources).await;
     assert!(matches!(resources, ResponseFrame::Resources(_)));
     assert_eq!(supervisor.phase().await, Phase::Credentialed);
@@ -186,14 +169,14 @@ async fn malformed_known_tag_returns_failure_for_that_operation() {
     let response = reqwest::Client::new()
         .post(format!("http://{address}/runtime/control"))
         .header(header::CONTENT_TYPE, "application/json")
-        .body(r#"{"t":"add_worktree","workspace":"project"}"#)
+        .body(r#"{"t":"runtime_status","sandbox_id":"fixture"}"#)
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let frame: ResponseFrame = response.json().await.unwrap();
     let failure = frame.failure().expect("known malformed frame is typed");
-    assert_eq!(failure.operation, WireOperation::AddWorktree);
+    assert_eq!(failure.operation, WireOperation::RuntimeStatus);
     assert_eq!(failure.code, "malformed_frame");
     assert_eq!(supervisor.phase().await, Phase::Provisioned);
 
@@ -686,199 +669,39 @@ async fn reliable_explicit_gap_closes_without_terminating_native_process() {
 }
 
 #[tokio::test]
-async fn checkpoint_objects_stream_between_runtime_stores() {
-    let source_home = root("checkpoint-source");
-    let source = supervisor(source_home.clone());
-    std::fs::write(source_home.join("preserved"), "checkpoint payload").unwrap();
-    let receipt = source
-        .checkpoint_store()
-        .capture(&CheckpointRequest {
-            epoch: 9,
-            exclusions: Vec::new(),
-        })
-        .await
-        .unwrap();
-    let (source_address, source_server) = serve(source).await;
-    let client = reqwest::Client::new();
-    let download = client
-        .get(format!(
-            "http://{source_address}/runtime/checkpoints/{}",
-            receipt.object_reference
-        ))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(download.status(), StatusCode::OK);
-    assert_eq!(
-        download.headers()[header::CONTENT_TYPE],
-        "application/octet-stream"
-    );
-    let archive = download.bytes().await.unwrap();
-
-    let target_home = root("checkpoint-target");
-    let target = supervisor(target_home.clone());
-    let (target_address, target_server) = serve(Arc::clone(&target)).await;
-    let uploaded = client
-        .put(format!(
-            "http://{target_address}/runtime/checkpoints/{}",
-            receipt.object_reference
-        ))
-        .body(archive.clone())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
-    let committed = client
-        .put(format!(
-            "http://{target_address}/runtime/checkpoints/{}",
-            receipt.object_reference
-        ))
-        .header(header::ACCEPT, CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE)
-        .body(archive.clone())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(committed.status(), StatusCode::OK);
-    assert_eq!(
-        committed.headers()[header::CONTENT_TYPE],
-        CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE
-    );
-    assert_eq!(
-        committed.json::<CheckpointUploadResponse>().await.unwrap(),
-        CheckpointUploadResponse::Committed {
-            object_reference: receipt.object_reference.clone(),
-            sha256: receipt.sha256.clone(),
-            size_bytes: archive.len() as u64,
-        }
-    );
-    let downloaded = client
-        .get(format!(
-            "http://{target_address}/runtime/checkpoints/{}",
-            receipt.object_reference
-        ))
-        .send()
-        .await
-        .unwrap()
-        .bytes()
-        .await
-        .unwrap();
-    assert_eq!(downloaded, archive);
-    target
-        .checkpoint_store()
-        .restore(&RestoreRequest {
-            object_reference: receipt.object_reference,
-            sha256: receipt.sha256,
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(target_home.join("preserved")).unwrap(),
-        "checkpoint payload"
-    );
-
-    source_server.abort();
-    target_server.abort();
-    let _ = source_server.await;
-    let _ = target_server.await;
-    let _ = std::fs::remove_dir_all(source_home.with_extension("checkpoints"));
-    let _ = std::fs::remove_dir_all(target_home.with_extension("checkpoints"));
-    std::fs::remove_dir_all(source_home).unwrap();
-    std::fs::remove_dir_all(target_home).unwrap();
-}
-
-#[tokio::test]
-async fn checkpoint_upload_opt_in_reports_invalid_archive_without_publication() {
-    let home = root("invalid-streamed-upload");
+async fn online_archive_routes_refuse_downloads_and_uploads() {
+    let home = root("archive-route-removed");
     let supervisor = supervisor(home.clone());
-    let (address, server) = serve(Arc::clone(&supervisor)).await;
-    let bytes = b"not-a-checkpoint-archive";
-    let sha256 = crate::command::hex(&Sha256::digest(bytes));
-    let reference = format!("home-{sha256}.cma");
-    let response = reqwest::Client::new()
-        .put(format!("http://{address}/runtime/checkpoints/{reference}"))
-        .header(header::ACCEPT, CHECKPOINT_UPLOAD_RECEIPT_MEDIA_TYPE)
-        .body(bytes.as_slice())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(matches!(
-        response.json::<CheckpointUploadResponse>().await.unwrap(),
-        CheckpointUploadResponse::Failure { code, retryable: false, .. }
-            if code == "checkpoint_invalid"
-    ));
-    assert!(supervisor
-        .checkpoint_store()
-        .download_path(&reference)
-        .is_err());
-    assert!(!std::fs::read_dir(home.with_extension("checkpoints"))
-        .unwrap()
-        .any(|entry| entry
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".upload-")));
+    let (address, server) = serve(supervisor).await;
+    let url = format!(
+        "http://{address}/runtime/checkpoints/home-{}.cma",
+        "a".repeat(64)
+    );
+    let client = reqwest::Client::new();
+
+    for response in [
+        client.get(&url).send().await.unwrap(),
+        client
+            .put(&url)
+            .body("former upload body")
+            .send()
+            .await
+            .unwrap(),
+    ] {
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    let archive_root = home.with_extension("checkpoints");
+    if archive_root.exists() {
+        assert!(!std::fs::read_dir(&archive_root).unwrap().any(|entry| {
+            let name = entry.unwrap().file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(".upload-") || name.ends_with(".cma")
+        }));
+        std::fs::remove_dir_all(archive_root).unwrap();
+    }
     server.abort();
     let _ = server.await;
-    let _ = std::fs::remove_dir_all(home.with_extension("checkpoints"));
     std::fs::remove_dir_all(home).unwrap();
-}
-
-#[tokio::test]
-async fn checkpoint_heartbeat_keeps_json_readable_across_multiple_idle_boundaries() {
-    let expected = serde_json::json!({"type": "committed", "size_bytes": 42});
-    let completed = expected.clone();
-    let (release, waiting) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(async move {
-        waiting.await.unwrap();
-        completed
-    });
-    let response = heartbeat_json(task, Duration::from_millis(10));
-    assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
-    assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
-    let mut stream = response.into_body().into_data_stream();
-    let mut bytes = Vec::new();
-    for _ in 0..3 {
-        let chunk = tokio::time::timeout(Duration::from_millis(250), stream.next())
-            .await
-            .expect("each heartbeat arrives before the proxy read-idle boundary")
-            .unwrap()
-            .unwrap();
-        assert_eq!(chunk.as_ref(), b"\n");
-        bytes.extend_from_slice(&chunk);
-    }
-    release.send(()).unwrap();
-    while let Some(chunk) = tokio::time::timeout(Duration::from_millis(250), stream.next())
-        .await
-        .expect("the completed JSON receipt terminates the stream")
-    {
-        let chunk = chunk.unwrap();
-        bytes.extend_from_slice(&chunk);
-    }
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-        expected
-    );
-}
-
-#[tokio::test]
-async fn checkpoint_heartbeat_disconnect_does_not_abort_validation_task() {
-    let (release, waiting) = tokio::sync::oneshot::channel();
-    let (completed, observed) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(async move {
-        waiting.await.unwrap();
-        completed.send(()).unwrap();
-        serde_json::json!({"type": "committed"})
-    });
-    let response = heartbeat_json(task, Duration::from_millis(10));
-    let mut stream = response.into_body().into_data_stream();
-    assert_eq!(stream.next().await.unwrap().unwrap().as_ref(), b"\n");
-    drop(stream);
-    release.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(1), observed)
-        .await
-        .expect("validation remains owned after response body disconnect")
-        .unwrap();
 }
 
 #[path = "link_native_stop_trace_tests.rs"]

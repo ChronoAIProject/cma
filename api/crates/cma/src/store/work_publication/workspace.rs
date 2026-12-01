@@ -1,8 +1,14 @@
 //! A worker's execution-policy save fences its parent in the same transaction.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{
+    check_fence, preempt_with_fence, transition_with_fence, FenceCheck, GuardedWriteError,
+    PreemptionOutcome, TransitionOutcome,
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    store::SandboxStoreError, Workspace, WorkspaceStatus, WorkspaceWorkStep,
+    store::SandboxStoreError, Sandbox, SandboxEventKind, TypedFailure, Workspace, WorkspaceStatus,
+    WorkspaceWorkStep,
 };
 use mongodb::{bson::doc, options::ReadConcern};
 
@@ -12,6 +18,421 @@ use crate::store::sandbox_mongo::{
     commit_transaction, signed, start_transaction, CommitOutcome, MongoSandboxStore,
     DOCUMENT_SCHEMA_VERSION,
 };
+use crate::store::workspace_admission::{lock_sandbox, ApplyError};
+
+/// Confirm or transfer the Op 2 lease in the transaction publishing worker custody.
+pub(in crate::store) async fn claim_operation(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    workspace: &Workspace,
+) -> Result<bool, ApplyError> {
+    let domain = ApplyError::Domain;
+    let holder = &workspace
+        .work
+        .lease
+        .as_ref()
+        .ok_or(domain(SandboxStoreError::Conflict))?
+        .holder;
+    let id = workspace.id.as_str();
+    let row = store
+        .workspaces
+        .find_one(doc! {"_id": id})
+        .projection(doc! {"op_lease": 1, "claim_time_ms": {"$toLong": "$$NOW"}})
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(domain(SandboxStoreError::Conflict))?;
+    let now = row
+        .get_i64("claim_time_ms")
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let Some(value) = row.get("op_lease") else {
+        use crate::store::workspace_admission::commit::legacy_initialize_candidate;
+        if !legacy_initialize_candidate(workspace)
+            || workspace.work.lease.as_ref().map(|lease| lease.fence) != Some(1)
+        {
+            return Ok(false);
+        }
+        // A first-ever work claim proves no split preparation was dispatched.
+        // Establish the new operation in the same transaction as that claim.
+        let lease = ActiveOpLease::successor(
+            None,
+            format!("workspace:{}:create", workspace.id),
+            MajorOpKind::CreateWorkspace,
+            holder.clone(),
+            now,
+        )
+        .ok_or(domain(SandboxStoreError::Conflict))?;
+        let lease = mongodb::bson::serialize_to_document(&lease)
+            .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        return Ok(matches!(
+            preempt_with_fence(&store.workspaces, tx, id, lease, doc! {})
+                .await
+                .map_err(guard_error)?,
+            PreemptionOutcome::Applied { fence: 1 }
+        ));
+    };
+    let incumbent: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone())
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let expected_kind = match workspace.status {
+        WorkspaceStatus::Preparing => MajorOpKind::CreateWorkspace,
+        WorkspaceStatus::Removing => MajorOpKind::RemoveWorkspace,
+        _ => return Ok(false),
+    };
+    if incumbent.op_kind != expected_kind {
+        return Ok(false);
+    }
+    if incumbent.lease_until_ms > now {
+        return Ok(incumbent.owner_member == *holder);
+    }
+    let takeover = if incumbent.owner_member == *holder {
+        incumbent.reacquire_expired(now)
+    } else {
+        incumbent.take_over(holder.clone(), now)
+    }
+    .ok_or(domain(SandboxStoreError::Conflict))?;
+    let new_lease = mongodb::bson::serialize_to_document(&takeover)
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    Ok(matches!(
+        preempt_with_fence(&store.workspaces, tx, id, new_lease, doc!{}).await.map_err(guard_error)?,
+        PreemptionOutcome::Applied { fence } if fence == takeover.op_fence
+    ))
+}
+
+pub(in crate::store) enum WorkspaceEffect {
+    Initialized(Box<Workspace>),
+    InitializationDiscarded,
+    Removed,
+}
+
+pub(in crate::store) fn effect_parent_status(
+    workspace: &Workspace,
+    parent: &Sandbox,
+) -> Result<&'static str, SandboxStoreError> {
+    use layer2_core::sandbox::SandboxStatus;
+
+    if !parent.credential.delivered
+        || parent.lifecycle.checkpoint_capture.is_some()
+        || parent.retirement_archive_pending()
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if parent.status == SandboxStatus::Active || workspace.profile_bootstrap_is_ready(parent) {
+        Ok(parent.status.name())
+    } else {
+        Err(SandboxStoreError::Conflict)
+    }
+}
+
+pub(in crate::store) async fn commit_effect(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    effect: WorkspaceEffect,
+    at: &str,
+) -> Result<Workspace, SandboxStoreError> {
+    let unavailable =
+        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+    let mut tx = store.client.start_session().await.map_err(unavailable)?;
+    start_transaction(&mut tx).await.map_err(unavailable)?;
+    let initialized = match publish_effect(store, &mut tx, claimed, parent, lease, effect, at).await
+    {
+        Ok(initialized) => initialized,
+        Err(error) => {
+            let _ = tx.abort_guarded().await;
+            return Err(match error {
+                ApplyError::Domain(error) => error,
+                ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+            });
+        }
+    };
+    match commit_transaction(&mut tx).await {
+        CommitOutcome::Committed => Ok(initialized),
+        CommitOutcome::Unknown(error) => {
+            let row = store
+                .workspaces
+                .find_one(doc! {
+                    "_id": initialized.id.as_str(),
+                    "op_lease.op_id": &lease.op_id,
+                    "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
+                        .map_err(SandboxStoreError::Corrupt)?,
+                    "op_lease.owner_member": &lease.owner_member,
+                    "status": mongodb::bson::serialize_to_bson(&initialized.status)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                })
+                .read_concern(ReadConcern::majority())
+                .await
+                .map_err(unavailable)?;
+            let current = row
+                .as_ref()
+                .map(crate::store::workspaces::read_workspace)
+                .transpose()?;
+            if current.as_ref() == Some(&initialized) {
+                Ok(initialized)
+            } else {
+                Err(unavailable(error))
+            }
+        }
+        CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => Err(unavailable(error)),
+    }
+}
+
+pub(in crate::store) async fn fence_expired_effect(
+    store: &MongoSandboxStore,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<(), SandboxStoreError> {
+    let (status, kind) = match (claimed.status, lease.op_kind) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
+            ("preparing", "create_workspace")
+        }
+        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
+            ("removing", "remove_workspace")
+        }
+        _ => return Err(SandboxStoreError::Conflict),
+    };
+    if lease.phase != OpExecPhase::Executing {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
+    let fence =
+        signed(lease.op_fence, "Workspace operation fence").map_err(SandboxStoreError::Corrupt)?;
+    let revision =
+        signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?;
+    // The update keeps the resource and operation fences. Server time decides
+    // the deadline so a fast worker clock cannot revoke valid publication.
+    let changed = store
+        .workspaces
+        .update_one(
+            doc! {"$and": [custody, {
+                "_id": claimed.id.as_str(),
+                "revision": revision,
+                "status": status,
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": fence,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.op_kind": kind,
+                "op_lease.phase": "executing",
+                "op_lease.deadline_at_ms": lease.deadline_at_ms,
+                "$expr": {"$and": [
+                    {"$in": [{"$type": "$op_lease.op_fence"}, ["int", "long"]]},
+                    {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                    {"$lte": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+                ]},
+            }]},
+            doc! {"$set": {"op_lease.phase": "fencing_rollback"}},
+        )
+        .write_concern(mongodb::options::WriteConcern::majority())
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    if changed.matched_count != 1 {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+/// Publish the verified Workspace effect while the runtime and operation
+/// that supplied it still have custody of this Workspace.
+async fn publish_effect(
+    store: &MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    claimed: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    effect: WorkspaceEffect,
+    at: &str,
+) -> Result<Workspace, ApplyError> {
+    let domain = ApplyError::Domain;
+    let now = mongodb::bson::DateTime::parse_rfc3339_str(at)
+        .map_err(|_| domain(SandboxStoreError::Conflict))?
+        .timestamp_millis();
+    let (from, operation, terminal, mut initialized, failure) =
+        match (claimed.status, lease.op_kind, effect) {
+            (
+                WorkspaceStatus::Preparing,
+                MajorOpKind::CreateWorkspace,
+                WorkspaceEffect::Initialized(workspace),
+            ) => (
+                "preparing",
+                "create_workspace",
+                WorkspaceStatus::Ready,
+                *workspace,
+                None,
+            ),
+            (
+                WorkspaceStatus::Preparing,
+                MajorOpKind::CreateWorkspace,
+                WorkspaceEffect::InitializationDiscarded,
+            ) => {
+                let failure = TypedFailure {
+                    class: crate::store::workspaces::WORKSPACE_INITIALIZATION_DISCARDED.into(),
+                    detail: "Workspace initialization failed and its staged directory was cleared"
+                        .into(),
+                };
+                (
+                    "preparing",
+                    "create_workspace",
+                    WorkspaceStatus::Failed,
+                    claimed.clone(),
+                    Some(failure),
+                )
+            }
+            (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace, WorkspaceEffect::Removed) => {
+                (
+                    "removing",
+                    "remove_workspace",
+                    WorkspaceStatus::Removed,
+                    claimed.clone(),
+                    None,
+                )
+            }
+            _ => return Err(domain(SandboxStoreError::Conflict)),
+        };
+    let reconciling_removal =
+        terminal == WorkspaceStatus::Removed && lease.phase == OpExecPhase::FencingRollback;
+    let requires_live_execution = terminal != WorkspaceStatus::Failed && !reconciling_removal;
+    if (requires_live_execution
+        && (lease.phase != OpExecPhase::Executing || now >= lease.deadline_at_ms))
+        || claimed.id != initialized.id
+        || claimed.sandbox_id != initialized.sandbox_id
+        || claimed.owner != initialized.owner
+        || claimed.name != initialized.name
+        || claimed.path != initialized.path
+        || claimed.revision != initialized.revision
+        || claimed.sandbox_id != parent.id
+        || claimed.owner != parent.owner
+    {
+        return Err(domain(SandboxStoreError::Conflict));
+    }
+    let id = claimed.id.as_str();
+    let fence = check_fence(&store.workspaces, tx, id, lease.op_fence)
+        .await
+        .map_err(guard_error)?;
+    if fence != FenceCheck::Current {
+        return Err(domain(SandboxStoreError::Conflict));
+    }
+    lock_sandbox(store, parent.id.as_str(), tx).await?;
+    let parent_row = store
+        .sandboxes
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
+    let current = crate::store::sandboxes::read_sandbox(&parent_row).map_err(domain)?;
+    effect_parent_status(claimed, &current).map_err(domain)?;
+    if current.owner != parent.owner
+        || current.status != parent.status
+        || current.credential.key_generation != parent.credential.key_generation
+        || current.runtime != parent.runtime
+        || current.lifecycle.home != parent.lifecycle.home
+        || current.lifecycle.runtime_generation_high_water
+            != parent.lifecycle.runtime_generation_high_water
+        || current.lifecycle.checkpoint_capture.is_some()
+        || current.retirement_archive_pending()
+    {
+        return Err(domain(SandboxStoreError::Conflict));
+    }
+    let target = crate::store::workspace_admission::commit::effect_runtime_target(lease, parent)
+        .map_err(domain)?;
+    let mut time_guards = vec![doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.lease_until_ms"]}];
+    if requires_live_execution {
+        time_guards.push(doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]});
+    }
+    let work = crate::store::work_claim_authority::workspace_claim(claimed).map_err(domain)?;
+    let row = store
+        .workspaces
+        .find_one(doc! {"$and": [work, {
+            "_id": id,
+            "op_lease.op_id": &lease.op_id,
+            "op_lease.op_kind": operation,
+            "op_lease.op_fence": signed(lease.op_fence, "Workspace operation fence")
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
+            "op_lease.owner_member": &lease.owner_member,
+            "op_lease.phase": mongodb::bson::serialize_to_bson(&lease.phase)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?,
+            "workspace_effect_target": target,
+            "op_lease.deadline_at_ms": lease.deadline_at_ms,
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "$expr": {"$and": time_guards},
+        }]})
+        .session(&mut *tx)
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
+    let current = crate::store::workspaces::read_workspace(&row).map_err(domain)?;
+    if !crate::store::work_lease_update::workspace_matches(Some(&current), claimed) {
+        return Err(domain(SandboxStoreError::Conflict));
+    }
+    if terminal == WorkspaceStatus::Removed {
+        let children =
+            crate::store::workspace_admission::commit::read_removal_children(store, claimed, tx)
+                .await?;
+        if !children.is_terminal()
+            || row.get_document("workspace_removal_victims").ok() != Some(&children.identities())
+        {
+            return Err(domain(SandboxStoreError::Conflict));
+        }
+    }
+    initialized
+        .work
+        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    initialized
+        .transition(terminal, at.to_owned(), failure.clone())
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let fields =
+        crate::store::workspaces::workspace_replacement_fields(&initialized).map_err(domain)?;
+    let outcome = transition_with_fence(
+        &store.workspaces,
+        tx,
+        id,
+        lease.op_fence,
+        from,
+        doc! {"$set":fields},
+    )
+    .await
+    .map_err(guard_error)?;
+    if outcome != TransitionOutcome::Applied {
+        return Err(domain(SandboxStoreError::Conflict));
+    }
+    let workspace_id = initialized.id.clone();
+    let event = if terminal == WorkspaceStatus::Ready {
+        SandboxEventKind::WorkspaceReady {
+            workspace_id,
+            resolved_commit: initialized.resolved_commit.clone().ok_or_else(|| {
+                domain(SandboxStoreError::Corrupt(
+                    "initialized Workspace commit is missing".into(),
+                ))
+            })?,
+        }
+    } else if let Some(failure) = failure {
+        SandboxEventKind::WorkspaceFailed {
+            workspace_id,
+            failure,
+        }
+    } else {
+        SandboxEventKind::WorkspaceRemoved { workspace_id }
+    };
+    crate::store::sandbox_events::append_in_transaction(
+        store,
+        tx,
+        &parent.id,
+        at.to_owned(),
+        event,
+    )
+    .await?;
+    Ok(initialized)
+}
+
+fn guard_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(detail) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(detail))
+        }
+    }
+}
 
 pub(in crate::store) async fn save(
     store: &MongoSandboxStore,

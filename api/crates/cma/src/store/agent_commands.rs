@@ -1,7 +1,6 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandStore, CommandLedgerError, CommandReservation,
@@ -9,10 +8,7 @@ use layer2_core::sandbox::agent_io::{
 };
 use mongodb::bson::doc;
 
-use super::sandbox_mongo::{
-    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, start_transaction,
-    CommitOutcome, MongoSandboxStore,
-};
+use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) mod audit;
 pub(super) mod binding;
@@ -28,7 +24,7 @@ pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
-mod targeted_control;
+pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
@@ -40,7 +36,7 @@ pub(super) use records::ensure_indexes;
 pub(super) use records::read as read_command;
 
 #[derive(Debug)]
-pub(super) enum ApplyError {
+pub enum ApplyError {
     Domain(CommandLedgerError),
     Driver(mongodb::error::Error),
 }
@@ -129,7 +125,12 @@ impl AgentCommandStore for MongoSandboxStore {
         agent_id: &layer2_core::AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
         use futures_util::TryStreamExt;
-        let mut cursor = self.agent_commands.find(doc! { "agent_id": agent_id.as_str(), "status": { "$in": ["queued", "waiting_action"] } }).sort(doc! { "agent_order": 1 }).await.map_err(|_| CommandLedgerError::Unavailable)?;
+        let mut cursor = self
+            .agent_commands
+            .find(doc! { "agent_id": agent_id.as_str(), "status": records::claimable_status_filter() })
+            .sort(doc! { "agent_order": 1 })
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut result = Vec::new();
         while let Some(document) = cursor
             .try_next()
@@ -303,86 +304,7 @@ impl AgentCommandStore for MongoSandboxStore {
                 }
                 _ => None,
             };
-            let mut retries = retry::CommandAdmissionRetries::new(request.authority_deadline);
-            let mut transient_abort = false;
-            while retries.next().await {
-                request.require_current_authority()?;
-                let mut session = self
-                    .client
-                    .start_session()
-                    .await
-                    .map_err(|_| CommandLedgerError::Unavailable)?;
-                start_transaction(&mut session)
-                    .await
-                    .map_err(|_| CommandLedgerError::Unavailable)?;
-                let result = match reserve::apply(self, &request, &mut session).await {
-                    Ok(result) => result,
-                    Err(ApplyError::Domain(error)) => {
-                        if error == CommandLedgerError::Conflict
-                            && request.binding.is_none()
-                            && request.envelope.continuation.is_none()
-                        {
-                            abort_with_acknowledgment(&mut session)
-                                .await
-                                .map_err(|_| CommandLedgerError::Unavailable)?;
-                            tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                transaction_disposition = "precommit_abort_acknowledged",
-                                "Command admission transaction refused");
-                            return Err(CommandLedgerError::KnownAborted);
-                        }
-                        let _ = session.abort_guarded().await;
-                        return Err(error);
-                    }
-                    Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        if is_confirmed_body_retry(&error) {
-                            transient_abort = true;
-                            tracing::info!(agent_hash = %request.admission_agent_hash(),
-                                driver_code = super::member_write_diagnostics::driver_code(&error),
-                                transaction_disposition = "body_retry",
-                                "Command admission transaction refused");
-                            continue;
-                        }
-                        return Err(CommandLedgerError::Unavailable);
-                    }
-                };
-                if let Err(error) = request.require_current_authority() {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(result),
-                    CommitOutcome::Retry(error) => {
-                        transient_abort = true;
-                        tracing::info!(agent_hash = %request.admission_agent_hash(),
-                            driver_code = super::member_write_diagnostics::driver_code(&error),
-                            transaction_disposition = "commit_retry",
-                            "Command admission transaction refused");
-                        continue;
-                    }
-                    // Nothing has executed. Never acknowledge an unconfirmed
-                    // reservation or discard its permanent idempotency identity.
-                    outcome @ (CommitOutcome::Unknown(_) | CommitOutcome::Failed(_)) => {
-                        tracing::info!(agent_hash = %request.admission_agent_hash(),
-                            transaction_disposition = if matches!(outcome, CommitOutcome::Unknown(_)) {
-                                "commit_unknown"
-                            } else {
-                                "commit_failed"
-                            },
-                            "Command admission transaction refused");
-                        return Err(CommandLedgerError::Unavailable);
-                    }
-                }
-            }
-            Err(if transient_abort
-                && request.binding.is_none()
-                && request.envelope.continuation.is_none()
-                && matches!(request.envelope.command, layer2_core::sandbox::agent_io::AgentCommand::Message { .. })
-            {
-                CommandLedgerError::Unavailable
-            } else {
-                CommandLedgerError::Conflict
-            })
+            retry::reserve_command(self, &request).await
         }
         .await;
         observation.reservation(&result);
@@ -446,5 +368,49 @@ impl AgentCommandStore for MongoSandboxStore {
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
         Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())
+    }
+}
+
+#[cfg(test)]
+mod mongo_contracts {
+    use super::{lane_records, retry};
+    use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
+    use mongodb::bson::{doc, Document};
+
+    pub(super) fn stop_agent_mutation(agent: &Agent, at: &str) -> Document {
+        let mut stopped = agent.clone();
+        stopped
+            .transition(
+                AgentStatus::Stopped,
+                at.into(),
+                Some(AgentStopReason::Owner),
+            )
+            .unwrap();
+        let fields = super::super::agents::agent_replacement_fields(&stopped).unwrap();
+        doc! {"$set": fields}
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c4_turn_replay_owns_one_debit() {
+        retry::exercise_replay_race().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn revive_release_matches_the_original_operation() {
+        retry::exercise_revive_release().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn successor_startup_cannot_release_a_predecessor_prompt() {
+        lane_records::exercise_startup_release().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn settle_unfinished_covers_historical_and_canonical_states() {
+        lane_records::exercise_destructive_settlement().await;
     }
 }

@@ -1,78 +1,85 @@
-//! Combine transport only; preserve both original resource operation identities.
 use std::path::Path;
 
+use super::exchange::{require_mutation_receipt, valid_path_component};
 use super::HostedAdapter;
-use crate::wire::{AgentResourcesPlan, FencedRequest, RequestFrame, ResponseFrame};
-use crate::{AdapterError, AgentHomeRequest, RuntimeHandle, WorktreeReceipt, WorktreeRequest};
+use crate::wire::v4::{
+    AgentResourcePlan, PrepareAgentResourcesRequest, PrepareAgentResourcesResponse,
+    PreparedAgentResources,
+};
+use crate::{AdapterError, RuntimeHandle};
 
 pub(super) async fn prepare(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
-    fence: u64,
-    worktree: &WorktreeRequest,
-    home: &AgentHomeRequest,
-) -> crate::Result<WorktreeReceipt> {
-    let state = adapter.known_state(handle).await?;
-    adapter.validate_options(handle, &home.options).await?;
-    let expected_path = Path::new(&state.home_directory)
-        .join(&worktree.workspace)
-        .join(".worktrees")
-        .join(&worktree.name);
-    if fence == 0
-        || !worktree.has_valid_sha256()
-        || !home.has_valid_sha256()
-        || worktree.operation_id
-            != format!("worktree:{}:{}:add:v1", worktree.workspace, worktree.name)
-        || home.operation_id != format!("agent:{}:home:create:v1", home.options.slot.as_str())
-        || worktree.operation_id.len() > 256
-        || home.operation_id.len() > 256
-        || Path::new(&home.options.working_directory) != expected_path
-    {
-        return Err(AdapterError::Rejected(
-            "Agent resource preparation changed operation identity or Worktree".into(),
-        ));
-    }
-    let plan = adapter.runtime.home_plan(home)?;
-    if plan.operation_id != home.operation_id
-        || plan.request_sha256 != home.request_sha256
-        || plan.agent_id != home.options.slot
-    {
-        return Err(AdapterError::Rejected(
-            "Agent resource preparation changed the rendered home".into(),
-        ));
-    }
+    request: &PrepareAgentResourcesRequest,
+) -> crate::Result<PrepareAgentResourcesResponse> {
+    let state = adapter.verify_mutation_target(handle, request).await?;
     let response = adapter
-        .exchange(
-            handle,
-            RequestFrame::PrepareAgentResources(FencedRequest::new(
-                fence,
-                AgentResourcesPlan {
-                    worktree: worktree.clone(),
-                    home: plan,
-                },
-            )),
-        )
+        .backend
+        .prepare_agent_resources(handle, request)
         .await?;
-    let ResponseFrame::PrepareAgentResources(response) = response else {
-        return Err(AdapterError::unexpected_reply("prepare Agent resources"));
-    };
-    let receipt = response.receipt;
-    if response.authority_fence != fence
-        || receipt.worktree.operation_id != worktree.operation_id
-        || receipt.worktree.request_sha256 != worktree.request_sha256
-        || receipt.worktree.workspace != worktree.workspace
-        || receipt.worktree.name != worktree.name
-        || Path::new(&receipt.worktree.path) != expected_path
-        || receipt.worktree.branch != format!("cma/{}", worktree.name)
-        || !super::super::reply::valid_git_commit(&receipt.worktree.base_commit)
-        || receipt.home.operation_id != home.operation_id
-        || receipt.home.request_sha256 != home.request_sha256
-        || receipt.home.agent_id != home.options.slot
-        || Path::new(&receipt.home.path) != Path::new(&home.options.home_directory)
+    require_mutation_receipt(
+        request.authority_fence,
+        &request.request.rt_op_id,
+        response.authority_fence,
+        &response.receipt.rt_op_id,
+    )?;
+    validate_receipt(
+        &state.home_directory,
+        &request.request.resources,
+        &response.receipt.resources,
+        None,
+    )?;
+    if response.receipt.conversation_id != request.request.conversation_id
+        || !super::agent::valid_conversation(&response.receipt.conversation_id)
     {
         return Err(AdapterError::Rejected(
-            "runtime returned mismatched Agent resource receipts".into(),
+            "prepared resources returned another conversation".into(),
         ));
     }
-    Ok(receipt.worktree)
+    if response.receipt.output_stream_id.is_nil() {
+        return Err(AdapterError::Rejected(
+            "prepared resources returned an invalid output stream".into(),
+        ));
+    }
+    Ok(response)
+}
+
+pub(super) fn validate_receipt(
+    home: &str,
+    plan: &AgentResourcePlan,
+    receipt: &PreparedAgentResources,
+    expected_branch_operation: Option<&str>,
+) -> crate::Result<()> {
+    let expected_worktree = Path::new(home)
+        .join(&plan.worktree.workspace)
+        .join(".worktrees")
+        .join(&plan.worktree.name);
+    let expected_home = Path::new(home)
+        .join(".cma/agents")
+        .join(plan.agent_id.as_str())
+        .join("home");
+    let branch_operation = worktree_branch_operation(&plan.worktree.name, &receipt.branch);
+    if !valid_path_component(plan.agent_id.as_str())
+        || !valid_path_component(&plan.worktree.workspace)
+        || !valid_path_component(&plan.worktree.name)
+        || receipt.agent_id != plan.agent_id
+        || Path::new(&receipt.worktree_path) != expected_worktree
+        || Path::new(&receipt.home) != expected_home
+        || branch_operation.is_none()
+        || expected_branch_operation.is_some_and(|expected| branch_operation != Some(expected))
+        || !super::super::reply::valid_git_commit(&receipt.base_commit)
+        || (super::super::reply::valid_git_commit(&plan.base) && receipt.base_commit != plan.base)
+    {
+        return Err(AdapterError::Rejected(
+            "runtime returned mismatched agent resources".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn worktree_branch_operation<'a>(name: &str, branch: &'a str) -> Option<&'a str> {
+    branch
+        .strip_prefix(&format!("cma/{name}-"))
+        .filter(|operation| super::super::reply::valid_sha256(operation))
 }

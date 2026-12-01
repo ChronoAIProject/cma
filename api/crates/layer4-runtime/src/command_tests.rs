@@ -4,6 +4,7 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
+use layer3_adapter::wire::v4::CommandPlan;
 
 fn root(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("cma-command-{}-{name}", std::process::id()));
@@ -130,5 +131,119 @@ async fn a_command_may_close_its_output_before_it_exits() {
     .await
     .unwrap();
     assert_eq!(receipts[0].exit_code, 0);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn background_writer_is_killed_even_after_closing_its_output() {
+    let root = root("background-writer");
+    let error = run_shell_commands(
+        &["(sleep 2; touch escaped) </dev/null >/dev/null 2>&1 &".into()],
+        &root,
+        &BTreeMap::new(),
+        limits(Duration::from_secs(4), 1024),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "command_left_processes");
+    assert!(!root.join("escaped").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn workspace_setup_uses_the_exact_admitted_stage() {
+    let root = root("setup-stage");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "a".repeat(64);
+    let cwd = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let plan = CommandPlan {
+        commands: vec!["touch setup-ran".into()],
+        timeout_seconds: 1,
+        total_timeout_seconds: 2,
+        output_limit_bytes: 1024,
+    };
+    let error = run_workspace_setup(&config, &"b".repeat(64), &cwd, &plan)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "workspace_setup_path_invalid");
+    assert!(!cwd.join("setup-ran").exists());
+    assert_eq!(
+        run_workspace_setup(&config, &operation, &cwd, &plan)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(cwd.join("setup-ran").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_workspace_setup_joins_its_writers_and_preserves_a_sibling() {
+    #[cfg(target_os = "linux")]
+    crate::writer_fence::SupervisorBoundary::install().unwrap();
+    let root = root("cancelled-workspace");
+    let config = crate::config::RuntimeConfig::for_test(root.clone());
+    let operation = "e".repeat(64);
+    let cwd = root
+        .join(".cma/staging")
+        .join(&operation)
+        .join("checkout/project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let mut sibling = tokio::process::Command::new("/bin/sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let plan = CommandPlan {
+        commands: vec![
+            "printf 'once\\n' >> runs; sleep 30 & child=$!; printf '%s %s' \"$$\" \"$child\" > writers; wait \"$child\"".into(),
+        ],
+        timeout_seconds: 30,
+        total_timeout_seconds: 30,
+        output_limit_bytes: 1024,
+    };
+    let (task_config, task_cwd, task_operation) = (config.clone(), cwd.clone(), operation.clone());
+    let caller = tokio::spawn(async move {
+        run_workspace_setup(&task_config, &task_operation, &task_cwd, &plan).await
+    });
+    let writers = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(value) = std::fs::read_to_string(cwd.join("writers")) {
+                if value.split_whitespace().count() == 2 {
+                    break value;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        join_workspace_setup(&config, &operation, &cwd),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for pid in writers
+        .split_whitespace()
+        .map(|value| value.parse::<i32>().unwrap())
+    {
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+    }
+    assert!(sibling.try_wait().unwrap().is_none());
+    assert_eq!(std::fs::read(cwd.join("runs")).unwrap(), b"once\n");
+    sibling.kill().await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

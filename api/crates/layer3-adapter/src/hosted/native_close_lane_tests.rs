@@ -1,13 +1,22 @@
 use super::*;
+use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+use crate::wire::v4::StopAgentPayload;
 use native_pool::NativeHttpLane::{CloseAgent, Ownership};
 
-const CLOSE_ID: &str = "agent:agent-1:close:v1";
+const CLOSE_ID: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
-fn close_request(epoch: u64) -> RequestFrame {
-    RequestFrame::CloseAgent(FencedRequest::new(
+pub(super) fn close_request(epoch: u64) -> HostedMutation {
+    let (open, _) = super::super::super::open::open_fixture();
+    let mut provenance = open.provenance.unwrap();
+    provenance.originating_fence = epoch;
+    HostedMutation::Stop(FencedRequest::new_v4(
         epoch,
-        crate::AgentCloseRequest::new(CLOSE_ID, AgentSlot::new("agent-1")),
+        StopAgentPayload {
+            rt_op_id: CLOSE_ID.into(),
+            slot: AgentSlot::new("agent-1"),
+        },
+        provenance,
     ))
 }
 
@@ -30,6 +39,11 @@ async fn close_lane_refuses_stale_authority_and_replaced_binding_after_checkout_
         let transport = (*fixture.transport)
             .clone()
             .with_native_close_agent_lane(true);
+        let runtime = handle();
+        transport
+            .bind_runtime(&runtime, "logical-sandbox")
+            .await
+            .unwrap();
         let endpoint = fixture.endpoint().await;
         let slot = transport
             .native_slot_for(&endpoint, CloseAgent)
@@ -43,7 +57,7 @@ async fn close_lane_refuses_stale_authority_and_replaced_binding_after_checkout_
         let request = close_request(7);
         let mut close = Box::pin(scope(
             incumbent.clone(),
-            transport.control(&endpoint, &request),
+            transport.exchange_mutation(&runtime, &request),
         ));
         tokio::time::timeout(Duration::from_secs(2), async {
             tokio::select! {
@@ -71,11 +85,14 @@ async fn close_lane_refuses_stale_authority_and_replaced_binding_after_checkout_
         assert_eq!(transport.runtime_capacity.available_requests(), 32);
 
         let successor = TestAuthority::new(8);
-        let response = scope(successor, transport.exchange(&handle(), close_request(8)))
-            .await
-            .unwrap();
+        let response = scope(
+            successor,
+            transport.exchange_mutation(&runtime, &close_request(8)),
+        )
+        .await
+        .unwrap();
         assert!(
-            matches!(response, ResponseFrame::CloseAgent(receipt) if receipt.authority_fence == 8)
+            matches!(response, HostedMutationReceipt::Stop(receipt) if receipt.authority_fence == 8)
         );
         assert_eq!(close_requests(&fixture), 1);
         transport.retire(&handle()).await.unwrap();
@@ -96,9 +113,14 @@ async fn close_lane_cancellation_or_timeout_releases_permits_without_resend() {
             .with_native_close_agent_lane(true);
         fixture.state.hold_response.store(true, Ordering::SeqCst);
         let runtime = handle();
+        transport
+            .bind_runtime(&runtime, "logical-sandbox")
+            .await
+            .unwrap();
+        let request = close_request(7);
         let mut close = Box::pin(scope(
             TestAuthority::new(7),
-            transport.exchange(&runtime, close_request(7)),
+            transport.exchange_mutation(&runtime, &request),
         ));
         tokio::time::timeout(Duration::from_secs(2), async {
             tokio::select! {
@@ -133,6 +155,10 @@ async fn close_lane_shares_the_physical_session_cap() {
         .clone()
         .with_native_close_agent_lane(true);
     let endpoint = transport.endpoint(&handles[0]).await.unwrap();
+    transport
+        .bind_runtime(&handles[0], "logical-sandbox")
+        .await
+        .unwrap();
     let authority = TestAuthority::new(7);
     // Retain the last slot with the existing ownership lane. Negotiation may
     // use it, but the close must still acquire its own slot within the cap.
@@ -140,7 +166,11 @@ async fn close_lane_shares_the_physical_session_cap() {
         .native_slot_for_class(&endpoint, Ownership, RuntimeWorkloadClass::Control)
         .await
         .unwrap();
-    let result = scope(authority, transport.exchange(&handles[0], close_request(7))).await;
+    let result = scope(
+        authority,
+        transport.exchange_mutation(&handles[0], &close_request(7)),
+    )
+    .await;
     let Err(AdapterError::RuntimeCapacity(failure)) = result else {
         panic!("expected typed native session refusal, got {result:?}");
     };

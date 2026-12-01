@@ -1,14 +1,21 @@
+#[cfg(test)]
 use std::future::Future;
+#[cfg(test)]
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::SystemTime;
 
+use layer2_core::agent_ownership::WorkScope;
 use layer2_core::profiles::WorkspaceProfileRef;
 use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError};
 use layer2_core::sandbox::{
-    AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource, SandboxWorkStep,
+    AgentOperationService, AgentUpdateRecorder, Sandbox, SandboxPolicySource,
 };
-use layer2_core::{rfc3339_at, SandboxId};
+use layer2_core::SandboxId;
+#[cfg(test)]
+use layer2_core::{rfc3339_at, sandbox::SandboxWorkStep};
 use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 
 use super::credential::SandboxCredentialController;
@@ -18,9 +25,13 @@ use super::live_agents::LiveAgentRegistry;
 #[cfg(test)]
 use layer2_core::sandbox::SandboxPolicy;
 
+#[cfg(test)]
 mod authority;
-mod credential_rotation;
 mod execute;
+#[path = "execution.rs"]
+pub(crate) mod execution;
+#[path = "fenced_timeout.rs"]
+pub(crate) mod fenced_timeout;
 mod home;
 mod initial_runtime;
 mod install_failure;
@@ -85,6 +96,17 @@ pub(crate) trait LiveAgentStopper: Send + Sync {
         runtime: Option<&RuntimeHandle>,
         operation_id: &str,
     ) -> Result<(), SandboxDependencyError>;
+}
+
+#[async_trait::async_trait]
+pub(crate) trait SandboxReceiverCustody: Send + Sync {
+    /// Confirm the current member at the recorded receiver. Transfer can
+    /// return a successor epoch only after durable confirmation.
+    async fn confirm_epoch(
+        &self,
+        scope: &WorkScope<'_>,
+        incumbent: &fenced_timeout::OperationContext,
+    ) -> Result<Option<u64>, SandboxStoreError>;
 }
 
 pub(crate) struct SandboxWorkerDependencies {
@@ -240,6 +262,8 @@ impl SandboxWorkerConfig {
 }
 
 pub(crate) struct SandboxWorker {
+    scoped_operations: std::sync::OnceLock<Arc<dyn scheduling::ScopedSandboxOperations>>,
+    scoped_inflight: scheduling::ScopedInFlight,
     dependencies: SandboxWorkerDependencies,
     config: SandboxWorkerConfig,
     funding: Arc<dyn SandboxFundingAdapter>,
@@ -267,6 +291,8 @@ impl SandboxWorker {
         funding: Arc<dyn SandboxFundingAdapter>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            scoped_operations: std::sync::OnceLock::new(),
+            scoped_inflight: scheduling::ScopedInFlight::default(),
             dependencies,
             config,
             funding,
@@ -284,197 +310,6 @@ impl SandboxWorker {
     ) {
         assert!(self.reopen_agents.set(agents).is_ok());
         assert!(self.reopen_relay.set(Arc::downgrade(relay)).is_ok());
-    }
-
-    pub async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let stamp = rfc3339_at(now);
-        let due = self
-            .dependencies
-            .store
-            .due_sandbox_work(&stamp, WORK_BATCH_SIZE)
-            .await?;
-        let mut completed = 0;
-        let mut first_error = None;
-        for id in due {
-            match self.run_scheduled(&id, now + started.elapsed()).await {
-                Ok(true) => completed += 1,
-                Ok(false) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        first_error.map_or(Ok(completed), Err)
-    }
-
-    /// Run one claimed item behind a boxed boundary so callers do not inherit
-    /// the full execution and renewal state-machine stack frame.
-    pub fn run_one(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, SandboxStoreError>> + Send + '_>> {
-        let id = id.clone();
-        Box::pin(async move { self.run_one_inner(&id, now).await })
-    }
-
-    async fn run_one_inner(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let claiming = tokio::time::Instant::now();
-        let now_stamp = rfc3339_at(now);
-        let lease_expires = rfc3339_at(now + self.config.lease_duration);
-        let claiming_work = self.dependencies.store.claim_sandbox_work(
-            id,
-            &self.config.holder,
-            now_stamp,
-            lease_expires,
-        );
-        let granted = if self.config.renewable_work {
-            tokio::time::timeout(
-                Duration::from_secs(layer2_core::sandbox::store::WORK_RENEW_SECONDS),
-                claiming_work,
-            )
-            .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable("work acquisition acknowledgement timed out".into())
-            })??
-        } else {
-            claiming_work.await?
-        };
-        let Some(sandbox) = granted else {
-            return Ok(false);
-        };
-        #[cfg(test)]
-        diagnostics::executing();
-        if self.config.renewable_work || sandbox.work.authority_protocol.is_some() {
-            return Box::pin(self.run_renewable(sandbox, now, claiming)).await;
-        }
-        let claim_ms = claiming.elapsed().as_millis() as u64;
-        layer2_core::agent_ownership::transport_observation_scope(Box::pin(
-            self.run_claimed(sandbox, now, claim_ms),
-        ))
-        .await
-    }
-
-    async fn run_claimed(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-        claim_ms: u64,
-    ) -> Result<bool, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let result = Box::pin(self.execute(sandbox.clone(), now)).await;
-        tracing::info!(
-            sandbox_id = %sandbox.id,
-            step = ?sandbox.work.step,
-            lifecycle_phase = ?scheduling::phase(&sandbox),
-            claim_ms,
-            execution_ms = started.elapsed().as_millis() as u64,
-            published = result.is_ok(),
-            "Sandbox work attempt completed"
-        );
-        if let Err(error) = result {
-            if error != SandboxStoreError::Conflict
-                || !self
-                    .retry_conflicted_lifecycle(&sandbox, now + started.elapsed())
-                    .await?
-            {
-                return Err(error);
-            }
-        }
-        Ok(true)
-    }
-
-    #[cfg(test)]
-    pub(super) async fn run_renewable_claim_for_test(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        self.run_renewable(sandbox, now, tokio::time::Instant::now())
-            .await
-    }
-
-    #[cfg(test)]
-    pub(super) async fn resume_claim_for_test(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        layer2_core::agent_ownership::transport_observation_scope(self.run_claimed(sandbox, now, 0))
-            .await
-    }
-
-    /// A finished attempt must not leave its long capture lease blocking a retry
-    /// after unrelated metadata cleanup wins the revision CAS. Re-read current
-    /// state, preserve its changes, and release only our unchanged operation.
-    async fn retry_conflicted_lifecycle(
-        &self,
-        claimed: &Sandbox,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        if claimed.work.step != SandboxWorkStep::RunLifecycleOperation {
-            return Ok(false);
-        }
-        let started = tokio::time::Instant::now();
-        for attempt in 0..3 {
-            if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(50 << (attempt - 1))).await;
-            }
-            let Some(current) = self.dependencies.store.get_sandbox(&claimed.id).await? else {
-                return Ok(false);
-            };
-            if !matches!((&current.work.lease, &claimed.work.lease),
-                (Some(current), Some(original)) if current.holder == original.holder
-                    && current.fence == original.fence && current.expires_at >= original.expires_at)
-                || current.work.step != claimed.work.step
-                || current.lifecycle.operation != claimed.lifecycle.operation
-                || current.runtime != claimed.runtime
-                || current.credential != claimed.credential
-                || current.status != claimed.status
-            {
-                return Ok(false);
-            }
-            match self
-                .handle_lifecycle_failure(
-                    current,
-                    support::WorkerFailure::retryable(
-                        "lifecycle publication conflicted with concurrent metadata changes",
-                    ),
-                    now + started.elapsed(),
-                )
-                .await
-            {
-                Ok(()) => return Ok(true),
-                // Retry publication can contend too. Re-read all guards before
-                // releasing the same lease; an unknown commit never loops here.
-                Err(SandboxStoreError::Conflict) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(SandboxStoreError::Conflict)
-    }
-
-    #[cfg(test)]
-    pub(super) async fn run_claimed_for_test(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        self.run_claimed(sandbox, now, 0).await
-    }
-
-    #[cfg(test)]
-    pub(super) async fn execute_claimed_for_test(
-        &self,
-        sandbox: Sandbox,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        Box::pin(self.execute(sandbox, now)).await
     }
 }
 

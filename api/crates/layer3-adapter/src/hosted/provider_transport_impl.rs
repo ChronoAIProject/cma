@@ -2,6 +2,16 @@ use super::*;
 
 #[async_trait::async_trait]
 impl super::super::HostedControlTransport for super::ProviderHostedControlTransport {
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
+        let (fence, operation, _) = request.authority();
+        super::super::startup_timing::with_operation(operation, fence, self.mutate(handle, request))
+            .await
+    }
+
     fn stale_turn_producer(&self) -> Option<&dyn crate::stale_turn::StaleTurnProducer> {
         self.qualified_stale_turn_producer()
     }
@@ -144,7 +154,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             opened.relay.abort();
             return Err(crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict);
         }
-        self.register_link(key, epochs, opened, ownership)
+        self.register_link_with_fence(key, epochs, opened, ownership, Some(request.writer_fence))
             .await
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
             .map(|channel| (channel, proof.confirmation))
@@ -228,7 +238,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 return response;
             }
         }
-        self.require_supported_operation(&request)?;
         #[cfg(test)]
         let status_request = matches!(&request, RequestFrame::RuntimeStatus(_));
         #[cfg(test)]
@@ -241,7 +250,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             self.endpoint(handle),
         )
         .await?;
-        let response = self.exchange_at(handle, &endpoint, request).await;
+        let response = self.control(&endpoint, &request).await;
         #[cfg(test)]
         if status_request && response.is_ok() {
             Self::test_status_boundary(true);
@@ -282,22 +291,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             .map(Some)
     }
 
-    async fn verify_checkpoint_hold(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::CheckpointHoldRequest,
-    ) -> crate::Result<ResponseFrame> {
-        // Require the sandbox binding, but do not transfer the archive again.
-        // The caller already published it and checks the pinned identity.
-        self.archive(handle).await?;
-        let endpoint = self.endpoint(handle).await?;
-        self.control_with_hold_recovery(
-            &endpoint,
-            &RequestFrame::CheckpointForTeardown(request.clone()),
-        )
-        .await
-    }
-
     async fn export_agent_history(
         &self,
         handle: &RuntimeHandle,
@@ -306,80 +299,100 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         ProviderHostedControlTransport::export_agent_history(self, handle, agent).await
     }
 
-    #[tracing::instrument(skip_all, fields(agent_id = launch.request.agent_id.as_str()))]
-    async fn open_agent(
+    async fn attach_agent(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume_conversation: Option<String>,
+        slot: &AgentSlot,
+        authority_fence: u64,
+        conversation_id: &str,
+        cwd: &str,
         mut settings: HostedAgentOpenSettings,
         updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> crate::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        let mut timing = super::super::startup_timing::StartupTiming::new();
-        let key = (handle.clone(), launch.request.agent_id.clone());
+    ) -> crate::Result<ConversationChannel> {
+        super::super::acp_session_identity::validate(conversation_id)?;
+        if authority_fence == 0 || !std::path::Path::new(cwd).is_absolute() {
+            return Err(AdapterError::Rejected(
+                "invalid retained attachment authority".into(),
+            ));
+        }
+        use super::super::hosted_control_transport::observe_attachment_stream;
+
+        let key = (handle.clone(), slot.clone());
+        let (identity, pinned_stream) = self
+            .attachment_identity(&key, authority_fence, conversation_id)
+            .await?;
         let epochs = self.open_epochs(&key).await;
-        let endpoint =
-            crate::reopen_diagnostics::measure("open_endpoint", self.endpoint(handle)).await?;
-        timing.completed("transport_endpoint");
-        let ownership =
-            crate::reopen_diagnostics::measure("open_receiver", self.receiver_lease(&endpoint))
-                .await?;
-        let (mut receipt, socket) = self
-            .open_and_connect(
-                handle,
+        let endpoint = self.endpoint(handle).await?;
+        let ownership = self.receiver_lease(&endpoint).await?;
+        let url = match &identity {
+            Some(identity) => endpoint.conversation_for_receipt(identity)?,
+            None => endpoint.conversation(slot.as_str())?,
+        };
+        let socket = self
+            .exchange_on_receiver(
                 &endpoint,
-                &launch,
                 ownership.as_ref(),
-                &mut timing,
-                if resume_conversation.is_some() || settings.recovered_prompt.is_some() {
-                    RuntimeWorkloadClass::Continuity
-                } else {
-                    RuntimeWorkloadClass::Ordinary
+                ownership.as_ref().map(|_| slot),
+                || async {
+                    self.check_direct_mutation_receiver(&endpoint).await?;
+                    self.connect_url(&endpoint, slot, url, None, RuntimeWorkloadClass::Continuity)
+                        .await
                 },
             )
             .await?;
-        timing.completed("conversation_transport");
-        let subscription = if settings.own_credential {
-            match &self.subscriptions {
-                Some(source) => Some(super::super::subscriptions::HostedSubscriptionBinding {
-                    source: source.clone(),
-                    sandbox_id: self.binding(handle).await?.sandbox_id,
-                    runtime: handle.clone(),
-                    agent: launch.request.agent_id.clone(),
-                }),
-                None => None,
-            }
-        } else {
-            None
+        let subscription = match (&self.subscriptions, settings.own_credential) {
+            (Some(source), true) => Some(super::super::subscriptions::HostedSubscriptionBinding {
+                source: source.clone(),
+                sandbox_id: self.binding(handle).await?.sandbox_id,
+                runtime: handle.clone(),
+                agent: slot.clone(),
+            }),
+            _ => None,
         };
         self.pin_output_policy(&mut settings);
-        let recovered_prompt = settings.recovered_prompt.take();
-        let open_reply_loss = if resume_conversation.is_none() && recovered_prompt.is_none() {
-            self.open_reply_loss_for(handle).await
-        } else {
-            None
-        };
-        let opened = crate::reopen_diagnostics::measure(
-            "conversation_handshake",
+        let prompt = settings.recovered_prompt.take();
+        let trace_identity = identity
+            .as_ref()
+            .map_or(conversation_id, |value| value.rt_op_id.as_str());
+        let opening = super::super::startup_timing::with_operation(
+            trace_identity,
+            authority_fence,
             Bridge::open_with_relay_policy(
                 socket,
-                launch.request.agent_id.as_str(),
-                launch.request.cwd.clone(),
-                (
-                    settings,
-                    subscription,
-                    (self.bounded_update_relay, open_reply_loss),
-                ),
-                resume_conversation,
-                recovered_prompt,
+                slot.as_str(),
+                cwd.to_owned(),
+                (settings, subscription, (self.bounded_update_relay, None)),
+                Some(conversation_id.to_owned()),
+                prompt,
                 updates,
             ),
-        )
-        .await?;
-        timing.completed("conversation_handshake");
-        let channel = self.register_link(key, epochs, opened, ownership).await?;
-        receipt.receipt.conversation_id = channel.conversation_id.clone();
-        Ok((channel, receipt))
+        );
+        let opened = if let (Some(identity), Some(stream)) = (identity.clone(), pinned_stream) {
+            observe_attachment_stream(identity, stream, opening).await?
+        } else {
+            opening.await?
+        };
+        let selected_receiver = match &ownership {
+            Some(lease) => lease.check_control(self, &endpoint, Some(slot)).await,
+            None => self.check_direct_mutation_receiver(&endpoint).await,
+        };
+        let exact_attachment = selected_receiver.and_then(|()| {
+            if opened.channel.conversation_id.as_deref() == Some(conversation_id) {
+                Ok(())
+            } else {
+                Err(AdapterError::Rejected(
+                    "runtime attached another conversation".into(),
+                ))
+            }
+        });
+        if let Err(error) = exact_attachment {
+            opened.bridge.retire().await;
+            opened.reader.abort();
+            opened.relay.abort();
+            return Err(error);
+        }
+        self.register_link_with_fence(key, epochs, opened, ownership, Some(authority_fence))
+            .await
     }
 
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()> {
@@ -388,6 +401,9 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             let epoch = state.runtime_epochs.entry(handle.clone()).or_default();
             *epoch = epoch.wrapping_add(1);
             state.bindings.remove(handle);
+            state
+                .attachment_receipts
+                .retain(|(runtime, _), _| runtime != handle);
             state.native_http.retain(|(runtime, _), slot| {
                 if runtime == handle {
                     slot.cancel();

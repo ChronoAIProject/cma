@@ -1,0 +1,1674 @@
+//! Admission for numbered lifecycle operations on a retained Sandbox home.
+
+use crate::store::sandbox_mongo::{MongoSandboxStore, signed};
+use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use cma_am_mongo_primitives::guarded::{
+    FenceCheck, GuardedWriteError, PreemptionOutcome, TransitionOutcome, check_fence,
+    preempt_with_fence,
+};
+use cma_am_mongo_primitives::guarded_update;
+use layer2_core::sandbox::lifecycle::{
+    ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
+    SandboxStatus, admit,
+};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxWorkStep};
+use mongodb::ClientSession;
+use mongodb::bson::{self, Bson, Document, doc};
+use serde::{Deserialize, Serialize};
+
+/// A caller that admits a Paused image update supplies its authorized target,
+/// as well as the operation identity its request receipt will retain.
+pub(in crate::store) struct SameImageRevive<'a> {
+    pub operation_id: &'a str,
+    pub owner_member: &'a str,
+    pub owner_epoch: u64,
+    pub cause: SandboxReviveCause,
+    pub at: &'a str,
+    pub pending_followup_update: Option<&'a str>,
+}
+
+pub(in crate::store) struct RetainedPause<'a> {
+    pub operation_id: &'a str,
+    pub owner_member: &'a str,
+    pub owner_epoch: u64,
+    pub at: &'a str,
+    pub cause: RetainedPauseCause<'a>,
+    pub notice: Option<String>,
+}
+
+pub(in crate::store) enum RetainedPauseCause<'a> {
+    Manual,
+    Inactivity { eligible_at: &'a str },
+    SpendStop,
+}
+
+/// The boot and payload that are authorized to receive one retained reopen.
+/// A renewed lease can repeat this dispatch. A replacement boot cannot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::store) struct ReviveBatchDispatch {
+    pub runtime_id: String,
+    pub boot_id: String,
+    pub home_identity: String,
+    pub payload_sha256: String,
+}
+
+pub(crate) struct CurrentRevivePublication {
+    pub(crate) lease: ActiveOpLease,
+    pub(crate) sandbox: Sandbox,
+    pub(crate) agents: Vec<layer2_core::sandbox::Agent>,
+    pub(crate) runtime: layer3_adapter::RuntimeHandle,
+    pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
+}
+
+impl MongoSandboxStore {
+    /// Stage the parent of Op 6 in the session used to settle its children.
+    /// Inactivity and SpendStop callers must fence their policy and quiet-work
+    /// evidence in that same session before committing.
+    pub(in crate::store) async fn stage_retained_pause(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: RetainedPause<'_>,
+    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
+        let row = self
+            .read_retained_admission(session, expected, AdmissionRequest::Pause)
+            .await?;
+        let (cause, eligible_at) = match request.cause {
+            RetainedPauseCause::Manual => ("manual", Bson::Null),
+            RetainedPauseCause::Inactivity { eligible_at } => {
+                let at = layer2_core::seconds_from_rfc3339(request.at).ok_or_else(conflict)?;
+                if layer2_core::seconds_from_rfc3339(eligible_at).is_none_or(|time| time > at)
+                    || expected.profile.always_on == Some(true)
+                {
+                    return Err(conflict());
+                }
+                ("inactivity", Bson::from(eligible_at))
+            }
+            RetainedPauseCause::SpendStop => ("spend_stop", Bson::Null),
+        };
+        let runtime = expected.runtime.as_ref().ok_or_else(conflict)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| *generation > 0)
+            .ok_or_else(conflict)?;
+        let generation = signed(generation, "runtime generation").map_err(corrupt)?;
+        if runtime.runtime_version.is_empty()
+            || row
+                .get("runtime_generation")
+                .is_some_and(|value| value != &Bson::Null && !numeric_matches(value, generation))
+        {
+            return Err(conflict());
+        }
+        let mut next = expected.clone();
+        next.begin_pause(request.at.into(), request.notice)
+            .map_err(|_| conflict())?;
+        next.work.step = SandboxWorkStep::None;
+        if self
+            .legacy_reuse_blocks_quiescence(expected, &next, session)
+            .await
+            .map_err(ApplyError::Driver)?
+        {
+            return Err(conflict());
+        }
+        let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
+        fields.insert("runtime_generation", generation);
+        fields.insert("runtime_image", &runtime.runtime_version);
+        fields.insert("op_pause_cause", cause);
+        fields.insert("op_pause_eligible_at", eligible_at);
+        let lease = self
+            .retained_successor(
+                &row,
+                MajorOpKind::PauseSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
+        self.stage_retained_operation(session, expected, &next, &lease, fields)
+            .await?;
+        Ok((next, lease))
+    }
+
+    /// Recover the original provider version or reserve the proposed version
+    /// before the first runtime mutation. Only the committed version can be used.
+    pub(crate) async fn retained_transition_permit(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&layer3_adapter::RuntimeTransitionPermit>,
+    ) -> Result<
+        crate::sandbox::worker::fenced_timeout::Confirmed<
+            Option<layer3_adapter::RuntimeTransitionPermit>,
+        >,
+        SandboxStoreError,
+    > {
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
+        use crate::store::sandboxes::sandbox_phase_filter;
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+
+        let (status, source, action, effect) = match ctx.lease.op_kind {
+            MajorOpKind::PauseSandbox => (
+                SandboxStatus::Pausing,
+                expected.runtime.as_ref(),
+                RuntimeTransitionAction::Suspend,
+                "pause.suspend",
+            ),
+            MajorOpKind::ReviveSandbox => (
+                SandboxStatus::Reviving,
+                expected.lifecycle.suspended_runtime.as_deref(),
+                RuntimeTransitionAction::Resume,
+                "revive.resume",
+            ),
+            _ => return Ok(Confirmed::Superseded),
+        };
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.sandbox_id != expected.id
+            || !matches!(
+                ctx.lease.phase,
+                OpExecPhase::Executing | OpExecPhase::FencingRollback
+            )
+            || (proposed.is_some() && ctx.lease.phase != OpExecPhase::Executing)
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let source = source.ok_or(SandboxStoreError::Conflict)?;
+        let controller = expected
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.receipt.as_ref())
+            .and_then(|receipt| receipt.native_authority.as_ref())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let key = ctx.keys().supervisor_operation_key(effect);
+        let validate = |permit: &RuntimeTransitionPermit| -> Result<(), ApplyError> {
+            if permit.operation_id != key.as_str()
+                || permit.action != action
+                || permit.runtime.0 != source.runtime_id
+                || Some(permit.generation) != source.provision_generation
+                || permit.controller_uid != controller.sandbox_uid
+                || permit.resource_version.is_empty()
+            {
+                return Err(conflict());
+            }
+            Ok(())
+        };
+        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        start_transaction(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let staged = async {
+            let id = ctx.resource_id();
+            match check_fence(&self.sandboxes, &mut session, id, ctx.lease.op_fence)
+                .await
+                .map_err(guarded_error)?
+            {
+                FenceCheck::Current => {}
+                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+            }
+            let mut predicate = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)
+                .map_err(ApplyError::Domain)?;
+            if ctx.lease.phase == OpExecPhase::Executing {
+                predicate.insert(
+                    "$and",
+                    [doc! {
+                        "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
+                    }],
+                );
+            }
+            let Some(row) = self
+                .sandboxes
+                .find_one(predicate.clone())
+                .session(&mut session)
+                .await
+                .map_err(ApplyError::Driver)?
+            else {
+                return Ok(Confirmed::Superseded);
+            };
+            if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
+                return Ok(Confirmed::Superseded);
+            }
+            if let Some(value) = row.get("op_runtime_transition_permit") {
+                let permit = bson::deserialize_from_bson::<RuntimeTransitionPermit>(value.clone())
+                    .map_err(|error| corrupt(error.to_string()))?;
+                validate(&permit)?;
+                return Ok(Confirmed::Replayed(Some(permit)));
+            }
+            let Some(permit) = proposed else {
+                return Ok(Confirmed::Replayed(None));
+            };
+            validate(permit)?;
+            let encoded =
+                bson::serialize_to_bson(permit).map_err(|error| corrupt(error.to_string()))?;
+            match guarded_update!(
+                &self.sandboxes,
+                &mut session,
+                id,
+                ctx.lease.op_fence,
+                status.as_str(),
+                doc! {"$set": {"op_runtime_transition_permit": encoded}},
+            )
+            .await
+            .map_err(guarded_error)?
+            {
+                TransitionOutcome::Applied => {
+                    if self
+                        .sandboxes
+                        .find_one(predicate)
+                        .projection(doc! {"_id": 1})
+                        .session(&mut session)
+                        .await
+                        .map_err(ApplyError::Driver)?
+                        .is_none()
+                    {
+                        return Err(conflict());
+                    }
+                    Ok(Confirmed::Applied(Some(permit.clone())))
+                }
+                TransitionOutcome::StaleFence => Ok(Confirmed::StaleFence),
+                TransitionOutcome::Superseded => Ok(Confirmed::Superseded),
+            }
+        }
+        .await;
+        match staged {
+            Ok(Confirmed::Applied(permit)) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Confirmed::Applied(permit)),
+                CommitOutcome::Unknown(error)
+                | CommitOutcome::Retry(error)
+                | CommitOutcome::Failed(error) => Err(db_unavailable(error)),
+            },
+            outcome => {
+                session.abort_guarded().await.map_err(db_unavailable)?;
+                outcome.map_err(domain_error)
+            }
+        }
+    }
+
+    /// Finish a suspended Op 6 after the provider has conclusively observed
+    /// compute absence. Keep the receipt and retained-home state on the same
+    /// parent write as the lifecycle event and metering.
+    pub(crate) async fn publish_retained_pause(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        proof_sha256: &str,
+        prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
+    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+
+        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        start_transaction(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let staged = self
+            .stage_retained_pause_publication(&mut session, ctx, proof_sha256, prepare)
+            .await;
+        match staged {
+            Ok(Confirmed::Applied(())) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Confirmed::Applied(())),
+                CommitOutcome::Unknown(error)
+                | CommitOutcome::Retry(error)
+                | CommitOutcome::Failed(error) => Err(db_unavailable(error)),
+            },
+            outcome => {
+                session.abort_guarded().await.map_err(db_unavailable)?;
+                outcome.map_err(domain_error)
+            }
+        }
+    }
+
+    async fn stage_retained_pause_publication(
+        &self,
+        session: &mut ClientSession,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        proof_sha256: &str,
+        prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
+    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, ApplyError> {
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        use crate::store::lifecycle_execution::{LifecycleLoadError, load_sandbox_agents};
+        use crate::store::sandboxes::sandbox_phase_filter;
+        use layer2_core::sandbox::AgentStatus;
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let id = ctx.resource_id();
+        match check_fence(&self.sandboxes, session, id, ctx.lease.op_fence)
+            .await
+            .map_err(guarded_error)?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
+            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
+        }
+
+        let mut predicate = sandbox_phase_filter(
+            SandboxStatus::Pausing.as_str(),
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )
+        .map_err(ApplyError::Domain)?;
+        predicate.insert(
+            "$and",
+            [doc! {
+                "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
+            }],
+        );
+        let row = self
+            .sandboxes
+            .find_one(predicate.clone())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let Some(row) = row else {
+            let mut replay = sandbox_phase_filter(
+                SandboxStatus::Paused.as_str(),
+                ctx,
+                OpExecPhase::Executing,
+                false,
+            )
+            .map_err(ApplyError::Domain)?;
+            replay.insert("op_pause_receipt_sha256", proof_sha256);
+            return if self
+                .sandboxes
+                .find_one(replay)
+                .projection(doc! { "_id": 1 })
+                .session(session)
+                .await
+                .map_err(ApplyError::Driver)?
+                .is_some()
+            {
+                Ok(Confirmed::Replayed(()))
+            } else {
+                Ok(Confirmed::Superseded)
+            };
+        };
+
+        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let agents = load_sandbox_agents(self, &current.id, session)
+            .await
+            .map_err(|error| match error {
+                LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
+                LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
+            })?;
+        if agents.iter().any(|agent| {
+            agent.sandbox_id != current.id
+                || agent.owner != current.owner
+                || (agent.status.is_live() && agent.status != AgentStatus::Paused)
+                || agent.conversation.active_turn.is_some()
+        }) {
+            return Err(conflict());
+        }
+        let next = prepare(&current).map_err(ApplyError::Domain)?;
+        let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
+        fields.insert("op_pause_receipt_sha256", proof_sha256);
+        let result = guarded_update!(
+            &self.sandboxes,
+            session,
+            id,
+            ctx.lease.op_fence,
+            SandboxStatus::Pausing.as_str(),
+            doc! { "$set": fields },
+        )
+        .await
+        .map_err(guarded_error)?;
+        let TransitionOutcome::Applied = result else {
+            return Ok(result.into());
+        };
+        predicate.insert("status", SandboxStatus::Paused.as_str());
+        if self
+            .sandboxes
+            .find_one(predicate)
+            .projection(doc! { "_id": 1 })
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .is_none()
+        {
+            return Err(conflict());
+        }
+        crate::store::sandbox_usage::save::record_saved(self, session, &next, current.revision)
+            .await?;
+        crate::store::sandbox_events::append_in_transaction(
+            self,
+            session,
+            &next.id,
+            next.updated_at,
+            SandboxEventKind::StatusChanged {
+                from: current.status,
+                to: next.status,
+            },
+        )
+        .await?;
+        Ok(Confirmed::Applied(()))
+    }
+
+    pub(crate) async fn publish_retained_revive(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        dispatch_sha256: &str,
+        receipt_sha256: &str,
+        verify: impl FnOnce(
+            CurrentRevivePublication,
+        ) -> Result<
+            (
+                layer2_core::sandbox::store::SandboxLifecycleMutation,
+                Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>,
+            ),
+            SandboxStoreError,
+        >,
+    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::Confirmed;
+        use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+        use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction};
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+
+        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        let scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let staged = self
+            .stage_revive_publication(scope, ctx, dispatch_sha256, receipt_sha256, verify)
+            .await;
+        match staged {
+            Ok(Confirmed::Applied(())) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => {
+                    if let Some(wake) = &self.agent_command_admitted {
+                        wake.notify_one();
+                    }
+                    self.agent_parent_ready.notify_waiters();
+                    self.sandbox_admitted.notify_one();
+                    Ok(Confirmed::Applied(()))
+                }
+                CommitOutcome::Unknown(error)
+                | CommitOutcome::Retry(error)
+                | CommitOutcome::Failed(error) => Err(db_unavailable(error)),
+            },
+            outcome => {
+                session.abort_guarded().await.map_err(db_unavailable)?;
+                outcome.map_err(domain_error)
+            }
+        }
+    }
+
+    async fn stage_revive_publication(
+        &self,
+        mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        dispatch_sha256: &str,
+        receipt_sha256: &str,
+        verify: impl FnOnce(
+            CurrentRevivePublication,
+        ) -> Result<
+            (
+                layer2_core::sandbox::store::SandboxLifecycleMutation,
+                Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>,
+            ),
+            SandboxStoreError,
+        >,
+    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, ApplyError> {
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        use crate::store::agent_log_segments::read_format;
+        use crate::store::agents::read_agent;
+        use crate::store::sandboxes::sandbox_phase_filter;
+        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
+            || ctx.lease.phase != OpExecPhase::Executing
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let id = ctx.resource_id();
+        let fence = signed(ctx.lease.op_fence, "operation fence").map_err(corrupt)?;
+        // Only the fence projection is read before an operation receipt.
+        let fence_row = scope
+            .find_projected(
+                &self.sandboxes,
+                doc! {"_id": id},
+                doc! {"op_lease.op_fence": 1},
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        let current_fence = fence_row
+            .as_ref()
+            .and_then(|row| row.get_document("op_lease").ok())
+            .and_then(|lease| lease.get("op_fence"));
+        match current_fence {
+            Some(value) if numeric_matches(value, fence) => {}
+            Some(Bson::Int32(_) | Bson::Int64(_)) => return Ok(Confirmed::StaleFence),
+            None | Some(Bson::Null) => return Ok(Confirmed::Superseded),
+            Some(_) => return Err(corrupt("Sandbox operation fence is not an integer".into())),
+        }
+
+        let mut predicate = sandbox_phase_filter(
+            SandboxStatus::Reviving.as_str(),
+            ctx,
+            OpExecPhase::Executing,
+            true,
+        )
+        .map_err(ApplyError::Domain)?;
+        predicate.insert(
+            "$and",
+            [doc! {
+                "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
+            }],
+        );
+        let current_row = scope
+            .find_one(&self.sandboxes, predicate.clone())
+            .await
+            .map_err(ApplyError::Driver)?;
+        let Some(row) = current_row else {
+            let mut replay = sandbox_phase_filter(
+                SandboxStatus::Active.as_str(),
+                ctx,
+                OpExecPhase::Executing,
+                false,
+            )
+            .map_err(ApplyError::Domain)?;
+            replay.insert("op_revive_dispatch.payload_sha256", dispatch_sha256);
+            replay.insert("op_revive_receipt_sha256", receipt_sha256);
+            return if scope
+                .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
+                .await
+                .map_err(ApplyError::Driver)?
+                .is_some()
+            {
+                Ok(Confirmed::Replayed(()))
+            } else {
+                Ok(Confirmed::Superseded)
+            };
+        };
+        let (current, dispatch) =
+            read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
+        let rows = scope
+            .find_page(
+                &self.agents,
+                doc! {"sandbox_id": id, "status": "paused"},
+                doc! {"_id": 1},
+                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
+            )
+            .await
+            .map_err(ApplyError::Driver)?;
+        let agents = rows
+            .iter()
+            .map(read_agent)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ApplyError::Domain)?;
+        if agents
+            .iter()
+            .any(|agent| agent.sandbox_id != current.id || agent.owner != current.owner)
+        {
+            return Err(corrupt("retained reopen Agent lineage changed".into()));
+        }
+        let (mutation, tombstones) = verify(CurrentRevivePublication {
+            lease: bson::deserialize_from_document(
+                row.get_document("op_lease")
+                    .map_err(|error| corrupt(error.to_string()))?
+                    .clone(),
+            )
+            .map_err(|error| corrupt(error.to_string()))?,
+            sandbox: current.clone(),
+            agents: agents.clone(),
+            runtime: layer3_adapter::RuntimeHandle::new(dispatch.runtime_id),
+            receiver: layer3_adapter::wire::v4::RuntimeIdentity {
+                sandbox_id: id.to_owned(),
+                generation: ctx.runtime_generation,
+                home_identity: dispatch.home_identity,
+                boot_id: dispatch.boot_id,
+            },
+        })
+        .map_err(ApplyError::Domain)?;
+        let mut legacy = Vec::new();
+        for change in &mutation.agents {
+            let (row, agent) = rows
+                .iter()
+                .zip(&agents)
+                .find(|(_, agent)| agent.id == change.agent.id)
+                .ok_or_else(conflict)?;
+            if read_format(row).map_err(ApplyError::Domain)?.is_some() {
+                self.publish_retained_agent_in_scope(
+                    &mut scope,
+                    &ctx.lease,
+                    agent,
+                    change,
+                    &mutation.appended_at,
+                    true,
+                )
+                .await?;
+            } else {
+                legacy.push((row, agent, change));
+            }
+        }
+
+        let session = scope.release();
+        match check_fence(&self.sandboxes, session, id, ctx.lease.op_fence)
+            .await
+            .map_err(guarded_error)?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Err(conflict()),
+            FenceCheck::Superseded => return Err(conflict()),
+        }
+        for (row, agent, change) in legacy {
+            self.publish_legacy_retained_agent(session, row, agent, change, &mutation.appended_at)
+                .await?;
+        }
+        self.clear_retained_reopen_tombstones(session, &current, ctx.lease.op_fence, &tombstones)
+            .await?;
+        let next = &mutation.sandbox;
+        let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+        fields.insert("op_revive_receipt_sha256", receipt_sha256);
+        let published = guarded_update!(
+            &self.sandboxes,
+            session,
+            id,
+            ctx.lease.op_fence,
+            SandboxStatus::Reviving.as_str(),
+            doc! {"$set": fields},
+        )
+        .await
+        .map_err(guarded_error)?;
+        if published != TransitionOutcome::Applied {
+            return Err(conflict());
+        }
+        predicate.insert("status", SandboxStatus::Active.as_str());
+        if self
+            .sandboxes
+            .find_one(predicate)
+            .projection(doc! {"_id": 1})
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .is_none()
+        {
+            return Err(conflict());
+        }
+        self.settle_published_revive_commands(session, ctx, &mutation)
+            .await?;
+        crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
+            .await?;
+        for event in mutation.events {
+            crate::store::sandbox_events::append_in_transaction(
+                self,
+                session,
+                &next.id,
+                mutation.appended_at.clone(),
+                event,
+            )
+            .await?;
+        }
+        Ok(Confirmed::Applied(()))
+    }
+
+    async fn publish_retained_agent_in_scope(
+        &self,
+        scope: &mut crate::store::agent_log_segments::transaction_scope::TransactionScope<'_>,
+        lease: &ActiveOpLease,
+        current: &layer2_core::sandbox::Agent,
+        change: &layer2_core::sandbox::store::SandboxLifecycleAgentMutation,
+        at: &str,
+        require_child_fence: bool,
+    ) -> Result<(), ApplyError> {
+        use crate::store::agent_log_integrity::{AppendCapacity, TransactionLogError};
+        use crate::store::agent_log_segments::{
+            publication::{PublicationIdentity, request_digest, result_digest},
+            writer_commit::{AggregateUpdate, PublicationInput, publish_existing},
+        };
+        use crate::store::agents::{agent_replacement_fields, read_agent};
+        use layer2_core::sandbox::AgentLogEntry;
+
+        let row = scope
+            .find_one(&self.agents, doc! { "_id": current.id.as_str() })
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(conflict)?;
+        if read_agent(&row).map_err(ApplyError::Domain)? != *current
+            || change.expected_revision != current.revision
+        {
+            return Err(conflict());
+        }
+        let child_fence = row
+            .get_document("op_lease")
+            .ok()
+            .and_then(|lease| lease.get("op_fence"));
+        if require_child_fence
+            && child_fence
+                .filter(|fence| {
+                    matches!(fence,
+                        Bson::Int32(value) if *value > 0
+                    ) || matches!(fence, Bson::Int64(value) if *value > 0)
+                })
+                .is_none()
+        {
+            return Err(conflict());
+        }
+        let after = &change.agent;
+        let logs = change
+            .logs
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| {
+                let seq = current
+                    .conversation
+                    .last_seq
+                    .checked_add(index as u64 + 1)
+                    .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+                Ok(AgentLogEntry {
+                    agent_id: current.id.clone(),
+                    seq,
+                    appended_at: at.to_owned(),
+                    kind: kind.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, ApplyError>>()?;
+        let operation = PublicationIdentity {
+            key: lease
+                .effect_keys(current.id.as_str())
+                .supervisor_operation_key("retained.publish_agent")
+                .to_string(),
+            fingerprint: request_digest(&(current, after, &logs)).map_err(ApplyError::Domain)?,
+            appended_at: at.to_owned(),
+        };
+        let mut fields = agent_replacement_fields(after).map_err(ApplyError::Domain)?;
+        crate::store::agent_conversation_store::carry_checkpoint_fields(
+            &row,
+            current,
+            after,
+            &mut fields,
+        )
+        .map_err(ApplyError::Domain)?;
+        publish_existing(
+            self,
+            scope,
+            PublicationInput {
+                operation: &operation,
+                current,
+                next: after,
+                logs: &logs,
+                capacity: AppendCapacity::StopOrFailure,
+                result_digest: result_digest(after).map_err(ApplyError::Domain)?,
+            },
+            AggregateUpdate {
+                filter: doc! {
+                    "_id": current.id.as_str(),
+                    "sandbox_id": current.sandbox_id.as_str(),
+                    "owner": current.owner.as_str(),
+                    "revision": signed(current.revision, "Agent revision").map_err(corrupt)?,
+                    "status": current.status.name(),
+                    "op_lease.op_fence": child_fence.cloned().unwrap_or(Bson::Null),
+                },
+                fields,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            TransactionLogError::Domain(error) => ApplyError::Domain(error),
+            TransactionLogError::Driver(error) => ApplyError::Driver(error),
+        })?;
+        Ok(())
+    }
+
+    async fn publish_legacy_retained_agent(
+        &self,
+        session: &mut ClientSession,
+        row: &Document,
+        current: &layer2_core::sandbox::Agent,
+        change: &layer2_core::sandbox::store::SandboxLifecycleAgentMutation,
+        at: &str,
+    ) -> Result<(), ApplyError> {
+        use crate::store::agent_log::scan_complete_log_with_session;
+        use crate::store::agent_log_integrity::{
+            AppendCapacity, TransactionLogError, audit_checkpoint, prepare_append,
+        };
+        use crate::store::agent_log_telemetry::ScanCaller;
+        use crate::store::agents::{agent_replacement_fields, read_agent};
+        use layer2_core::sandbox::AgentLogEntry;
+
+        if read_agent(row).map_err(ApplyError::Domain)? != *current
+            || change.expected_revision != current.revision
+        {
+            return Err(conflict());
+        }
+        let fence = row
+            .get_document("op_lease")
+            .ok()
+            .and_then(|lease| lease.get("op_fence"))
+            .and_then(|value| match value {
+                Bson::Int32(fence) => u64::try_from(*fence).ok(),
+                Bson::Int64(fence) => u64::try_from(*fence).ok(),
+                _ => None,
+            })
+            .filter(|fence| *fence > 0)
+            .ok_or_else(conflict)?;
+        let map_log = |error| match error {
+            TransactionLogError::Domain(error) => ApplyError::Domain(error),
+            TransactionLogError::Driver(error) => ApplyError::Driver(error),
+        };
+        let mut previous_logs = Vec::new();
+        let summary = scan_complete_log_with_session(
+            ScanCaller::CommandAdmission,
+            self,
+            &current.id,
+            current.conversation.last_seq,
+            session,
+            |entry| {
+                previous_logs.push(entry);
+                Ok(())
+            },
+        )
+        .await
+        .map_err(map_log)?;
+        let previous = audit_checkpoint(self, current, &previous_logs, session)
+            .await
+            .map_err(map_log)?;
+        let next = &change.agent;
+        let logs = change
+            .logs
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| {
+                let seq = current
+                    .conversation
+                    .last_seq
+                    .checked_add(index as u64 + 1)
+                    .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+                Ok(AgentLogEntry {
+                    agent_id: current.id.clone(),
+                    seq,
+                    appended_at: at.to_owned(),
+                    kind: kind.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, ApplyError>>()?;
+        let semantic = previous
+            .after_append(&logs, next)
+            .map_err(ApplyError::Domain)?;
+        let prepared = prepare_append(
+            current,
+            &summary,
+            &logs,
+            next.revision,
+            semantic,
+            AppendCapacity::StopOrFailure,
+        )
+        .map_err(ApplyError::Domain)?;
+        let mut fields = agent_replacement_fields(next).map_err(ApplyError::Domain)?;
+        crate::store::agent_conversation_store::carry_checkpoint_fields(
+            row,
+            current,
+            next,
+            &mut fields,
+        )
+        .map_err(ApplyError::Domain)?;
+        fields.insert("agent_log_integrity_v1", prepared.integrity);
+        fields.insert(
+            "last_seq",
+            signed(next.conversation.last_seq, "Agent log cursor").map_err(corrupt)?,
+        );
+        let result = guarded_update!(
+            &self.agents,
+            session,
+            current.id.as_str(),
+            fence,
+            current.status.name(),
+            doc! {"$set": fields},
+        )
+        .await
+        .map_err(guarded_error)?;
+        if result != TransitionOutcome::Applied {
+            return Err(conflict());
+        }
+        for entry in prepared.documents {
+            self.agent_log
+                .clone_with_type::<mongodb::bson::RawDocumentBuf>()
+                .insert_one(entry)
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+        }
+        Ok(())
+    }
+
+    async fn settle_published_revive_commands(
+        &self,
+        session: &mut ClientSession,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        mutation: &layer2_core::sandbox::store::SandboxLifecycleMutation,
+    ) -> Result<(), ApplyError> {
+        use crate::store::agent_commands::binding::{CommandReviveOperation, ReviveSettlement};
+        use layer2_core::sandbox::AgentStatus;
+        use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
+
+        for change in &mutation.agents {
+            let child = &change.agent;
+            let outcome = match child.status {
+                AgentStatus::Ready => ReviveSettlement::Runnable,
+                AgentStatus::Failed => ReviveSettlement::Failed(CommandFailure {
+                    code: CommandFailureCode::AgentUnavailable,
+                    at: mutation.appended_at.clone(),
+                }),
+                _ => return Err(conflict()),
+            };
+            self.settle_revive(
+                session,
+                CommandReviveOperation {
+                    sandbox_id: &ctx.sandbox_id,
+                    op_id: &ctx.lease.op_id,
+                    op_fence: ctx.lease.op_fence,
+                },
+                &child.id,
+                SandboxStatus::Active,
+                outcome,
+            )
+            .await
+            .map_err(|error| match error {
+                crate::store::agent_commands::ApplyError::Domain(error) => {
+                    ApplyError::Domain(crate::store::agent_commands::binding::domain_error(error))
+                }
+                crate::store::agent_commands::ApplyError::Driver(error) => {
+                    ApplyError::Driver(error)
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Confirm the batch binding in Mongo before the worker sends it. A lost
+    /// Mongo response yields a retry, which reuses the same durable dispatch.
+    pub(crate) async fn confirm_revive_batch_dispatch(
+        &self,
+        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        sandbox: &Sandbox,
+        runtime: &layer3_adapter::RuntimeHandle,
+        observed: &layer3_adapter::RuntimeStatus,
+        payload_sha256: &str,
+    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
+        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
+        use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+
+        if ctx.resource != OperationResource::Sandbox
+            || ctx.sandbox_id != sandbox.id
+            || ctx.runtime_generation != observed.generation
+            || observed.sandbox_id != sandbox.id.as_str()
+        {
+            return Ok(Confirmed::Superseded);
+        }
+        let dispatch = ReviveBatchDispatch {
+            runtime_id: runtime.0.clone(),
+            boot_id: observed.boot_id.clone(),
+            home_identity: observed.home_identity.clone(),
+            payload_sha256: payload_sha256.to_owned(),
+        };
+        let unavailable =
+            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+        let mut session = self.client.start_session().await.map_err(unavailable)?;
+        start_transaction(&mut session).await.map_err(unavailable)?;
+        let staged = self
+            .stage_revive_batch(
+                &mut session,
+                sandbox,
+                &ctx.lease,
+                ctx.owner_epoch,
+                &dispatch,
+            )
+            .await;
+        match staged {
+            Ok(TransitionOutcome::Applied) => match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Ok(Confirmed::Applied(())),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(unavailable(error)),
+            },
+            outcome => {
+                session.abort_guarded().await.map_err(unavailable)?;
+                match outcome {
+                    Ok(TransitionOutcome::StaleFence) => Ok(Confirmed::StaleFence),
+                    Ok(TransitionOutcome::Superseded) => Ok(Confirmed::Superseded),
+                    Err(ApplyError::Domain(error)) => Err(error),
+                    Err(ApplyError::Driver(error)) => Err(unavailable(error)),
+                    Ok(TransitionOutcome::Applied) => unreachable!("the staged success commits"),
+                }
+            }
+        }
+    }
+
+    /// Record the exact runtime and batch before network dispatch. A caller may
+    /// send the batch only after this transaction's write is confirmed and must
+    /// abort the transaction on error.
+    pub(in crate::store) async fn stage_revive_batch(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &Sandbox,
+        lease: &ActiveOpLease,
+        owner_epoch: u64,
+        dispatch: &ReviveBatchDispatch,
+    ) -> Result<TransitionOutcome, ApplyError> {
+        let id = sandbox.id.as_str();
+        match check_fence(&self.sandboxes, session, id, lease.op_fence)
+            .await
+            .map_err(guarded_error)?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
+            FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
+        }
+        let generation = sandbox.lifecycle.runtime_generation_high_water;
+        let Some(source) = sandbox.lifecycle.suspended_runtime.as_ref() else {
+            return Ok(TransitionOutcome::Superseded);
+        };
+        let valid_digest = |value: &str, length| {
+            value.len() == length
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        };
+        if lease.op_kind != MajorOpKind::ReviveSandbox
+            || lease.phase != OpExecPhase::Executing
+            || sandbox.status.name() != SandboxStatus::Reviving.as_str()
+            || owner_epoch == 0
+            || generation == 0
+            || !valid_digest(&dispatch.boot_id, 32)
+            || !valid_digest(&dispatch.payload_sha256, 64)
+            || source.runtime_id != dispatch.runtime_id
+            || source.boot_id.as_ref() == Some(&dispatch.boot_id)
+            || sandbox
+                .retained_home_recovery()
+                .is_none_or(|home| home.home_identity != dispatch.home_identity)
+        {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
+        let generation = signed(generation, "runtime generation").map_err(corrupt)?;
+        let predicate = doc! {
+                "_id": id,
+                "owner": sandbox.owner.as_str(),
+                "revision": signed(sandbox.revision, "Sandbox revision").map_err(corrupt)?,
+                "status": SandboxStatus::Reviving.as_str(),
+                "owner_epoch": epoch,
+                "runtime_generation": generation,
+                "runtime_image": &source.runtime_version,
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_kind": "revive_sandbox",
+                "op_lease.op_fence": signed(lease.op_fence, "operation fence").map_err(corrupt)?,
+                "op_lease.owner_member": &lease.owner_member,
+                "op_lease.phase": "executing",
+                "op_lease.deadline_at_ms": lease.deadline_at_ms,
+                "$expr": { "$and": [
+                    { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
+                    { "$in": [{ "$type": "$op_lease.deadline_at_ms" }, ["int", "long"]] },
+                    { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
+                    { "$gt": ["$op_lease.deadline_at_ms", { "$toLong": "$$NOW" }] },
+                ] },
+        };
+        let Some(row) = self
+            .sandboxes
+            .find_one(predicate.clone())
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?
+        else {
+            return Ok(TransitionOutcome::Superseded);
+        };
+        if read_sandbox(&row).map_err(ApplyError::Domain)? != *sandbox
+            || row
+                .get("owner_epoch")
+                .is_none_or(|value| !numeric_matches(value, epoch))
+            || row
+                .get("runtime_generation")
+                .is_none_or(|value| !numeric_matches(value, generation))
+        {
+            return Ok(TransitionOutcome::Superseded);
+        }
+        let serialized =
+            bson::serialize_to_bson(dispatch).map_err(|error| corrupt(error.to_string()))?;
+        if let Some(existing) = row.get("op_revive_dispatch") {
+            return if existing == &serialized {
+                Ok(TransitionOutcome::Applied)
+            } else {
+                Err(conflict())
+            };
+        }
+        let outcome = guarded_update!(
+            &self.sandboxes,
+            session,
+            id,
+            lease.op_fence,
+            SandboxStatus::Reviving.as_str(),
+            doc! { "$set": { "op_revive_dispatch": serialized } },
+        )
+        .await
+        .map_err(guarded_error)?;
+        if outcome == TransitionOutcome::Applied
+            && self
+                .sandboxes
+                .find_one(predicate)
+                .projection(doc! { "_id": 1 })
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?
+                .is_none()
+        {
+            // The guarded write may wait behind another operation until the
+            // lease or execution budget expires. Roll back its staged payload.
+            return Err(conflict());
+        }
+        Ok(outcome)
+    }
+
+    /// Stage Op 6, its parked Agents, and the exact active-turn cutoffs in
+    /// one transaction. The caller adds the control receipt or policy fence
+    /// before committing and wakes the scheduler only after confirmation.
+    pub(in crate::store) async fn stage_retained_pause_with_agents<'session>(
+        &self,
+        mut scope: crate::store::agent_log_segments::transaction_scope::TransactionScope<'session>,
+        expected: &Sandbox,
+        request: RetainedPause<'_>,
+    ) -> Result<(&'session mut ClientSession, Sandbox, ActiveOpLease), ApplyError> {
+        use crate::store::agent_log_segments::read_format;
+        use crate::store::agents::read_agent;
+        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+        use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
+
+        let rows = scope.find_page(
+            &self.agents,
+            doc! {
+                "sandbox_id": expected.id.as_str(),
+                "status": {"$in": ["starting", "ready", "working", "waiting_approval", "paused"]},
+            },
+            doc! {"_id": 1},
+            MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
+        ).await.map_err(ApplyError::Driver)?;
+        let parent = scope
+            .find_one(
+                &self.sandboxes,
+                doc! {"_id": expected.id.as_str(), "owner": expected.owner.as_str()},
+            )
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or_else(conflict)?;
+        if read_sandbox(&parent).map_err(ApplyError::Domain)? != *expected {
+            return Err(conflict());
+        }
+        let staged_lease = self
+            .retained_successor(
+                &parent,
+                MajorOpKind::PauseSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
+        let agent_sequence = rows
+            .iter()
+            .map(read_agent)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(ApplyError::Domain)?;
+        let mut changes = Vec::with_capacity(rows.len());
+        for (row, previous) in rows.iter().zip(&agent_sequence) {
+            if previous.sandbox_id != expected.id || previous.owner != expected.owner {
+                return Err(corrupt(
+                    "Pause Agent lineage differs from the parent".into(),
+                ));
+            }
+            if previous.status == AgentStatus::Paused {
+                if previous.conversation.active_turn.is_some() {
+                    return Err(conflict());
+                }
+                continue;
+            }
+            let change = prepare_pause_agent(previous, request.at)?;
+            let segmented = read_format(row).map_err(ApplyError::Domain)?.is_some();
+            if segmented {
+                self.publish_retained_agent_in_scope(
+                    &mut scope,
+                    &staged_lease,
+                    previous,
+                    &change,
+                    request.at,
+                    false,
+                )
+                .await?;
+            }
+            changes.push((row, previous, change, segmented));
+        }
+
+        let at = request.at;
+        let session = scope.release();
+        let (pausing, lease) = self
+            .stage_retained_pause(session, expected, request)
+            .await?;
+        if lease.op_fence != staged_lease.op_fence || lease.op_id != staged_lease.op_id {
+            return Err(conflict());
+        }
+        for (row, previous, change, segmented) in changes {
+            let child_fence = self
+                .fence_paused_agent(session, row, previous, &change, &lease, at, segmented)
+                .await?;
+            if let Some((index, kind)) = change
+                .logs
+                .iter()
+                .enumerate()
+                .find(|(_, kind)| matches!(kind, AgentLogKind::TurnInterrupted { .. }))
+            {
+                let cutoff = AgentLogEntry {
+                    agent_id: previous.id.clone(),
+                    seq: previous
+                        .conversation
+                        .last_seq
+                        .checked_add(index as u64 + 1)
+                        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?,
+                    appended_at: at.to_owned(),
+                    kind: kind.clone(),
+                };
+                self.settle_pause_turn(session, &lease, previous, child_fence, &cutoff)
+                    .await
+                    .map_err(command_apply_error)?;
+            }
+        }
+        Ok((session, pausing, lease))
+    }
+
+    async fn fence_paused_agent(
+        &self,
+        session: &mut ClientSession,
+        row: &Document,
+        previous: &layer2_core::sandbox::Agent,
+        change: &layer2_core::sandbox::store::SandboxLifecycleAgentMutation,
+        pause: &ActiveOpLease,
+        at: &str,
+        segmented: bool,
+    ) -> Result<u64, ApplyError> {
+        let prior = row
+            .get("op_lease")
+            .filter(|value| **value != Bson::Null)
+            .map(|value| bson::deserialize_from_bson::<ActiveOpLease>(value.clone()))
+            .transpose()
+            .map_err(|error| corrupt(error.to_string()))?;
+        let op = ActiveOpLease::successor(
+            prior.as_ref(),
+            pause.op_id.clone(),
+            MajorOpKind::PauseSandbox,
+            pause.owner_member.clone(),
+            pause.deadline_at_ms - 30_000,
+        )
+        .ok_or_else(conflict)?;
+        let child = previous.id.as_str();
+        let lease = bson::serialize_to_document(&op).map_err(|error| corrupt(error.to_string()))?;
+        let write = preempt_with_fence(&self.agents, session, child, lease, doc! {"$set": {}})
+            .await
+            .map_err(guarded_error)?;
+        match write {
+            PreemptionOutcome::Applied { fence } if fence == op.op_fence => {
+                if !segmented {
+                    let mut fenced = row.clone();
+                    let mut current_lease = bson::serialize_to_document(&op)
+                        .map_err(|error| corrupt(error.to_string()))?;
+                    current_lease
+                        .insert("op_fence", signed(fence, "Agent fence").map_err(corrupt)?);
+                    fenced.insert("op_lease", current_lease);
+                    self.publish_legacy_retained_agent(session, &fenced, previous, change, at)
+                        .await?;
+                }
+                Ok(fence)
+            }
+            _ => Err(conflict()),
+        }
+    }
+
+    /// Admit Op 7 alongside the caller's receipt, after its authorization and
+    /// release checks. The caller owns the transaction and any post-commit wake.
+    pub(in crate::store) async fn admit_same_image_revive(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: SameImageRevive<'_>,
+    ) -> Result<(Sandbox, ActiveOpLease), ApplyError> {
+        let row = self
+            .read_retained_admission(session, expected, AdmissionRequest::Revive)
+            .await?;
+        let image = expected
+            .retained_runtime_binding()
+            .map(|binding| binding.runtime_version.as_str())
+            .ok_or_else(conflict)?;
+        if image.is_empty()
+            || request.pending_followup_update.is_some_and(|target| {
+                target.is_empty()
+                    || target == image
+                    || request.cause != SandboxReviveCause::ExplicitRequest
+            })
+        {
+            return Err(conflict());
+        }
+        let saved_generation = match row.get("runtime_generation") {
+            None | Some(Bson::Null) => 0,
+            Some(Bson::Int32(value)) => u64::try_from(*value)
+                .map_err(|_| corrupt("negative Sandbox runtime generation".into()))?,
+            Some(Bson::Int64(value)) => u64::try_from(*value)
+                .map_err(|_| corrupt("negative Sandbox runtime generation".into()))?,
+            Some(_) => return Err(corrupt("invalid Sandbox runtime generation".into())),
+        };
+        let generation = saved_generation
+            .max(expected.lifecycle.runtime_generation_high_water)
+            .checked_add(1)
+            .ok_or_else(conflict)?;
+        let mut next = expected.clone();
+        next.begin_revive(request.cause, request.at.into())
+            .map_err(|_| conflict())?;
+        // The embedded aggregate still validates against the historical shape.
+        // The Op 7 lease is the sole dispatcher authority for this admission.
+        next.work.step = SandboxWorkStep::None;
+        next.lifecycle.runtime_generation_high_water = generation;
+        let mut fields = retained_operation_fields(&row, &next, request.owner_epoch)?;
+        fields.insert(
+            "runtime_generation",
+            signed(generation, "runtime generation").map_err(corrupt)?,
+        );
+        fields.insert("runtime_image", image);
+        if let Some(target) = request.pending_followup_update {
+            fields.insert("pending_followup_update", target);
+        }
+        let lease = self
+            .retained_successor(
+                &row,
+                MajorOpKind::ReviveSandbox,
+                request.operation_id,
+                request.owner_member,
+            )
+            .await?;
+        self.stage_retained_operation(session, expected, &next, &lease, fields)
+            .await?;
+        Ok((next, lease))
+    }
+
+    async fn read_retained_admission(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+        request: AdmissionRequest<'_>,
+    ) -> Result<Document, ApplyError> {
+        let row = self
+            .sandboxes
+            .find_one(doc! { "_id": expected.id.as_str(), "owner": expected.owner.as_str() })
+            .session(session)
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let status = row
+            .get("status")
+            .cloned()
+            .and_then(|value| bson::deserialize_from_bson::<SandboxStatus>(value).ok());
+        if current != *expected
+            || status.is_none_or(|status| {
+                admit(AdmissionState::new(status), request) != AdmissionDecision::Admit
+            })
+            || row.contains_key("channel_reuse_cleanup_execution")
+            || row
+                .get("pending_followup_update")
+                .is_some_and(|value| value != &Bson::Null)
+        {
+            return Err(conflict());
+        }
+        Ok(row)
+    }
+
+    async fn retained_successor(
+        &self,
+        row: &Document,
+        kind: MajorOpKind,
+        id: &str,
+        member: &str,
+    ) -> Result<ActiveOpLease, ApplyError> {
+        let previous = match row.get("op_lease") {
+            None | Some(Bson::Null) => None,
+            Some(value) => Some(
+                bson::deserialize_from_bson::<ActiveOpLease>(value.clone())
+                    .map_err(|error| corrupt(error.to_string()))?,
+            ),
+        };
+        let now = self
+            .client
+            .database("admin")
+            .run_command(doc! { "hello": 1 })
+            .await
+            .map_err(ApplyError::Driver)?
+            .get_datetime("localTime")
+            .map_err(|error| corrupt(error.to_string()))?
+            .timestamp_millis();
+        ActiveOpLease::successor(previous.as_ref(), id.into(), kind, member.into(), now)
+            .ok_or_else(conflict)
+    }
+
+    async fn stage_retained_operation(
+        &self,
+        session: &mut ClientSession,
+        previous: &Sandbox,
+        next: &Sandbox,
+        lease: &ActiveOpLease,
+        fields: Document,
+    ) -> Result<(), ApplyError> {
+        let lease_document =
+            bson::serialize_to_document(lease).map_err(|error| corrupt(error.to_string()))?;
+        match preempt_with_fence(
+            &self.sandboxes,
+            session,
+            next.id.as_str(),
+            lease_document,
+            doc! {
+                "$set": fields,
+                "$unset": {
+                    "op_retry_at_ms": "",
+                    "op_rollback_cause": "",
+                    "op_committed_phase": "",
+                    "op_revive_dispatch": "",
+                    "op_revive_receipt_sha256": "",
+                    "op_runtime_transition_permit": "",
+                    "op_pause_receipt_sha256": "",
+                },
+            },
+        )
+        .await
+        .map_err(guarded_error)?
+        {
+            PreemptionOutcome::Applied { fence } if fence == lease.op_fence => {
+                crate::store::sandbox_usage::save::record_saved(
+                    self,
+                    session,
+                    next,
+                    previous.revision,
+                )
+                .await?;
+                crate::store::sandbox_events::append_in_transaction(
+                    self,
+                    session,
+                    &next.id,
+                    next.updated_at.clone(),
+                    SandboxEventKind::StatusChanged {
+                        from: previous.status,
+                        to: next.status,
+                    },
+                )
+                .await?;
+                tracing::debug!(
+                    sandbox_id = %next.id,
+                    operation_id = %lease.op_id,
+                    operation = ?lease.op_kind,
+                    fence,
+                    generation = next.lifecycle.runtime_generation_high_water,
+                    "staged retained Sandbox operation"
+                );
+                Ok(())
+            }
+            PreemptionOutcome::Applied { .. } => Err(corrupt(
+                "retained operation fence disagrees with admission".into(),
+            )),
+            PreemptionOutcome::StaleFence | PreemptionOutcome::Superseded => Err(conflict()),
+        }
+    }
+}
+
+fn prepare_pause_agent(
+    current: &layer2_core::sandbox::Agent,
+    at: &str,
+) -> Result<layer2_core::sandbox::store::SandboxLifecycleAgentMutation, ApplyError> {
+    use layer2_core::sandbox::store::SandboxLifecycleAgentMutation;
+    use layer2_core::sandbox::{AgentLogKind, AgentStatus, AgentWorkStep};
+
+    let mut agent = current.clone();
+    let mut logs = Vec::with_capacity(2);
+    logs.extend(agent.conversation.interrupt_active_turn());
+    agent.conversation.turn_timeout = None;
+    agent
+        .transition(AgentStatus::Paused, at.to_owned(), None)
+        .map_err(|_| conflict())?;
+    logs.push(AgentLogKind::StatusChanged {
+        from: current.status,
+        to: AgentStatus::Paused,
+    });
+    agent.conversation.last_seq = agent
+        .conversation
+        .last_seq
+        .checked_add(logs.len() as u64)
+        .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;
+    agent.work.lease = None;
+    agent.work.step = AgentWorkStep::None;
+    agent.work.next_fence = agent.work.next_fence.checked_add(1).ok_or_else(conflict)?;
+    agent
+        .validate_conversation()
+        .map_err(|error| corrupt(error.to_string()))?;
+    Ok(SandboxLifecycleAgentMutation {
+        expected_revision: current.revision,
+        agent,
+        logs,
+    })
+}
+
+fn command_apply_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {
+    match error {
+        crate::store::agent_commands::ApplyError::Domain(error) => {
+            ApplyError::Domain(crate::store::agent_commands::binding::domain_error(error))
+        }
+        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+    }
+}
+
+fn read_revive_authority(
+    row: &Document,
+    generation: u64,
+    payload_sha256: &str,
+) -> Result<(Sandbox, ReviveBatchDispatch), ApplyError> {
+    let dispatch: ReviveBatchDispatch = bson::deserialize_from_bson(
+        row.get("op_revive_dispatch")
+            .cloned()
+            .ok_or_else(conflict)?,
+    )
+    .map_err(|error| corrupt(error.to_string()))?;
+    let sandbox = read_sandbox(row).map_err(ApplyError::Domain)?;
+    let source = sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_ref()
+        .ok_or_else(conflict)?;
+    if dispatch.payload_sha256 != payload_sha256
+        || dispatch.runtime_id != source.runtime_id
+        || source.boot_id.as_ref() == Some(&dispatch.boot_id)
+        || sandbox.lifecycle.runtime_generation_high_water != generation
+        || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
+        || sandbox
+            .retained_home_recovery()
+            .is_none_or(|home| home.home_identity != dispatch.home_identity)
+    {
+        return Err(conflict());
+    }
+    Ok((sandbox, dispatch))
+}
+
+fn retained_operation_fields(
+    row: &Document,
+    next: &Sandbox,
+    owner_epoch: u64,
+) -> Result<Document, ApplyError> {
+    let claim = next
+        .lifecycle
+        .home
+        .as_ref()
+        .filter(|home| !home.released && home.receipt.is_some())
+        .and_then(|home| home.native_pool.as_ref())
+        .filter(|native| !native.cleaned && native.cleanup.is_none())
+        .and_then(|native| native.claim.as_ref())
+        .ok_or_else(conflict)?;
+    let shard_id = i32::from(layer2_core::sandbox_shard_id(next.id.as_str()));
+    if row
+        .get("shard_id")
+        .is_some_and(|value| value != &Bson::Null && !numeric_matches(value, i64::from(shard_id)))
+    {
+        return Err(corrupt("Sandbox shard disagrees with its identity".into()));
+    }
+    let epoch = signed(owner_epoch, "owner epoch").map_err(corrupt)?;
+    if epoch == 0
+        || row
+            .get("owner_epoch")
+            .is_some_and(|value| !numeric_matches(value, epoch))
+    {
+        return Err(conflict());
+    }
+    let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+    fields.insert("shard_id", shard_id);
+    fields.insert("owner_epoch", epoch);
+    fields.insert("op_attempt", 0_i64);
+    // The retained claim remains the allocation authority until the worker
+    // observes the exact controller belonging to the admitted operation.
+    fields.insert(
+        "op_quiescence_target",
+        doc! {
+            "kind": "allocation",
+            "allocation_id": next.id.as_str(),
+            "claim": { "uid": &claim.uid, "resource_version": &claim.resource_version },
+            "controller": Bson::Null,
+        },
+    );
+    Ok(fields)
+}
+
+fn numeric_matches(value: &Bson, expected: i64) -> bool {
+    match value {
+        Bson::Int32(value) => i64::from(*value) == expected,
+        Bson::Int64(value) => *value == expected,
+        _ => false,
+    }
+}
+
+fn db_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+fn domain_error(error: ApplyError) -> SandboxStoreError {
+    match error {
+        ApplyError::Domain(error) => error,
+        ApplyError::Driver(error) => db_unavailable(error),
+    }
+}
+
+fn guarded_error(error: GuardedWriteError) -> ApplyError {
+    match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(message) => corrupt(message),
+    }
+}
+
+fn conflict() -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Conflict)
+}
+
+fn corrupt(message: String) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Corrupt(message))
+}

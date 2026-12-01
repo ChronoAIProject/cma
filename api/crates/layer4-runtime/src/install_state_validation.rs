@@ -1,7 +1,6 @@
-use layer3_adapter::{InstallReceipt, InstallRequest, RestoreBootstrapReceipt};
-
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
+use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
 use crate::install_state::{validate_request, InstallRecord, RECORD_VERSION};
 
 pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
@@ -38,7 +37,7 @@ pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) ->
     }
 }
 
-fn valid_bootstrap_receipt(receipt: &RestoreBootstrapReceipt) -> bool {
+fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
     !receipt.operation_id.trim().is_empty()
         && receipt.operation_id.len() <= 256
         && !receipt.operation_id.chars().any(char::is_control)
@@ -47,7 +46,7 @@ fn valid_bootstrap_receipt(receipt: &RestoreBootstrapReceipt) -> bool {
         && receipt.installation_inherited
 }
 
-fn valid_receipt(request: &InstallRequest, receipt: &InstallReceipt) -> bool {
+fn valid_receipt(request: &InstallIntent, receipt: &InstallCompletion) -> bool {
     receipt.operation_id == request.operation_id
         && receipt.request_sha256 == request.request_sha256
         && receipt.commands.len() == request.commands.len()
