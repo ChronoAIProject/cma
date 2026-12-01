@@ -93,6 +93,9 @@ mod integration;
 #[path = "creator_request.rs"]
 mod request;
 pub use integration::{Administrator, IntegrationOwner};
+#[path = "creator_settings.rs"]
+mod settings;
+pub(crate) use settings::{SettingsReader, PERMISSION as SETTINGS_PERMISSION};
 
 #[derive(Debug, Clone)]
 pub struct CreatorAuthenticator {

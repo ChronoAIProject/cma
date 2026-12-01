@@ -11,6 +11,7 @@ use mongodb::{
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture with failpoints"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn migration_cli_reports_uncertain_abort_on_stderr_without_rust_log() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
@@ -76,6 +77,7 @@ mod record_domains;
 mod shared_schema;
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn gateway_records_are_exclusive_owner_immutable_and_revision_fenced() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
@@ -86,6 +88,7 @@ async fn gateway_records_are_exclusive_owner_immutable_and_revision_fenced() {
 }
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn disabled_github_import_refuses_new_github_channels_and_retains_stored_ones() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();

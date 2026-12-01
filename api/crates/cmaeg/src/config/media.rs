@@ -9,9 +9,10 @@
 //! `deny_unknown_fields`: an older image reading a newer ConfigMap would refuse
 //! to start.
 use super::ConfigError;
+use crate::effective_config::{self as capture, origins::Origins, registry};
 use crate::providers::ProviderRegistry;
 use cmaeg_core::ids::ProviderSlug;
-use std::{collections::BTreeSet, env, time::Duration};
+use std::{collections::BTreeSet, env::VarError, time::Duration};
 
 mod budgets;
 pub(super) use budgets::bounded;
@@ -96,8 +97,45 @@ impl Default for MediaConfig {
 pub(super) fn config_from_env(registry: &ProviderRegistry) -> Result<MediaConfig, ConfigError> {
     let tool_providers = from_env(registry)?;
     let enabled = enabled_from_env()?;
-    let prepare_budget = prepare_budget(read_env(CMAEG_MEDIA_PREPARE_BUDGET_MS)?.as_deref())?;
-    budgets::budgets(read_env).map(|config| MediaConfig {
+    let origins = Origins::default();
+    let lookup = |key| {
+        let input = match key {
+            CMAEG_MEDIA_MAX_BYTES => origins.read(&registry::CMAEG_MEDIA_MAX_BYTES),
+            CMAEG_MEDIA_INFLIGHT_BYTES => origins.read(&registry::CMAEG_MEDIA_INFLIGHT_BYTES),
+            CMAEG_MEDIA_RESPONSE_BYTES => origins.read(&registry::CMAEG_MEDIA_RESPONSE_BYTES),
+            CMAEG_MEDIA_MAX_JOBS => origins.read(&registry::CMAEG_MEDIA_MAX_JOBS),
+            CMAEG_MEDIA_CACHE_BYTES => origins.read(&registry::CMAEG_MEDIA_CACHE_BYTES),
+            CMAEG_MEDIA_RATE_PER_MINUTE => origins.read(&registry::CMAEG_MEDIA_RATE_PER_MINUTE),
+            CMAEG_MEDIA_DOWNLOAD_BYTES_PER_HOUR => {
+                origins.read(&registry::CMAEG_MEDIA_DOWNLOAD_BYTES_PER_HOUR)
+            }
+            CMAEG_MEDIA_LINK_TTL_SECONDS => origins.read(&registry::CMAEG_MEDIA_LINK_TTL_SECONDS),
+            CMAEG_MEDIA_PREPARE_BUDGET_MS => origins.read(&registry::CMAEG_MEDIA_PREPARE_BUDGET_MS),
+            _ => unreachable!("unregistered media budget"),
+        };
+        media_input(key, input)
+    };
+    let prepare_budget = prepare_budget(lookup(CMAEG_MEDIA_PREPARE_BUDGET_MS)?.as_deref())?;
+    let config = budgets::budgets(lookup)?;
+    origins.resolve(&registry::CMAEG_MEDIA_MAX_BYTES, config.max_bytes);
+    origins.resolve(&registry::CMAEG_MEDIA_INFLIGHT_BYTES, config.inflight_bytes);
+    origins.resolve(&registry::CMAEG_MEDIA_RESPONSE_BYTES, config.response_bytes);
+    origins.resolve(&registry::CMAEG_MEDIA_MAX_JOBS, u64::from(config.max_jobs));
+    origins.resolve(&registry::CMAEG_MEDIA_CACHE_BYTES, config.cache_bytes);
+    origins.resolve(
+        &registry::CMAEG_MEDIA_RATE_PER_MINUTE,
+        u64::from(config.rate_per_minute),
+    );
+    origins.resolve(
+        &registry::CMAEG_MEDIA_DOWNLOAD_BYTES_PER_HOUR,
+        config.download_bytes_per_hour,
+    );
+    origins.resolve(
+        &registry::CMAEG_MEDIA_LINK_TTL_SECONDS,
+        config.link_ttl_seconds,
+    );
+    origins.resolve(&registry::CMAEG_MEDIA_PREPARE_BUDGET_MS, prepare_budget);
+    Ok(MediaConfig {
         tool_providers,
         enabled,
         prepare_budget,
@@ -137,11 +175,14 @@ impl MediaConfig {
 
 /// One media key from the process environment: unset is `None`, and a value
 /// that is not UTF-8 fails startup naming the key.
-pub(super) fn read_env(key: &'static str) -> Result<Option<String>, ConfigError> {
-    match env::var(key) {
+pub(super) fn media_input(
+    key: &'static str,
+    input: Result<String, VarError>,
+) -> Result<Option<String>, ConfigError> {
+    match input {
         Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidMedia {
+        Err(VarError::NotPresent) => Ok(None),
+        Err(VarError::NotUnicode(_)) => Err(ConfigError::InvalidMedia {
             detail: format!("{key} must be valid UTF-8"),
         }),
     }
@@ -170,10 +211,10 @@ impl FromIterator<ProviderSlug> for MediaToolProviders {
 /// gateway without that provider still starts. A set value, including the
 /// empty string, is strict: every slug must name a configured provider.
 fn from_env(registry: &ProviderRegistry) -> Result<MediaToolProviders, ConfigError> {
-    match env::var(CMAEG_MEDIA_TOOL_PROVIDERS) {
+    match capture::protected(&registry::CMAEG_MEDIA_TOOL_PROVIDERS) {
         Ok(value) => parse(&value, registry),
-        Err(env::VarError::NotPresent) => Ok(default_set(registry)),
-        Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidMedia {
+        Err(VarError::NotPresent) => Ok(default_set(registry)),
+        Err(VarError::NotUnicode(_)) => Err(ConfigError::InvalidMedia {
             detail: format!("{CMAEG_MEDIA_TOOL_PROVIDERS} must be valid UTF-8"),
         }),
     }
@@ -183,11 +224,11 @@ fn from_env(registry: &ProviderRegistry) -> Result<MediaToolProviders, ConfigErr
 /// `false`, so a typo such as `True` or `1` fails startup instead of silently
 /// leaving media off.
 fn enabled_from_env() -> Result<bool, ConfigError> {
-    match env::var(CMAEG_MEDIA_ENABLED) {
+    capture::parsed_bool(&registry::CMAEG_MEDIA_ENABLED, |input| match input {
         Ok(value) => parse_enabled(Some(&value)),
-        Err(env::VarError::NotPresent) => parse_enabled(None),
-        Err(env::VarError::NotUnicode(_)) => Err(invalid_switch()),
-    }
+        Err(VarError::NotPresent) => parse_enabled(None),
+        Err(VarError::NotUnicode(_)) => Err(invalid_switch()),
+    })
 }
 
 fn parse_enabled(value: Option<&str>) -> Result<bool, ConfigError> {

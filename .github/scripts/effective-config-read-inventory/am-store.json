@@ -362,6 +362,7 @@
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/resource_access_tests/sandbox_inventory/personal_pages.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/resource_access_tests/sandbox_snapshot.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/resource_access_tests/sandbox_snapshot/access_measurement_trace.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
+  "api/crates/cma/src/store/sandbox_mongo_integration_tests/resource_access_tests/sandbox_snapshot/runtime_policy_propagation.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/resource_access_tests/share_transaction_contract.rs": [["runtime","env_read","e0dfebe0a23d4e17eab9787d4f51ef938146ba82f73674899bbe4f374a5b9458",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/resource_access_tests/snapshot_reads.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/response_projection_tests/fixture.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
