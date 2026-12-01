@@ -226,9 +226,22 @@ it('keeps the search live region empty on error and announces results after Retr
   );
   expect(status).toHaveTextContent('');
 
-  list.mockResolvedValueOnce({ items: [document('a', 'Recovered report')], next: null });
-  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  const pending = deferred();
+  list.mockReturnValueOnce(pending.promise);
+  const retry = screen.getByRole('button', { name: 'Retry' });
+  retry.focus();
+  fireEvent.click(retry);
+  const search = screen.getByRole('searchbox', { name: 'Search artifacts' });
+  expect(search).toHaveFocus();
+  expect(search).toHaveValue('missing');
+  expect(screen.getByRole('status', { name: 'Loading artifacts' })).toBeVisible();
   await advance(200);
+  const scope = screen.getByRole('button', { name: 'All' });
+  scope.focus();
+  await act(async () =>
+    pending.resolve({ items: [document('a', 'Recovered report')], next: null }),
+  );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(status).toHaveTextContent('1 document found');
+  expect(scope).toHaveFocus();
 });
