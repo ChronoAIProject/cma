@@ -154,6 +154,9 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
     session.abort_transaction().await.unwrap();
 
     start_transaction(&mut session).await.unwrap();
+    let mut paused = claim.sandbox.clone();
+    paused.begin_pause(at.clone(), None).unwrap();
+    let fields = crate::store::sandboxes::sandbox_replacement_fields(&paused).unwrap();
     let pause = ActiveOpLease::successor(
         None,
         format!("pause:{parent_id}"),
@@ -168,8 +171,7 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
             &mut session,
             parent_id,
             mongodb::bson::serialize_to_document(&pause).unwrap(),
-            doc! {"$set": {"status": "pausing", "record.status": "pausing"},
-            "$inc": {"revision": 1_i64, "record.revision": 1_i64}},
+            doc! {"$set": fields},
         )
         .await
         .unwrap(),
@@ -200,8 +202,7 @@ async fn prepared_open_ready_cannot_publish_after_its_sandbox_begins_pause() {
         AgentStartupPublication::Superseded,
     );
     let mut refreshed = claim.clone();
-    refreshed.sandbox.status = layer2_core::sandbox::SandboxStatus::Pausing;
-    refreshed.sandbox.revision += 1;
+    refreshed.sandbox = paused;
     refreshed.sandbox_fence = Some(1);
     assert_eq!(
         store
