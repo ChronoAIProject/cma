@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::sandbox::{AgentLiveError, AgentUpdateRecorder};
 
 #[test]
-fn only_lifecycle_and_control_routes_spend_reserve() {
+fn relay_routes_use_their_admission_class() {
     use axum::http::Method;
     for (path, method, expected) in [
         (
@@ -11,7 +11,7 @@ fn only_lifecycle_and_control_routes_spend_reserve() {
             capacity::Class::Observer,
         ),
         (
-            "/internal/agent-manager/v1/control/agt_one/reopen",
+            "/internal/agent-manager/v1/control/agt_one",
             Method::POST,
             capacity::Class::Control,
         ),
@@ -102,15 +102,8 @@ async fn owner_call_capacity_stays_typed_and_recoverable_across_http() {
 }
 
 #[tokio::test]
-async fn activation_supports_300_observers_and_reserves_physical_slots_for_controls() {
-    let (store, instances) = cluster_with_capacity(
-        1,
-        crate::config::RelayCapacityConfig {
-            limit: 384,
-            control_reserve: 64,
-        },
-    )
-    .await;
+async fn all_384_observers_can_coexist_with_84_controls() {
+    let (store, instances) = cluster(1).await;
     let id = AgentId("agt-quota-observers".into());
     let (owner, authority) = acquire(&store, &instances, &id).await;
     let instance = &instances[owner];
@@ -118,7 +111,7 @@ async fn activation_supports_300_observers_and_reserves_physical_slots_for_contr
     for _ in 0..300 {
         observers.push(instance.updates.admit_live(&id).await.unwrap().unwrap());
     }
-    assert_eq!(instance.relay.slots.available_permits(), 84);
+    assert_eq!(instance.relay.available_slots(capacity::Class::Control), 84);
     authority
         .run(async {
             instance
@@ -130,17 +123,30 @@ async fn activation_supports_300_observers_and_reserves_physical_slots_for_contr
     for observer in &mut observers {
         assert_eq!(observer.recv().await.unwrap().delta, "shared");
     }
-    for _ in 300..320 {
+    for _ in 300..384 {
         observers.push(instance.updates.admit_live(&id).await.unwrap().unwrap());
     }
     assert!(matches!(
         instance.updates.admit_live(&id).await,
         Err(AgentLiveError::Capacity)
     ));
-    let controls: Vec<_> = (0..64)
-        .map(|_| instance.relay.acquire(capacity::Class::Control).unwrap())
+    let controls: Vec<_> = (0..84)
+        .map(|_| {
+            let permit = instance.relay.acquire(capacity::Class::Control).unwrap();
+            http::retain(
+                axum::response::Response::new(axum::body::Body::from_stream(
+                    futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>(),
+                )),
+                permit,
+            )
+        })
         .collect();
-    assert_eq!(instance.relay.slots.available_permits(), 0);
+    assert_eq!(instance.relay.available_slots(capacity::Class::Control), 0);
+    assert_eq!(instance.relay.available_slots(capacity::Class::Observer), 0);
+    assert_eq!(
+        instance.relay.available_slots(capacity::Class::Ordinary),
+        256
+    );
     assert!(instance.relay.acquire(capacity::Class::Control).is_err());
     authority
         .run(async {
@@ -156,9 +162,12 @@ async fn activation_supports_300_observers_and_reserves_physical_slots_for_contr
             "accepted-output-at-capacity"
         );
     }
-    drop((controls, observers));
+    drop(controls);
+    assert_eq!(instance.relay.available_slots(capacity::Class::Control), 84);
+    assert_eq!(instance.relay.available_test_slots(), 0);
+    drop(observers);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while instance.relay.slots.available_permits() != 384 {
+        while instance.relay.available_test_slots() != 384 {
             tokio::task::yield_now().await;
         }
     })
@@ -186,7 +195,7 @@ async fn remote_saturation_is_typed_before_subscription_admission_and_recovers()
         .map(|_| {
             instances[owner]
                 .relay
-                .acquire(capacity::Class::Control)
+                .acquire(capacity::Class::Observer)
                 .unwrap()
         })
         .collect();
@@ -227,13 +236,13 @@ async fn remote_saturation_is_typed_before_subscription_admission_and_recovers()
     drop(full);
     let admitted = peer.updates.admit_live(&id).await.unwrap().unwrap();
     assert_eq!(
-        instances[owner].relay.slots.available_permits(),
+        instances[owner].relay.available_test_slots(),
         MAX_STREAMS - 1,
         "owner body has exactly one slot"
     );
     drop(admitted);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while peer.relay.slots.available_permits() != MAX_STREAMS {
+        while peer.relay.available_test_slots() != MAX_STREAMS {
             tokio::task::yield_now().await;
         }
     })
@@ -358,8 +367,8 @@ async fn expired_read_custody_cannot_spend_a_second_slot_or_fall_back_to_native_
     let (_, instances) = cluster_with_capacity(
         1,
         crate::config::RelayCapacityConfig {
-            limit: 2,
-            control_reserve: 1,
+            observer_limit: 2,
+            ..Default::default()
         },
     )
     .await;
@@ -381,7 +390,7 @@ async fn expired_read_custody_cannot_spend_a_second_slot_or_fall_back_to_native_
     )
     .await;
     assert!(matches!(result, Err(AgentLiveError::Unavailable)));
-    assert_eq!(instance.relay.slots.available_permits(), 1);
+    assert_eq!(instance.relay.available_test_slots(), 1);
     assert!(instance
         .coordinator
         .store

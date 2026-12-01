@@ -82,6 +82,10 @@ impl Authentication {
         }
     }
 
+    pub(super) fn isolated(&self) -> Self {
+        Self::new(self.key.clone())
+    }
+
     pub(super) fn enable_file_write_handoff(&self) {
         self.file_write_handoff.get_or_init(|| ());
     }

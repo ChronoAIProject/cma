@@ -4,7 +4,7 @@ pub(crate) struct Instance {
     pub(crate) coordinator: Arc<OwnershipCoordinator>,
     pub(crate) relay: Arc<Relay>,
     pub(super) updates: Arc<DurableAgentUpdateRecorder>,
-    pub(super) address: String,
+    pub(in crate::agent_manager::relay) address: String,
     pub(super) server: JoinHandle<()>,
 }
 
@@ -149,9 +149,7 @@ pub(crate) async fn acquire_for_store(
     instances: &[Instance],
     id: &AgentId,
 ) -> (usize, Arc<Authority>) {
-    let preferred = candidates(id, &store.membership().await.unwrap(), None).unwrap()[0]
-        .instance_id
-        .clone();
+    let preferred = preferred_member(store, id).await;
     let index = instances
         .iter()
         .position(|instance| instance.coordinator.instance_id == preferred)
@@ -163,4 +161,20 @@ pub(crate) async fn acquire_for_store(
         .unwrap()
         .unwrap();
     (index, authority)
+}
+
+pub(in crate::agent_manager::relay) async fn preferred_member(
+    store: &dyn OwnershipStore,
+    agent: &AgentId,
+) -> String {
+    let membership = store.membership().await.unwrap();
+    let target = store.placement_target(agent).await.unwrap().unwrap();
+    store
+        .parent_placement()
+        .unwrap()
+        .preferred_member(&target.sandbox_id, &membership)
+        .unwrap()
+        .unwrap()
+        .instance_id
+        .clone()
 }

@@ -19,14 +19,14 @@ mod relay_diagnostics;
 pub(crate) use live::admitted_observation;
 mod maintenance;
 mod observation;
+mod poke;
+pub(crate) use poke::{WakeAfterCommit, WorkKind};
 pub(crate) mod public_access;
 pub(crate) use public_access::PublicAccess;
 mod queued_cancellation;
 pub(crate) use queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
-mod reopen;
-pub(crate) use reopen::{output_refused, ReopenCall, OUTPUT_REFUSED};
 
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, OwnershipCoordinator, OwnershipToken,
@@ -47,7 +47,7 @@ pub(super) const PROOF: &str = "x-cma-agent-manager-relay";
 /// relay connection; an unanswered owner falls back to durable replay.
 pub(super) const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
 #[cfg(test)]
-pub(super) const MAX_STREAMS: usize = 256;
+pub(super) const MAX_STREAMS: usize = 384;
 pub(super) const MAX_FRAME: usize = 128 * 1024;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
 
@@ -56,17 +56,14 @@ pub(crate) struct Relay {
     observation: std::sync::OnceLock<observation::Observation>,
     observation_open_trace: std::sync::OnceLock<()>,
     maintenance: std::sync::OnceLock<maintenance::Maintenance>,
-    reopen: std::sync::OnceLock<Arc<crate::sandbox::worker::SandboxWorker>>,
     updates: Weak<DurableAgentUpdateRecorder>,
     authentication: authentication::Authentication,
     public_access: std::sync::OnceLock<Arc<dyn public_access::PublicAuthorization>>,
     settings_owner_routing: std::sync::OnceLock<()>,
     file_preview_peer_identity: std::sync::OnceLock<()>,
     client: reqwest::Client,
-    reopen_client: reqwest::Client,
-    slots: Arc<Semaphore>,
-    capacity: crate::config::RelayCapacityConfig,
-    capacity_gate: std::sync::Mutex<()>,
+    pools: capacity::Pools,
+    poke_wake: std::sync::OnceLock<WakeAfterCommit>,
     body_budget: Arc<Semaphore>,
     generation_tasks: Option<crate::agent_lifecycle::LifecycleDrain>,
 }
@@ -98,7 +95,6 @@ impl Relay {
             observation: std::sync::OnceLock::new(),
             observation_open_trace: std::sync::OnceLock::new(),
             maintenance: std::sync::OnceLock::new(),
-            reopen: std::sync::OnceLock::new(),
             updates: Arc::downgrade(updates),
             authentication: authentication::Authentication::new(key),
             public_access: std::sync::OnceLock::new(),
@@ -108,16 +104,10 @@ impl Relay {
                 .read_timeout(Duration::from_secs(10))
                 .build()
                 .map_err(|_| "peer relay client is unavailable")?,
-            // The owner sends its reply only after the retained conversation
-            // opens. The reopen call supplies the absolute response deadline.
-            reopen_client: peer_client()
-                .build()
-                .map_err(|_| "peer reopen client is unavailable")?,
-            slots: Arc::new(Semaphore::new(capacity.limit)),
+            pools: capacity::Pools::new(capacity),
+            poke_wake: std::sync::OnceLock::new(),
             generation_tasks: crate::startup::Dependency::current()
-                .map(|_| crate::agent_lifecycle::LifecycleDrain::new(capacity.limit)),
-            capacity,
-            capacity_gate: std::sync::Mutex::new(()),
+                .map(|_| crate::agent_lifecycle::LifecycleDrain::new(capacity.ordinary_limit)),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
         }))
     }
@@ -126,6 +116,9 @@ impl Relay {
         &self,
         until: tokio::time::Instant,
     ) -> Result<(), String> {
+        if let Some(wake) = self.poke_wake.get() {
+            wake.drain(until).await?;
+        }
         if let Some(tasks) = &self.generation_tasks {
             tasks
                 .drain(until.saturating_duration_since(tokio::time::Instant::now()))
@@ -303,16 +296,17 @@ impl Relay {
                         "/internal/agent-manager/v1/control/{agent}",
                         axum::routing::post(maintenance::serve),
                     )
-                    .route(
-                        "/internal/agent-manager/v1/control/{agent}/reopen",
-                        axum::routing::post(reopen::serve),
-                    )
                     .with_state(self.clone()),
             )
             .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 http::route,
             ))
+            .merge(
+                axum::Router::new()
+                    .route(poke::PATH, axum::routing::post(poke::serve))
+                    .with_state(self.clone()),
+            )
     }
 }
 

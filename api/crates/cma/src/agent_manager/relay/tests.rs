@@ -11,15 +11,14 @@ use axum::{
     Router,
 };
 use layer2_core::{
-    agent_ownership::{
-        candidates, test_support::MemoryOwnershipStore, OwnershipStore, PROTOCOL_VERSION,
-    },
+    agent_ownership::{test_support::MemoryOwnershipStore, OwnershipStore, PROTOCOL_VERSION},
     sandbox::{
         store::InMemorySandboxStore, AgentLiveFragment, AgentLiveFragmentKind,
         AgentLiveSubscription,
     },
 };
 
+pub(in crate::agent_manager::relay) use cluster_fixture::preferred_member;
 pub(crate) use cluster_fixture::{
     acquire, acquire_for_store, cluster, cluster_with_store, Instance,
 };
