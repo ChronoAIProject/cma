@@ -10,6 +10,7 @@ use axum::{
 use layer2_core::{sandbox::store::CreationFence, Caller};
 
 use super::*;
+use crate::rest::AgentLifecycleCreateRequest;
 
 #[derive(Clone)]
 pub struct AuthorizedLookup(pub SubjectId);
@@ -52,6 +53,16 @@ pub trait Backend: Send + Sync {
     ) -> Result<Outcome, StatusCode>;
 
     async fn begin(&self, identity: &Identity<'_>) -> Result<Begin, StatusCode>;
+
+    /// This read may classify a mismatch only for a key already admitted by
+    /// this owner and route, after verifying its original stored wire proof.
+    async fn admitted_bootstrap_key_has_different_payload(
+        &self,
+        _identity: &Identity<'_>,
+        _request: &AgentLifecycleCreateRequest,
+    ) -> Result<bool, StatusCode> {
+        Ok(false)
+    }
 
     async fn refuse_direct(
         &self,
@@ -130,6 +141,28 @@ pub(in crate::rest) fn identity_status(error: IdentityError) -> StatusCode {
     }
 }
 
+pub(in crate::rest) async fn verify_agent_proof(
+    backend: &dyn Backend,
+    identity: &Identity<'_>,
+    request: &AgentLifecycleCreateRequest,
+) -> Result<(), Response> {
+    match identity.period() {
+        Ok(_) => Ok(()),
+        Err(IdentityError::Mismatch) => {
+            let mismatch = backend
+                .admitted_bootstrap_key_has_different_payload(identity, request)
+                .await
+                .map_err(problem)?;
+            Err(problem(if mismatch {
+                StatusCode::UNPROCESSABLE_ENTITY
+            } else {
+                StatusCode::CONFLICT
+            }))
+        }
+        Err(error) => Err(problem(identity_status(error))),
+    }
+}
+
 pub fn problem(status: StatusCode) -> Response {
     let (code, text) = match status {
         StatusCode::BAD_REQUEST => (
@@ -147,6 +180,10 @@ pub fn problem(status: StatusCode) -> Response {
         StatusCode::CONFLICT => (
             "creation_identity_conflict",
             "This creation identity cannot be used.",
+        ),
+        StatusCode::UNPROCESSABLE_ENTITY => (
+            "idempotency_key_reused",
+            "The idempotency key was already used for a different creation request.",
         ),
         _ => (
             "creation_outcome_unavailable",
@@ -188,17 +225,19 @@ pub(in crate::rest) async fn begin_submission(
             .map_err(|error| problem(identity_status(error)))?;
         match backend.begin(&identity).await.map_err(problem)? {
             Begin::Acquired(fence) => (Some(fence), None),
-            Begin::Existing {
-                cached_response: Some(bytes),
-                ..
-            } => {
-                return Err(crate::rest::idempotency::decode_response(&bytes)
-                    .unwrap_or_else(|_| problem(StatusCode::SERVICE_UNAVAILABLE)));
-            }
+            // The lifecycle service reauthorizes the linked resource and
+            // checks the caller's canonical payload before returning its receipt.
             Begin::Existing {
                 operation_id: Some(id),
                 ..
             } if operation == Operation::AgentBootstrap => (None, Some(id)),
+            Begin::Existing {
+                cached_response: Some(bytes),
+                ..
+            } if operation == Operation::Sandbox => {
+                return Err(crate::rest::idempotency::decode_response(&bytes)
+                    .unwrap_or_else(|_| problem(StatusCode::SERVICE_UNAVAILABLE)));
+            }
             Begin::Existing { .. } | Begin::Closed => {
                 return Err(problem(StatusCode::CONFLICT));
             }
@@ -212,4 +251,194 @@ pub(in crate::rest) async fn begin_submission(
         fence,
         replay_operation_id,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{body::to_bytes, http::Method};
+    use layer2_core::{resource_access::CallerContext, Authorization, Capability};
+    use serde_json::json;
+    use tower::ServiceExt;
+
+    struct LinkedBootstrap {
+        deployment: String,
+        admitted_key: String,
+    }
+
+    #[async_trait::async_trait]
+    impl Backend for LinkedBootstrap {
+        fn deployment(&self) -> &str {
+            &self.deployment
+        }
+
+        fn terminal_settlement_enabled(&self) -> bool {
+            true
+        }
+
+        fn validation_settlement_enabled(&self) -> bool {
+            true
+        }
+
+        async fn refuse_validation(
+            &self,
+            _: &Identity<'_>,
+            _: ValidationRefusal,
+        ) -> Result<(), StatusCode> {
+            unreachable!("test only reads linked submissions")
+        }
+
+        async fn lookup(&self, _: &Identity<'_>, _: &LookupRequest) -> Result<Outcome, StatusCode> {
+            unreachable!("test only reads linked submissions")
+        }
+
+        async fn begin(&self, identity: &Identity<'_>) -> Result<Begin, StatusCode> {
+            assert_eq!(identity.owner.as_str(), "owner");
+            assert_eq!(identity.operation, Operation::AgentBootstrap);
+            Ok(Begin::Existing {
+                operation_id: Some("linked-operation".into()),
+                cached_response: Some(b"outer cache cannot authorize this replay".to_vec()),
+            })
+        }
+
+        async fn admitted_bootstrap_key_has_different_payload(
+            &self,
+            identity: &Identity<'_>,
+            request: &AgentLifecycleCreateRequest,
+        ) -> Result<bool, StatusCode> {
+            Ok(identity.owner.as_str() == "owner"
+                && identity.operation == Operation::AgentBootstrap
+                && identity.deployment == self.deployment
+                && identity.key == self.admitted_key
+                && request.name != "Original")
+        }
+
+        async fn refuse_direct(
+            &self,
+            _: &SubjectId,
+            _: &CreationFence,
+            _: RefusalCode,
+        ) -> Result<bool, StatusCode> {
+            unreachable!("test only reads linked submissions")
+        }
+    }
+
+    fn linked_bootstrap(digest: &str) -> LinkedBootstrap {
+        let deployment = "a".repeat(64);
+        let epoch = "1".repeat(32);
+        let day = "20000";
+        let nonce = "2".repeat(32);
+        let binding = hash_fields(&[
+            "cma-creation-key-v1",
+            &epoch,
+            day,
+            &nonce,
+            "owner",
+            &deployment,
+            "POST",
+            Operation::AgentBootstrap.path(),
+            digest,
+        ]);
+        LinkedBootstrap {
+            deployment,
+            admitted_key: format!("cma1.{epoch}.{day}.{nonce}.{binding}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn covered_agent_replay_carries_the_verified_link_to_the_service() {
+        let owner = Caller::new(SubjectId::new("owner"), Authorization::new([]));
+        let digest = wire_digest(br#"{"name":"Original"}"#);
+        let backend = linked_bootstrap(&digest);
+        let key = &backend.admitted_key;
+        let operation = Operation::AgentBootstrap;
+
+        let submission =
+            begin_submission(Some(&backend), &owner, operation, Some(key), Some(&digest))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(submission.wire_digest, digest);
+        assert_eq!(submission.deployment, backend.deployment());
+        assert!(submission.fence.is_none());
+        assert_eq!(
+            submission.replay_operation_id.as_deref(),
+            Some("linked-operation")
+        );
+
+        let other = Caller::new(SubjectId::new("other-owner"), Authorization::new([]));
+        let replay =
+            begin_submission(Some(&backend), &other, operation, Some(key), Some(&digest)).await;
+        assert!(matches!(replay, Err(response) if response.status() == StatusCode::CONFLICT));
+    }
+
+    struct NoProvision;
+
+    #[async_trait::async_trait]
+    impl crate::rest::AgentLifecycleProvisioner for NoProvision {
+        async fn create(
+            &self,
+            _: &Caller,
+            _: Option<&CallerContext>,
+            _: Option<&str>,
+            _: AgentLifecycleCreateRequest,
+            _: &str,
+        ) -> Result<
+            crate::rest::AgentLifecycleCreateReceipt,
+            crate::rest::AgentLifecycleProvisioningError,
+        > {
+            panic!("a mismatched proof must not reach provisioning")
+        }
+    }
+
+    #[tokio::test]
+    async fn covered_create_distinguishes_owner_mismatch_from_foreign_or_unknown_proof() {
+        let backend = linked_bootstrap(&wire_digest(br#"{"name":"Original"}"#));
+        let key = backend.admitted_key.clone();
+        let unknown = linked_bootstrap(&wire_digest(br#"{"name":"Unknown"}"#)).admitted_key;
+        let backend: Arc<dyn Backend> = Arc::new(backend);
+        let fixture = crate::rest::agents_tests::fixture().await;
+        let app = crate::rest::agent_router(fixture.state.with_lifecycle(Arc::new(NoProvision)))
+            .layer(Extension(backend));
+        for (owner, key, status, code) in [
+            (
+                "owner",
+                &key,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "idempotency_key_reused",
+            ),
+            (
+                "other-owner",
+                &key,
+                StatusCode::CONFLICT,
+                "creation_identity_conflict",
+            ),
+            (
+                "owner",
+                &unknown,
+                StatusCode::CONFLICT,
+                "creation_identity_conflict",
+            ),
+        ] {
+            let mut request = crate::rest::agents_tests::request(
+                Method::POST,
+                Operation::AgentBootstrap.path(),
+                owner,
+                Some(key),
+                Some(json!({"name": "Changed"})),
+            );
+            request.extensions_mut().insert(Authorization::new([
+                Capability::UseOwnSandboxes,
+                Capability::CreateSandbox,
+            ]));
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status);
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["code"], code);
+            assert!(body.get("operation_id").is_none());
+            assert!(body.get("id").is_none());
+        }
+    }
 }
