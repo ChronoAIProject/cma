@@ -1,6 +1,6 @@
 //! Authorized access to the complete mounted Agent home.
 //!
-//! The control plane never opens a PVC. This service authenticates a caller,
+//! The control plane never opens a Sandbox home volume. This service authenticates a caller,
 //! resolves the current Agent lineage, and asks the layer-3 runtime adapter to
 //! perform a path-confined operation.
 use super::{Sandbox, SandboxStatus};

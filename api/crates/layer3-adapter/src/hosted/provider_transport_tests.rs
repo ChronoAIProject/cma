@@ -7,7 +7,8 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::*;
-use crate::hosted::HostedControlTransport;
+use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+use crate::wire::v4::{ControlRequest, ControlResponse, StopAgentPayload, StopAgentReceipt};
 use crate::wire::{FencedReceipt, FencedRequest, ResponseFrame};
 use crate::{AgentSlot, ResourceReading};
 
@@ -130,15 +131,36 @@ pub(super) fn request_text(request: Vec<u8>) -> String {
 }
 
 #[tokio::test]
-async fn exchange_uses_provider_proxy_prefix_and_header_authentication() {
-    let response = ResponseFrame::Resources(ResourceReading::default());
-    let (transport, provider, runtime) = transport_fixture(json_response(&response)).await;
+async fn fenced_stop_uses_provider_proxy_prefix_and_header_authentication() {
+    let stop = FencedRequest::new_v4(
+        7,
+        StopAgentPayload {
+            rt_op_id: "a".repeat(64),
+            slot: AgentSlot::new("agent-a"),
+        },
+        restore::retained_provenance(),
+    );
+    let receipt = FencedReceipt::new(
+        7,
+        StopAgentReceipt {
+            rt_op_id: stop.request.rt_op_id.clone(),
+            slot: stop.request.slot.clone(),
+            live_processes: 0,
+        },
+    );
+    let (transport, provider, runtime) =
+        transport_fixture(json_response(&ControlResponse::StopAgent(receipt.clone()))).await;
+    let handle = RuntimeHandle::new("runtime-1");
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
 
     let actual = transport
-        .exchange(&RuntimeHandle::new("runtime-1"), RequestFrame::Resources)
+        .exchange_mutation(&handle, &HostedMutation::Stop(stop.clone()))
         .await
-        .expect("control exchange succeeds");
-    assert_eq!(actual, response);
+        .expect("fenced Stop succeeds");
+    assert_eq!(actual, HostedMutationReceipt::Stop(receipt));
 
     let provider = request_text(provider.await.expect("provider fixture completes"));
     assert!(provider
@@ -154,8 +176,8 @@ async fn exchange_uses_provider_proxy_prefix_and_header_authentication() {
         .contains("open-sandbox-api-key: provider-secret"));
     let body = runtime.split_once("\r\n\r\n").expect("control body").1;
     assert_eq!(
-        serde_json::from_str::<RequestFrame>(body).unwrap(),
-        RequestFrame::Resources
+        serde_json::from_str::<ControlRequest>(body).unwrap(),
+        ControlRequest::StopAgent(stop)
     );
 }
 

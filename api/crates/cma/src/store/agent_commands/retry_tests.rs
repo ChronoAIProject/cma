@@ -205,9 +205,9 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
     };
     use layer2_core::sandbox::agent_io::AgentCommandStore as _;
     use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailure, CommandFailureCode};
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
-    use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore as _;
+    use layer2_core::sandbox::{AgentStatus, SandboxHomeRecovery, SandboxStatus};
     use mongodb::bson::doc;
 
     let (client, name, store) = database().await;
@@ -248,29 +248,18 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         op_id,
         op_fence,
     };
-    let mut reviving = parent.clone();
-    use layer2_core::sandbox::{
-        SandboxHomeRecovery, SandboxReviveCause, SandboxWorkState, SandboxWorkStep,
-    };
-    reviving.status = layer2_core::sandbox::SandboxStatus::Paused;
-    reviving.runtime = None;
-    reviving.work = SandboxWorkState::new(SandboxWorkStep::None, parent.updated_at.clone());
+    let mut paused_parent = parent.clone();
+    paused_parent.status = SandboxStatus::Paused;
+    paused_parent.runtime = None;
     let home =
         crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id);
-    reviving.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+    paused_parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
         home_identity: home.attachment().unwrap().identity().unwrap(),
         source_generation: parent.lifecycle.runtime_generation_high_water,
         resume_pause: None,
     }));
-    reviving.lifecycle.home = Some(Box::new(home));
-    let paused_parent = reviving.clone();
-    reviving
-        .begin_revive(SandboxReviveCause::AgentMessage, parent.updated_at.clone())
-        .unwrap();
-    let mut pausing = parent.clone();
-    pausing
-        .begin_pause(parent.updated_at.clone(), None)
-        .unwrap();
+    paused_parent.lifecycle.home = Some(Box::new(home));
+    let pausing = sandbox_in_operation(&parent, SandboxStatus::Pausing, &pause);
     let mut tx = client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
     assert_eq!(
@@ -299,6 +288,7 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         10,
     )
     .unwrap();
+    let reviving = sandbox_in_operation(&paused_parent, SandboxStatus::Reviving, &lease);
     assert_eq!(
         preempt_with_fence(
             &store.sandboxes,
@@ -603,11 +593,7 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
     if timed_out {
         let mut paused = agent.clone();
         paused
-            .transition(
-                layer2_core::sandbox::AgentStatus::Paused,
-                agent.updated_at.clone(),
-                None,
-            )
+            .transition(AgentStatus::Paused, agent.updated_at.clone(), None)
             .unwrap();
         let fields = crate::store::agents::agent_replacement_fields(&paused).unwrap();
         let updated = store
@@ -760,6 +746,19 @@ fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> mongodb::b
     fields
 }
 
+fn sandbox_in_operation(
+    sandbox: &layer2_core::sandbox::Sandbox,
+    status: layer2_core::sandbox::SandboxStatus,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+) -> layer2_core::sandbox::Sandbox {
+    let mut sandbox = sandbox.clone();
+    sandbox
+        .transition(status, sandbox.updated_at.clone(), None)
+        .unwrap();
+    sandbox.hydrate_operation_lease(Some(lease.clone()));
+    sandbox
+}
+
 async fn array_marker(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
@@ -848,6 +847,7 @@ pub(super) async fn exercise_cancelled_pause_release() {
     };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::store::SandboxStore as _;
+    use layer2_core::sandbox::SandboxStatus;
     use layer2_core::{RuntimeCapabilities, RuntimeCapability};
     use mongodb::bson::doc;
 
@@ -862,10 +862,6 @@ pub(super) async fn exercise_cancelled_pause_release() {
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
     configure_test_budget(&store, &agent.owner, 1000).await;
-    let mut pausing = parent.clone();
-    pausing
-        .begin_pause(parent.updated_at.clone(), None)
-        .unwrap();
     let original = ActiveOpLease::successor(
         None,
         "cancelled-pause".into(),
@@ -874,6 +870,7 @@ pub(super) async fn exercise_cancelled_pause_release() {
         0,
     )
     .unwrap();
+    let pausing = sandbox_in_operation(&parent, SandboxStatus::Pausing, &original);
     let mut tx = client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
     assert_eq!(

@@ -16,7 +16,7 @@ use layer2_core::{
             WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionStore,
         },
         AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin,
-        WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+        WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
     },
     AgentId, RuntimeCapabilities, RuntimeCapability, WorkspaceId, WorktreeId,
 };
@@ -121,7 +121,7 @@ impl Fixture {
             source: WorkspaceSource::Empty,
             resolved_commit: None,
             status: WorkspaceStatus::Preparing,
-            work: WorkspaceWorkState::new(WorkspaceWorkStep::Prepare, NOW.into()),
+            work: WorkspaceWorkState::pending(NOW.into()),
             next_worktree_number: 1,
             created_at: NOW.into(),
             ready_at: None,

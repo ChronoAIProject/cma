@@ -2,6 +2,7 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use layer2_core::agent_ownership::{Membership, OwnershipError, OwnershipLease, OwnershipToken};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{AgentStopRequest, MAX_PAGE_SIZE};
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
@@ -188,7 +189,9 @@ async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap
         .await
         .unwrap();
     let stopping = h.stored(&pending.id).await;
-    assert_eq!(stopping.work.step, AgentWorkStep::FenceInteraction);
+    assert_eq!(stopping.status, AgentStatus::Stopping);
+    let stop = stopping.operation_lease().expect("admitted Stop lease");
+    assert_eq!(stop.op_kind, MajorOpKind::StopAgent);
     assert_eq!(
         worker.run_scheduled(&pending.id, h.now).await,
         Err(SandboxStoreError::Conflict)

@@ -21,7 +21,7 @@ fn database(output: &Path) -> Connection {
 #[tokio::test]
 async fn numbered_open_with_missing_or_moved_predecessor_keeps_import_held() {
     use crate::mutation_journal::Operation;
-    use layer3_adapter::wire::{AgentCloseReceipt, AgentOpenReceipt};
+    use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
     use layer3_adapter::AgentProcessAction::{Close, Open};
 
     for previous_workspace in [None, Some("different-workspace")] {
@@ -48,7 +48,7 @@ async fn numbered_open_with_missing_or_moved_predecessor_keeps_import_held() {
             };
             Record::started(config, &operation)
                 .unwrap()
-                .completed(&AgentOpenReceipt {
+                .completed(&HistoricalAgentOpen {
                     operation_id: operation.operation_id,
                     request_sha256: operation.request_sha256,
                     agent_id: agent.clone(),
@@ -64,7 +64,7 @@ async fn numbered_open_with_missing_or_moved_predecessor_keeps_import_held() {
             let request = AgentCloseRequest::new(Close.operation_id(agent.as_str(), 1), agent);
             let record = Record::started(config, &Operation::close_agent(&request))
                 .unwrap()
-                .completed(&AgentCloseReceipt {
+                .completed(&HistoricalAgentRemoval {
                     operation_id: request.operation_id,
                     request_sha256: request.request_sha256,
                     agent_id: request.agent_id,
@@ -293,7 +293,7 @@ async fn journal_only_records_and_historical_processes_keep_v1_close_semantics()
                 &config,
                 &Record::started(&config, &close)
                     .unwrap()
-                    .completed(&layer3_adapter::wire::AgentCloseReceipt {
+                    .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                         operation_id: close.operation_id.clone(),
                         request_sha256: close.request_sha256.clone(),
                         agent_id: AgentSlot::new("agent"),
