@@ -86,18 +86,30 @@ pub(super) fn bootstrap(
 ) -> crate::Result<BootstrapRuntimeReceipt> {
     validate_replacement(runtime, &request.credential)?;
     validate_commands(&request.install)?;
-    if runtime.installation_ready {
-        return Err(AdapterError::OperationIdentityConflict(
-            "runtime bootstrap already completed".into(),
-        ));
-    }
-    let default_workspace = workspace::plan(runtime, &request.default_workspace)?;
+    let default_workspace = if runtime.installation_ready {
+        if runtime.bootstrap_operation.as_deref() != Some(request.rt_op_id.as_str()) {
+            return Err(AdapterError::OperationIdentityConflict(
+                "runtime bootstrap already completed".into(),
+            ));
+        }
+        runtime
+            .workspaces
+            .get(&request.default_workspace.name)
+            .filter(|workspace| workspace.workspace_id == request.default_workspace.workspace_id)
+            .cloned()
+            .ok_or_else(|| {
+                AdapterError::OperationIdentityConflict("bootstrap workspace was superseded".into())
+            })?
+    } else {
+        workspace::plan(runtime, &request.default_workspace)?
+    };
     let install_commands = successful_commands(&request.install.commands);
     // Publish both readiness and the directory only after all stages succeed.
     runtime
         .workspaces
         .insert(default_workspace.name.clone(), default_workspace.clone());
     runtime.installation_ready = true;
+    runtime.bootstrap_operation = Some(request.rt_op_id.clone());
     publish_credential(runtime, &request.credential);
     Ok(BootstrapRuntimeReceipt {
         rt_op_id: request.rt_op_id.clone(),
@@ -234,6 +246,11 @@ fn tombstone<'a>(
             else {
                 return Ok(None);
             };
+            if !super::state::valid_sha256(incarnation) {
+                return Err(AdapterError::Rejected(
+                    "worktree tombstone lacks its materialization key".into(),
+                ));
+            }
             let current =
                 super::super::agent_resources::worktree_branch_operation(name, &resource.branch)
                     .ok_or_else(|| {

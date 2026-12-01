@@ -19,7 +19,13 @@ pub(super) fn open(
     let conversation_id =
         ConversationId::new(format!("conversation-{}", resources.agent_id.as_str()));
     super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
-    publish_process(runtime, &request.rt_op_id, &resources, &conversation_id);
+    publish_process(
+        runtime,
+        &request.rt_op_id,
+        &resources,
+        &conversation_id,
+        &request.launch,
+    );
     Ok(OpenAgentCompleteReceipt {
         rt_op_id: request.rt_op_id.clone(),
         resources,
@@ -49,19 +55,26 @@ pub(super) fn adopt_prepared(
             .ok_or_else(mismatch)?;
     let resources =
         super::mutations::expected_resources(runtime, &request.resources, worktree_operation)?;
+    let home = runtime
+        .homes
+        .get(&resources.agent_id)
+        .ok_or_else(mismatch)?;
     if !runtime.installation_ready
         || stored != &resources
-        || !runtime.homes.contains_key(&resources.agent_id)
         || runtime.restored_conversations.get(&resources.agent_id) != Some(&request.conversation_id)
     {
         return Err(mismatch());
     }
-    super::mutations::publish_resources(runtime, &request.rt_op_id, &request.resources, &resources);
-    let output_stream_id = if let Some(agent) = runtime
-        .agents
-        .get(&resources.agent_id)
-        .filter(|agent| agent.running)
-    {
+    let requested_home = super::mutations::agent_home_plan(&request.rt_op_id, &request.resources);
+    let home_matches = home.payload_sha256() == requested_home.request_sha256;
+    let output_stream_id = if let Some(agent) =
+        runtime.agents.get_mut(&resources.agent_id).filter(|agent| {
+            agent.running
+                && agent.boot_id == runtime.boot_id
+                && agent.launch == request.launch
+                && home_matches
+        }) {
+        agent.rt_op_id.clone_from(&request.rt_op_id);
         agent.output_stream_id
     } else {
         publish_process(
@@ -69,8 +82,12 @@ pub(super) fn adopt_prepared(
             &request.rt_op_id,
             &resources,
             &request.conversation_id,
+            &request.launch,
         )
     };
+    runtime
+        .homes
+        .insert(resources.agent_id.clone(), requested_home);
     super::bootstrap::publish_credential(runtime, &request.credential);
     Ok(PrepareAgentResourcesReceipt {
         rt_op_id: request.rt_op_id.clone(),
@@ -114,7 +131,13 @@ pub(super) fn reopen(
             "agent slot is already live".into(),
         ));
     }
-    publish_process(runtime, rt_op_id, &resource, &agent.conversation_id);
+    publish_process(
+        runtime,
+        rt_op_id,
+        &resource,
+        &agent.conversation_id,
+        &agent.launch,
+    );
     Ok(Reopened {
         agent_id: agent.agent_id.clone(),
         conversation_id: agent.conversation_id.clone(),
@@ -126,6 +149,7 @@ fn publish_process(
     rt_op_id: &str,
     resources: &PreparedAgentResources,
     conversation: &ConversationId,
+    launch: &AgentProcessPlan,
 ) -> Uuid {
     let stream_name = format!(
         "{}\0{}\0{}",
@@ -141,6 +165,9 @@ fn publish_process(
         resources.agent_id.clone(),
         MemoryAgent {
             conversation_id: conversation.clone(),
+            rt_op_id: rt_op_id.to_owned(),
+            boot_id: runtime.boot_id.clone(),
+            launch: launch.clone(),
             output_stream_id,
             running: true,
             connection_fence: 0,
@@ -163,13 +190,18 @@ pub(super) fn purge_request(
                 "invalid agent worktree target".into(),
             ));
         }
-        if runtime
+        let target = (worktree.workspace.clone(), worktree.name.clone());
+        let recorded = runtime
             .worktrees
-            .get(&(worktree.workspace.clone(), worktree.name.clone()))
-            .is_some_and(|resource| resource.agent_id != request.slot)
-        {
+            .iter()
+            .find_map(|(path, resource)| (resource.agent_id == request.slot).then_some(path));
+        let mismatch = match recorded {
+            Some(path) => path != &target,
+            None => runtime.worktrees.contains_key(&target),
+        };
+        if mismatch {
             return Err(AdapterError::OperationIdentityConflict(
-                "agent worktree belongs to another slot".into(),
+                "purge target differs from the recorded agent worktree".into(),
             ));
         }
     }

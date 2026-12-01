@@ -137,12 +137,7 @@ fn launch() -> AgentProcessPlan {
     }
 }
 
-pub(super) async fn open(
-    adapter: &CodexAdapter,
-    handle: &RuntimeHandle,
-    receiver: &RuntimeIdentity,
-    slot: &str,
-) -> (ReopenAgent, AgentResourcePlan) {
+fn open_request(receiver: &RuntimeIdentity, slot: &str) -> OpenAgentCompleteRequest {
     let resources = AgentResourcePlan {
         agent_id: AgentSlot::new(slot),
         worktree: WorktreeTarget {
@@ -154,17 +149,25 @@ pub(super) async fn open(
         symlinks: vec![],
         skills: vec![],
     };
-    let launch = launch();
-    let request = envelope(
+    envelope(
         receiver,
         Some("workspace-id"),
         1,
         OpenAgentCompletePayload {
             rt_op_id: state::digest(format!("fixture-open-{slot}").as_bytes()),
-            resources: resources.clone(),
-            launch: launch.clone(),
+            resources,
+            launch: launch(),
         },
-    );
+    )
+}
+
+pub(super) async fn open(
+    adapter: &CodexAdapter,
+    handle: &RuntimeHandle,
+    receiver: &RuntimeIdentity,
+    slot: &str,
+) -> (ReopenAgent, AgentResourcePlan) {
+    let request = open_request(receiver, slot);
     let opened = adapter.open_agent_complete(handle, &request).await.unwrap();
     assert_eq!(
         opened,
@@ -176,10 +179,131 @@ pub(super) async fn open(
             conversation_id: opened.receipt.conversation_id,
             cwd: opened.receipt.resources.worktree_path,
             home: opened.receipt.resources.home,
-            launch,
+            launch: request.request.launch,
         },
-        resources,
+        request.request.resources,
     )
+}
+
+#[tokio::test]
+async fn v4_hosted_agent_authority_applies_only_to_its_current_slot() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority as _};
+
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = bootstrap_request(&receiver, "fixture-owner-scope");
+    let owner = TestAuthority::new(1);
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.bootstrap_runtime(&handle, &bootstrap)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    let workspace = envelope(
+        &receiver,
+        None,
+        1,
+        InitializeWorkspacePayload {
+            rt_op_id: state::digest(b"fixture-owner-workspace"),
+            workspace: WorkspacePlan {
+                workspace_id: "second-id".into(),
+                name: "second".into(),
+                ..bootstrap.request.default_workspace.clone()
+            },
+            setup: bootstrap.request.install,
+        },
+    );
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.initialize_workspace(&handle, &workspace)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+    let unrelated = open_request(&receiver, "agent-2");
+    assert_eq!(
+        scope(
+            owner.clone(),
+            adapter.open_agent_complete(&handle, &unrelated)
+        )
+        .await,
+        Err(AdapterError::AccessRevoked)
+    );
+
+    let mut matching = open_request(&receiver, "agent-1");
+    for epoch in [1, 2] {
+        let queued_owner = TestAuthority::new(epoch);
+        let lock = backend.runtimes.lock().await;
+        let mut queued = Box::pin(scope(
+            queued_owner.clone(),
+            adapter.open_agent_complete(&handle, &matching),
+        ));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        queued_owner.revoke();
+        drop(lock);
+        assert_eq!(queued.await, Err(AdapterError::AccessRevoked));
+        let before = backend.snapshot(&handle).await.unwrap();
+        assert_eq!(before.agents.len(), usize::from(epoch == 2));
+        let attached = scope(
+            TestAuthority::new(epoch + 1),
+            adapter.open_agent_complete(&handle, &matching),
+        )
+        .await
+        .unwrap();
+        assert_eq!(attached.authority_fence, matching.authority_fence);
+        matching.authority_fence += 1;
+    }
+}
+
+#[tokio::test]
+async fn v4_hosted_purge_requires_the_slots_recorded_worktree() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap_request(&receiver, "fixture-purge"))
+        .await
+        .unwrap();
+    let (first, resources) = open(&adapter, &handle, &receiver, "first").await;
+    let (sibling, sibling_resources) = open(&adapter, &handle, &receiver, "sibling").await;
+    let make_purge = |slot, fence, worktree| {
+        envelope(
+            &receiver,
+            Some("workspace-id"),
+            fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: state::digest(&fence.to_be_bytes()),
+                slot,
+                worktree,
+            },
+        )
+    };
+    let before = backend.snapshot(&handle).await.unwrap();
+    let nonexistent = WorktreeTarget {
+        name: "nonexistent".into(),
+        ..resources.worktree.clone()
+    };
+    for (fence, wrong) in [(2, nonexistent), (3, sibling_resources.worktree)] {
+        let request = make_purge(first.agent_id.clone(), fence, Some(wrong));
+        assert!(matches!(
+            adapter.purge_agent_slot(&handle, &request).await,
+            Err(AdapterError::OperationIdentityConflict(_))
+        ));
+        assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+    }
+    let exact = make_purge(first.agent_id.clone(), 4, Some(resources.worktree));
+    adapter.purge_agent_slot(&handle, &exact).await.unwrap();
+    let without_hint = make_purge(sibling.agent_id, 5, None);
+    adapter
+        .purge_agent_slot(&handle, &without_hint)
+        .await
+        .unwrap();
+    let after = backend.snapshot(&handle).await.unwrap();
+    assert!(after.worktrees.is_empty() && after.homes.is_empty() && after.agents.is_empty());
 }
 
 #[tokio::test]
@@ -347,6 +471,83 @@ async fn v4_hosted_tombstones_require_the_retained_home_before_removing_a_direct
 }
 
 #[tokio::test]
+async fn v4_hosted_worktree_tombstones_require_the_materialization_key() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let bootstrap = adapter
+        .bootstrap_runtime(
+            &handle,
+            &bootstrap_request(&receiver, "fixture-worktree-tombstone"),
+        )
+        .await
+        .unwrap();
+    let (opened, _) = open(&adapter, &handle, &receiver, "retired").await;
+    backend
+        .runtimes
+        .lock()
+        .await
+        .get_mut(&handle)
+        .unwrap()
+        .agents
+        .clear();
+    let tree = RetainedDirectoryTombstone {
+        home_identity: receiver.home_identity.clone(),
+        incarnation_id: open_request(&receiver, "retired").request.rt_op_id,
+        path: opened.cwd,
+    };
+    let workspace = RetainedDirectoryTombstone {
+        home_identity: receiver.home_identity.clone(),
+        incarnation_id: bootstrap.receipt.default_workspace.workspace_id,
+        path: bootstrap.receipt.default_workspace.path,
+    };
+    let make_batch = |fence: u64, pending_dir_tombstones| {
+        envelope(
+            &receiver,
+            None,
+            fence,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: state::digest(&fence.to_be_bytes()),
+                credential: credential(),
+                pending_dir_tombstones,
+                agents: vec![],
+            },
+        )
+    };
+    let malformed = RetainedDirectoryTombstone {
+        incarnation_id: "not-a-materialization-key".into(),
+        ..tree.clone()
+    };
+    let before = backend.snapshot(&handle).await.unwrap();
+    let batch = make_batch(4, vec![workspace, malformed.clone()]);
+    assert!(
+        matches!(adapter.restore_and_reopen_batch(&handle, &batch).await, Err(AdapterError::Rejected(message)) if message.contains("materialization key"))
+    );
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+
+    let stale = RetainedDirectoryTombstone {
+        incarnation_id: state::digest(b"obsolete-worktree"),
+        ..tree.clone()
+    };
+    adapter
+        .restore_and_reopen_batch(&handle, &make_batch(5, vec![stale]))
+        .await
+        .unwrap();
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), before);
+    adapter
+        .restore_and_reopen_batch(&handle, &make_batch(6, vec![tree]))
+        .await
+        .unwrap();
+    let after = backend.snapshot(&handle).await.unwrap();
+    assert!(after.worktrees.is_empty());
+    assert_eq!(after.homes, before.homes);
+    assert_eq!(after.workspaces, before.workspaces);
+    adapter
+        .restore_and_reopen_batch(&handle, &make_batch(7, vec![malformed]))
+        .await
+        .unwrap();
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), after);
+}
+
+#[tokio::test]
 async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
     let (adapter, backend, handle, receiver) = fixture().await;
     adapter
@@ -393,10 +594,229 @@ async fn v4_hosted_prepared_adoption_keeps_the_seeded_conversation() {
         adapter.prepare_agent_resources(&handle, &request).await,
         Err(AdapterError::OperationIdentityConflict(_))
     ));
+    request.request.conversation_id = seeded.conversation_id.clone();
+    let mut previous_stream = seeded_stream;
+    for key in ["home-change", "launch-change"] {
+        request.authority_fence += 1;
+        request.provenance.as_mut().unwrap().originating_fence = request.authority_fence;
+        request.request.rt_op_id = state::digest(key.as_bytes());
+        if key == "home-change" {
+            request.request.resources.files.push(crate::HomeFile {
+                path: "fixture.txt".into(),
+                bytes: b"new".to_vec(),
+            });
+        } else {
+            request.request.launch.args.push("fixture-arg".into());
+        }
+        let replacement = adapter
+            .prepare_agent_resources(&handle, &request)
+            .await
+            .unwrap();
+        assert_ne!(replacement.receipt.output_stream_id, previous_stream);
+        let identity = crate::hosted::HostedAttachmentIdentity {
+            runtime: handle.clone(),
+            slot: seeded.agent_id.clone(),
+            authority_fence: request.authority_fence,
+            boot_id: receiver.boot_id.clone(),
+            rt_op_id: request.request.rt_op_id.clone(),
+            conversation_id: seeded.conversation_id.clone(),
+            stream_id: Some(previous_stream),
+        };
+        let conversation = seeded.conversation_id.0.as_ref();
+        let attach = crate::AgentOpenRequest::new(
+            "fixture-reattach",
+            crate::RuntimeOptions {
+                working_directory: seeded.cwd.clone(),
+                home_directory: seeded.home.clone(),
+                slot: seeded.agent_id.clone(),
+                ..Default::default()
+            },
+            Some(conversation.to_owned()),
+        );
+        let (updates, _receiver) = tokio::sync::mpsc::channel(1);
+        let result = crate::hosted::with_hosted_attachment_identity(
+            identity,
+            adapter.reconnect_agent(
+                &handle,
+                request.authority_fence,
+                &attach,
+                conversation,
+                updates,
+            ),
+        )
+        .await;
+        assert!(matches!(result, Err(AdapterError::Rejected(_))));
+        previous_stream = replacement.receipt.output_stream_id;
+    }
     assert_eq!(
         backend.snapshot(&handle).await.unwrap().agents,
         BTreeMap::from([(seeded.agent_id, seeded.conversation_id)])
     );
+}
+
+#[tokio::test]
+async fn v4_hosted_successor_boot_reestablishes_bootstrap_and_batch_once() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let mut bootstrap = bootstrap_request(&receiver, "fixture-successor-bootstrap");
+    let original = adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    let reboot = |boot: char| {
+        let backend = &backend;
+        let handle = &handle;
+        async move {
+            let mut runtimes = backend.runtimes.lock().await;
+            let runtime = runtimes.get_mut(handle).unwrap();
+            runtime.boot_id = boot.to_string().repeat(32);
+            runtime.credential = None;
+            runtime.credential_delivered = false;
+            runtime.agents.clear();
+            state::runtime_identity(runtime).unwrap()
+        }
+    };
+    let next = reboot('b').await;
+    bootstrap.provenance.as_mut().unwrap().runtime = next.clone();
+    assert!(matches!(
+        adapter.bootstrap_runtime(&handle, &bootstrap).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert!(
+        !backend
+            .snapshot(&handle)
+            .await
+            .unwrap()
+            .credential_delivered
+    );
+    bootstrap.authority_fence += 1;
+    backend.lose_next_lifecycle_response(&handle, &bootstrap.request.rt_op_id);
+    assert!(matches!(
+        adapter.bootstrap_runtime(&handle, &bootstrap).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    assert!(
+        backend
+            .snapshot(&handle)
+            .await
+            .unwrap()
+            .credential_delivered
+    );
+    let replay = adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    assert_eq!(replay.receipt, original.receipt);
+    assert_eq!(backend.snapshot(&handle).await.unwrap().workspaces.len(), 1);
+
+    let (agent, _) = open(&adapter, &handle, &next, "restore").await;
+    backend
+        .runtimes
+        .lock()
+        .await
+        .get_mut(&handle)
+        .unwrap()
+        .agents
+        .clear();
+    let mut batch = envelope(
+        &next,
+        None,
+        5,
+        RestoreAndReopenBatchPayload {
+            rt_op_id: state::digest(b"fixture-successor-batch"),
+            credential: credential(),
+            pending_dir_tombstones: vec![],
+            agents: vec![agent],
+        },
+    );
+    let first = adapter
+        .restore_and_reopen_batch(&handle, &batch)
+        .await
+        .unwrap();
+    assert!(matches!(
+        first.receipt.agents.as_slice(),
+        [AgentReopenOutcome::Reopened(_)]
+    ));
+    batch.provenance.as_mut().unwrap().runtime = reboot('c').await;
+    assert!(matches!(
+        adapter.restore_and_reopen_batch(&handle, &batch).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert!(backend.snapshot(&handle).await.unwrap().agents.is_empty());
+    batch.authority_fence += 1;
+    let restored = adapter
+        .restore_and_reopen_batch(&handle, &batch)
+        .await
+        .unwrap();
+    assert_eq!(restored.receipt, first.receipt);
+    let snapshot = backend.snapshot(&handle).await.unwrap();
+    assert!(snapshot.credential_delivered);
+    assert_eq!(snapshot.agents.len(), 1);
+    assert_eq!(
+        adapter
+            .restore_and_reopen_batch(&handle, &batch)
+            .await
+            .unwrap(),
+        restored
+    );
+    assert_eq!(backend.snapshot(&handle).await.unwrap(), snapshot);
+}
+
+#[tokio::test]
+async fn v4_hosted_removed_workspace_refuses_its_original_initialize_receipt() {
+    let (adapter, backend, handle, receiver) = fixture().await;
+    let mut bootstrap = bootstrap_request(&receiver, "fixture-workspace-closure");
+    let original = bootstrap.request.default_workspace.clone();
+    bootstrap.request.default_workspace.workspace_id = "default-id".into();
+    bootstrap.request.default_workspace.name = "default".into();
+    adapter
+        .bootstrap_runtime(&handle, &bootstrap)
+        .await
+        .unwrap();
+    let mut initialize = envelope(
+        &receiver,
+        None,
+        1,
+        InitializeWorkspacePayload {
+            rt_op_id: state::digest(b"fixture-closed-init"),
+            workspace: original.clone(),
+            setup: bootstrap.request.install,
+        },
+    );
+    adapter
+        .initialize_workspace(&handle, &initialize)
+        .await
+        .unwrap();
+    let mut child = open_request(&receiver, "closed-child");
+    adapter.open_agent_complete(&handle, &child).await.unwrap();
+    let remove = envelope(
+        &receiver,
+        None,
+        2,
+        RemoveWorkspacePayload {
+            rt_op_id: state::digest(b"fixture-closed-remove"),
+            workspace_id: original.workspace_id,
+            name: original.name,
+            agent_slots: vec![child.request.resources.agent_id.clone()],
+        },
+    );
+    let removed = adapter.remove_workspace(&handle, &remove).await.unwrap();
+    initialize.authority_fence = 5;
+    assert!(matches!(
+        adapter.initialize_workspace(&handle, &initialize).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    child.authority_fence = 5;
+    assert!(matches!(
+        adapter.open_agent_complete(&handle, &child).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert_eq!(
+        adapter.remove_workspace(&handle, &remove).await.unwrap(),
+        removed
+    );
+    let after = backend.snapshot(&handle).await.unwrap();
+    assert!(!after.workspaces.contains_key("main"));
+    assert!(after.agents.is_empty());
 }
 
 #[tokio::test]

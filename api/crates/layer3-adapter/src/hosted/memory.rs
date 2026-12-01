@@ -44,6 +44,9 @@ pub(super) mod lifecycle_tests;
 #[derive(Debug, Clone)]
 struct MemoryAgent {
     conversation_id: ConversationId,
+    rt_op_id: String,
+    boot_id: String,
+    launch: lifecycle::AgentProcessPlan,
     output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
@@ -55,6 +58,7 @@ struct MemoryRuntime {
     request: ProviderSandboxRequest,
     boot_id: String,
     installation_ready: bool,
+    bootstrap_operation: Option<String>,
     credential_delivered: bool,
     credential: Option<lifecycle::CredentialPlan>,
     workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
@@ -122,6 +126,7 @@ impl HostedBackend for InMemoryHostedBackend {
             request,
             boot_id: format!("{id:032x}"),
             installation_ready: false,
+            bootstrap_operation: None,
             credential_delivered: false,
             credential: None,
             workspaces: BTreeMap::new(),
@@ -496,13 +501,35 @@ impl HostedBackend for InMemoryHostedBackend {
         let agent = runtime
             .agents
             .get_mut(slot)
-            .filter(|agent| agent.running && agent.conversation_id.0.as_ref() == conversation_id)
+            .filter(|agent| {
+                agent.running
+                    && agent.boot_id == runtime.boot_id
+                    && agent.conversation_id.0.as_ref() == conversation_id
+            })
             .ok_or_else(|| AdapterError::Rejected("agent conversation is not live".into()))?;
+        if let Some(identity) = super::hosted_control_transport::current_attachment_identity() {
+            if &identity.runtime != handle
+                || &identity.slot != slot
+                || identity.authority_fence == 0
+                || identity.authority_fence > authority_fence
+                || identity.boot_id != agent.boot_id
+                || identity.rt_op_id != agent.rt_op_id
+                || identity.conversation_id != agent.conversation_id
+                || identity
+                    .stream_id
+                    .is_some_and(|stream| stream != agent.output_stream_id)
+            {
+                return Err(AdapterError::Rejected(
+                    "attachment differs from the accepted runtime receipt".into(),
+                ));
+            }
+        }
         if authority_fence < agent.connection_fence {
             return Err(AdapterError::StaleFence {
                 current_fence: agent.connection_fence,
             });
         }
+        state::require_current_authority()?;
         agent.connection_fence = authority_fence;
         agent.updates = updates;
         Ok(channel(Some(conversation_id.to_owned())))

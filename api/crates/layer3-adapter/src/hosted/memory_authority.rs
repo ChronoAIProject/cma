@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{de::DeserializeOwned, Serialize};
 
 use super::{mutations::MutationPayload, state, InMemoryHostedBackend, MemoryRuntime};
+use crate::wire::v4::RuntimeIdentity;
 use crate::wire::{FencedReceipt, FencedRequest};
 use crate::{AdapterError, AgentSlot, RuntimeHandle};
 
@@ -45,6 +46,8 @@ pub(super) struct MutationLedger {
 struct ScopeLedger {
     current_fence: u64,
     descendants_blocked: bool,
+    admissions: u64,
+    descendant_barrier: u64,
     origins: BTreeMap<&'static str, u64>,
     completion_order: VecDeque<String>,
 }
@@ -55,8 +58,9 @@ struct MutationReceipt {
     action: &'static str,
     originating_fence: u64,
     fingerprint: String,
-    generation: u64,
-    boot_id: Option<String>,
+    admission_rank: u64,
+    parent_barrier: u64,
+    receiver: Option<RuntimeIdentity>,
     result: crate::Result<serde_json::Value>,
 }
 
@@ -66,8 +70,7 @@ struct Admission<'a> {
     rt_op_id: &'a str,
     authority_fence: u64,
     originating_fence: u64,
-    generation: u64,
-    boot_id: Option<String>,
+    receiver: Option<RuntimeIdentity>,
     parent_superseded: bool,
 }
 
@@ -89,8 +92,7 @@ impl MutationLedger {
             rt_op_id,
             authority_fence,
             originating_fence,
-            generation,
-            boot_id,
+            receiver,
             parent_superseded,
         } = admission;
         if authority_fence == 0
@@ -102,26 +104,28 @@ impl MutationLedger {
                 "invalid runtime mutation authority".into(),
             ));
         }
-        let parent_blocked = match &scope {
+        let parent = match &scope {
             MutationScope::Agent { workspace, .. } => self
                 .scopes
-                .get(&MutationScope::Workspace(workspace.clone()))
-                .is_some_and(|parent| parent.descendants_blocked),
-            _ => false,
+                .get(&MutationScope::Workspace(workspace.clone())),
+            _ => None,
         };
+        let parent_barrier = parent.map_or(0, |parent| parent.descendant_barrier);
+        let parent_blocked = parent.is_some_and(|parent| parent.descendants_blocked);
         let scope_ledger = self.scopes.entry(scope.clone()).or_default();
         if authority_fence < scope_ledger.current_fence {
             return Err(AdapterError::StaleFence {
                 current_fence: scope_ledger.current_fence,
             });
         }
+        let superseded = || AdapterError::Rejected("runtime mutation parent was superseded".into());
         if parent_superseded || parent_blocked {
-            return Err(AdapterError::Rejected(
-                "runtime mutation parent was superseded".into(),
-            ));
+            return Err(superseded());
         }
 
-        if let Some(cached) = self.receipts.get(rt_op_id) {
+        let cached = self.receipts.get(rt_op_id);
+        let is_new = cached.is_none();
+        if let Some(cached) = cached {
             if cached.scope != scope
                 || cached.action != action
                 || cached.originating_fence != originating_fence
@@ -131,23 +135,42 @@ impl MutationLedger {
                     "runtime operation key was admitted with another payload".into(),
                 ));
             }
-            if cached.generation != generation || cached.boot_id != boot_id {
+            if cached.parent_barrier != parent_barrier
+                || (matches!(scope, MutationScope::Workspace(_))
+                    && (cached.admission_rank != scope_ledger.admissions
+                        || (action == "remove_workspace" && !scope_ledger.descendants_blocked)))
+            {
+                return Err(superseded());
+            }
+            if cached.receiver == receiver {
+                scope_ledger.current_fence = authority_fence;
+                tracing::debug!(
+                    action,
+                    authority_fence,
+                    "replaying runtime mutation receipt"
+                );
+                let result = serde_json::from_value(cached.result.clone()?)
+                    .map_err(|_| AdapterError::Rejected("invalid stored runtime receipt".into()))?;
+                return Ok(FencedReceipt::new(authority_fence, result));
+            }
+            let successor_allowed =
+                matches!(scope, MutationScope::Runtime)
+                    && matches!(action, "bootstrap" | "restore_and_reopen_batch")
+                    && authority_fence > scope_ledger.current_fence
+                    && cached.receiver.as_ref().zip(receiver.as_ref()).is_some_and(
+                        |(prior, next)| {
+                            next.home_identity == prior.home_identity
+                                && next.sandbox_id == prior.sandbox_id
+                                && next.boot_id != prior.boot_id
+                                && next.generation >= prior.generation
+                        },
+                    );
+            if !successor_allowed {
                 return Err(AdapterError::Rejected(
                     "runtime mutation was admitted on another receiver".into(),
                 ));
             }
-            scope_ledger.current_fence = authority_fence;
-            tracing::debug!(
-                action,
-                authority_fence,
-                "replaying runtime mutation receipt"
-            );
-            let result = serde_json::from_value(cached.result.clone()?)
-                .map_err(|_| AdapterError::Rejected("invalid stored runtime receipt".into()))?;
-            return Ok(FencedReceipt::new(authority_fence, result));
-        }
-
-        if scope_ledger
+        } else if scope_ledger
             .origins
             .get(action)
             .is_some_and(|origin| originating_fence <= *origin)
@@ -157,11 +180,15 @@ impl MutationLedger {
             ));
         }
         scope_ledger.current_fence = authority_fence;
-        scope_ledger.origins.insert(action, originating_fence);
+        if is_new {
+            scope_ledger.admissions += 1;
+            scope_ledger.origins.insert(action, originating_fence);
+        }
         tracing::debug!(action, authority_fence, "admitted runtime mutation");
 
         if action == "remove_workspace" {
             scope_ledger.descendants_blocked = true;
+            scope_ledger.descendant_barrier += 1;
         }
         let result = effect().and_then(|receipt| {
             serde_json::to_value(&receipt)
@@ -182,11 +209,13 @@ impl MutationLedger {
                 action,
                 originating_fence,
                 fingerprint,
-                generation,
-                boot_id,
+                admission_rank: scope_ledger.admissions,
+                parent_barrier,
+                receiver,
                 result: stored,
             },
         );
+        scope_ledger.completion_order.retain(|key| key != rt_op_id);
         scope_ledger.completion_order.push_back(rt_op_id.to_owned());
         if scope_ledger.completion_order.len() > RECEIPTS_PER_SCOPE {
             if let Some(evicted) = scope_ledger.completion_order.pop_front() {
@@ -253,14 +282,14 @@ impl InMemoryHostedBackend {
             }
             _ => false,
         };
-        let boot_id = match action {
+        let receiver = match action {
             "bootstrap"
             | "restore_and_reopen_batch"
             | "prepare_agent_resources"
             | "restart_agent"
             | "open_agent_complete"
             | "stop_agent"
-            | "rotate_credential" => Some(receiver.boot_id),
+            | "rotate_credential" => Some(receiver),
             _ => None,
         };
         let admission = Admission {
@@ -269,17 +298,13 @@ impl InMemoryHostedBackend {
             rt_op_id: envelope.request.rt_op_id(),
             authority_fence: envelope.authority_fence,
             originating_fence: provenance.originating_fence,
-            generation: if boot_id.is_some() {
-                receiver.generation
-            } else {
-                0
-            },
-            boot_id,
+            receiver,
             parent_superseded,
         };
         // Move the ledger out under the lock so a synchronous effect can update
         // its runtime without borrowing the admission state.
         let fingerprint = envelope.request.fingerprint()?;
+        state::require_current_authority()?;
         let mut ledger = std::mem::take(&mut runtime.ledger);
         let mut executed = false;
         let receipt = ledger.execute(admission, fingerprint, || {
@@ -360,8 +385,7 @@ mod tests {
                     rt_op_id: &format!("{origin:064x}"),
                     authority_fence: origin,
                     originating_fence: origin,
-                    generation: 1,
-                    boot_id: None,
+                    receiver: None,
                     parent_superseded: false,
                 },
                 origin.to_string(),
@@ -378,8 +402,7 @@ mod tests {
                     rt_op_id: &format!("{origin:064x}"),
                     authority_fence: 258,
                     originating_fence: origin,
-                    generation: 1,
-                    boot_id: None,
+                    receiver: None,
                     parent_superseded: false,
                 },
                 origin.to_string(),
