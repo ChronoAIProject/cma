@@ -9,13 +9,13 @@ use axum::{
 };
 use layer3_adapter::wire::{v4::*, FencedReceipt, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::{
     failure::{Result, RuntimeError},
     mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime},
     supervisor::{
-        mutation_fingerprint as fingerprint, MutationChecks, MutationExecutor, Supervisor,
+        mutation_fingerprint as fingerprint, MutationChecks, MutationExecutor, MutationObservation,
+        Supervisor,
     },
 };
 
@@ -406,7 +406,8 @@ where
     let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
     supervisor.verify_mutation_runtime(&provenance.runtime)?;
     let target = target.resolve(&supervisor, provenance)?;
-    let owner = MutationOwner::from_headers(&headers, provenance, target.slot)?;
+    let slot = target.slot;
+    let owner = MutationOwner::from_headers(&headers, provenance, slot.clone())?;
     let mutation = Mutation {
         scope: target.scope,
         action,
@@ -425,39 +426,38 @@ where
         historical_worktree: target.worktree,
     };
     let fence = request.authority_fence;
-    let started_at = std::time::Instant::now();
-    let operation_digest = format!("{:x}", Sha256::digest(mutation.rt_op_id.as_bytes()));
-    let payload_digest = crate::command::hex(&mutation.fingerprint);
-    let boot = provenance.runtime.boot_id.clone();
-    let home = format!(
-        "{:x}",
-        Sha256::digest(provenance.runtime.home_identity.as_bytes())
-    );
+    let observation =
+        MutationObservation::new(&mutation, &provenance.runtime, slot.as_deref(), fence);
     // Accepted work retains its permit on HTTP cancellation. The next attempt
     // must revalidate the receiver and current fence before reading its result.
     let result = tokio::spawn(async move {
-        let session = owner.session(&supervisor).await?;
-        let payload = request.request;
-        let session = Some(&session);
-        match checks {
-            Some(checks) => {
-                supervisor
-                    .dispatch_mutation_checked(
-                        fence,
-                        mutation,
-                        payload,
-                        session,
-                        effect,
-                        Some(checks),
-                    )
-                    .await
-            }
-            None => {
-                supervisor
-                    .dispatch_mutation(fence, mutation, payload, session, effect)
-                    .await
+        let result = async {
+            let session = owner.session(&supervisor).await?;
+            let payload = request.request;
+            let session = Some(&session);
+            match checks {
+                Some(checks) => {
+                    supervisor
+                        .dispatch_mutation_checked(
+                            fence,
+                            mutation,
+                            payload,
+                            session,
+                            effect,
+                            Some(checks),
+                        )
+                        .await
+                }
+                None => {
+                    supervisor
+                        .dispatch_mutation(fence, mutation, payload, session, effect)
+                        .await
+                }
             }
         }
+        .await;
+        observation.record(&result);
+        result
     })
     .await
     .unwrap_or_else(|error| {
@@ -467,21 +467,5 @@ where
             "runtime mutation task ended unexpectedly",
         ))
     });
-    let outcome = match &result {
-        Ok(Ok(_)) => "accepted",
-        Ok(Err(MutationRefusal::StaleFence { .. })) => "stale_fence",
-        Err(error) => error.code.as_str(),
-    };
-    tracing::info!(
-        action,
-        operation_digest,
-        payload_digest,
-        boot,
-        home,
-        fence,
-        outcome,
-        duration_ms = started_at.elapsed().as_millis() as u64,
-        "runtime fenced mutation"
-    );
     result.map(|result| result.map(|receipt| FencedReceipt::new(fence, receipt)))
 }
