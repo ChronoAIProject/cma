@@ -76,14 +76,12 @@ impl Fixture {
         let mut row = provisioning_sandbox(Kind::Sandbox.id());
         row.credential.reaches = vec![layer2_core::ServiceId::new("fixture-service")];
         row.profile.content.service_scopes = row.credential.reaches.clone();
-        row.work = if enabled {
-            SandboxWorkState::settled(at(-1))
-        } else {
-            // Retained rows exercise legacy mint reconciliation and refusal.
-            let mut snapshot = serde_json::to_value(SandboxWorkState::settled(at(-1))).unwrap();
-            snapshot["step"] = json!({"kind": "mint_initial_credential"});
-            serde_json::from_value(snapshot).unwrap()
-        };
+        row.work = SandboxWorkState::settled(at(-1));
+        if !enabled {
+            // Exercise the retained ordinary work row without an admitted
+            // numbered operation or a retired work-step discriminator.
+            row.hydrate_operation_lease(None);
+        }
         if origin.is_some() {
             assert!(enabled);
             row.origin = SandboxOrigin::Lifecycle {
