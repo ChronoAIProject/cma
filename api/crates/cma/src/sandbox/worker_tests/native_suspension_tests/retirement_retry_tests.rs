@@ -400,7 +400,8 @@ pub(super) async fn exercise_distinct_home_finality() {
         RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
     };
     use crate::store::outbox_debts::{
-        AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality, HomeReleaseTarget,
+        AttemptError, AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality,
+        HomeReleaseTarget,
     };
     use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxSupersededHome};
     use layer2_core::sandbox_shard_id;
@@ -502,25 +503,75 @@ pub(super) async fn exercise_distinct_home_finality() {
             }
         })
         .collect();
-    let claimed_at = server_time().await;
-    let ClaimOutcome::Claimed(claim) = writer
-        .claim_in(
-            &candidate,
-            "fixture-worker",
-            claimed_at,
-            claimed_at + 60_000,
-        )
-        .await
-        .unwrap()
-    else {
-        panic!("expected a payable home debt");
-    };
     let target = RetireTarget {
         sandbox_id: &sandbox.id,
         owner: &sandbox.owner,
         op_id: &receipt.op_id,
         write_fence: receipt.op_fence,
     };
+    let assert_blocked = || async {
+        assert_eq!(
+            store
+                .publish_retirement(&target, server_time().await, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            RetirementPublication::Pending
+        );
+        assert!(!store.check_retirement_removal(&target, None).await.unwrap());
+    };
+    let debts = database.collection::<Document>("outbox_debts");
+    let filter = doc! { "_id": &candidate.debt_key };
+    let pending = debts.find_one(filter.clone()).await.unwrap().unwrap();
+    assert_eq!(pending.get_str("status").unwrap(), "pending");
+    assert_blocked().await;
+
+    assert_eq!(
+        debts
+            .delete_one(filter.clone())
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+    assert_blocked().await;
+    debts.insert_one(pending.clone()).await.unwrap();
+
+    let claim_home = async |member: &str| {
+        let now = server_time().await;
+        let ClaimOutcome::Claimed(claim) = writer
+            .claim_in(&candidate, member, now, now + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("expected a payable home debt");
+        };
+        (claim, now)
+    };
+    let (claim, failed_at) = claim_home("fixture-proof-unavailable").await;
+    writer
+        .finish_claim(
+            &claim,
+            AttemptResult::DeadLetter {
+                error: AttemptError::ProofUnavailable,
+            },
+            failed_at,
+        )
+        .await
+        .unwrap();
+    let dead = debts.find_one(filter.clone()).await.unwrap().unwrap();
+    assert_eq!(dead.get_str("status").unwrap(), "dead_letter");
+    assert_blocked().await;
+
+    // Restore the exact fixture row to exercise qualified settlement independently.
+    assert_eq!(
+        debts
+            .replace_one(filter.clone(), pending)
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let (claim, claimed_at) = claim_home("fixture-proof-available").await;
     assert!(writer
         .finish_claim(
             &claim,
@@ -531,13 +582,7 @@ pub(super) async fn exercise_distinct_home_finality() {
         )
         .await
         .is_err());
-    assert_eq!(
-        store
-            .publish_retirement(&target, claimed_at, Duration::from_secs(60))
-            .await
-            .unwrap(),
-        RetirementPublication::Pending
-    );
+    assert_blocked().await;
     writer
         .finish_claim(
             &claim,
@@ -554,8 +599,6 @@ pub(super) async fn exercise_distinct_home_finality() {
         RetirementPublication::Retired { .. }
     ));
     assert!(store.check_retirement_removal(&target, None).await.unwrap());
-    let debts = database.collection::<Document>("outbox_debts");
-    let filter = doc! { "_id": &candidate.debt_key };
     let original = debts.find_one(filter.clone()).await.unwrap().unwrap();
     debts
         .update_one(
