@@ -12,13 +12,7 @@ async fn seeded(step: AgentWorkStep) -> Fixture {
     position(&mut f, step).await;
     // Keep the observed 10,001-row shape without duplicating 40 MiB of test
     // messages. Historical failures are legitimate retained, immutable rows.
-    let kind = retry(&f.agent).agent_logs.remove(0);
-    let kind = match kind {
-        AgentLogKind::WorkStepFailed { failure, .. } => {
-            AgentLogKind::WorkStepFailed { step, failure }
-        }
-        _ => unreachable!(),
-    };
+    let kind = fixture::retained_failure(step.operation_name(), "runtime_unavailable");
     let rows: Vec<_> = (f.agent.conversation.last_seq + 1..=10_000)
         .map(|seq| {
             log_document(&AgentLogEntry {
@@ -39,10 +33,10 @@ async fn seeded(step: AgentWorkStep) -> Fixture {
     fields.insert("last_seq", 10_000_i64);
     f.change(doc! {"$set": fields, "$unset": {INTEGRITY_FIELD: ""}})
         .await;
-    let mut rejected = retry(&f.agent);
-    rejected.agent_logs = vec![kind];
     assert_eq!(
-        f.store.commit_agent_work(rejected).await,
+        f.store
+            .append_agent_log(&f.agent.id, MINUTE.into(), kind)
+            .await,
         Err(SandboxStoreError::AgentLogCapacityExceeded)
     );
     let marker = proposal(&f, MINUTE, TWO_MINUTES).await;
