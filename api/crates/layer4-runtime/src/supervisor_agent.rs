@@ -1,312 +1,176 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
 
-use layer3_adapter::wire::{
-    AgentCloseReceipt, AgentHomeReceipt, AgentHomeRemoveReceipt, AgentOpenReceipt, FencedReceipt,
-    ResponseFrame,
-};
-use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentProcessAction,
-};
+use layer3_adapter::wire::v4::AgentProcessPlan;
+use layer3_adapter::AgentLaunch;
 
 use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
-use crate::bridge::Bridge;
 use crate::failure::{Result, RuntimeError};
-use crate::mutation_journal::Operation;
-use crate::mutation_store::{finish, Begin, ProcessFilter, Ticket};
+use crate::mutation_store::ProcessFilter;
 use crate::paths::{path_is_directory, safe_component};
 
 #[path = "supervisor_agent_receipts.rs"]
-mod receipts;
-use receipts::{
-    close_response, complete_agent_home, complete_agent_open, home_response, open_response,
-    remove_home_response,
-};
+pub(super) mod receipts;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "supervisor_agent_resources_tests.rs"]
+mod resources_tests;
+#[path = "supervisor_slot_v4.rs"]
+pub(super) mod slot_v4;
+
+impl AgentProcess {
+    pub(super) fn verified_writer_identity(&self) -> Option<(i32, u64)> {
+        self.slot.as_ref()?.verified_writer_identity()
+    }
+}
+
+impl receipts::SlotBinding {
+    pub(in crate::supervisor) fn require_resource_paths(
+        &self,
+        home: &Path,
+        slot_root: &Path,
+    ) -> Result<()> {
+        safe_component(&self.worktree.workspace, "workspace name")?;
+        safe_component(&self.worktree.name, "worktree name")?;
+        if let Some(resources) = &self.resources {
+            let worktree =
+                crate::worktree::expected_path(home, &self.worktree.workspace, &self.worktree.name);
+            if resources.agent_id != self.slot
+                || Path::new(&resources.home) != slot_root.join("home")
+                || Path::new(&resources.worktree_path) != worktree
+            {
+                return Err(receipts::invalid_slot_record());
+            }
+        }
+        Ok(())
+    }
+}
 
 impl Supervisor {
-    pub(super) async fn install_agent_skill(
+    pub(in crate::supervisor) async fn clear_slot_writer(
         &self,
-        authority_fence: u64,
-        request: layer3_adapter::AgentSkillInstallRequest,
-    ) -> Result<ResponseFrame> {
-        crate::agent_skill_install::validate(&request)?;
-        let operation = Operation::install_agent_skill(&request);
-        if !self.mutations.admitted(&operation).await? {
-            crate::agent_skill_install::preflight(&self.config, &request)?;
-        }
-        match self
-            .mutations
-            .begin::<layer3_adapter::AgentSkillInstallReceipt>(&operation)
-            .await?
-        {
-            Begin::Completed(receipt) => Ok(ResponseFrame::InstallAgentSkill(FencedReceipt::new(
-                authority_fence,
-                receipt,
-            ))),
-            Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-            Begin::New(ticket) | Begin::Started(ticket) => {
-                self.execute_install_agent_skill(authority_fence, request, ticket)
-                    .await
-            }
-        }
-    }
-    pub(super) async fn execute_install_agent_skill(
-        &self,
-        authority_fence: u64,
-        request: layer3_adapter::AgentSkillInstallRequest,
-        ticket: Ticket,
-    ) -> Result<ResponseFrame> {
-        let result = crate::agent_skill_install::install(&self.config, &self.http, &request).await;
-        finish(ticket, result, |receipt| {
-            ResponseFrame::InstallAgentSkill(FencedReceipt::new(authority_fence, receipt))
-        })
-        .await
-    }
-
-    pub(super) async fn materialize_agent_home(
-        &self,
-        authority_fence: u64,
-        plan: AgentHomePlan,
-    ) -> Result<ResponseFrame> {
-        super::agent_validation::materialize_home(&plan)?;
-        let operation = Operation::create_agent_home(&plan);
-        if !self.mutations.admitted(&operation).await? {
-            if self.agents.read().await.contains_key(&plan.agent_id)
-                || self
-                    .mutations
-                    .active(ProcessFilter::Agent(plan.agent_id.as_str().into()))
-                    .await?
-            {
-                return Err(RuntimeError::rejected(
-                    "agent_running",
-                    "agent process is already open",
-                ));
-            }
-            crate::agent_home::preflight_materialize(&self.config, &plan)?;
-        }
-        match self.mutations.begin::<AgentHomeReceipt>(&operation).await? {
-            Begin::Completed(receipt) => Ok(home_response(authority_fence, receipt)),
-            Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-            Begin::New(ticket) | Begin::Started(ticket) => {
-                self.execute_materialize_agent_home(authority_fence, plan, ticket)
-                    .await
-            }
-        }
-    }
-
-    async fn execute_materialize_agent_home(
-        &self,
-        authority_fence: u64,
-        plan: AgentHomePlan,
-        ticket: Ticket,
-    ) -> Result<ResponseFrame> {
-        match crate::agent_home::recover_materialization(
-            &self.config,
-            plan.agent_id.as_str(),
-            &plan.operation_id,
-        ) {
-            Ok(Some(path)) => {
-                return complete_agent_home(authority_fence, ticket, &plan, path).await
-            }
-            Ok(None) => {}
-            Err(error) if error.retryable => return Err(error),
-            Err(error) => {
-                tracing::warn!(detail = %error, "agent home creation outcome is indeterminate");
-                return Err(ticket.indeterminate(
-                    "agent home creation left ambiguous staged or published state; explicit recovery is required",
-                ).await?);
-            }
-        }
-        match crate::agent_home::materialize(&self.config, &self.http, &plan).await {
-            Ok(path) => complete_agent_home(authority_fence, ticket, &plan, path).await,
-            Err(error) => {
-                self.finish_failed_agent_home(authority_fence, &plan, ticket, error)
-                    .await
-            }
-        }
-    }
-
-    async fn finish_failed_agent_home(
-        &self,
-        authority_fence: u64,
-        plan: &AgentHomePlan,
-        ticket: Ticket,
-        error: RuntimeError,
-    ) -> Result<ResponseFrame> {
-        match crate::agent_home::recover_materialization(
-            &self.config,
-            plan.agent_id.as_str(),
-            &plan.operation_id,
-        ) {
-            Ok(Some(path)) => complete_agent_home(authority_fence, ticket, plan, path).await,
-            Ok(None) if error.retryable => Err(error),
-            Ok(None) => {
-                ticket.fail(&error).await?;
-                Err(error)
-            }
-            Err(observation) if observation.retryable => Err(observation),
-            Err(observation) => {
-                tracing::warn!(
-                    original = %error,
-                    detail = %observation,
-                    "agent home creation outcome is indeterminate"
-                );
-                Err(ticket.indeterminate(
-                    "agent home creation left ambiguous staged or published state; explicit recovery is required",
-                ).await?)
-            }
-        }
-    }
-
-    pub(super) async fn remove_agent_home(
-        &self,
-        authority_fence: u64,
-        request: AgentHomeRemoveRequest,
-    ) -> Result<ResponseFrame> {
-        super::agent_validation::remove_home(&request)?;
-        let operation = Operation::remove_agent_home(&request);
-        if self.agents.read().await.contains_key(&request.agent_id)
-            || self
-                .mutations
-                .active(ProcessFilter::Agent(request.agent_id.as_str().into()))
-                .await?
-        {
-            return Err(RuntimeError::rejected(
-                "agent_running",
-                "agent home cannot be removed while its process is logically open",
-            ));
-        }
-        if !self.mutations.admitted(&operation).await? {
-            crate::agent_home::preflight_remove(&self.config, request.agent_id.as_str())?;
-        }
-        match self
-            .mutations
-            .begin::<AgentHomeRemoveReceipt>(&operation)
-            .await?
-        {
-            Begin::Completed(receipt) => Ok(remove_home_response(authority_fence, receipt)),
-            Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-            Begin::New(ticket) | Begin::Started(ticket) => {
-                self.execute_remove_agent_home(authority_fence, request, ticket)
-                    .await
-            }
-        }
-    }
-
-    async fn execute_remove_agent_home(
-        &self,
-        authority_fence: u64,
-        request: AgentHomeRemoveRequest,
-        ticket: Ticket,
-    ) -> Result<ResponseFrame> {
-        let result = crate::agent_home::remove(&self.config, request.agent_id.as_str()).map(|_| {
-            AgentHomeRemoveReceipt {
-                operation_id: request.operation_id,
-                request_sha256: request.request_sha256,
-                agent_id: request.agent_id,
-            }
-        });
-        finish(ticket, result, |receipt| {
-            remove_home_response(authority_fence, receipt)
-        })
-        .await
-    }
-
-    pub(super) async fn open_agent(
-        &self,
-        authority_fence: u64,
-        launch: AgentLaunch,
-    ) -> Result<ResponseFrame> {
-        super::agent_validation::open(&launch)?;
-        let operation = Operation::open_agent(&launch);
-        if !self.mutations.admitted(&operation).await? {
-            self.validate_launch(&launch).await?;
-            self.launch_environment(&launch)?;
-        }
-        match self.mutations.begin::<AgentOpenReceipt>(&operation).await? {
-            Begin::Completed(receipt) => {
-                if self.live_launch_matches(&launch).await {
-                    Ok(open_response(authority_fence, receipt))
-                } else {
-                    Err(RuntimeError::rejected(
-                        "agent_process_not_live",
-                        "completed agent open cannot replay without its matching live bridge",
-                    ))
+        permit: &crate::mutation_ledger::MutationPermit,
+        expected: receipts::SlotBinding,
+    ) -> crate::mutation_ledger::Fenced<()> {
+        let config = self.config.clone();
+        self.mutations
+            .mutation_ledger()?
+            .publish_mutation(permit, move || {
+                let mut current = receipts::SlotBinding::read(&config, &expected.slot)?
+                    .ok_or_else(receipts::invalid_slot_record)?;
+                if !current.same_writer_lineage(&expected) {
+                    return Err(receipts::invalid_slot_record());
                 }
-            }
-            Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-            Begin::New(ticket) => {
-                self.execute_open_agent(authority_fence, launch, ticket)
-                    .await
-            }
-            Begin::Started(ticket) => {
-                self.reconcile_started_open(authority_fence, launch, ticket)
-                    .await
-            }
-        }
+                current.writer = None;
+                current.write(&config)
+            })
+            .await
     }
 
-    async fn execute_open_agent(
+    pub(in crate::supervisor) async fn trash_slot_artifacts(
         &self,
-        authority_fence: u64,
-        launch: AgentLaunch,
-        ticket: Ticket,
-    ) -> Result<ResponseFrame> {
-        let mut environment = match self.launch_environment(&launch) {
-            Ok(environment) => environment,
-            Err(error) => {
-                ticket.fail(&error).await?;
-                return Err(error);
-            }
-        };
-        if self.credential.has_github_repository_scope().await {
-            environment.insert(
-                crate::github_proxy::ACCESS_PATH_ENV.into(),
-                crate::upstream::github_scope::ACCESS_PATH.into(),
-            );
-        }
+        permit: &crate::mutation_ledger::MutationPermit,
+        operation: &str,
+        binding: receipts::SlotBinding,
+    ) -> crate::mutation_ledger::Fenced<()> {
+        use crate::workspace_source::trash::atomic_move_to_trash;
+        use receipts::{invalid_slot_record, owned_if_present, DirectoryIdentity, SlotBinding};
 
-        let bridge = match Bridge::start_with_recovery(
-            &launch,
-            &environment,
-            self.config.capacity_recovery_enabled,
-        ) {
-            Ok(bridge) => Arc::new(bridge),
-            Err(error) => {
-                return Err(ticket
-                    .indeterminate(&format!(
-                        "agent bridge spawn did not produce a durable outcome: {error}"
-                    ))
-                    .await?)
-            }
+        if binding.writer.is_some() || self.agents.read().await.contains_key(&binding.slot) {
+            return Err(invalid_slot_record());
+        }
+        let ledger = self.mutations.mutation_ledger()?;
+        let config = self.config.clone();
+        let operation_id = operation.to_owned();
+        let isolated = ledger
+            .publish_mutation(permit, move || {
+                require_stopped_binding(&config, &binding)?;
+                let worktree = crate::worktree::expected_path(
+                    &config.home,
+                    &binding.worktree.workspace,
+                    &binding.worktree.name,
+                );
+                let home = config.agent_home(binding.slot.as_str());
+                let stage = binding.worktree_stage(&config.home)?;
+                let mut owned = Vec::new();
+                owned.extend(owned_if_present(
+                    &config.home,
+                    &worktree,
+                    binding.worktree_identity,
+                )?);
+                if let Some(worktree_identity) = binding.worktree_identity {
+                    owned.extend(owned_if_present(
+                        &config.home,
+                        &stage,
+                        Some(worktree_identity),
+                    )?);
+                }
+                if let Some((path, identity)) = &binding.registration {
+                    owned.extend(owned_if_present(&config.home, path, Some(*identity))?);
+                }
+                let observed_home = DirectoryIdentity::inspect(&home)?;
+                let home_identity = if let Some(adoption) = &binding.home_adoption {
+                    let adoption_stage = crate::agent_home::adoption_stage_path(
+                        &config,
+                        binding.slot.as_str(),
+                        &adoption.operation,
+                        adoption.stage_attempt,
+                    );
+                    let (expected_home, expected_stage) =
+                        if observed_home == Some(adoption.replacement) {
+                            (Some(adoption.replacement), binding.home_identity)
+                        } else {
+                            (binding.home_identity, Some(adoption.replacement))
+                        };
+                    owned.extend(owned_if_present(
+                        &config.home,
+                        &adoption_stage,
+                        expected_stage,
+                    )?);
+                    expected_home
+                } else {
+                    if observed_home.is_none() && binding.home_identity.is_some() {
+                        let staging = crate::agent_home::staging_path(
+                            &config,
+                            binding.slot.as_str(),
+                            &binding.operation,
+                        );
+                        owned.extend(owned_if_present(
+                            &config.home,
+                            &staging,
+                            binding.home_identity,
+                        )?);
+                    }
+                    binding.home_identity
+                };
+                owned.extend(owned_if_present(&config.home, &home, home_identity)?);
+                for artifact in owned {
+                    atomic_move_to_trash(&config.home, &artifact, &operation_id)?;
+                }
+                Ok(binding)
+            })
+            .await?;
+        let binding = match isolated {
+            Ok(binding) => binding,
+            Err(refusal) => return Ok(Err(refusal)),
         };
-        self.agents.write().await.insert(
-            launch.agent_id.clone(),
-            AgentProcess {
-                launch: launch.clone(),
-                bridge,
-            },
-        );
-        complete_agent_open(authority_fence, ticket, launch).await
+        if let Err(refusal) = self.check_slot_publication(permit).await? {
+            return Ok(Err(refusal));
+        }
+        receipts::remove_slot_branch(&self.config, &binding).await?;
+        let config = self.config.clone();
+        ledger
+            .publish_mutation(permit, move || {
+                require_stopped_binding(&config, &binding)?;
+                if DirectoryIdentity::inspect(&config.agent_home(binding.slot.as_str()))?.is_some()
+                {
+                    return Err(invalid_slot_record());
+                }
+                SlotBinding::remove(&config, &binding.slot)
+            })
+            .await
     }
 
-    async fn reconcile_started_open(
-        &self,
-        authority_fence: u64,
-        launch: AgentLaunch,
-        ticket: Ticket,
-    ) -> Result<ResponseFrame> {
-        if self.live_launch_matches(&launch).await {
-            complete_agent_open(authority_fence, ticket, launch).await
-        } else {
-            Err(ticket.indeterminate(
-                "agent open may have spawned before its outcome became durable; a duplicate process will not be started",
-            ).await?)
-        }
-    }
-
-    async fn validate_launch(&self, launch: &AgentLaunch) -> Result<()> {
+    pub(super) async fn validate_launch(&self, launch: &AgentLaunch) -> Result<()> {
         safe_component(launch.agent_id.as_str(), "agent id")?;
         let agents = self.agents.read().await;
         if agents.contains_key(&launch.agent_id) {
@@ -371,100 +235,36 @@ impl Supervisor {
                 "worktree already has a durable agent open",
             ));
         }
-        if launch.program.is_empty()
-            || launch.program.contains('\0')
-            || launch.args.iter().any(|argument| argument.contains('\0'))
-        {
-            return Err(RuntimeError::rejected(
-                "agent_program_invalid",
-                "agent program or argument contains an invalid value",
-            ));
-        }
-        Ok(())
+        validate_program(&launch.program, &launch.args)
     }
 
-    pub(super) async fn close_agent(
+    pub(crate) fn validate_slot_launch_plan(&self, plan: &AgentProcessPlan) -> Result<()> {
+        validate_program(&plan.program, &plan.args)?;
+        self.process_environment(&plan.env).map(drop)
+    }
+
+    pub(super) fn launch_environment(
         &self,
-        authority_fence: u64,
-        request: AgentCloseRequest,
-    ) -> Result<ResponseFrame> {
-        super::agent_validation::close(&request)?;
-        safe_component(request.agent_id.as_str(), "agent id")?;
-        let operation = Operation::close_agent(&request);
-        match self
-            .mutations
-            .begin::<AgentCloseReceipt>(&operation)
-            .await?
-        {
-            Begin::Completed(receipt) => Ok(close_response(authority_fence, receipt)),
-            Begin::Failed(error) | Begin::Indeterminate(error) => Err(error),
-            Begin::New(ticket) | Begin::Started(ticket) => {
-                self.execute_close_agent(authority_fence, request, ticket)
-                    .await
-            }
-        }
+        launch: &AgentLaunch,
+    ) -> Result<BTreeMap<String, String>> {
+        let mut environment = self.process_environment(&launch.env)?;
+        environment.insert("HOME".into(), launch.home.clone());
+        environment.insert(
+            "CMA_BROWSER_SOCKET".into(),
+            crate::browser::directory(&self.config, &self.boot_id, launch.agent_id.as_str())
+                .join("browser.sock")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        Ok(environment)
     }
 
-    pub(super) async fn execute_close_agent(
+    fn process_environment(
         &self,
-        authority_fence: u64,
-        request: AgentCloseRequest,
-        ticket: Ticket,
-    ) -> Result<ResponseFrame> {
-        // Dispatch and journal recovery hold operation_gate through termination,
-        // removal, and receipt publication.
-        if let Some(bridge) = self.close_process_bridge(&request).await? {
-            bridge
-                .terminate()
-                .await
-                .map_err(|error| RuntimeError::unavailable("agent_termination_failed", error))?;
-            self.agents.write().await.remove(&request.agent_id);
-            self.browsers.lock().await.remove(&request.agent_id);
-        }
-        let receipt = AgentCloseReceipt {
-            operation_id: request.operation_id,
-            request_sha256: request.request_sha256,
-            agent_id: request.agent_id,
-        };
-        ticket.complete(&receipt).await?;
-        Ok(close_response(authority_fence, receipt))
-    }
-
-    pub(super) async fn close_process_bridge(
-        &self,
-        request: &AgentCloseRequest,
-    ) -> Result<Option<Arc<Bridge>>> {
-        let agent = request.agent_id.as_str();
-        let incarnation = super::agent_validation::process_incarnation(
-            AgentProcessAction::Close,
-            agent,
-            &request.operation_id,
-        )?;
-        let agents = self.agents.read().await;
-        let Some(process) = agents.get(&request.agent_id) else {
-            return Ok(None);
-        };
-        let opened = AgentProcessAction::Open.incarnation(agent, &process.launch.operation_id);
-        if opened != Some(incarnation) {
-            return Err(RuntimeError::rejected(
-                "agent_process_incarnation_changed",
-                "the close request belongs to a different Agent process",
-            ));
-        }
-        Ok(Some(Arc::clone(&process.bridge)))
-    }
-
-    async fn live_launch_matches(&self, launch: &AgentLaunch) -> bool {
-        self.agents
-            .read()
-            .await
-            .get(&launch.agent_id)
-            .is_some_and(|process| process.launch == *launch && !process.bridge.is_ended())
-    }
-
-    fn launch_environment(&self, launch: &AgentLaunch) -> Result<BTreeMap<String, String>> {
+        overrides: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>> {
         let mut environment = self.config.process_env.clone();
-        for (name, value) in &launch.env {
+        for (name, value) in overrides {
             super::validate_environment(name, value)?;
             if (super::reserved(name)
                 || (self.config.github_proxy.is_some()
@@ -478,14 +278,179 @@ impl Supervisor {
             }
             environment.insert(name.clone(), value.clone());
         }
-        environment.insert("HOME".into(), launch.home.clone());
-        environment.insert(
-            "CMA_BROWSER_SOCKET".into(),
-            crate::browser::directory(&self.config, &self.boot_id, launch.agent_id.as_str())
-                .join("browser.sock")
-                .to_string_lossy()
-                .into_owned(),
-        );
         Ok(environment)
     }
+}
+
+fn validate_program(program: &str, args: &[String]) -> Result<()> {
+    if program.is_empty()
+        || program.contains('\0')
+        || args.iter().any(|argument| argument.contains('\0'))
+    {
+        return Err(RuntimeError::rejected(
+            "agent_program_invalid",
+            "agent program or argument contains an invalid value",
+        ));
+    }
+    Ok(())
+}
+
+fn require_stopped_binding(
+    config: &crate::config::RuntimeConfig,
+    expected: &receipts::SlotBinding,
+) -> Result<()> {
+    let record = receipts::SlotBinding::read(config, &expected.slot)?
+        .ok_or_else(receipts::invalid_slot_record)?;
+    if record.writer.is_some() || !record.same_writer_lineage(expected) {
+        return Err(receipts::invalid_slot_record());
+    }
+    Ok(())
+}
+
+pub(super) fn verify_worktree_publication(
+    config: &crate::config::RuntimeConfig,
+    binding: &receipts::SlotBinding,
+    checkout: &Path,
+    registration: &std::fs::File,
+    metadata: &Path,
+) -> Result<()> {
+    use super::agent_validation::registration_record;
+    use receipts::{invalid_slot_record, slot_record_io};
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let open_directory = |path: &Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(path)
+            .map_err(slot_record_io)
+    };
+    let checkout = open_directory(checkout)?;
+    binding
+        .worktree_identity
+        .ok_or_else(invalid_slot_record)?
+        .require_directory(&checkout)?;
+    let forward = registration_record(&checkout, ".git")?.ok_or_else(invalid_slot_record)?;
+    let linked_metadata = forward
+        .strip_prefix("gitdir: ")
+        .ok_or_else(invalid_slot_record)?;
+    let repository = config.home.join(&binding.worktree.workspace).join(".git");
+    if Path::new(linked_metadata.trim_end()) != metadata
+        || metadata.parent() != Some(repository.join("worktrees").as_path())
+    {
+        return Err(invalid_slot_record());
+    }
+    let operation = binding.worktree_operation()?;
+    if registration_record(registration, "locked")?
+        .as_deref()
+        .map(str::trim_end)
+        != Some(operation)
+    {
+        return Err(invalid_slot_record());
+    }
+    if binding.conversation.is_some() {
+        return Ok(());
+    }
+
+    let resources = binding.resources.as_ref().ok_or_else(invalid_slot_record)?;
+    let reference = format!("refs/heads/{}", resources.branch);
+    let head = registration_record(registration, "HEAD")?.ok_or_else(invalid_slot_record)?;
+    if head.trim_end() != format!("ref: {reference}") {
+        return Err(invalid_slot_record());
+    }
+    let read_ref = |relative: &Path| {
+        let parent = relative.parent().ok_or_else(invalid_slot_record)?;
+        let path = repository.join(parent);
+        if !crate::agent_home::existing_parents_are_directories(&config.home, &path)? {
+            return Err(invalid_slot_record());
+        }
+        let dir = open_directory(&path)?;
+        let name = relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(invalid_slot_record)?;
+        registration_record(&dir, name)?.ok_or_else(invalid_slot_record)
+    };
+    let reference = Path::new(&reference);
+    let loose_ref = repository.join(reference);
+    let tip = match std::fs::symlink_metadata(loose_ref) {
+        Ok(_) => read_ref(reference)?.trim_end().to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if !crate::agent_home::existing_parents_are_directories(&config.home, &repository)? {
+                return Err(invalid_slot_record());
+            }
+            let repository = open_directory(&repository)?;
+            let packed = bounded_registration_record(&repository, "packed-refs", 8 * 1024 * 1024)?
+                .ok_or_else(invalid_slot_record)?;
+            let mut matches = packed.lines().filter_map(|line| {
+                let (oid, name) = line.split_once(' ')?;
+                (Some(name) == reference.to_str()).then_some(oid)
+            });
+            let tip = matches.next().ok_or_else(invalid_slot_record)?;
+            if matches.next().is_some() {
+                return Err(invalid_slot_record());
+            }
+            tip.to_owned()
+        }
+        Err(error) => return Err(slot_record_io(error)),
+    };
+    let reflog = read_ref(&Path::new("logs").join(reference))?;
+    let marker = Supervisor::slot_branch_marker(operation);
+    let (change, message) = reflog
+        .trim_end()
+        .rsplit_once('\t')
+        .ok_or_else(invalid_slot_record)?;
+    let mut fields = change.split_ascii_whitespace();
+    let zero = "0".repeat(resources.base_commit.len());
+    if tip != resources.base_commit
+        || fields.next() != Some(zero.as_str())
+        || fields.next() != Some(resources.base_commit.as_str())
+        || message != marker
+        || reflog.trim_end().lines().count() != 1
+    {
+        return Err(invalid_slot_record());
+    }
+    Ok(())
+}
+
+pub(super) fn read_git_record(directory: &std::fs::File, name: &str) -> Result<Option<String>> {
+    bounded_registration_record(directory, name, 4096)
+}
+
+fn bounded_registration_record(
+    directory: &std::fs::File,
+    name: &str,
+    limit: u64,
+) -> Result<Option<String>> {
+    use receipts::slot_record_io;
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
+
+    let file = match crate::agent_attachment::open_at(
+        directory,
+        name,
+        libc::O_RDONLY | libc::O_NONBLOCK,
+        0,
+    ) {
+        Ok(file) => file,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(libc::ELOOP) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(slot_record_io(error)),
+    };
+    let stat = file.metadata().map_err(slot_record_io)?;
+    if !stat.is_file() || stat.nlink() != 1 || stat.len() > limit {
+        return Ok(None);
+    }
+    let mut contents = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut contents)
+        .map_err(slot_record_io)?;
+    if contents.len() as u64 > limit {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(contents).ok())
 }
