@@ -14,16 +14,20 @@ use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSIO
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+use layer3_adapter::hosted::HostedBackend;
 use mongodb::{
     bson::{doc, Document},
     Client,
 };
+
+type WrapBackend = Box<dyn FnOnce(InMemoryHostedBackend) -> Arc<dyn HostedBackend>>;
 
 pub(super) struct ScopedDeleteFixture {
     pub(super) database: mongodb::Database,
     pub(super) harness: Harness<MongoSandboxStore>,
     worker: Arc<AgentWorker>,
     routing: DispatchRouting,
+    pub(super) coordinator: Arc<OwnershipCoordinator>,
     pub(super) attachments: Arc<ObservedAttachments>,
 }
 
@@ -61,6 +65,10 @@ impl ScopedAgentConnections for ObservedAttachments {
 
 impl ScopedDeleteFixture {
     pub(super) async fn new() -> Self {
+        Self::with_runtime(None).await
+    }
+
+    pub(super) async fn with_runtime(wrap: Option<WrapBackend>) -> Self {
         const MEMBER: &str = "fixture-member";
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
             .expect("C5b requires a disposable MongoDB replica set");
@@ -94,6 +102,17 @@ impl ScopedDeleteFixture {
         let mut harness =
             Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true).await;
         harness.now = SystemTime::now();
+        if let Some(wrap) = wrap {
+            let sandbox = store
+                .get_sandbox(&harness.workspace.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap();
+            harness.adapter = Arc::new(skill_home::with_bound_home(
+                CodexAdapter::new(wrap(harness.backend.clone()), CodexSandboxSpec::default()),
+                sandbox.lifecycle.home.as_deref().unwrap(),
+            ));
+        }
         let worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: store.clone(),
@@ -103,7 +122,7 @@ impl ScopedDeleteFixture {
                 updates: harness.updates.clone(),
                 operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
             },
-            AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID).with_ownership(Some(coordinator)),
+            AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID).with_ownership(Some(coordinator.clone())),
         );
         let attachments = Arc::new(ObservedAttachments::default());
         let controls = worker.mongo_controls(store.clone());
@@ -127,6 +146,7 @@ impl ScopedDeleteFixture {
             harness,
             worker,
             routing: DispatchRouting::fixture(),
+            coordinator,
             attachments,
         }
     }
@@ -329,3 +349,125 @@ async fn cleanup_continuation_cannot_take_another_live_claim() {
 }
 
 mod durable_control_tests;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn c5_stop_first_prompt_restart_without_conflict() {
+    use crate::sandbox::agent_process_proof::RestartObservation;
+    use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
+    use layer2_core::sandbox::{AgentRestartControl, AgentRestartService};
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let fixture = ScopedDeleteFixture::new().await;
+    let harness = &fixture.harness;
+    configure_funding(&fixture.database, &harness.workspace.owner).await;
+    let admitted = harness
+        .admit_with_first_message("stop-first-prompt", vec![], Some("first prompt"))
+        .await;
+    let candidate = fixture.candidate(&admitted.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = harness.stored(&admitted.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let native_id = ready.conversation.conversation_id.as_deref().unwrap();
+    let commands = fixture.database.collection::<Document>("agent_commands");
+    let command_filter = doc! {"agent_id": ready.id.as_str()};
+    let first = commands
+        .find_one(command_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        first.get_str("status"),
+        Ok("pending_startup" | "queued" | "running")
+    ));
+    harness
+        .store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    let stop = fixture.lease(&ready.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let stopped = harness.stored(&ready.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    let ack = harness
+        .store
+        .read_owner_stop_acknowledgement(&stopped)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ack.conversation_id, native_id);
+    assert_eq!(ack.stop.operation_id, stop.op_id);
+    assert!(harness
+        .backend
+        .snapshot(&harness.runtime)
+        .await
+        .unwrap()
+        .agents
+        .is_empty());
+    let settled = commands
+        .find_one(command_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(settled.get("_id"), first.get("_id"));
+    assert_eq!(settled.get_str("status").ok(), Some("interrupted"));
+    assert_eq!(
+        settled
+            .get_document("interruption")
+            .unwrap()
+            .get_str("op_id")
+            .ok(),
+        Some(stop.op_id.as_str())
+    );
+
+    let caller = Caller {
+        subject: ready.owner.clone(),
+        authorization: Authorization::new([Capability::UseOwnSandboxes]),
+    };
+    let service = AgentRestartService::new(
+        harness.store.clone(),
+        Arc::new(RestartObservation {
+            store: harness.store.clone(),
+        }),
+    );
+    let accepted = service
+        .restart(&caller, &ready.id, "restart-first-prompt")
+        .await
+        .unwrap();
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let restarted = harness.stored(&ready.id).await;
+    assert_eq!(restarted.status, AgentStatus::Ready);
+    assert_eq!(
+        restarted.conversation.conversation_id.as_deref(),
+        Some(native_id)
+    );
+    assert_eq!(
+        restarted.conversation.runtime_generation,
+        Some(accepted.next_incarnation)
+    );
+    assert_eq!(
+        service
+            .restart(&caller, &ready.id, "restart-first-prompt")
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+    assert_eq!(harness.stored(&ready.id).await, restarted);
+    assert_eq!(
+        commands
+            .count_documents(command_filter.clone())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        commands.find_one(command_filter).await.unwrap(),
+        Some(settled)
+    );
+    fixture.database.drop().await.unwrap();
+}
