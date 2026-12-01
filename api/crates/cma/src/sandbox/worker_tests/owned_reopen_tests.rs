@@ -408,3 +408,14 @@ mod b3b_mongo_contracts {
         client.database(&database).drop().await.unwrap();
     }
 }
+
+impl SandboxWorker {
+    pub(in crate::sandbox) async fn retained_reopen_agent_fixture() -> Agent {
+        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+        let sandbox = harness.create().await;
+        let mut agent = lifecycle_queue_tests::ready_agent(&sandbox, start_time(&sandbox));
+        agent.status = AgentStatus::Paused;
+        agent.conversation.last_seq = 33;
+        agent
+    }
+}
