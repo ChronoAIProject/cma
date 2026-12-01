@@ -306,6 +306,18 @@ impl MongoSandboxStore {
                 return Ok(None);
             };
             let sandbox = read_sandbox(&row).map_err(ApplyError::Domain)?;
+            let retained = sandbox
+                .lifecycle
+                .suspended_runtime
+                .as_ref()
+                .ok_or_else(conflict)?;
+            if sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
+                || row.get_str("runtime_image").ok() != Some(retained.runtime_version.as_str())
+            {
+                return Err(corrupt(
+                    "Op 7 pins disagree with the retained runtime".into(),
+                ));
+            }
             let lease =
                 bson::deserialize_from_bson(row.get("op_lease").ok_or_else(conflict)?.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
@@ -573,6 +585,11 @@ impl MongoSandboxStore {
             };
             if read_sandbox(&row).map_err(ApplyError::Domain)? != *expected {
                 return Ok(Confirmed::Superseded);
+            }
+            if row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str()) {
+                return Err(corrupt(
+                    "transition image disagrees with the retained runtime".into(),
+                ));
             }
             if let Some(value) = row.get(field) {
                 let permit = bson::deserialize_from_bson::<RuntimeTransitionPermit>(value.clone())
@@ -1658,7 +1675,81 @@ impl MongoSandboxStore {
             .await?;
         self.stage_retained_operation(session, expected, &next, &lease, fields)
             .await?;
+        self.fence_retained_agents_without_a_lease(session, &next, &lease)
+            .await?;
         Ok((next, lease))
+    }
+
+    /// A retained Paused Agent may predate numbered operations. Give it an
+    /// initial fence in the same admission as its parent's Op 7.
+    async fn fence_retained_agents_without_a_lease(
+        &self,
+        session: &mut ClientSession,
+        sandbox: &Sandbox,
+        revive: &ActiveOpLease,
+    ) -> Result<(), ApplyError> {
+        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+
+        let mut cursor = self
+            .agents
+            .find(doc! {
+                "sandbox_id": sandbox.id.as_str(),
+                "status": "paused",
+                "op_lease": Bson::Null,
+            })
+            .projection(doc! {"_id": 1, "owner": 1})
+            .limit(MAX_SANDBOX_LIFECYCLE_AGENTS as i64 + 1)
+            .session(&mut *session)
+            .await
+            .map_err(ApplyError::Driver)?;
+        let mut agents = Vec::new();
+        while let Some(row) = cursor.next(&mut *session).await {
+            let row = row.map_err(ApplyError::Driver)?;
+            if row.get_str("owner").ok() != Some(sandbox.owner.as_str()) {
+                return Err(conflict());
+            }
+            agents.push(
+                row.get_str("_id")
+                    .map_err(|error| corrupt(error.to_string()))?
+                    .to_owned(),
+            );
+        }
+        if agents.len() > MAX_SANDBOX_LIFECYCLE_AGENTS {
+            return Err(corrupt("too many retained Agents for Op 7".into()));
+        }
+        if agents.is_empty() {
+            return Ok(());
+        }
+        let duration_ms = i64::try_from(revive.op_kind.hard_deadline().as_millis())
+            .map_err(|error| corrupt(error.to_string()))?;
+        let admitted_at = revive
+            .deadline_at_ms
+            .checked_sub(duration_ms)
+            .ok_or_else(conflict)?;
+        let child = ActiveOpLease::successor(
+            None,
+            revive.op_id.clone(),
+            revive.op_kind,
+            revive.owner_member.clone(),
+            admitted_at,
+        )
+        .ok_or_else(conflict)?;
+        let lease =
+            bson::serialize_to_document(&child).map_err(|error| corrupt(error.to_string()))?;
+        for id in agents {
+            let fenced =
+                preempt_with_fence(&self.agents, session, &id, lease.clone(), doc! {"$set": {}})
+                    .await
+                    .map_err(guarded_error)?;
+            if fenced
+                != (PreemptionOutcome::Applied {
+                    fence: child.op_fence,
+                })
+            {
+                return Err(conflict());
+            }
+        }
+        Ok(())
     }
 
     async fn read_retained_admission(
