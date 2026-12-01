@@ -298,35 +298,25 @@ async fn exercise_owner_stop_restart(
         .unwrap()
         .insert("operation_id", "unrelated-stop");
     restart_supported.store(true, Ordering::SeqCst);
-    for (update, refusal) in [
-        (None, missing),
-        (Some(unrelated), AgentServiceError::ControlConflict),
+    for (refusal, next_acknowledgement) in [
+        (missing, unrelated),
+        (AgentServiceError::ControlConflict, acknowledgement.clone()),
     ] {
-        if let Some(update) = update {
-            let result = agents
-                .update_one(
-                    target.clone(),
-                    doc! {"$set": {"owner_stop_acknowledgement": update}},
-                )
-                .await
-                .unwrap();
-            assert_eq!(result.modified_count, 1);
-        }
         assert_eq!(restart.restart(&caller, &agent.id, key).await, Err(refusal));
         runtime_boundary.assert_restart_not_dispatched();
         assert_eq!(harness.stored(&agent.id).await, stopped);
         if let Some(budget) = &budget {
             budget.assert_held(&store).await;
         }
+        let updated = agents
+            .update_one(
+                target.clone(),
+                doc! {"$set": {"owner_stop_acknowledgement": next_acknowledgement}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.modified_count, 1);
     }
-    let restored = agents
-        .update_one(
-            target,
-            doc! {"$set": {"owner_stop_acknowledgement": acknowledgement.clone()}},
-        )
-        .await
-        .unwrap();
-    assert_eq!(restored.modified_count, 1);
     if let Some(budget) = budget {
         let acceptance = restart.restart(&caller, &agent.id, key).await.unwrap();
         if !segmented {
