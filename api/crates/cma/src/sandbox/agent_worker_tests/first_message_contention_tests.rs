@@ -330,6 +330,10 @@ pub(in crate::sandbox) mod scoped_startup {
             self.harness.store.as_ref()
         }
 
+        pub(in crate::sandbox) fn registry(&self) -> &LiveAgentRegistry {
+            self.harness.registry.as_ref()
+        }
+
         pub async fn run_startup(&self, id: &AgentId) -> ScheduleOutcome {
             self.run_startup_if_due(id)
                 .await
