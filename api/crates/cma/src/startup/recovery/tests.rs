@@ -191,10 +191,18 @@ pub(super) mod mongo {
         let (provider, surface) = mongo_regressions::provider().await;
         let bind = bind_test_address();
         let namespace = format!("{}.{}", fixture.db.name(), lifecycle_v2::LEDGER);
-        verify_schema_retry(&fixture.db, &bind, http(), &namespace, profile::APP, || {
-            fixture.launch(&bind, &provider.to_string(), "isolated")
-        })
-        .await;
+        for failure in [
+            doc! {"blockConnection":true,"blockTimeMS":5_000},
+            doc! {"errorCode":50},
+        ] {
+            let mut fault =
+                doc! {"failCommands":["find"],"appName":profile::APP,"namespace":&namespace};
+            fault.extend(failure);
+            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+                fixture.launch(&bind, &provider.to_string(), "isolated")
+            })
+            .await;
+        }
         surface.abort();
         fixture.cleanup().await;
     }

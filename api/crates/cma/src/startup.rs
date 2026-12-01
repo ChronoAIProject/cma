@@ -434,8 +434,7 @@ async fn verify_schema_retry(
     db: &mongodb::Database,
     bind: &str,
     client: reqwest::Client,
-    namespace: &str,
-    app_name: &str,
+    fault: mongodb::bson::Document,
     launch: impl FnOnce() -> tokio::process::Child,
 ) {
     use mongodb::bson::doc;
@@ -445,8 +444,7 @@ async fn verify_schema_retry(
     let armed = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand", "mode": {"times": 1},
-            "data": {"failCommands": ["find"], "appName": app_name, "namespace": namespace,
-                "blockConnection": true, "blockTimeMS": 5_000},
+            "data": fault,
         })
         .await
         .unwrap();

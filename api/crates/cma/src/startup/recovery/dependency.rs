@@ -190,41 +190,38 @@ pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String>
         "migration": migration::MIGRATION_ID,
         "checksum": manifest.checksum(),
     };
-    let mut completion_filter = common.clone();
-    completion_filter.extend(doc! {
-        "_id": format!("completed:{}", migration::MIGRATION_ID),
-        "kind": "completion",
-    });
-    let complete = ledger
-        .find_one(completion_filter)
-        .selection_criteria(ReadPreference::Primary.into())
-        .read_concern(ReadConcern::majority())
-        .max_time(Duration::from_secs(2))
+    let read_receipt = |id: &str| {
+        ledger
+            .find_one(doc! {"_id": id})
+            .selection_criteria(ReadPreference::Primary.into())
+            .read_concern(ReadConcern::majority())
+            .max_time(Duration::from_secs(2))
+    };
+    let completion_id = format!("completed:{}", migration::MIGRATION_ID);
+    let complete = read_receipt(&completion_id)
         .await
         .map_err(|error| startup_read_error(&error))?
         .ok_or("Lifecycle migration completion is missing")?;
+    let mut completion_identity = common.clone();
+    completion_identity.extend(doc! {"_id": completion_id, "kind": "completion"});
     let attempt = complete
         .get_str("attempt")
         .map_err(|_| "Invalid migration attempt")?;
     let fence = complete
         .get_i64("fence")
         .map_err(|_| "Invalid migration fence")?;
-    if attempt.is_empty() || fence <= 0 {
+    if attempt.is_empty() || fence <= 0 || !receipt_matches(&complete, &completion_identity) {
         return Err("Invalid lifecycle migration completion".into());
     }
-    let mut attempt_filter = common;
-    attempt_filter
-        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
-    if ledger
-        .find_one(attempt_filter)
-        .selection_criteria(ReadPreference::Primary.into())
-        .read_concern(ReadConcern::majority())
-        .max_time(Duration::from_secs(2))
+    let attempt_receipt = read_receipt(attempt)
         .await
         .map_err(|error| startup_read_error(&error))?
-        .is_none()
-    {
-        return Err("Lifecycle migration attempt receipt is missing".into());
+        .ok_or("Lifecycle migration attempt receipt is missing")?;
+    let mut attempt_identity = common;
+    attempt_identity
+        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
+    if !receipt_matches(&attempt_receipt, &attempt_identity) {
+        return Err("Invalid lifecycle migration attempt receipt".into());
     }
 
     let indexes_ready = inspect(async {
@@ -246,8 +243,40 @@ pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String>
     Ok(())
 }
 
+fn receipt_matches(receipt: &Document, expected: &Document) -> bool {
+    expected
+        .iter()
+        .all(|(key, value)| receipt.get(key) == Some(value))
+}
+
+#[cfg(test)]
+#[test]
+fn receipt_identity_requires_exact_bson_values() {
+    use mongodb::bson::Bson;
+
+    let expected = doc! {"schema": 1, "fence": 7_i64, "kind": "attempt"};
+    assert!(receipt_matches(&expected, &expected));
+    for (field, valid) in expected.iter() {
+        let wrong_type = match valid {
+            Bson::Int32(value) => Bson::Int64(i64::from(*value)),
+            Bson::Int64(value) => Bson::Int32(i32::try_from(*value).unwrap()),
+            _ => Bson::String("completion".into()),
+        };
+        let mut receipt = expected.clone();
+        for invalid in [Bson::Null, Bson::Array(vec![valid.clone()]), wrong_type] {
+            receipt.insert(field, invalid);
+            assert!(!receipt_matches(&receipt, &expected));
+        }
+        receipt.remove(field);
+        assert!(!receipt_matches(&receipt, &expected));
+    }
+}
+
 fn startup_read_error(error: &Error) -> &'static str {
-    observe_mongo_startup_error(error);
+    if let Some(dependency) = Dependency::current() {
+        dependency.0.observation.lock().unwrap().startup_io_failure = temporary(error)
+            || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 50);
+    }
     "Lifecycle migration or index verification failed"
 }
 
@@ -360,7 +389,8 @@ pub(super) mod profile {
             .find_one(doc! {
                 "appName": APP, "ts": {"$gte": launched, "$lte": first_response},
                 "command.find": cma_service_migrations::lifecycle_v2::LEDGER,
-                "command.filter.kind": "completion",
+                "command.filter._id": format!("completed:{}", cma_service_migrations::lifecycle_v2::MIGRATION_ID),
+                "nreturned": 1,
             })
             .await
             .unwrap();
