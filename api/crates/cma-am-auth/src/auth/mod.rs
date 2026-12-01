@@ -136,6 +136,7 @@ impl std::fmt::Debug for AuthMode {
 
 pub struct AuthState {
     creation_outcomes_enabled: bool,
+    create_refusal_evidence_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     account_deletion_enabled: bool,
     privacy_export_enabled: bool,
@@ -249,6 +250,7 @@ impl AuthState {
             bearer_verifications: bearer_authorization::VerificationFlights::default(),
             signup_options_cache: signup_options::SignupOptionsCache::default(),
             creation_outcomes_enabled: false,
+            create_refusal_evidence_enabled: false,
         })
     }
 
