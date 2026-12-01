@@ -1,5 +1,5 @@
+use super::repeated_failures::retained_startup_failure;
 use super::*;
-use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::store::{
     plan_agent_runtime_startup_hold_retry, SandboxStoreError, AGENT_RUNTIME_STARTUP_HOLD,
     AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
@@ -7,7 +7,7 @@ use crate::sandbox::store::{
 use crate::sandbox::{AgentLogEntry, TypedFailure};
 
 #[tokio::test]
-async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work() {
+async fn retained_startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work() {
     let store = ready_store(1).await;
     let creation = created(store.admit_agent(admission("startup-hold")).await.unwrap());
     {
@@ -18,21 +18,27 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
                 agent_id: creation.agent.id.clone(),
                 seq,
                 appended_at: NOW.into(),
-                kind: AgentLogKind::InitialPreparationFailed {
-                    stage: AgentPreparationStage::AddWorktree,
-                    failure: TypedFailure {
-                        class: "ordinary_failure".into(),
-                        detail: "temporary".into(),
-                    },
+                kind: AgentLogKind::TitleSet {
+                    title: "Existing Agent".into(),
+                    source: "owner".into(),
                 },
             });
         }
+        logs.push(AgentLogEntry {
+            agent_id: creation.agent.id.clone(),
+            seq: 10_001,
+            appended_at: NOW.into(),
+            kind: retained_startup_failure(TypedFailure {
+                class: AGENT_RUNTIME_STARTUP_HOLD.into(),
+                detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
+            }),
+        });
         state
             .agents
             .get_mut(&creation.agent.id)
             .unwrap()
             .conversation
-            .last_seq = 10_000;
+            .last_seq = 10_001;
     }
     let original = store.lock().agent_logs[&creation.agent.id].clone();
     let mut at = NOW;
@@ -69,16 +75,7 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
         assert!(held.failure.is_none());
         let logs = &store.lock().agent_logs[&held.id];
         assert_eq!(logs.len(), 10_001);
-        assert_eq!(&logs[..10_000], original.as_slice());
-        assert_eq!(
-            logs[10_000].kind,
-            AgentLogKind::LifecycleCapacityExhausted {
-                failure: TypedFailure {
-                    class: AGENT_RUNTIME_STARTUP_HOLD.into(),
-                    detail: AGENT_RUNTIME_STARTUP_HOLD_DETAIL.into(),
-                },
-            }
-        );
+        assert_eq!(logs, &original);
         at = due;
     }
 }
