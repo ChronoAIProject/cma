@@ -107,6 +107,16 @@ pub fn scope_complete(
     // Each authority must independently witness the scope. Physical absence may be
     // observed by K8s for R, but it needs its own explicit artifact and scope.
     for subject in &sample.subjects {
+        let scopes: BTreeSet<_> = records
+            .iter()
+            .filter(|record| {
+                record.subject_ref == subject.subject_ref && record.coverage == Coverage::Complete
+            })
+            .map(|record| &record.scope_ref)
+            .collect();
+        if scopes.len() > 1 {
+            report.verdict = Verdict::Fail;
+        }
         for stage in [
             Stage::Before,
             Stage::Settled,

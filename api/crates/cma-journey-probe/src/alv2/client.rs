@@ -1,7 +1,7 @@
 //! The finite observer's authenticated public reads and immutable receipt projection.
 use super::{
     config::FiniteConfig,
-    evidence::{decode, digest, Error, Result},
+    evidence::{decode, digest, Error, EvidenceBundle, Result},
     types::*,
 };
 use reqwest::{
@@ -72,20 +72,27 @@ impl Receipt {
             ReceiptKind::AgentCreation if status == 202 => {
                 (value.get("id"), None, ReceiptState::Admitted)
             }
-            ReceiptKind::AgentCreation => {
-                return Err(Error::Invalid("creation terminal requires target witness"))
-            }
+            ReceiptKind::AgentCreation => (
+                value.get("id"),
+                value.get("agent_id"),
+                match value.get("status").and_then(|v| v.as_str()) {
+                    Some(
+                        "queued" | "running" | "ready" | "waiting_for_connection" | "provisioning",
+                    ) => ReceiptState::Admitted,
+                    Some("succeeded") => ReceiptState::Applied,
+                    Some("failed" | "cancelled") => ReceiptState::Rejected,
+                    _ => return Err(Error::Invalid("creation operation state")),
+                },
+            ),
             ReceiptKind::ResponseCommand => {
                 let receipt = value.get("receipt").unwrap_or(&value);
                 let state = if status == 202 {
                     ReceiptState::Admitted
                 } else {
                     match value.get("status").and_then(|v| v.as_str()) {
-                        Some("queued" | "delivering") => ReceiptState::Admitted,
-                        Some("delivered") => ReceiptState::Applied,
-                        Some("rejected" | "failed" | "expired" | "cancelled") => {
-                            ReceiptState::Rejected
-                        }
+                        Some("queued" | "in_progress" | "waiting_action") => ReceiptState::Admitted,
+                        Some("completed") => ReceiptState::Applied,
+                        Some("failed" | "cancelled") => ReceiptState::Rejected,
                         _ => return Err(Error::Invalid("response command state")),
                     }
                 };
@@ -109,6 +116,7 @@ impl Receipt {
 
 fn parse_id(value: Option<&serde_json::Value>) -> Result<Option<Id>> {
     value
+        .filter(|value| !value.is_null())
         .map(|value| {
             Id::new(
                 value
@@ -123,6 +131,7 @@ fn parse_id(value: Option<&serde_json::Value>) -> Result<Option<Id>> {
 pub struct LifecycleClient {
     config: Arc<FiniteConfig>,
     client: Client,
+    imported: Option<EvidenceBundle>,
 }
 
 #[derive(Clone, Debug)]
@@ -148,7 +157,16 @@ impl LifecycleClient {
             .timeout(Duration::from_millis(config.request_timeout_ms.get()))
             .build()
             .map_err(|_| Error::Invalid("HTTPS client"))?;
-        Ok(Self { config, client })
+        let imported = config
+            .imported_bundle
+            .as_ref()
+            .map(|bundle| bundle.read(&config.manifest))
+            .transpose()?;
+        Ok(Self {
+            config,
+            client,
+            imported,
+        })
     }
 
     fn endpoint(&self, replica_ref: &Id) -> Result<&super::config::ReplicaEndpoint> {
@@ -187,7 +205,10 @@ impl LifecycleClient {
             .imported_bundle
             .as_ref()
             .ok_or(Error::Invalid("authorized case input unavailable"))?;
-        let bundle = imported.read(context.manifest)?;
+        let bundle = self
+            .imported
+            .as_ref()
+            .ok_or(Error::Invalid("authorized case input unavailable"))?;
         if &bundle.manifest_sha256 != context.evidence.manifest_sha256() {
             return Err(Error::Invalid("case manifest digest"));
         }
@@ -263,11 +284,7 @@ impl LifecycleClient {
         let endpoint = self.endpoint(replica_ref)?;
         let prefix = match kind {
             ReceiptKind::SandboxCommand => "/api/v1/sandbox-commands/",
-            ReceiptKind::AgentCreation => {
-                return Err(Error::Invalid(
-                    "creation operation requires exact retained response witness",
-                ))
-            }
+            ReceiptKind::AgentCreation => "/api/v1/agent-lifecycle/",
             ReceiptKind::ResponseCommand => "/api/v2/commands/",
         };
         let url = path(&endpoint.origin, &format!("{prefix}{operation_ref}"));

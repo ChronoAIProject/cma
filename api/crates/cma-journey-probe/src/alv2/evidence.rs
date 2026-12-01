@@ -103,20 +103,32 @@ fn import_artifact(source: &Path, destination: &Path, artifact: &Artifact) -> Re
     {
         return Err(Error::Invalid("reserved artifact path"));
     }
-    let target = destination.join(&artifact.path);
-    if target.exists() {
-        return verify_artifact(destination, artifact);
-    }
-    let parent = target
+    let mut parent = destination.to_path_buf();
+    let relative = Path::new(&artifact.path);
+    for component in relative
         .parent()
-        .ok_or(Error::Invalid("import artifact path"))?;
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    builder.mode(0o700);
-    builder.create(parent)?;
-    if !parent.canonicalize()?.starts_with(destination) {
-        return Err(Error::Invalid("import destination scope"));
+        .ok_or(Error::Invalid("import artifact path"))?
+        .components()
+    {
+        parent.push(component);
+        match fs::symlink_metadata(&parent) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(Error::Invalid("import destination scope")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mut builder = fs::DirBuilder::new();
+                #[cfg(unix)]
+                builder.mode(0o700);
+                builder.create(&parent)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let target = destination.join(relative);
+    match fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.is_file() => return verify_artifact(destination, artifact),
+        Ok(_) => return Err(Error::Invalid("import destination file type")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     let mut file = create_file(destination, &artifact.path)?;
     file.write_all(&bytes)?;
@@ -353,6 +365,13 @@ impl EvidenceSink {
                 &record.faults.iter().collect::<Vec<_>>(),
                 &record.reconciliation.iter().collect::<Vec<_>>(),
             )?;
+        }
+        let mut artifacts = BTreeMap::new();
+        validation::scan_artifacts(&result.sample, &mut artifacts)?;
+        validation::scan_artifacts(&result.faults, &mut artifacts)?;
+        validation::scan_artifacts(&result.reconciliation, &mut artifacts)?;
+        for artifact in artifacts.values() {
+            verify_artifact(&self.directory, artifact)?;
         }
         let sample = serialized(&result.sample)?;
         let faults = result
