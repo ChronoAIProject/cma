@@ -27,6 +27,80 @@ async fn c3_failed_startup_replays_only_after_confirmed_readback() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_startup_takeover_purges_without_reopening() {
+    use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::worker::fenced_timeout::RollbackCause;
+    use layer2_core::sandbox::AgentStatus;
+    use layer3_adapter::hosted::HostedMutation;
+    use mongodb::bson::{doc, serialize_to_bson, DateTime, Document};
+
+    for phase in ["executing", "fencing_rollback"] {
+        let (fixture, receiver) = scoped_receiver().await;
+        let agent = fixture.harness.admit(phase, Vec::new()).await;
+        let admitted = fixture.lease(&agent.id).await;
+        let expired = DateTime::now().timestamp_millis() - 1_000;
+        let mut fields = doc! {
+            "op_lease.phase": phase,
+            "op_lease.deadline_at_ms": expired,
+            "op_lease.lease_until_ms": expired,
+            "op_lease.owner_member": "expired-fixture-member",
+        };
+        if phase == "fencing_rollback" {
+            fields.insert(
+                "op_rollback_cause",
+                serialize_to_bson(&RollbackCause::Deadline).unwrap(),
+            );
+        }
+        let result = fixture
+            .database
+            .collection::<Document>("agents")
+            .update_one(
+                doc! {"_id": agent.id.as_str(), "op_lease.op_id": &admitted.op_id},
+                doc! {"$set": fields},
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.modified_count, 1);
+        let candidate = fixture.candidate(&agent.id).await;
+        assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+        assert_eq!(
+            fixture.harness.stored(&agent.id).await.status,
+            AgentStatus::Failed
+        );
+        assert_eq!(receiver.count(ReceiverEffect::Open), 0);
+        assert_eq!(receiver.count(ReceiverEffect::Purge), 1);
+        let mutations = receiver.mutations();
+        let [HostedMutation::PurgeSlot(purge)] = mutations.as_slice() else {
+            panic!("expected only the fenced receiver purge for {phase}");
+        };
+        assert_eq!(purge.request.slot.as_str(), agent.id.as_str());
+        assert_eq!(purge.authority_fence, admitted.op_fence + 2);
+        assert_eq!(
+            purge.provenance.as_ref().unwrap().originating_fence,
+            admitted.originating_fence()
+        );
+        assert_eq!(
+            purge.request.rt_op_id,
+            admitted
+                .effect_keys(agent.id.as_str())
+                .supervisor_operation_key("rollback.fence_agent_slot")
+                .as_str()
+        );
+        let row = fixture.row(&agent.id).await;
+        let receipt = row.get_document("startup_failure_receipt").unwrap();
+        assert_eq!(
+            receipt.get("rollback_cause"),
+            Some(&serialize_to_bson(&RollbackCause::Deadline).unwrap())
+        );
+        assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+        assert_eq!(receiver.count(ReceiverEffect::Purge), 1);
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn startup_sign_in_reaches_durable_reads_before_authentication_completes() {
     super::sign_in_tests::exercise_startup_sign_in(false, false, false).await;
 }
