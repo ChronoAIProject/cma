@@ -1,12 +1,12 @@
 use crate::alv2::{
     evidence::{
         digest,
-        source::{ClockCalibration, ObservationScope, SourceRecord},
+        source::{reconcile_claim, ClockCalibration, ObservationScope, SourceRecord},
         tests::{artifact, clock, manifest, stamp},
     },
-    types::{Artifact, Clock, Manifest, Source, Witness},
+    types::{Artifact, Clock, Manifest, Reconcile, Source, Witness},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
 pub(super) const UTC: &str = "2026-01-01T00:00:00Z";
@@ -90,7 +90,24 @@ pub(super) fn bind_source(
     );
 }
 
-fn write_artifact(root: &Path, artifact: &mut Artifact, bytes: &[u8]) {
+pub(super) fn bind_reconciliation(root: &Path, scope: &ObservationScope, record: &mut Reconcile) {
+    let mut claims = BTreeMap::from([(
+        format!("reconcile:{}", record.reconcile_id),
+        reconcile_claim(record),
+    )]);
+    claims.extend(
+        record
+            .facts
+            .iter()
+            .map(|(key, fact)| (format!("fact:{key}"), json!(fact.value))),
+    );
+    bind_source(root, scope, &mut record.witness, claims);
+    for fact in record.facts.values_mut() {
+        fact.witness = record.witness.clone();
+    }
+}
+
+pub(super) fn write_artifact(root: &Path, artifact: &mut Artifact, bytes: &[u8]) {
     let target = root.join(&artifact.path);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
     fs::write(target, bytes).unwrap();

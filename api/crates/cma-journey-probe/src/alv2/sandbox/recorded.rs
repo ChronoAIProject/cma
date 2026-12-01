@@ -315,3 +315,6 @@ fn source_matches(domain: Domain, source: Source) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rollback_tests;

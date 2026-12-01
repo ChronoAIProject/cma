@@ -2,13 +2,15 @@ use super::*;
 use crate::alv2::{
     evidence::{
         digest, sample_for_case,
-        source::{fault_claim, measurement_claim, reconcile_claim, ObservationScope},
+        source::{fault_claim, measurement_claim, ObservationScope},
         tests::{id, ns},
     },
     reconcile::DOMAINS,
     sandbox::{
         definitions,
-        fixtures::{bind_source, manifest_with_source_clocks, witness_for_clock},
+        fixtures::{
+            bind_reconciliation, bind_source, manifest_with_source_clocks, witness_for_clock,
+        },
     },
     types::{
         CaseClass, Coverage, Execution, Fact, FactItem, Fault, FaultKind, FaultPhase, FaultStatus,
@@ -18,23 +20,6 @@ use crate::alv2::{
 };
 use serde_json::json;
 use std::collections::BTreeMap;
-
-fn bind_reconciliation(root: &Path, scope: &ObservationScope, record: &mut Reconcile) {
-    let mut claims = BTreeMap::from([(
-        format!("reconcile:{}", record.reconcile_id),
-        reconcile_claim(record),
-    )]);
-    claims.extend(
-        record
-            .facts
-            .iter()
-            .map(|(key, fact)| (format!("fact:{key}"), json!(fact.value))),
-    );
-    bind_source(root, scope, &mut record.witness, claims);
-    for fact in record.facts.values_mut() {
-        fact.witness = record.witness.clone();
-    }
-}
 
 fn ids(values: &[&str]) -> FactValue {
     FactValue::Array(values.iter().map(|value| FactItem::Id(id(value))).collect())
