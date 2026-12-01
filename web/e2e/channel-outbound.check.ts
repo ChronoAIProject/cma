@@ -103,7 +103,7 @@ for (const width of [390, 1600]) {
           .click();
         await page
           .getByRole('region', { name: 'Delivery map' })
-          .getByRole('button', { name: 'Producer: Telegram (NyxID relay)' })
+          .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
           .click();
         await page
           .getByRole('navigation', { name: 'Configuration sections' })

@@ -20,9 +20,15 @@ export function UsageIdentity({
   const copyLabel = context ? `Copy ${label} for ${context}` : `Copy ${label}`;
   return (
     <div className="usage-identity">
-      <code title={value} tabIndex={0} aria-label={`${label}: ${value}`}>
-        {compactIdentity(value)}
-      </code>
+      <span
+        className="usage-identity__value"
+        role="group"
+        title={value}
+        tabIndex={0}
+        aria-label={`${label}: ${value}`}
+      >
+        <code aria-hidden="true">{compactIdentity(value)}</code>
+      </span>
       <Button
         size="sm"
         icon={<IconCopyOutline16 />}

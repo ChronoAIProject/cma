@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page
       .getByRole('region', { name: 'Delivery map' })
-      .getByRole('button', { name: 'Producer: Telegram (NyxID relay)' })
+      .getByRole('button', { name: 'Producer: Telegram, NyxID relay' })
       .click();
     const navigation = page.getByRole('navigation', { name: 'Configuration sections' });
     await expect(navigation).toBeVisible();

@@ -161,7 +161,7 @@ it.each([
     const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
     fireEvent.click(await sidebar.findByRole('button', { name: new RegExp('^' + channelName) }));
     const map = within(await screen.findByRole('region', { name: 'Delivery map' }));
-    fireEvent.click(await map.findByRole('button', { name: 'Producer: Telegram (NyxID relay)' }));
+    fireEvent.click(await map.findByRole('button', { name: /^Producer: Telegram, NyxID relay,/ }));
     const editor = within(screen.getByRole('dialog'));
     expect(editor.getByLabelText('Chats IDs 1')).toHaveValue(firstGroup);
     expect(editor.getByLabelText('Chats IDs 2')).toHaveValue(secondGroup);
