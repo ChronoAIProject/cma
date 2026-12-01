@@ -254,7 +254,10 @@ fn background_checkpoint_bare_nonblocking_flag_cannot_bypass_live_proof() {
     let current = active();
     let checkpoint = checkpoint(1, NOW);
     let mut next = current.clone();
-    next.lifecycle.checkpoints.publish(checkpoint.clone()).unwrap();
+    next.lifecycle
+        .checkpoints
+        .publish(checkpoint.clone())
+        .unwrap();
     next.revision += 1;
     next.updated_at = NOW.into();
     next.validate().unwrap();
