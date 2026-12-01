@@ -2,19 +2,43 @@ use super::*;
 use crate::sandbox::event::AgentPreparationStage;
 use crate::sandbox::store::{
     plan_agent_repeated_failure, validate_agent_repeated_failure, AgentRepeatedFailure,
-    AgentWorkMutation, SandboxStoreError,
+    AgentWorkMutation, SandboxStore, SandboxStoreError, WorkspaceStore,
 };
 use crate::sandbox::{Agent, AgentLogEntry, TypedFailure};
 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use std::time::{Duration, SystemTime};
 
+async fn admit_retry_agent(key: &str) -> (super::super::InMemorySandboxStore, Agent) {
+    let store = ready_store(1).await;
+    let mut request = admission(key);
+    let workspace = store
+        .get_workspace(&request.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut sandbox = store
+        .get_sandbox(&workspace.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let revision = sandbox.revision;
+    super::super::startup_commands::bind_fixture_runtime(&mut sandbox);
+    sandbox.revision += 1;
+    store.save_sandbox(revision, sandbox).await.unwrap();
+    request.event_at = crate::rfc3339_at(SystemTime::now());
+    let creation = created(store.admit_agent(request).await.unwrap());
+    (store, creation.agent)
+}
+
 async fn claim(
     store: &super::super::InMemorySandboxStore,
     agent: &Agent,
     now: SystemTime,
 ) -> (Agent, ActiveOpLease) {
-    let claim = claim_startup(store, agent, "worker", now).await.unwrap();
+    let claim = claim_startup(store, agent, "worker", now)
+        .await
+        .expect("eligible numbered Startup operation");
     assert_eq!(claim.lease.op_kind, MajorOpKind::StartAgent);
     assert_eq!(claim.lease.owner_member, "worker");
     assert_eq!(claim.agent.operation_lease(), Some(&claim.lease));
@@ -99,9 +123,8 @@ async fn retained_failure(
 
 #[tokio::test]
 async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
-    let store = ready_store(1).await;
-    let creation = created(store.admit_agent(admission("repeat")).await.unwrap());
-    let (current, lease, marker, now) = retained_failure(&store, &creation.agent).await;
+    let (store, agent) = admit_retry_agent("repeat").await;
+    let (current, lease, marker, now) = retained_failure(&store, &agent).await;
     let retry = repeat(&current, &marker, &lease, now);
     let history = store.agent_log(&current.id, 0, 10).await.unwrap();
     let persisted = store.get_agent(&current.id).await.unwrap().unwrap();
@@ -228,9 +251,8 @@ async fn repeated_failure_preserves_history_and_fences_every_metadata_change() {
 
 #[tokio::test]
 async fn repeated_failure_requires_same_stage_class_and_exact_snapshot_tail() {
-    let store = ready_store(1).await;
-    let creation = created(store.admit_agent(admission("repeat-marker")).await.unwrap());
-    let (current, lease, marker, now) = retained_failure(&store, &creation.agent).await;
+    let (store, agent) = admit_retry_agent("repeat-marker").await;
+    let (current, lease, marker, now) = retained_failure(&store, &agent).await;
     let retry = repeat(&current, &marker, &lease, now);
     let at = crate::rfc3339_at(now);
     let due = crate::rfc3339_at(now + Duration::from_secs(1));
