@@ -171,7 +171,7 @@ fn parked_update_blocks_unreleased_superseded_home_and_allows_truly_disjoint_poo
 
     // Valid persisted settled shape: released=true, cleaned=true, consistent
     // final NativePoolCleanup receipt matching Claim identity (passes
-    // `Sandbox::validate()`) clears the hold on pool B.
+    // `Sandbox::validate()`). The unresolved image rollback still holds pool B.
     let native_b = sandbox.lifecycle.superseded_homes[0]
         .home
         .native_pool
@@ -183,6 +183,22 @@ fn parked_update_blocks_unreleased_superseded_home_and_allows_truly_disjoint_poo
         members: vec![],
     });
     sandbox.validate().unwrap();
+    assert!(matches!(
+        owned_home(&sandbox, &pool_b, &current_image).unwrap(),
+        Owned::Blocked
+    ));
+
+    // Model the Paused publication after verified rollback finality, keeping
+    // the failed update request and original retained runtime and lease.
+    let rollback = sandbox.in_flight_operation().unwrap().clone();
+    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+    sandbox
+        .transition(SandboxStatus::Paused, "2026-11-29T00:02:00Z".into(), None)
+        .unwrap();
+    sandbox.validate().unwrap();
+    assert_eq!(sandbox.operation_lease(), Some(&rollback));
+    assert!(sandbox.in_flight_operation().is_none());
+    assert!(sandbox.runtime_update_request().unwrap().failure.is_some());
     assert!(matches!(
         owned_home(&sandbox, &pool_b, &current_image).unwrap(),
         Owned::Unrelated
