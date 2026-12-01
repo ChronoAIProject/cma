@@ -4,8 +4,8 @@ use super::{
     runtime_tests::{client, request},
 };
 use crate::{
-    hosted::{AgentSandboxBackend, HostedAgentOpenSettings, HostedBackend, HostedControlTransport},
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+    hosted::{AgentSandboxBackend, HostedBackend, HostedControlTransport},
+    wire::{RequestFrame, ResponseFrame},
     *,
 };
 use std::sync::{Arc, Mutex};
@@ -32,14 +32,11 @@ impl HostedControlTransport for Transport {
     async fn exchange(&self, _: &RuntimeHandle, _: RequestFrame) -> Result<ResponseFrame> {
         panic!("no control before assignment");
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        _: &crate::hosted::HostedMutation,
+    ) -> crate::Result<crate::hosted::HostedMutationReceipt> {
         panic!("no Agent admission in provider test");
     }
     async fn retire(&self, _: &RuntimeHandle) -> Result<()> {
