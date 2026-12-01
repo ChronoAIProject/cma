@@ -113,14 +113,6 @@ pub(super) fn validate_agent_delta(
         | PublicationKind::Retry
         | PublicationKind::WorkspaceBound
         | PublicationKind::Advance => unchanged,
-        PublicationKind::Ready => {
-            current.failure == next.failure
-                && next.ready_at.as_deref() == Some(&mutation.appended_at)
-                && current.stopped_at == next.stopped_at
-                && current.requested_stop_reason == next.requested_stop_reason
-                && current.stop_reason == next.stop_reason
-                && current.deleted_at == next.deleted_at
-        }
         PublicationKind::StartupFailure => {
             current.failure.is_none()
                 && next.failure.is_some()
