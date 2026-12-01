@@ -6,7 +6,10 @@ use crate::alv2::{
     },
     reconcile::DOMAINS,
     sandbox::definitions,
-    types::{CaseClass, Execution, Int, Measure, MeasureUnit, Witness},
+    types::{
+        CaseClass, Coverage, Execution, Fact, FactItem, Int, Measure, MeasureUnit, Reconcile,
+        ReconcileStatus, Subject, Witness,
+    },
 };
 use std::{collections::BTreeMap, fs};
 

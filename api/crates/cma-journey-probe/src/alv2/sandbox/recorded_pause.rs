@@ -1,16 +1,14 @@
 use super::{
-    require, validate_recorded, Case, Evaluation, Finding, Home, Observation, Operation, Pause,
-    SandboxState, TimeWindow,
+    recorded::Records, require, validate_recorded, Case, Evaluation, Finding, Home, Observation,
+    Operation, Pause, SandboxState, TimeWindow,
 };
 use crate::alv2::{
-    evidence::{sample_latency, verify_artifact, Error},
-    reconcile,
+    evidence::sample_latency,
     types::{
-        Coverage, Domain, Event, Fact, FactItem, FactValue, Id, Int, Manifest, OperationResult,
-        Reconcile, ReconcileStatus, Source, Stage, Subject, SubjectRole, Verdict,
+        Domain, Event, FactValue, Id, Int, Manifest, OperationResult, Source, Stage, SubjectRole,
     },
 };
-use std::{collections::BTreeSet, io::ErrorKind, path::Path, time::Duration};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 
 /// Reconstruct Pause from source-scoped reconciliation, verified artifacts and event stamps.
 pub fn validate_imported_pause(
@@ -273,90 +271,6 @@ fn project<'a>(
         admitted_at,
         e2e,
     })
-}
-
-struct Records<'a> {
-    root: &'a Path,
-    result: &'a OperationResult,
-}
-
-impl<'a> Records<'a> {
-    fn witness(&self, artifact: &crate::alv2::types::Artifact) -> Evaluation {
-        verify_artifact(self.root, artifact).map_err(|error| match error {
-            Error::Io(ErrorKind::NotFound) => Finding::Blocked("pause_source_artifact"),
-            _ => Finding::Failed("pause_source_artifact"),
-        })
-    }
-
-    fn get(
-        &self,
-        subject: &Subject,
-        domain: Domain,
-        stage: Stage,
-    ) -> Result<&'a Reconcile, Finding> {
-        let mut matching = self.result.reconciliation.iter().filter(|record| {
-            record.subject_ref == subject.subject_ref
-                && record.authority == domain
-                && record.stage == stage
-        });
-        let record = matching
-            .next()
-            .ok_or(Finding::Blocked("pause_source_record"))?;
-        require(matching.next().is_none(), "pause_duplicate_source_record")?;
-        if record.coverage != Coverage::Complete || record.status != ReconcileStatus::Observed {
-            return Err(Finding::Blocked("pause_source_record"));
-        }
-        self.witness(&record.witness.artifact)?;
-        Ok(record)
-    }
-
-    fn fact(&self, record: &'a Reconcile, key: &'static str) -> Result<&'a Fact, Finding> {
-        let fact = record.facts.get(key).ok_or(Finding::Blocked(key))?;
-        self.witness(&fact.witness.artifact)?;
-        Ok(fact)
-    }
-
-    fn id(&self, record: &'a Reconcile, key: &'static str) -> Result<&'a str, Finding> {
-        match &self.fact(record, key)?.value {
-            FactValue::Id(id) => Ok(id.as_str()),
-            _ => Err(Finding::Failed(key)),
-        }
-    }
-
-    fn ids(&self, record: &'a Reconcile, key: &'static str) -> Result<BTreeSet<&'a str>, Finding> {
-        let FactValue::Array(items) = &self.fact(record, key)?.value else {
-            return Err(Finding::Failed(key));
-        };
-        let mut ids = BTreeSet::new();
-        for item in items {
-            match item {
-                FactItem::Id(id) if ids.insert(Id::as_str(id)) => {}
-                _ => return Err(Finding::Failed(key)),
-            }
-        }
-        Ok(ids)
-    }
-
-    fn count(&self, record: &'a Reconcile, key: &'static str) -> Result<u64, Finding> {
-        match self.fact(record, key)?.value {
-            FactValue::Int(value) => u64::try_from(value.get()).map_err(|_| Finding::Failed(key)),
-            _ => Err(Finding::Failed(key)),
-        }
-    }
-
-    fn unchanged(&self, subject: &Subject, domain: Domain, keys: &[&'static str]) -> Evaluation {
-        let before = self.get(subject, domain, Stage::Before)?;
-        let settled = self.get(subject, domain, Stage::Settled)?;
-        for key in keys {
-            self.fact(before, key)?;
-            self.fact(settled, key)?;
-        }
-        match reconcile::retained(before, settled, keys) {
-            Verdict::Pass => Ok(()),
-            Verdict::Blocked => Err(Finding::Blocked("pause_external_inventory")),
-            Verdict::Fail => Err(Finding::Failed("pause_external_inventory")),
-        }
-    }
 }
 
 #[cfg(test)]

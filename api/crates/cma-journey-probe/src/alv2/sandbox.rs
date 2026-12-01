@@ -1,11 +1,13 @@
 //! Sandbox qualification catalog and predicates over scoped, independently sourced observations.
 
 mod catalog;
+mod recorded;
 mod recorded_pause;
 mod retirement;
 mod transitions;
 
 pub use catalog::{cases, definitions, Case, Operation};
+pub use recorded::{validate_imported_retirement_times, validate_imported_rollback};
 pub use recorded_pause::validate_imported_pause;
 pub use retirement::*;
 pub use transitions::*;
