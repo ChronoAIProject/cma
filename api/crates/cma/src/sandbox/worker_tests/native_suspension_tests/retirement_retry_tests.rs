@@ -242,6 +242,37 @@ async fn assert_unqualified_retirement_readback(
         .unwrap();
 }
 
+pub(super) fn confirmed_home(
+    sandbox_id: &SandboxId,
+    reference: &str,
+) -> Box<layer2_core::sandbox::SandboxHome> {
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
+
+    let mut home = SandboxHome::reserve(
+        sandbox_id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 1,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.request.scope =
+        Some(HomeVolumeScope::from_authority("fixture-store", &["fixture-scope"]).unwrap());
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: reference.into(),
+        storage_generation: "fixture-generation".into(),
+    })
+    .unwrap();
+    Box::new(home)
+}
+
 pub(super) async fn exercise_distinct_home_finality() {
     use crate::sandbox::native_retire::{
         RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
@@ -251,36 +282,11 @@ pub(super) async fn exercise_distinct_home_finality() {
     };
     use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxSupersededHome};
     use layer2_core::sandbox_shard_id;
-    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 
     use mongodb::bson::{doc, Document};
     let (database, store) = mongo().await;
     let mut sandbox = Fixture::new().await.harness.create().await;
-    let make_home = |reference: &str| {
-        let mut home = SandboxHome::reserve(
-            &sandbox.id,
-            HomeVolumePolicy {
-                mode: Default::default(),
-                storage_class: "fixture-storage".into(),
-                capacity_gib: 1,
-                template_name: "fixture-template".into(),
-                template_generation: "fixture-generation".into(),
-            },
-        )
-        .unwrap();
-        home.request.scope =
-            Some(HomeVolumeScope::from_authority("fixture-store", &["fixture-scope"]).unwrap());
-        home.bind(HomeVolumeReceipt {
-            native_authority: None,
-            volume_id: home.request.volume_id.clone(),
-            request_sha256: home.request.computed_sha256(),
-            storage_reference: reference.into(),
-            storage_generation: "fixture-generation".into(),
-        })
-        .unwrap();
-        Box::new(home)
-    };
-    let old = make_home("fixture-superseded");
+    let old = confirmed_home(&sandbox.id, "fixture-superseded");
     let policy = doc! {"mode": "native_vct_full_home_v2", "storage_class": "fixture-storage", "capacity_gib": 1};
     let reservation: layer3_adapter::agent_sandbox::NativePoolClaimRequest =
         mongodb::bson::deserialize_from_document(doc! {

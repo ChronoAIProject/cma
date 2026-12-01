@@ -71,7 +71,7 @@ pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::
 
 #[cfg(test)]
 mod b5_mongo_contracts {
-    use super::super::retirement_retry_tests::mongo;
+    use super::super::retirement_retry_tests::{confirmed_home, mongo};
     use super::*;
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::store::MongoSandboxStore;
@@ -102,8 +102,27 @@ mod b5_mongo_contracts {
         use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
 
         let (database, store) = mongo().await;
-        let parent = Fixture::new().await.harness.create().await;
+        let mut parent = Fixture::new().await.harness.create().await;
+        parent.lifecycle.home = Some(confirmed_home(&parent.id, "fixture-rollback-home"));
         store.create_sandbox(parent.clone()).await.unwrap();
+        let predecessor = ActiveOpLease::successor(
+            None,
+            "fixture-provision".into(),
+            MajorOpKind::ProvisionSandbox,
+            MEMBER.into(),
+            NOW - 1,
+        )
+        .unwrap();
+        database
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! { "_id": parent.id.as_str() },
+                doc! { "$set": {
+                    "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap(),
+                }},
+            )
+            .await
+            .unwrap();
         database
             .collection::<Document>("sandbox_credential_issuance")
             .insert_one(doc! {
@@ -154,19 +173,39 @@ mod b5_mongo_contracts {
         else {
             panic!("expected a fresh retirement seal");
         };
+        assert_eq!(receipt.op_fence, predecessor.op_fence + 1);
         let committed = retirement_snapshot(&database, &parent).await;
         assert!(committed.parent.get_bool("owner_slot_released").unwrap());
+        let original_release = committed
+            .parent
+            .get_document("owner_slot_release_origin")
+            .unwrap();
+        let fence = i64::try_from(receipt.op_fence).unwrap();
+        assert_eq!(original_release.get_str("op_id").unwrap(), receipt.op_id);
+        assert_eq!(original_release.get_i64("op_fence").unwrap(), fence);
         assert_eq!(
             committed.quota.as_ref().unwrap().get_i64("fence").unwrap(),
             1
         );
-        assert_eq!(committed.debts.len(), 1);
-        let debt = &committed.debts[0];
-        assert_eq!(debt.get_str("op_id").unwrap(), receipt.op_id);
-        assert_eq!(
-            debt.get_i64("op_fence").unwrap(),
-            i64::try_from(receipt.op_fence).unwrap()
-        );
+        assert_eq!(committed.debts.len(), 2);
+        let keys = DeterministicKeyTree::new(parent.id.as_str(), &receipt.op_id, receipt.op_fence);
+        for kind in [
+            CompensationDebtKind::CredentialRevoke,
+            CompensationDebtKind::HomeStorageRelease,
+        ] {
+            let debt = committed
+                .debts
+                .iter()
+                .find(|debt| debt.get_str("kind").unwrap() == kind.as_str())
+                .unwrap();
+            assert_eq!(debt.get_str("op_id").unwrap(), receipt.op_id);
+            assert_eq!(debt.get_i64("op_fence").unwrap(), fence);
+            assert_eq!(debt.get_str("status").unwrap(), "pending");
+            assert_eq!(
+                debt.get_str("debt_key").unwrap(),
+                keys.compensation_debt_key(kind).as_str()
+            );
+        }
         assert_eq!(
             store.seal_retirement(&request).await.unwrap(),
             RetirementOutcome::Replayed(receipt)
