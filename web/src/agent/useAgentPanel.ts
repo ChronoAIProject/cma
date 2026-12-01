@@ -1,7 +1,12 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { focusable } from '../ui/plate';
 import type { AgentPanel } from './AgentSidePanel';
 
-export function useAgentPanel(viewerId: string, agentId: string | undefined) {
+export function useAgentPanel(
+  viewerId: string,
+  agentId: string | undefined,
+  conversation?: RefObject<HTMLElement | null>,
+) {
   const scope = JSON.stringify([viewerId, agentId]);
   const [selection, setSelection] = useState<{
     scope: string;
@@ -13,6 +18,7 @@ export function useAgentPanel(viewerId: string, agentId: string | undefined) {
   });
   if (selection.scope !== scope) setSelection({ scope, panel: undefined });
   const panel = selection.scope === scope ? selection.panel : undefined;
+  const returnComputerFocus = useRef<string | undefined>(undefined);
   const computerExpanded = selection.scope === scope && selection.expanded === true;
   const setPanel = useCallback(
     (panel: AgentPanel, expected?: AgentPanel) =>
@@ -46,9 +52,29 @@ export function useAgentPanel(viewerId: string, agentId: string | undefined) {
       ),
     [scope],
   );
+  const closePanel = () => {
+    if (panel !== undefined && panel !== 'details') returnComputerFocus.current = scope;
+    setPanel(undefined);
+  };
+  useEffect(() => {
+    const closingScope = returnComputerFocus.current;
+    returnComputerFocus.current = undefined;
+    if (closingScope !== scope || panel !== undefined) return;
+    const main = conversation?.current;
+    if (!main || main.closest('[hidden], [inert]')) return;
+    // Wait for the compact drawer to release the conversation from inert.
+    const toolbar = main.querySelector<HTMLElement>('.agent-toolbar');
+    const controls = toolbar ? focusable(toolbar) : [];
+    const opener = controls.find(
+      (element) => element.getAttribute('aria-controls') === 'agent-files-panel',
+    );
+    const more = controls.find((element) => element.getAttribute('aria-haspopup') === 'menu');
+    const target = opener ?? more ?? main;
+    target.focus();
+  }, [scope, panel, conversation]);
   const dismissDetails = () => {
     if (computerExpanded) setComputerExpanded(false);
-    else setPanel(undefined);
+    else closePanel();
   };
   return {
     panel,
@@ -56,6 +82,7 @@ export function useAgentPanel(viewerId: string, agentId: string | undefined) {
     setComputerOpen,
     computerExpanded,
     setComputerExpanded,
+    closePanel,
     dismissDetails,
     detailsOpen: panel === 'details',
     setDetailsOpen: (open: boolean) => setPanel(open ? 'details' : undefined),
