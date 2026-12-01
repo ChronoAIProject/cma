@@ -308,7 +308,7 @@ async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
     assert_eq!(wake_rx.try_recv().unwrap(), claimed.id);
 }
 
-pub(super) async fn ready_commit_reply_loss() {
+pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     use super::first_message_contention_tests::scoped_startup::Fixture;
     use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
     use mongodb::bson::{doc, Document};
@@ -433,6 +433,15 @@ pub(super) async fn ready_commit_reply_loss() {
         .await
         .unwrap()
         .unwrap();
+    if recover_attachment {
+        super::first_message_cases::recover_startup_attachment(
+            &mut fixture,
+            &ready,
+            &authority,
+            &command_id,
+        )
+        .await;
+    }
     for holder in [
         "original-first-command-worker",
         "replacement-first-command-worker",

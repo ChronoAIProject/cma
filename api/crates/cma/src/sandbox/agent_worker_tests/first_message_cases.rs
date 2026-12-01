@@ -7,6 +7,7 @@ use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
     AgentSlot, ConversationChannel, ConversationInput, PromptIdentity, RuntimeObservation,
 };
+use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug)]
 pub(super) struct ReceivedPrompt {
@@ -20,6 +21,7 @@ pub(super) struct ReceivedPrompt {
 pub(super) struct StartupPromptReceiver {
     memory: InMemoryHostedBackend,
     prompts: Arc<Mutex<Vec<ReceivedPrompt>>>,
+    lose_prompt_reply: Arc<AtomicBool>,
 }
 
 impl StartupPromptReceiver {
@@ -27,11 +29,16 @@ impl StartupPromptReceiver {
         Self {
             memory,
             prompts: Arc::new(Mutex::new(Vec::new())),
+            lose_prompt_reply: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub(super) fn prompts(&self) -> Vec<ReceivedPrompt> {
         self.prompts.lock().unwrap().clone()
+    }
+
+    pub(super) fn lose_next_prompt_reply(&self) {
+        self.lose_prompt_reply.store(true, Ordering::SeqCst);
     }
 }
 
@@ -84,11 +91,13 @@ impl HostedBackend for StartupPromptReceiver {
             .await?;
         let input = channel.input;
         let prompts = self.prompts.clone();
+        let lose_prompt_reply = self.lose_prompt_reply.clone();
         let slot = slot.clone();
         let conversation = conversation.to_owned();
         channel.input = ConversationInputSender::spawn(1, move |message| {
             let input = input.clone();
             let prompts = prompts.clone();
+            let lose_prompt_reply = lose_prompt_reply.clone();
             let slot = slot.clone();
             let conversation_id = conversation.clone();
             async move {
@@ -100,6 +109,11 @@ impl HostedBackend for StartupPromptReceiver {
                         identity: prompt_id.clone(),
                         content: content.clone(),
                     });
+                    if lose_prompt_reply.swap(false, Ordering::SeqCst) {
+                        return Err(AdapterError::Unavailable(
+                            "fixture lost the native prompt acknowledgement".into(),
+                        ));
+                    }
                     return Ok(());
                 }
                 input.send(message).await
@@ -111,6 +125,45 @@ impl HostedBackend for StartupPromptReceiver {
     async fn teardown(&self, runtime: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.memory.teardown(runtime).await
     }
+}
+
+pub(super) async fn recover_startup_attachment(
+    fixture: &mut super::first_message_contention_tests::scoped_startup::Fixture,
+    ready: &Agent,
+    authority: &layer2_core::agent_ownership::Authority,
+    command_id: &layer2_core::AgentCommandId,
+) {
+    fixture.harness.registry.detach_owner(&authority.token);
+    let original_command = fixture.command(ready).await.unwrap();
+    let release = original_command.get_i64("startup_release_fence").unwrap();
+    let worker = super::sdk_conformance_tests::command_worker_for_startup(
+        &fixture.harness,
+        "waiting-for-retained-attachment",
+    )
+    .await;
+    authority
+        .run(worker.run_one(command_id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(fixture.receiver.prompts().is_empty());
+    assert!(fixture.wake.is_empty());
+    let awaiting_attachment = fixture.command(ready).await.unwrap();
+    assert_eq!(awaiting_attachment.get("_id"), original_command.get("_id"));
+    assert_eq!(
+        awaiting_attachment
+            .get_i64("startup_release_fence")
+            .unwrap(),
+        release
+    );
+    assert_eq!(awaiting_attachment.get_str("status").unwrap(), "queued");
+
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    assert_eq!(fixture.wake.try_recv().unwrap(), ready.id);
+    assert_eq!(fixture.reconcile_connections().await, 0);
+    assert!(fixture.wake.is_empty());
+    assert_eq!(fixture.command(ready).await.unwrap(), awaiting_attachment);
+    fixture.receiver.lose_next_prompt_reply();
 }
 
 #[tokio::test(start_paused = true)]

@@ -170,7 +170,7 @@ pub(super) mod scoped_startup {
     use mongodb::bson::Document;
     use std::collections::BTreeSet;
 
-    const MEMBER: &str = "startup-qualification-worker";
+    const MEMBER: &str = "fixture-member";
 
     struct StartupOnly;
 
@@ -371,6 +371,16 @@ pub(super) mod scoped_startup {
             assert!(commands.count_documents(filter.clone()).await.unwrap() <= 1);
             commands.find_one(filter).await.unwrap()
         }
+
+        pub async fn reconcile_connections(&self) -> usize {
+            let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
+            let scope = placement.work_scope().unwrap();
+            self.harness
+                .worker
+                .reconcile_connections_in(SystemTime::now(), &scope)
+                .await
+                .unwrap()
+        }
     }
 }
 
@@ -465,5 +475,5 @@ async fn c3_first_prompt_commits_with_ready() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn c3f_ready_commit_loss_does_not_resend_first_command() {
-    super::first_message_publication_tests::ready_commit_reply_loss().await;
+    super::first_message_publication_tests::ready_commit_reply_loss(false).await;
 }
