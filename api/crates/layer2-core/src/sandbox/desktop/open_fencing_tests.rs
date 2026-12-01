@@ -1,16 +1,16 @@
 use super::*;
 use crate::sandbox::store::{DesktopSessionRequest, SandboxSessionStore, SandboxStoreError};
 use layer3_adapter::{
+    AdapterError, DesktopConnection as AdapterDesktopConnection, DesktopConnectionHandle,
+    DesktopFrame, RuntimeHandle,
     desktop_ownership::{
         DesktopOpenError, DesktopOwnedRuntime, DesktopOwnership, DesktopOwnershipChallenge,
         DesktopOwnershipControl,
     },
-    AdapterError, DesktopConnection as AdapterDesktopConnection, DesktopConnectionHandle,
-    DesktopFrame, RuntimeHandle,
 };
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 
 #[path = "open_fencing_tests/adapter.rs"]
@@ -262,7 +262,7 @@ async fn setup(
     a.status = AgentStatus::Ready;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.step = AgentWorkStep::None;
+    a.work.settle(a.work.ready_at.clone());
     store.create_agent(a).await.unwrap();
 
     let sessions = Arc::new(SessionTracker::default());

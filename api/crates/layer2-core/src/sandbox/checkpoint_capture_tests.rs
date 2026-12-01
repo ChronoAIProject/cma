@@ -1,3 +1,4 @@
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
 use crate::sandbox::store::{
     checkpoint_capture::validate_checkpoint_capture_work, AgentLogStore, AgentStore,
@@ -14,7 +15,7 @@ pub(super) const HOLDER: &str = "checkpoint-worker";
 #[test]
 fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
     let mut value = active();
-    value.work = SandboxWorkState::new(SandboxWorkStep::WaitForCredentialRotation, EXPIRES.into());
+    value.work = SandboxWorkState::settled(EXPIRES.into());
     let work = value.work.clone();
     value.begin_checkpoint_capture(NOW.into()).unwrap();
     let token = value
@@ -231,8 +232,17 @@ async fn begin_rejects_busy_or_expired_writer_authority_and_blocks_child_claims(
     store.create_sandbox(current.clone()).await.unwrap();
     let mut writer = agent("agt_capture", "capture-conversation", 0);
     writer.revision = 1;
-    writer.work = AgentWorkState::new(AgentWorkStep::OpenConversation, NOW.into());
-    writer.work.claim(HOLDER.into(), NOW, LATER.into()).unwrap();
+    let startup = |at| {
+        ActiveOpLease::successor(
+            None,
+            "capture-startup".into(),
+            MajorOpKind::StartAgent,
+            HOLDER.into(),
+            i64::try_from(crate::seconds_from_rfc3339(at).unwrap()).unwrap() * 1000,
+        )
+        .unwrap()
+    };
+    writer.hydrate_operation_lease(Some(startup(NOW)));
     assert!(validate_checkpoint_capture_work(&current, &[writer.clone()], &[]).is_err());
     store.create_agent(writer.clone()).await.unwrap();
     let mut next = current.clone();
@@ -243,7 +253,7 @@ async fn begin_rejects_busy_or_expired_writer_authority_and_blocks_child_claims(
             .await,
         Err(SandboxStoreError::Conflict)
     );
-    writer.work = AgentWorkState::new(AgentWorkStep::None, NOW.into());
+    writer.work = AgentWorkState::settled(NOW.into());
     writer.conversation.last_seq = 1;
     store
         .append_agent_log(
@@ -264,9 +274,7 @@ async fn begin_rejects_busy_or_expired_writer_authority_and_blocks_child_claims(
         .commit_sandbox_lifecycle(mutation(&current, next))
         .await
         .unwrap();
-    writer
-        .work
-        .schedule(AgentWorkStep::OpenConversation, LATER.into());
+    writer.hydrate_operation_lease(Some(startup(LATER)));
     writer.revision += 1;
     store.save_agent(2, writer.clone()).await.unwrap();
     assert!(store
