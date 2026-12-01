@@ -8,11 +8,9 @@ use super::{
     home_identity, valid_sha256, CapacityRecoveryContext, CapacityRecoveryDisposition,
     CapacityRecoveryPlan,
 };
+pub use crate::sandbox::agent_work::OriginalOpenReceipt;
 use crate::sandbox::store::AgentLogPublicationIdentity;
-use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkLease, AgentWorkReceipt, AgentWorkStep,
-    RuntimeBinding,
-};
+use crate::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkLease, RuntimeBinding};
 use crate::{seconds_from_rfc3339, AgentId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +66,7 @@ pub struct RecoveryTarget {
     pub conversation_generation: u64,
     pub runtime: RuntimeBinding,
     pub home_identity: String,
-    pub original_open: AgentWorkReceipt,
+    pub original_open: OriginalOpenReceipt,
     pub active_turn: Option<u64>,
     /// Hashes original input facts, never copies input content into work rows.
     pub input_sha256: String,
@@ -96,13 +94,7 @@ impl RecoveryTarget {
                 .clone()
                 .ok_or(Error::InvalidEvidence)?,
             home_identity: home_identity(context.sandbox).ok_or(Error::InvalidEvidence)?,
-            original_open: a
-                .work
-                .receipts
-                .iter()
-                .find(|r| r.step == AgentWorkStep::OpenConversation)
-                .cloned()
-                .ok_or(Error::InvalidEvidence)?,
+            original_open: a.work.original_open.clone().ok_or(Error::InvalidEvidence)?,
             active_turn: a.conversation.active_turn,
             input_sha256: input_digest(a)?,
         })
@@ -280,10 +272,10 @@ impl RecoveryWork {
             || self.target.runtime.runtime_version.trim().is_empty()
             || seconds_from_rfc3339(&self.target.runtime.bound_at).is_none()
             || !valid_sha256(&self.target.input_sha256)
-            || self.target.original_open.operation_id
-                != format!("agent:{}:open:v1", self.request.agent_id)
-            || !valid_sha256(&self.target.original_open.request_sha256)
-            || self.target.original_open.step != AgentWorkStep::OpenConversation
+            || !self
+                .target
+                .original_open
+                .matches(&self.request.agent_id, &self.target.conversation_id)
             || seconds_from_rfc3339(&self.target.original_open.completed_at)
                 .is_none_or(|at| Some(at) > seconds_from_rfc3339(&self.request.requested_at))
             || seconds_from_rfc3339(&self.ready_at).is_none()

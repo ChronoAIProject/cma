@@ -5,6 +5,7 @@ use layer2_core::sandbox::{AgentTitle, AgentTitleStore};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::{options::ClientOptions, Client};
+use native_failure_tests::{FaultBackend, OpenFault};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
@@ -40,7 +41,8 @@ struct Trace {
     expire_recovery_publication: Mutex<Option<SystemTime>>,
     repair_after_abort: Mutex<Option<AgentId>>,
     intervention: Mutex<Option<Intervention>>,
-    replace_before_failure: Mutex<Option<(AgentId, layer3_adapter::hosted::InMemoryHostedBackend)>>,
+    replace_before_failure: Mutex<Option<AgentId>>,
+    open_fault: Arc<OpenFault>,
     pending_fault: Mutex<Option<(AgentId, Fault)>>,
     prepared: Mutex<Option<Agent>>,
     bodies: AtomicUsize,
@@ -94,15 +96,10 @@ impl Fixture {
                 }
                 if event.command.get_str("find").ok() == Some("worktrees") {
                     let replacement = callback.replace_before_failure.lock().unwrap().clone();
-                    if let Some((agent, backend)) = replacement {
+                    if let Some(agent) = replacement {
                         tokio::task::block_in_place(|| {
                             tokio::runtime::Handle::current().block_on(async {
-                                let sent = backend.requests().await.iter().any(|(_, request)| {
-                                    matches!(
-                                        request,
-                                        layer3_adapter::wire::RequestFrame::AddWorktree(_)
-                                    )
-                                });
+                                let sent = !callback.open_fault.sends(&agent).is_empty();
                                 if sent
                                     && callback
                                         .replace_before_failure
@@ -186,6 +183,33 @@ impl Fixture {
             trace,
             bootstrap,
         }
+    }
+
+    fn install_open_fault(&mut self) {
+        let h = &mut self.bootstrap.harness;
+        let adapter = CodexAdapter::with_backend(
+            FaultBackend(h.backend.clone(), self.trace.open_fault.clone()),
+            CodexSandboxSpec::default(),
+        );
+        let home = self.bootstrap.ready_parent.lifecycle.home.as_ref().unwrap();
+        let adapter = Arc::new(
+            crate::sandbox::agent_worker_tests::skill_home::with_bound_home(adapter, home),
+        );
+        let mut config = AgentWorkerConfig::new("bootstrap-worker", DEPLOYMENT_ID);
+        config.lease_duration = Duration::from_secs(3);
+        config.retry_delay = Duration::from_secs(30);
+        config.open_timeout = Duration::from_secs(2);
+        h.worker = AgentWorker::new(
+            AgentWorkerDependencies {
+                store: h.store.clone(),
+                adapter,
+                skills: Arc::new(EmptyAgentSkillResolver),
+                registry: h.registry.clone(),
+                updates: h.updates.clone(),
+                operations: AgentOperationService::new(h.store.clone(), h.registry.clone()),
+            },
+            config,
+        );
     }
 
     async fn claim(&self, id: &AgentId) -> (Agent, SystemTime) {
@@ -377,7 +401,8 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
         Fault::CommitAcknowledgement,
         Fault::Exhaustion,
     ] {
-        let fixture = Fixture::new().await;
+        let mut fixture = Fixture::new().await;
+        fixture.install_open_fault();
         let h = &fixture.bootstrap.harness;
         let waiting = fixture.bootstrap.admit(None).await;
         fixture.bootstrap.ready().await;
@@ -388,12 +413,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
             .unwrap());
         let (claimed, now) = fixture.claim(&waiting.id).await;
         assert_eq!(claimed.work.step, AgentWorkStep::AddWorktree);
-        let requests_before = h.backend.requests().await.len();
-        h.backend.fail_next(
-            WireOperation::AddWorktree,
-            "runtime_mutation_outcome_unknown",
-            "synthetic native worktree refusal",
-        );
+        fixture.trace.open_fault.inject(&claimed.id, false);
         if matches!(fault, Fault::KnownAbort) {
             *fixture.trace.intervention.lock().unwrap() = Some(Intervention {
                 agent: claimed.id.clone(),
@@ -427,17 +447,7 @@ async fn failure_publication_uses_one_native_result_after_abort_or_unknown_ack()
                 )
             })
             .count();
-        let requests = h.backend.requests().await;
-        assert_eq!(
-            requests
-                .iter()
-                .skip(requests_before)
-                .filter(|(_, request)| {
-                    matches!(request, layer3_adapter::wire::RequestFrame::AddWorktree(_))
-                })
-                .count(),
-            1
-        );
+        assert_eq!(fixture.trace.open_fault.sends(&claimed.id).len(), 1);
 
         match fault {
             Fault::KnownAbort | Fault::CommitAcknowledgement => {

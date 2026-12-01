@@ -6,7 +6,7 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::{
     SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits, SandboxOrigin,
-    SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxSignInState, SandboxStatus, SandboxWorkState,
 };
 use layer2_core::{SandboxId, SandboxProfileId, ServiceId, SubjectId};
 use std::time::SystemTime;
@@ -59,7 +59,7 @@ pub(super) fn sandbox() -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, stamp.into()),
+        work: SandboxWorkState::settled(stamp.into()),
         limits: SandboxLimits {
             max_workspaces: 1,
             max_agents_per_workspace: 1,
