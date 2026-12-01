@@ -63,7 +63,9 @@ pub(in crate::store) async fn for_claim(
     consumed.remove("retry");
     consumed.insert("probe_spent", true);
     consumed.insert("retry_claimed", true);
-    consumed.insert("id", uuid::Uuid::new_v4().to_string());
+    let generation = next_observation_generation(Some(marker))?;
+    consumed.insert("id", observation_id(claimed, row, generation)?);
+    consumed.insert("generation", generation);
     consumed.insert("ready_at", claimed.work.ready_at.clone());
     consumed.insert(
         "fence",
