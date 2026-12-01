@@ -76,6 +76,7 @@ mod b3_mongo_contracts {
         suspended_generation: std::sync::Mutex<Option<u64>>,
         failed_reopen_slot: Option<AgentId>,
         reopen_runtime: Option<layer3_adapter::RuntimeStatus>,
+        expected_resume_image: Option<String>,
     }
 
     #[async_trait::async_trait]
@@ -194,6 +195,29 @@ mod b3_mongo_contracts {
             }
             *self.suspended_generation.lock().unwrap() = Some(request.generation);
             Ok(())
+        }
+
+        async fn resume_runtime_with_permit(
+            &self,
+            previous: &layer3_adapter::RuntimeAdoptionRequest,
+            successor: &layer3_adapter::RuntimeProvisionRequest,
+            permit: &layer3_adapter::RuntimeTransitionPermit,
+        ) -> layer3_adapter::Result<RuntimeHandle> {
+            let expected = self
+                .expected_resume_image
+                .as_deref()
+                .expect("fixture resumes");
+            assert_eq!(previous.spec.runtime_image.as_deref(), Some(expected));
+            assert_eq!(successor.spec.runtime_image.as_deref(), Some(expected));
+            assert_eq!(successor.spec.home_volume, previous.spec.home_volume);
+            assert!(successor.generation > previous.generation);
+            assert_eq!(
+                permit.action,
+                layer3_adapter::RuntimeTransitionAction::Resume
+            );
+            assert_eq!(permit.generation, previous.generation);
+            assert_eq!(permit.runtime, previous.handle);
+            Ok(previous.handle.clone())
         }
 
         async fn verify_suspended_runtime(
@@ -916,7 +940,6 @@ mod b3_mongo_contracts {
             .unwrap()
             .unwrap();
         let source = reviving.retained_runtime_binding().unwrap();
-        let handle = RuntimeHandle::new(source.runtime_id.clone());
         let runtime = RuntimeIdentity {
             sandbox_id: reviving.id.to_string(),
             generation: ctx.runtime_generation,
@@ -985,11 +1008,24 @@ mod b3_mongo_contracts {
         let adapter = Arc::new(RetainedRuntimeObservation {
             failed_reopen_slot: Some(bad.clone()),
             reopen_runtime: Some(observed.clone()),
+            expected_resume_image: Some(source.runtime_version.clone()),
             ..Default::default()
         });
         let worker = retained_worker(store.clone(), adapter).await;
+        let (handle, resumed) = worker
+            .resume_retained_sandbox(
+                &store,
+                &ctx,
+                &reviving,
+                &source.runtime_version,
+                ctx.runtime_generation,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed, observed);
         let result = worker
-            .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &observed, batch)
+            .dispatch_retained_reopen(&store, &ctx, &reviving, &handle, &resumed, batch)
             .await
             .unwrap()
             .publish(&store, &ctx, now_ms, &at)
