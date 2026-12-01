@@ -136,8 +136,29 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
-        self.admit_inner(context, credential, source, submission, None)
+        self.admit_inner(context, credential, source, submission, None, None)
             .await
+    }
+
+    /// Admit with a caller's captured Sandbox operation fence. Every retry
+    /// uses the original observation, including an observed absence of a lease.
+    pub async fn admit_at_sandbox_fence(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+        expected_fence: Option<u64>,
+    ) -> Result<CommandStatusView, CommandAdmissionError> {
+        self.admit_inner(
+            context,
+            credential,
+            source,
+            submission,
+            None,
+            expected_fence,
+        )
+        .await
     }
 
     /// Fence an interface's independent input-policy observation at reservation.
@@ -155,6 +176,7 @@ impl AgentCommandService {
             source,
             submission,
             Some(binding_revision),
+            None,
         )
         .await
     }
@@ -166,6 +188,7 @@ impl AgentCommandService {
         source: CommandSubmissionSource,
         submission: CommandSubmission,
         binding_policy: Option<Option<u64>>,
+        sandbox_fence: Option<u64>,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
         let (mut authorized, mut request) = self
             .prepare(context, credential, source, submission.clone())
@@ -233,8 +256,11 @@ impl AgentCommandService {
                         &authorized,
                         &target,
                         request,
-                        requires_funding,
-                        may_refresh,
+                        super::admission_model_credit::ReservationPolicy {
+                            requires_funding,
+                            may_refresh,
+                            sandbox_fence,
+                        },
                         &mut deferred_refusal,
                     )
                     .await?;
