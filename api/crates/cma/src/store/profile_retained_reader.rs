@@ -81,7 +81,7 @@ pub(super) fn hydrate(document: &Document) -> Result<Option<Document>, ProfileSt
             cpu_millis: 0,
             memory_mib: 0,
             runtime_image: None,
-            nyxid_services: vec![],
+            service_scopes: vec![],
             agent_provider: AgentProvider::default(),
             model_access: ModelAccess::ChronoaiManaged,
             max_workspaces: 0,

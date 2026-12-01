@@ -1,5 +1,23 @@
 use super::*;
-use crate::sandbox::agent_worker_tests::ledger_hold_tests as hold;
+use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
+use layer3_adapter::hosted::HostedMutation;
+
+async fn retained_fixture() -> (Client, String, Harness<MongoSandboxStore>) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("ledger hold coverage requires a disposable MongoDB replica set");
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_worker_ledger_hold_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let mut h =
+        Harness::with_store_services_home(store, Arc::new(EmptyAgentSkillResolver), 1, None, true)
+            .await;
+    h.now = SystemTime::now();
+    (client, name, h)
+}
+
+fn ledger_hold() -> AdapterError {
+    AdapterError::RuntimeLedgerHold("synthetic receiver ledger hold".into())
+}
 use layer2_core::sandbox::store::{
     plan_agent_runtime_ledger_hold_retry, AgentMessageCheckpoint, SandboxStoreError,
 };
@@ -9,17 +27,18 @@ use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateOutcome};
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_takeover() {
     for (step, op, next) in hold::CASES {
-        let (client, name, h) = fixture().await;
+        let (client, name, mut h) = retained_fixture().await;
         let initial = hold::prepare(&h, step).await;
         fill_history(&client, &name, &h, &initial.id).await;
         let parent = h.store.get_sandbox(&initial.sandbox_id).await.unwrap();
         let mut previous = h.stored(&initial.id).await;
         let mut at = hold::due(&previous).max(SystemTime::now());
-        let start = h.backend.requests().await.len();
+        let receiver = hold::observe_receiver(&mut h).await;
+        let mut last_fence = previous.work.next_fence;
         for (attempt, delay) in [30, 60, 120, 240, 300].into_iter().enumerate() {
             let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
             let worker = hold::worker(&h, store, &format!("replacement-{attempt}"));
-            hold::refuse(&h, op);
+            receiver.refuse(op, ledger_hold());
             assert!(worker.run_one(&initial.id, at).await.unwrap(), "{step:?}");
             let held = h.stored(&initial.id).await;
             if attempt > 0
@@ -35,6 +54,8 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
             assert_eq!(held.work.step, step);
             assert_eq!(held.status, initial.status);
             assert_eq!(held.work.attempts, attempt as u32 + 1);
+            assert!(held.work.next_fence > last_fence);
+            last_fence = held.work.next_fence;
             assert_eq!(
                 held.conversation.last_seq, 10_001,
                 "hold diagnostics must stay bounded"
@@ -56,16 +77,26 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
             at = hold::due(&held);
             previous = held;
         }
-        let requests = h.backend.requests().await;
-        let identities: Vec<_> = requests[start..]
-            .iter()
-            .filter(|(_, request)| request.operation() == op)
-            .map(|(_, request)| hold::request_identity(request))
-            .collect();
-        assert_eq!(identities.len(), 5);
-        for pair in identities.windows(2) {
-            assert!(pair[0].0 < pair[1].0);
-            assert_eq!((&pair[0].1, &pair[0].2), (&pair[1].1, &pair[1].2));
+        assert_eq!(receiver.count(op), 5);
+        if op != ReceiverEffect::Attach {
+            let identities: Vec<_> = receiver
+                .mutations()
+                .iter()
+                .filter(|request| {
+                    matches!(
+                        (op, request),
+                        (ReceiverEffect::Open, HostedMutation::OpenComplete(_))
+                            | (ReceiverEffect::Stop, HostedMutation::Stop(_))
+                            | (ReceiverEffect::Purge, HostedMutation::PurgeSlot(_))
+                    )
+                })
+                .map(hold::request_identity)
+                .collect();
+            assert_eq!(identities.len(), 5);
+            for pair in identities.windows(2) {
+                assert!(pair[0].0 < pair[1].0);
+                assert_eq!((&pair[0].1, &pair[0].2), (&pair[1].1, &pair[1].2));
+            }
         }
         // Existing cleanup reserves still allow actual successful effects.
         // Full normal history remains a separate limit for startup/reconnect.
@@ -92,7 +123,7 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt() {
-    let (client, name, h) = fixture().await;
+    let (client, name, mut h) = retained_fixture().await;
     let initial = hold::prepare(&h, AgentWorkStep::PublishConnection).await;
     let current = fill_history(&client, &name, &h, &initial.id).await;
     let mut assembly = serde_json::to_value(AgentMessageAssembly::default()).unwrap();
@@ -122,10 +153,11 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
         .commit_agent_message_update(current.clone(), None, checkpoint.clone(), None)
         .await
         .unwrap();
+    let receiver = hold::observe_receiver(&mut h).await;
     let mut at = SystemTime::now();
     for attempt in 0..3 {
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-        hold::refuse(&h, WireOperation::OpenAgent);
+        receiver.refuse(ReceiverEffect::Attach, ledger_hold());
         assert!(
             hold::worker(&h, store.clone(), &format!("reconnect-{attempt}"))
                 .run_one(&initial.id, at)
@@ -150,6 +182,7 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
         assert_eq!(actual.after_seq, held.conversation.last_seq);
         at = hold::due(&held);
     }
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 3);
     client.database(&name).drop().await.unwrap();
 }
 

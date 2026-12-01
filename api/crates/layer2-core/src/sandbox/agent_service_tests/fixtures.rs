@@ -250,7 +250,7 @@ fn sandbox(status: SandboxStatus, limit: u8) -> Sandbox {
                 runtime_image: None,
                 cpu_millis: 1_000,
                 memory_mib: 2_048,
-                nyxid_services: vec![],
+                service_scopes: vec![],
                 agent_provider: AgentProvider::default(),
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: 1,

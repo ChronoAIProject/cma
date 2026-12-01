@@ -34,6 +34,7 @@ impl InMemoryHostedBackend {
             request,
             boot_id: format!("{id:032x}"),
             installation_ready: false,
+            prepared_install: None,
             bootstrap_operation: None,
             credential_delivered: false,
             credential: None,

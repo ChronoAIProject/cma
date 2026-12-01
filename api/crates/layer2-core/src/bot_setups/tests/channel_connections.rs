@@ -19,7 +19,7 @@ async fn connection_registration_is_durable_and_notification_stops_before_consen
             .get_version_num(),
         4
     );
-    assert_eq!(request.source_event_ref, "cmaeg1.ev.fixture");
+    assert_eq!(request.source_event_ref, "channel-event-fixture");
     assert_eq!(pending.step, SetupStep::ExternalBot);
     assert!(pending
         .connection_url

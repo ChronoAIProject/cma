@@ -153,7 +153,7 @@ impl<S: FixtureStore> Harness<S> {
         if let Some(mut services) = services {
             services.sort();
             sandbox.credential.reaches = services.clone();
-            sandbox.profile.content.nyxid_services = services;
+            sandbox.profile.content.service_scopes = services;
             sandbox.profile.digest =
                 layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
         }
