@@ -21,6 +21,7 @@ use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
 pub(in crate::store) mod atomic_retire;
+pub(in crate::store) mod atomic_update;
 mod channel_reuse;
 mod command_revival;
 mod commit;
