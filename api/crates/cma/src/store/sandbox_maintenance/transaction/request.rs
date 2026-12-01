@@ -9,7 +9,7 @@ use layer2_core::sandbox::{
     Sandbox,
 };
 use layer2_core::DeterministicKeyTree;
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::{
@@ -179,11 +179,12 @@ pub(super) struct Admission {
 }
 
 impl Admission {
-    pub(super) async fn observe(
+    pub(super) fn observe(
         store: &MongoSandboxStore,
         row: &Document,
         sandbox: &Sandbox,
         request: &MaintenanceRequest,
+        at_ms: Option<i64>,
     ) -> Result<Self, SandboxStoreError> {
         let (scope, key) = match request {
             MaintenanceRequest::Inactivity(_) => {
@@ -220,10 +221,9 @@ impl Admission {
             scope,
             &format!("{}:{}:{key}", sandbox.id.as_str(), sandbox.revision),
         );
-        let at_ms = store
-            .sandbox_phases(sandbox.status.as_str())
-            .server_time_ms()
-            .await?;
+        let at_ms = at_ms.ok_or(SandboxStoreError::InvalidTransaction(
+            "maintenance admission clock is missing",
+        ))?;
         Ok(Self {
             member,
             epoch,
@@ -255,4 +255,53 @@ impl Admission {
         )
         .ok_or(SandboxStoreError::Conflict)
     }
+}
+
+pub(super) async fn publish_retained_abort(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    current: &Sandbox,
+    row: &Document,
+    next: &Sandbox,
+    mut predicate: Document,
+) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, ApplyError> {
+    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, GuardedWriteError};
+    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
+    let lease = current.in_flight_operation().ok_or_else(conflict)?;
+    let lease_bson = row.get_document("op_lease").map_err(|_| conflict())?;
+    let epoch = match row.get("owner_epoch") {
+        Some(value @ Bson::Int64(epoch)) if *epoch > 0 => value,
+        Some(value @ Bson::Int32(epoch)) if *epoch > 0 => value,
+        _ => return Err(conflict()),
+    };
+    // The dispatching worker writes its permit on this row before provider I/O.
+    predicate.extend(doc! {
+        "owner": current.owner.as_str(),
+        "op_runtime_transition_permit": { "$exists": false },
+        "op_revive_dispatch": { "$exists": false },
+        "$expr": { "$and": [
+            { "$eq": ["$op_lease", { "$literal": lease_bson }] },
+            { "$eq": ["$owner_epoch", { "$literal": epoch }] },
+        ] },
+    });
+    let mut fields =
+        crate::store::sandboxes::sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+    fields.remove("op_lease");
+    fields.insert("pending_followup_update", Bson::Null);
+    transition_with_fence_where(
+        &store.sandboxes,
+        session,
+        current.id.as_str(),
+        lease.op_fence,
+        current.status.as_str(),
+        crate::store::work_schema::query(predicate),
+        doc! { "$set": fields },
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+        GuardedWriteError::Invalid(message) => {
+            ApplyError::Domain(SandboxStoreError::Corrupt(message))
+        }
+    })
 }

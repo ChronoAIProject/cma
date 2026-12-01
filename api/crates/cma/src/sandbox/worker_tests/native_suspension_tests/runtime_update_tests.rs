@@ -8,6 +8,34 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 mod reopen_refusal;
 pub(crate) use reopen_refusal::exercise_runtime_update_reopen_http;
 
+#[path = "runtime_update_reopen_release_race.rs"]
+mod release_race;
+#[path = "runtime_update_worker_tests.rs"]
+mod worker_fixture;
+
+mod b4_mongo_contracts {
+    use super::worker_fixture;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn runtime_update_worker_reopens_original_conversation_on_same_pvc_after_lost_ack() {
+        worker_fixture::run(false, false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn managed_desktop_update_reopens_original_conversation_on_same_pvc_after_lost_ack() {
+        worker_fixture::run(true, false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn runtime_update_rejects_a_moved_cursor_and_fences_terminal_refusal_after_release_promotion(
+    ) {
+        worker_fixture::run(false, true).await;
+    }
+}
+
 const TARGET: &str = "registry.example/runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 async fn active() -> (Fixture, Sandbox, SystemTime) {

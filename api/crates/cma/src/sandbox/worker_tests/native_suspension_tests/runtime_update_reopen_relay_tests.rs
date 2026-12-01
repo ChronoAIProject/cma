@@ -15,9 +15,7 @@ use layer3_adapter::{
     RuntimeHandle,
 };
 
-#[path = "runtime_update_reopen_release_race.rs"]
-mod release_race;
-use release_race::ReleaseRace;
+use super::super::release_race::{self, ReleaseRace};
 
 // The store test entry point still calls this helper. Runtime update now uses
 // one retained supervisor batch and publishes only under current custody.

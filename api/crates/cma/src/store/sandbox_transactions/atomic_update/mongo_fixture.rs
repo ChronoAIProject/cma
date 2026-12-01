@@ -1,4 +1,4 @@
-use super::{ActiveImageUpdate, PausedImageUpdate};
+use super::PausedImageUpdate;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
     RollbackCause, TimeoutPersistence,
@@ -86,6 +86,11 @@ impl MongoSandboxStore {
         revive: &OperationContext,
     ) -> OperationContext {
         use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+        let admitted_at_ms = self
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .unwrap();
         let mut session = self.client.start_session().await.unwrap();
         let scope = TransactionScope::start(&mut session).await.unwrap();
         let (session, rotating, lease) = self
@@ -94,6 +99,7 @@ impl MongoSandboxStore {
                 expected,
                 &revive.lease.owner_member,
                 revive.owner_epoch,
+                admitted_at_ms,
             )
             .await
             .unwrap_or_else(|error| match error {
@@ -126,6 +132,11 @@ impl MongoSandboxStore {
         let paused = self
             .seed_retained_paused_sandbox("sbx-b4-paused-intent")
             .await;
+        let admitted_at_ms = self
+            .sandbox_phases("paused")
+            .server_time_ms()
+            .await
+            .unwrap();
         let mut session = self.client.start_session().await.unwrap();
         start_transaction(&mut session).await.unwrap();
         let at = layer2_core::now_rfc3339();
@@ -139,7 +150,9 @@ impl MongoSandboxStore {
                     target_image: image,
                     owner_member: "fixture-owner",
                     owner_epoch: 1,
+                    admitted_at_ms,
                     at: &at,
+                    evidence: None,
                 },
             )
             .await
@@ -291,6 +304,16 @@ impl MongoSandboxStore {
         &self,
         ctx: &OperationContext,
     ) -> OperationContext {
+        self.reassign_image_update_fixture(ctx, "fixture-successor", ctx.owner_epoch + 1)
+            .await
+    }
+
+    pub(crate) async fn reassign_image_update_fixture(
+        &self,
+        ctx: &OperationContext,
+        member: &str,
+        epoch: u64,
+    ) -> OperationContext {
         let phases = self.sandbox_phases("rotating");
         let expired = phases.server_time_ms().await.unwrap() - 1;
         let mut incumbent = ctx.clone();
@@ -309,7 +332,7 @@ impl MongoSandboxStore {
         assert_eq!(result.matched_count, 1);
         incumbent.lease.lease_until_ms = expired;
         let successor = match phases
-            .claim_expired_operation(&incumbent, "fixture-successor", incumbent.owner_epoch + 1)
+            .claim_expired_operation(&incumbent, member, epoch)
             .await
             .unwrap()
         {
@@ -362,6 +385,7 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         assert_eq!(result.matched_count, 1);
+        agent.hydrate_operation_lease(Some(ctx.lease.clone()));
         agent
     }
 
@@ -369,59 +393,8 @@ impl MongoSandboxStore {
         &self,
         image: &str,
     ) -> (Sandbox, OperationContext) {
-        let sandbox = Self::retained_pause_fixture_sandbox();
-        self.create_sandbox(sandbox.clone()).await.unwrap();
-        let updated = self
-            .sandboxes
-            .update_one(
-                doc! {"_id": sandbox.id.as_str()},
-                doc! {"$set": {"owner_epoch": 1_i64}},
-            )
+        self.seed_worker_image_update_fixture(image, false, "fixture-owner")
             .await
-            .unwrap();
-        assert_eq!(updated.matched_count, 1);
-        let at_ms = self
-            .sandbox_phases("active")
-            .server_time_ms()
-            .await
-            .unwrap();
-        let at =
-            super::rfc3339_from_millis(at_ms).unwrap_or_else(|_| panic!("invalid fixture time"));
-        let mut session = self.client.start_session().await.unwrap();
-        start_transaction(&mut session).await.unwrap();
-        let (_, lease, _) = self
-            .stage_active_image_update(
-                &mut session,
-                &sandbox,
-                ActiveImageUpdate {
-                    request_id: "fixture-update-parent",
-                    operation_id: "fixture-update-target",
-                    target_image: image,
-                    owner_member: "fixture-owner",
-                    owner_epoch: 1,
-                    admitted_at_ms: at_ms,
-                    at: &at,
-                },
-            )
-            .await
-            .unwrap_or_else(|error| match error {
-                super::ApplyError::Domain(error) => panic!("{error}"),
-                super::ApplyError::Driver(error) => panic!("{error}"),
-            });
-        assert!(matches!(
-            commit_transaction(&mut session).await,
-            CommitOutcome::Committed
-        ));
-        let ctx = self
-            .read_admitted_sandbox_operation(
-                &sandbox.id,
-                layer2_core::sandbox_shard_id(sandbox.id.as_str()),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(ctx.lease, lease);
-        (sandbox, ctx)
     }
 
     pub(crate) async fn expire_image_update_anchor_fixture(&self, ctx: &OperationContext) -> i64 {

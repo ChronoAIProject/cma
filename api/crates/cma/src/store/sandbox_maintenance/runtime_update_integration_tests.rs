@@ -111,6 +111,7 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
                     owner_epoch: 1,
                     admitted_at_ms: now_ms,
                     at: &at,
+                    evidence: None,
                 },
             )
             .await;
@@ -222,6 +223,7 @@ async fn runtime_update_mongo_fence_conflicts_with_a_turn_after_idle_snapshot() 
         owner_epoch: 1,
         admitted_at_ms: now_ms,
         at: &at,
+        evidence: None,
     };
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
@@ -416,6 +418,7 @@ async fn runtime_update_mongo_preserves_deleted_turn_output_and_removed_worktree
                 owner_epoch: 1,
                 admitted_at_ms: now_ms,
                 at: &at,
+                evidence: None,
             },
         )
         .await
