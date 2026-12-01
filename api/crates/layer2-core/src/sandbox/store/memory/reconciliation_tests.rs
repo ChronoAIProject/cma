@@ -329,10 +329,16 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
         .await
         .unwrap();
     let mut current = store.get_sandbox(&original.id).await.unwrap().unwrap();
-    current.runtime = original.runtime;
-    current.runtime.as_mut().unwrap().provision_generation = Some(6);
-    current.lifecycle.runtime_generation_high_water = 6;
     let lease = current.in_flight_operation().unwrap().clone();
+    let generation = current
+        .reserve_lifecycle_runtime_generation(6, &lease.owner_member, lease.op_fence, NOW.into())
+        .unwrap();
+    let binding = crate::sandbox::RuntimeBinding {
+        provision_generation: Some(generation),
+        boot_id: Some("b".repeat(32)),
+        bound_at: NOW.into(),
+        ..original.runtime.unwrap()
+    };
     store
         .lock()
         .sandboxes
@@ -345,7 +351,7 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
         .unwrap();
     reopened.conversation.last_seq += 2;
     let mut next = current.clone();
-    next.complete_lifecycle_conversation_reopen(&lease.owner_member, lease.op_fence, NOW.into())
+    next.publish_same_image_revival(&lease, binding, NOW.into())
         .unwrap();
     let mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&current),
@@ -366,11 +372,18 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
         }],
         agent_scope: SandboxLifecycleAgentScope::AllLive,
         appended_at: NOW.into(),
-        events: vec![SandboxEventKind::AgentStatusChanged {
-            agent_id: live.id.clone(),
-            from: AgentStatus::Paused,
-            to: AgentStatus::Ready,
-        }],
+        events: vec![
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Reviving,
+                to: SandboxStatus::Active,
+            },
+            SandboxEventKind::Revived,
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: live.id.clone(),
+                from: AgentStatus::Paused,
+                to: AgentStatus::Ready,
+            },
+        ],
     };
     let mut forged = mutation.clone();
     forged.agents[0].agent.conversation.first_message = None;
