@@ -19,17 +19,7 @@ fn predecessor_release(
     lease: &ActiveOpLease,
     now_ms: i64,
 ) -> Result<Option<Document>, ApplyError> {
-    // The deferred seal must still be able to attribute every possible effect.
-    // Keep authority at the predecessor when its provision or mint can be live.
-    if current.lifecycle.runtime_provision.is_some()
-        || current.operation_lease().is_some_and(|previous| {
-            matches!(
-                previous.op_kind,
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-            ) && (current.in_flight_operation().is_some()
-                || previous.op_fence != previous.originating_fence())
-        })
-    {
+    if current.lifecycle.runtime_provision.is_some() {
         return Err(conflict());
     }
     let origin = crate::store::native_retirement_action::slot_release_origin(
@@ -46,6 +36,46 @@ fn predecessor_release(
         .get_bool("owner_slot_released")
         .unwrap_or(false)
         .then_some(origin))
+}
+
+async fn require_clear_create_effects(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    row: &Document,
+    current: &Sandbox,
+) -> Result<(), ApplyError> {
+    use layer2_core::CompensationDebtKind::CredentialRevoke;
+
+    let Some(create) = current.operation_lease().filter(|lease| {
+        matches!(
+            lease.op_kind,
+            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+        )
+    }) else {
+        return Ok(());
+    };
+    if current.in_flight_operation().is_some()
+        && ["op_create_allocation_dispatch", "op_create_home_dispatch"]
+            .iter()
+            .any(|field| row.get(*field).is_some_and(|value| *value != Bson::Null))
+    {
+        return Err(conflict());
+    }
+    let guard = create
+        .effect_keys(current.id.as_str())
+        .compensation_debt_key(CredentialRevoke);
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    let unresolved = database
+        .collection::<Document>("outbox_debts")
+        .find_one(doc! { "_id": guard, "status": { "$ne": "settled" } })
+        .projection(doc! { "_id": 1 })
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if unresolved.is_some() {
+        return Err(conflict());
+    }
+    Ok(())
 }
 
 fn predicate_revision(sandbox: &Sandbox) -> Result<i64, ApplyError> {
@@ -98,6 +128,7 @@ async fn stage(
     )
     .ok_or_else(conflict)?;
     let release = predecessor_release(&row, &current, &lease, now_ms)?;
+    require_clear_create_effects(store, session, &row, &current).await?;
     let mut next = current.clone();
     next.begin_retirement(requested_at.to_owned(), lease.clone())
         .map_err(|_| conflict())?;

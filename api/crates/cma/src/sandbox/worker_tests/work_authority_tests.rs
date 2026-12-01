@@ -1136,10 +1136,12 @@ mod b1_mongo_contracts {
             .await
             .unwrap();
         let requested_at = "2026-09-05T00:01:00Z";
-        for numbered in [true, false] {
+        for (numbered, taken_over) in [(true, false), (false, false), (true, true)] {
             let mut parent = sandbox();
-            parent.id.0 = format!("sbx_operator_retire_{numbered}");
-            parent.name = format!("operator-retire-{numbered}");
+            parent.id.0 = format!("sbx_operator_retire_{numbered}_{taken_over}");
+            parent.name = format!("operator-retire-{numbered}-{taken_over}");
+            store.create_sandbox(parent.clone()).await.unwrap();
+            let previous_revision = parent.revision;
             parent
                 .transition(
                     SandboxStatus::Failed,
@@ -1151,7 +1153,10 @@ mod b1_mongo_contracts {
                 )
                 .unwrap();
             parent.work.next_fence = 4;
-            store.create_sandbox(parent.clone()).await.unwrap();
+            store
+                .save_sandbox(previous_revision, parent.clone())
+                .await
+                .unwrap();
             let predecessor = ActiveOpLease::successor(
                 None,
                 "failed-create".into(),
@@ -1160,6 +1165,13 @@ mod b1_mongo_contracts {
                 fixture.now_ms - 60_000,
             )
             .unwrap();
+            let predecessor = if taken_over {
+                predecessor
+                    .take_over("replacement".into(), fixture.now_ms - 50_000)
+                    .unwrap()
+            } else {
+                predecessor
+            };
             let encoded = bson::serialize_to_document(&predecessor).unwrap();
             let key = doc! { "_id": parent.id.as_str() };
             let mut fields = doc! { "owner_slot_released": true };
@@ -1212,6 +1224,54 @@ mod b1_mongo_contracts {
                     to: SandboxStatus::Retiring,
                 }
             );
+        }
+        for dispatched in [false, true] {
+            let mut parent = sandbox();
+            parent.id.0 = format!("sbx_operator_retire_provisioning_{dispatched}");
+            parent.name = format!("operator-retire-provisioning-{dispatched}");
+            parent.status = SandboxStatus::Provisioning;
+            parent.runtime = None;
+            let create = ActiveOpLease::successor(
+                None,
+                format!("provisioning-create-{dispatched}"),
+                MajorOpKind::ProvisionSandbox,
+                "creator".into(),
+                fixture.now_ms,
+            )
+            .unwrap();
+            parent.hydrate_operation_lease(Some(create.clone()));
+            store.create_sandbox(parent.clone()).await.unwrap();
+            let key = doc! { "_id": parent.id.as_str() };
+            let mut fields = doc! { "op_lease": bson::serialize_to_document(&create).unwrap() };
+            if dispatched {
+                fields.insert(
+                    "op_create_allocation_dispatch",
+                    doc! { "op_id": &create.op_id, "origin_fence": 1_i64 },
+                );
+            }
+            fixture
+                .rows
+                .update_one(key.clone(), doc! { "$set": fields })
+                .await
+                .unwrap();
+            let expected = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+            assert_eq!(expected.operation_lease(), Some(&create));
+            let before = fixture.rows.find_one(key.clone()).await.unwrap().unwrap();
+            let admission = store
+                .admit_operator_retirement(&expected, requested_at)
+                .await;
+            let events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
+            if dispatched {
+                assert!(matches!(admission, Err(SandboxStoreError::Conflict)));
+                assert_eq!(fixture.rows.find_one(key).await.unwrap().unwrap(), before);
+                assert!(events.is_empty());
+            } else {
+                let retired = admission.unwrap();
+                assert_eq!(retired.status, SandboxStatus::Retiring);
+                assert_eq!(retired.in_flight_operation().unwrap().op_fence, 2);
+                assert_eq!(fresh.get_sandbox(&parent.id).await.unwrap(), Some(retired));
+                assert_eq!(events.len(), 1);
+            }
         }
         fixture.drop_database().await;
     }

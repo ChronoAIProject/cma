@@ -25,7 +25,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
             .sandboxes
             .get(&sandbox.id)
             .ok_or(SandboxStoreError::NotFound)?;
-        if current != sandbox {
+        if current != sandbox || current.lifecycle.runtime_provision.is_some() {
             return Err(SandboxStoreError::Conflict);
         }
         let lease = ActiveOpLease::successor(
@@ -200,4 +200,58 @@ async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
         state.sandbox_events[&parent.id][0].appended_at,
         requested_at
     );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn operator_retirement_preempts_clean_create_and_keeps_reserved_create() {
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use crate::sandbox::SandboxRuntimeProvisionReservation;
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = crate::sandbox::retained_reopen_tests::fixture()
+        .snapshot
+        .retained
+        .sandbox;
+    parent.status = SandboxStatus::Provisioning;
+    parent.failure = None;
+    parent.runtime = None;
+    let previous = ActiveOpLease::successor(
+        None,
+        "fixture-create".into(),
+        MajorOpKind::ProvisionSandbox,
+        "fixture".into(),
+        10_000,
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(previous));
+    let mut reserved = parent.clone();
+    reserved.lifecycle.runtime_provision = Some(SandboxRuntimeProvisionReservation {
+        operation_id: "fixture-create".into(),
+        generation: 1,
+    });
+    store
+        .lock()
+        .sandboxes
+        .insert(parent.id.clone(), reserved.clone());
+    let requested_at = "2026-01-01T00:00:00Z";
+    assert!(matches!(
+        store
+            .admit_operator_retirement(&reserved, requested_at)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    {
+        let mut state = store.lock();
+        assert_eq!(state.sandboxes.get(&parent.id), Some(&reserved));
+        assert!(!state.sandbox_events.contains_key(&parent.id));
+        state.sandboxes.insert(parent.id.clone(), parent.clone());
+    }
+    let retired = store
+        .admit_operator_retirement(&parent, requested_at)
+        .await
+        .unwrap();
+    assert_eq!(retired.status, SandboxStatus::Retiring);
+    assert_eq!(retired.in_flight_operation().unwrap().op_fence, 2);
+    assert_eq!(store.lock().sandbox_events[&parent.id].len(), 1);
 }
