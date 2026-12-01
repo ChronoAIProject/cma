@@ -82,24 +82,17 @@ impl AgentWorker {
             conversation_id: observed.conversation_id.clone(),
             runtime_generation: observed.runtime_generation,
         };
-        if self
-            .dependencies
-            .registry
-            .owned_target_is_recording(&target, &authority.token)
-        {
-            return Ok(false);
-        }
         authority
             .run(async {
                 match self
                     .attach_runtime_witness(store, &authority, &target, &candidate.sandbox_id, None)
                     .await
                 {
-                    Ok(()) => {
+                    Ok(true) => {
                         self.wake_command_scheduler(&target.agent_id);
                         Ok(true)
                     }
-                    Err(SandboxStoreError::Conflict) => Ok(false),
+                    Ok(false) | Err(SandboxStoreError::Conflict) => Ok(false),
                     Err(error) => Err(error),
                 }
             })
