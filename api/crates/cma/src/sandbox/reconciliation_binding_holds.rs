@@ -1,6 +1,6 @@
 //! Process-local scheduling only. Holds add protection; they never grant authority.
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
-use layer3_adapter::RuntimeObservation;
+use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment, RuntimeObservation};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
@@ -24,6 +24,9 @@ struct Hold {
     reason: &'static str,
     ids: BTreeSet<String>,
     handles: BTreeSet<String>,
+    volumes: BTreeSet<String>,
+    storage_generations: BTreeSet<String>,
+    claims: BTreeSet<String>,
     diagnostic: Option<Diagnostic>,
 }
 
@@ -35,7 +38,7 @@ struct Diagnostic {
 }
 
 #[path = "reconciliation_binding_observation.rs"]
-mod observation;
+pub(super) mod observation;
 
 impl Hold {
     fn protect(&mut self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
@@ -49,6 +52,21 @@ impl Hold {
         }
         if let Some(home) = &sandbox.lifecycle.home {
             self.ids.insert(home.request.sandbox_id.clone());
+            self.volumes.insert(home.request.volume_id.clone());
+            if let Some(receipt) = &home.receipt {
+                self.storage_generations
+                    .insert(receipt.storage_generation.clone());
+                if let Some(origin) = &receipt.native_authority {
+                    self.claims.insert(origin.claim.uid.clone());
+                }
+            }
+            if let Some(claim) = home
+                .native_pool
+                .as_ref()
+                .and_then(|pool| pool.claim.as_ref())
+            {
+                self.claims.insert(claim.uid.clone());
+            }
         }
         // A conflicting handle can advertise a different logical owner. Protect
         // its claim/home too, rather than interpreting the mismatch as orphanhood.
@@ -91,6 +109,9 @@ impl BindingHolds {
             reason: "cancelled",
             ids: BTreeSet::new(),
             handles: BTreeSet::new(),
+            volumes: BTreeSet::new(),
+            storage_generations: BTreeSet::new(),
+            claims: BTreeSet::new(),
             diagnostic: self
                 .diagnostics_enabled
                 .load(Ordering::Relaxed)
@@ -155,6 +176,29 @@ impl BindingHolds {
     pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {
         self.holds.lock().unwrap().values().any(|hold| {
             hold.ids.contains(&runtime.sandbox_id) || hold.handles.contains(runtime.handle.as_str())
+        })
+    }
+
+    pub(super) fn protects_home(&self, home: &HomeVolumeAttachment) -> bool {
+        self.holds.lock().unwrap().values().any(|hold| {
+            hold.ids.contains(&home.request.sandbox_id)
+                || hold.volumes.contains(&home.request.volume_id)
+                || hold
+                    .storage_generations
+                    .contains(&home.receipt.storage_generation)
+                || home
+                    .receipt
+                    .native_authority
+                    .as_ref()
+                    .is_some_and(|origin| hold.claims.contains(&origin.claim.uid))
+        })
+    }
+
+    pub(super) fn protects_claim(&self, claim: &NativePoolClaim) -> bool {
+        self.holds.lock().unwrap().values().any(|hold| {
+            hold.ids.contains(&claim.request.home.sandbox_id)
+                || hold.volumes.contains(&claim.request.home.volume_id)
+                || hold.claims.contains(&claim.uid)
         })
     }
 
@@ -229,7 +273,6 @@ impl BindingAttempt<'_> {
         self.complete = true;
     }
 
-    #[cfg(test)]
     pub(super) fn refused(mut self) {
         self.holds.failed(&self.id, "refused");
         self.complete = true;
@@ -237,7 +280,6 @@ impl BindingAttempt<'_> {
 
     /// Retain protection after a transient runtime failure at startup. The
     /// background sweep retries it with fresh reads under the same fences.
-    #[cfg(test)]
     pub(super) fn unavailable(mut self) {
         self.holds.failed(&self.id, "unavailable");
         if let Some(diagnostic) = self

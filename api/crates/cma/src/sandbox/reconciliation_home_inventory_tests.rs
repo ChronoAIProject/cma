@@ -1,127 +1,13 @@
 use super::*;
+use crate::sandbox::reconciliation::homes::{
+    inventory_fixture::{policy, Homes, InventoryFailure},
+    HomeInventory, HomeInventoryStep, OrphanLease, OrphanLeaseCheck,
+};
 use layer3_adapter::{
     codex::{CodexAdapter, CodexSandboxSpec},
-    HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeScope,
-    HomeVolumeStore, InventoryCursor, RoutedHomeVolumes,
+    RoutedHomeVolumes,
 };
 use std::sync::{Arc, Mutex};
-
-#[derive(Clone)]
-struct Homes {
-    scope: HomeVolumeScope,
-    rows: Vec<HomeVolumeAttachment>,
-    calls: Arc<Mutex<Vec<usize>>>,
-    removed: Arc<Mutex<Vec<String>>>,
-    failure: Arc<Mutex<Option<(usize, Failure)>>>,
-}
-
-impl Homes {
-    fn new(route: &str, count: usize) -> Self {
-        let scope = HomeVolumeScope::from_authority("kubernetes-pvc-v1", &[route]).unwrap();
-        let rows = (0..count)
-            .map(|i| {
-                let request = HomeVolumeRequest {
-                    scope: Some(scope.clone()),
-                    volume_id: format!("home-{route}-{i}"),
-                    sandbox_id: format!("sbx_{route}_{i}"),
-                    policy: policy(),
-                };
-                let receipt = HomeVolumeReceipt {
-                    native_authority: None,
-                    volume_id: request.volume_id.clone(),
-                    request_sha256: request.computed_sha256(),
-                    storage_reference: format!("pvc-{route}-{i}"),
-                    storage_generation: format!("uid-{route}-{i}"),
-                };
-                HomeVolumeAttachment { request, receipt }
-            })
-            .collect();
-        Self {
-            scope,
-            rows,
-            calls: Default::default(),
-            removed: Default::default(),
-            failure: Default::default(),
-        }
-    }
-}
-
-fn policy() -> HomeVolumePolicy {
-    HomeVolumePolicy {
-        mode: Default::default(),
-        storage_class: "disk".into(),
-        capacity_gib: 1,
-        template_name: "seed".into(),
-        template_generation: "seed-uid".into(),
-    }
-}
-
-struct Cursor {
-    homes: Homes,
-    index: usize,
-    items: Vec<HomeVolumeAttachment>,
-}
-
-#[async_trait::async_trait]
-impl InventoryCursor<HomeVolumeAttachment> for Cursor {
-    async fn advance(&mut self) -> layer3_adapter::Result<Option<Vec<HomeVolumeAttachment>>> {
-        if self.index == self.homes.rows.len() {
-            return Ok(Some(std::mem::take(&mut self.items)));
-        }
-        self.homes.calls.lock().unwrap().push(self.index);
-        let failure = {
-            let mut failure = self.homes.failure.lock().unwrap();
-            if failure.is_some_and(|(index, _)| index == self.index) {
-                failure.take()
-            } else {
-                None
-            }
-        };
-        match failure.map(|(_, failure)| failure) {
-            Some(Failure::Deadline) => std::future::pending::<()>().await,
-            Some(_) => {
-                return Err(layer3_adapter::AdapterError::Rejected(
-                    "invalid inventory fixture".into(),
-                ))
-            }
-            None => tokio::time::sleep(Duration::from_secs(2)).await,
-        }
-        self.items.push(self.homes.rows[self.index].clone());
-        self.index += 1;
-        Ok(None)
-    }
-}
-
-#[async_trait::async_trait]
-impl HomeVolumeStore for Homes {
-    fn allocation_scope(&self) -> Option<HomeVolumeScope> {
-        Some(self.scope.clone())
-    }
-    fn inventory_cursor(&self) -> Option<Box<dyn InventoryCursor<HomeVolumeAttachment>>> {
-        Some(Box::new(Cursor {
-            homes: self.clone(),
-            index: 0,
-            items: vec![],
-        }))
-    }
-    async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
-        panic!("bounded maintenance must use the incremental provider path")
-    }
-    async fn prepare(&self, _: &HomeVolumeRequest) -> layer3_adapter::Result<HomeVolumeReceipt> {
-        unreachable!()
-    }
-    async fn verify(&self, _: &HomeVolumeAttachment) -> layer3_adapter::Result<()> {
-        unreachable!()
-    }
-    async fn remove(
-        &self,
-        request: &HomeVolumeRequest,
-        _: Option<&HomeVolumeReceipt>,
-    ) -> layer3_adapter::Result<()> {
-        self.removed.lock().unwrap().push(request.volume_id.clone());
-        Ok(())
-    }
-}
 
 async fn reconciler(local: &Homes, native: &Homes) -> (Arc<fixtures::Store>, SandboxReconciler) {
     let (store, mut reconciler) = setup(0, Duration::ZERO).await;
@@ -172,7 +58,7 @@ async fn home_inventory_spans_attempts_and_exposes_only_a_complete_set() {
 
 #[tokio::test(start_paused = true)]
 async fn deadline_or_invalid_item_retains_route_and_item_without_partial_cleanup() {
-    for failure in [Failure::Deadline, Failure::Corrupt] {
+    for failure in [InventoryFailure::Deadline, InventoryFailure::Corrupt] {
         let local = Homes::new("local", 2);
         let native = Homes::new("native", 4);
         *native.failure.lock().unwrap() = Some((2, failure));
@@ -243,4 +129,92 @@ async fn held_binding_keeps_its_home_while_independent_orphan_cleanup_continues(
         1
     );
     assert!(reconciler.binding_holds.contains(held.id.as_str()));
+}
+
+#[tokio::test]
+async fn held_storage_generation_survives_a_conflicting_inventory_alias() {
+    let local = Homes::new("local", 2);
+    let native = Homes::new("native", 0);
+    let (store, reconciler) = reconciler(&local, &native).await;
+    let owned = &local.rows[0];
+    let mut held = sandbox(0);
+    held.id = SandboxId(owned.request.sandbox_id.clone());
+    held.lifecycle.home = Some(Box::new(layer2_core::sandbox::SandboxHome {
+        request: owned.request.clone(),
+        receipt: Some(owned.receipt.clone()),
+        released: false,
+        native_pool: None,
+    }));
+    store.inner.create_sandbox(held.clone()).await.unwrap();
+    reconciler.binding_holds.begin(&held, &[]).unwrap().raced();
+
+    let mut aliased = local.rows[1].clone();
+    aliased.receipt.storage_generation = owned.receipt.storage_generation.clone();
+    assert_ne!(aliased.request.sandbox_id, held.id.as_str());
+    assert_ne!(aliased.request.volume_id, owned.request.volume_id);
+    reconciler.reconcile_home(&aliased).await.unwrap();
+    assert!(local.removed.lock().unwrap().is_empty());
+
+    let orphan = &local.rows[1];
+    reconciler.reconcile_home(orphan).await.unwrap();
+    assert_eq!(
+        *local.removed.lock().unwrap(),
+        [orphan.request.volume_id.clone()]
+    );
+}
+
+struct ConfirmedLeader(Mutex<Option<OrphanLease>>);
+
+#[async_trait::async_trait]
+impl OrphanLeaseCheck for ConfirmedLeader {
+    async fn is_current(&self, lease: &OrphanLease) -> Result<bool, SandboxStoreError> {
+        Ok(self.0.lock().unwrap().as_ref() == Some(lease))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rank_change_discards_incomplete_inventory_before_reclaiming_any_home() {
+    let local = Homes::new("local", 2);
+    let native = Homes::new("native", 1);
+    let (_, reconciler) = reconciler(&local, &native).await;
+    let original = OrphanLease {
+        member_instance_id: "original-manager".into(),
+        placement_revision: 4,
+        fence: 7,
+    };
+    let successor = OrphanLease {
+        member_instance_id: "next-manager".into(),
+        placement_revision: 5,
+        fence: 8,
+    };
+    let authority = ConfirmedLeader(Mutex::new(Some(original.clone())));
+    let mut inventory = HomeInventory::new(original);
+    for _ in 0..2 {
+        assert_eq!(
+            inventory.advance(&reconciler, &authority).await.unwrap(),
+            HomeInventoryStep::Yielded
+        );
+    }
+    assert_eq!(*local.calls.lock().unwrap(), [0]);
+    assert!(local.removed.lock().unwrap().is_empty());
+    *authority.0.lock().unwrap() = Some(successor.clone());
+    assert_eq!(
+        inventory.advance(&reconciler, &authority).await.unwrap(),
+        HomeInventoryStep::AuthorityLost
+    );
+    assert_eq!(*local.calls.lock().unwrap(), [0]);
+    assert!(native.calls.lock().unwrap().is_empty());
+    assert!(local.removed.lock().unwrap().is_empty());
+
+    let mut inventory = HomeInventory::new(successor);
+    for _ in 0..20 {
+        if inventory.advance(&reconciler, &authority).await.unwrap() == HomeInventoryStep::Complete
+        {
+            break;
+        }
+    }
+    assert_eq!(*local.calls.lock().unwrap(), [0, 0, 1]);
+    assert_eq!(*native.calls.lock().unwrap(), [0]);
+    assert_eq!(local.removed.lock().unwrap().len(), 2);
+    assert_eq!(native.removed.lock().unwrap().len(), 1);
 }
