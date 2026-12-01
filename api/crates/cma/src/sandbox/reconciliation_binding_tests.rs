@@ -300,22 +300,10 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
         .unwrap()
         .iter()
         .all(|observed| observed.handle != orphan));
-    let gets_after_sweep2 = store.keys("get");
-    let sweep2_reads = &gets_after_sweep2[before_sweep2..];
-    assert!(sweep2_reads.iter().any(|id| id == "sbx_001"));
     assert_eq!(
-        gets_after_sweep2
-            .iter()
-            .filter(|id| id.as_str() == "sbx_000")
-            .count(),
-        3
-    );
-    assert!(
-        gets_after_sweep2
-            .iter()
-            .filter(|id| id.as_str() == "sbx_001")
-            .count()
-            >= 2
+        &store.keys("get")[before_sweep2..],
+        // Binding reads, orphan runtime custody, then explicit update reads.
+        ["sbx_000", "sbx_001", "sbx_001", "sbx_000", "sbx_001"]
     );
 
     // Sweep 3 only reads the two rows in the explicit-update pass.
