@@ -138,19 +138,25 @@ fn cleanup_capacity_retry_requires_exact_retained_marker_and_refuses_duplicates(
             0 => invalid.agent_id = AgentId("agt_different".into()),
             1 => invalid.seq -= 1,
             2 => {
-                if let AgentLogKind::WorkStepFailed { step, .. } = &mut invalid.kind {
-                    *step = AgentWorkStep::EnsureProcessClosed;
-                }
+                let AgentLogKind::LifecycleCapacityExhausted { failure } = &invalid.kind else {
+                    panic!("expected the capacity diagnostic");
+                };
+                invalid.kind = AgentLogKind::InitialPreparationFailed {
+                    stage: layer2_core::sandbox::AgentPreparationStage::OpenConversation,
+                    failure: failure.clone(),
+                };
             }
             3 => {
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut invalid.kind {
-                    failure.detail.push('!');
-                }
+                let AgentLogKind::LifecycleCapacityExhausted { failure } = &mut invalid.kind else {
+                    panic!("expected the capacity diagnostic");
+                };
+                failure.detail.push('!');
             }
             _ => {
-                if let AgentLogKind::WorkStepFailed { failure, .. } = &mut invalid.kind {
-                    failure.class = "agent_runtime_unavailable".into();
-                }
+                let AgentLogKind::LifecycleCapacityExhausted { failure } = &mut invalid.kind else {
+                    panic!("expected the capacity diagnostic");
+                };
+                failure.class = "agent_runtime_unavailable".into();
             }
         }
         assert_eq!(

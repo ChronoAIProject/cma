@@ -5,7 +5,6 @@ use super::ledger_hold_tests::expire_custody_for_takeover;
 use super::startup_failure_tests::pending_startup_command;
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
-use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::agent_io::{AgentCommandStore as _, AgentResponseStatus};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore as _};
@@ -184,10 +183,7 @@ async fn aborted_prepared_snapshot_keeps_one_open_and_finishes_with_fresh_parent
     );
     assert_original_open(&fixture.scope, &agent, &lease);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert!(harness
-        .registry
-        .resolve(&Harness::<MongoSandboxStore>::target(&ready))
-        .is_some());
+    assert!(harness.registry.resolve(&Harness::target(&ready)).is_some());
     fixture.scope.database.drop().await.unwrap();
 }
 

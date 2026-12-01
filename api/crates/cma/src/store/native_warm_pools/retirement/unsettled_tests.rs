@@ -7,9 +7,8 @@ use super::{
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 use layer2_core::sandbox::{
     SandboxHome, SandboxHomeRestore, SandboxHomeRestoreEvidence, SandboxHomeRestoreEvidenceKind,
-    SandboxLifecycleOperation, SandboxReviveFailureClass, SandboxRuntimeUpdateRequest,
-    SandboxRuntimeUpdateState, SandboxSupersededHome, SandboxWorkLease, SandboxWorkStep,
-    TypedFailure,
+    SandboxReviveFailureClass, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
+    SandboxSupersededHome, TypedFailure,
 };
 use layer3_adapter::{
     agent_sandbox::NativePoolCleanup, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
@@ -101,7 +100,7 @@ fn settled_non_native_and_ephemeral_sandboxes_never_block_native_pool_retirement
             }
             SandboxStatus::Paused => {
                 ephemeral.runtime = None;
-                ephemeral.work.step = SandboxWorkStep::None;
+
                 let checkpoint = layer2_core::sandbox::SandboxCheckpointRef::seal(
                     &layer3_adapter::CheckpointReceipt {
                         epoch: 1,
@@ -117,7 +116,7 @@ fn settled_non_native_and_ephemeral_sandboxes_never_block_native_pool_retirement
             }
             SandboxStatus::Failed => {
                 ephemeral.runtime = None;
-                ephemeral.work.step = SandboxWorkStep::None;
+
                 ephemeral.failure = Some(
                     SandboxReviveFailureClass::ProvisioningFailed.typed_failure("failed early"),
                 );
@@ -127,7 +126,7 @@ fn settled_non_native_and_ephemeral_sandboxes_never_block_native_pool_retirement
             }
             SandboxStatus::Retired => {
                 ephemeral.runtime = None;
-                ephemeral.work.step = SandboxWorkStep::None;
+
                 ephemeral.retired_at = Some("2026-11-29T00:00:00Z".into());
             }
             _ => unreachable!(),
@@ -153,32 +152,19 @@ fn settled_non_native_and_ephemeral_sandboxes_never_block_native_pool_retirement
     ));
 
     // Unsafe non-native cases MUST remain blocked fail-closed:
-    // 1. Provisioning / Installing (could still be selecting a native pool).
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
-        let mut in_flight = active_sandbox("in-flight");
-        in_flight.status = status;
-        in_flight.runtime = None;
-        assert!(matches!(
-            owned_home(&in_flight, &target, &image).unwrap(),
-            Owned::Blocked
-        ));
-    }
+    // 1. Provisioning can still select a native pool.
+    let mut in_flight = active_sandbox("in-flight");
+    in_flight.status = SandboxStatus::Provisioning;
+    in_flight.runtime = None;
+    assert!(matches!(
+        owned_home(&in_flight, &target, &image).unwrap(),
+        Owned::Blocked
+    ));
 
     // 2. Reviving ephemeral Sandbox (restore.rs can allocate a native home).
     let mut reviving = active_sandbox("reviving-ephemeral");
     reviving.status = SandboxStatus::Reviving;
     reviving.runtime.as_mut().unwrap().runtime_version = old_image.clone();
-    reviving.lifecycle.operation = Some(SandboxLifecycleOperation::Pause {
-        authority: layer2_core::sandbox::SandboxLifecycleAuthority {
-            operation_id: "op-1".into(),
-            generation: 1,
-            requested_at: "2026-11-29T00:00:00Z".into(),
-            writer_resume_token: None,
-            writer_resume_generation: 0,
-        },
-        phase: layer2_core::sandbox::SandboxPausePhase::TeardownRuntime,
-        checkpoint_epoch: None,
-    });
     assert!(matches!(
         owned_home(&reviving, &target, &image).unwrap(),
         Owned::Blocked
@@ -241,7 +227,6 @@ fn retiring_sandbox_exempted_only_when_native_cleaned_and_runtime_absent() {
     sandbox.status = SandboxStatus::Retiring;
     sandbox.runtime = None;
     sandbox.lifecycle.suspended_runtime = None;
-    sandbox.lifecycle.operation = None;
     {
         let native = sandbox
             .lifecycle
@@ -330,9 +315,8 @@ fn parked_failed_runtime_update_unblocks_other_target_pool_while_protecting_own_
     let pool_p2 = other_pool_target(&pool_p1, 'c');
 
     // Sandbox lives on P1 and has a parked failed runtime update targeting P2's image.
-    sandbox.status = SandboxStatus::Rotating;
-    sandbox.work.step = SandboxWorkStep::None;
-    sandbox.work.lease = None;
+    sandbox.status = SandboxStatus::Active;
+
     sandbox.lifecycle.runtime_update = Some(runtime_update_state(
         pool_p2.plan.spec.image.uri.clone(),
         Some(sample_failure()),
@@ -379,21 +363,17 @@ fn parked_failed_runtime_update_unblocks_other_target_pool_while_protecting_own_
     assert_eq!(diag.deferral_subreason, "other_pool_reference");
     assert!(diag.has_runtime_update);
 
-    // A failed runtime update that still has a scheduled work step or active lease
-    // is NOT parked and MUST keep P2 blocked fail-closed.
+    // Numbered runtime transitions still retain the target pool while
+    // execution or rollback is in progress.
     let mut still_scheduled = sandbox.clone();
-    still_scheduled.work.step = SandboxWorkStep::RunLifecycleOperation;
+    still_scheduled.status = SandboxStatus::Rotating;
     assert!(matches!(
         owned_home(&still_scheduled, &pool_p2, &current_image).unwrap(),
         Owned::Blocked
     ));
 
     let mut still_leased = sandbox;
-    still_leased.work.lease = Some(SandboxWorkLease {
-        holder: "worker-1".into(),
-        fence: 1,
-        expires_at: "2026-11-29T00:05:00Z".into(),
-    });
+    still_leased.status = SandboxStatus::Reviving;
     assert!(matches!(
         owned_home(&still_leased, &pool_p2, &current_image).unwrap(),
         Owned::Blocked

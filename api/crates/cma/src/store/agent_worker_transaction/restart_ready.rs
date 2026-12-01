@@ -122,6 +122,7 @@ impl MongoSandboxStore {
         at: &str,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
+        use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use cma_am_mongo_primitives::guarded::{
@@ -130,6 +131,7 @@ impl MongoSandboxStore {
         use layer2_core::sandbox::{
             lifecycle::{MajorOpKind, OpExecPhase},
             store::AgentRestartAcceptance,
+            SandboxEventKind,
         };
 
         let DurableAgentControlReceipt::Restart {
@@ -321,6 +323,22 @@ impl MongoSandboxStore {
             return Ok(outcome);
         }
 
+        append_in_transaction(
+            self,
+            &mut tx,
+            &agent.sandbox_id,
+            at.into(),
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: agent.id.clone(),
+                from: AgentStatus::Restarting,
+                to: AgentStatus::Ready,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            TransactionEventError::Domain(error) => error,
+            TransactionEventError::Driver(error) => fail(error),
+        })?;
         match commit_transaction(&mut tx).await {
             CommitOutcome::Committed => Ok(TransitionOutcome::Applied),
             CommitOutcome::Unknown(_) => {

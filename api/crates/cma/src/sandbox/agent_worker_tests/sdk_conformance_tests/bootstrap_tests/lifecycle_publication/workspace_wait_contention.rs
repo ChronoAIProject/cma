@@ -33,7 +33,12 @@ async fn workspace_wait_exhausted_abort_releases_the_claim_with_unchanged_parent
         panic!("workspace wait did not release its claim after {transaction_bodies} transactions: {result:?}, released={released}");
     }
     assert!(transaction_bodies >= 6);
-    assert_eq!(deferred.work.step, AgentWorkStep::WaitForWorkspace);
+    assert_eq!(deferred.status, AgentStatus::Starting);
+    assert_eq!(
+        deferred.operation_lease().map(|lease| lease.op_kind),
+        Some(MajorOpKind::StartAgent)
+    );
+    assert!(deferred.has_no_runtime_effects());
     assert_eq!(deferred.conversation, claimed.conversation);
     assert_eq!(h.backend.requests().await.len(), requests_before);
     assert_eq!(
