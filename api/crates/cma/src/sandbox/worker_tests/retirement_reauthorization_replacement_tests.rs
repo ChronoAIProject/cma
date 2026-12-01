@@ -21,6 +21,7 @@ async fn retirement_reauthorization_replaces_an_admission_after_the_owner_callba
             before_callback
                 .work
                 .retirement_credential_recovery
+                .as_ref()
                 .unwrap()
                 .admitted,
             Some(admitted)
@@ -49,10 +50,17 @@ async fn retirement_reauthorization_replaces_an_admission_after_the_owner_callba
         };
         assert!(peer.run_one(id, due).await.unwrap());
         let readmitted = h.stored(id).await;
-        let recovery = readmitted.work.retirement_credential_recovery.unwrap();
+        let recovery = readmitted
+            .work
+            .retirement_credential_recovery
+            .as_ref()
+            .unwrap();
         assert_eq!(recovery.admitted, Some(replacement));
         assert!(!recovery.authorization_updated);
-        assert_eq!(readmitted.work.step, before_callback.work.step);
+        let previous = before_callback
+            .in_flight_operation()
+            .expect("admitted retirement lease");
+        assert_eq!(readmitted.in_flight_operation(), Some(previous));
         assert_eq!(readmitted.work.ready_at, before_callback.work.ready_at);
         assert!(readmitted.revision > before_callback.revision);
         assert!(readmitted.work.lease.is_none());
