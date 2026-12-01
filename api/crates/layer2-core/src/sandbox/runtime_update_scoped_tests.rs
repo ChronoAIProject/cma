@@ -68,9 +68,12 @@ fn reopen() -> Sandbox {
 }
 
 fn park(value: &mut Sandbox) {
-    let fence = value.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = value
+        .in_flight_operation()
+        .expect("scoped image rotation has an admitted operation lease")
+        .clone();
     value
-        .park_failed_runtime_update(failure("terminal_validation"), HOLDER, fence, NOW.into())
+        .park_failed_runtime_update(failure("terminal_validation"), &lease, NOW.into())
         .unwrap();
     value.validate().unwrap();
 }

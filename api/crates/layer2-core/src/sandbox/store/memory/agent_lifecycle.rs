@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{
     apply_agent_sign_in, validate_agent_cleanup_capacity_log_with_retry,
     validate_agent_work_mutation_with_sandbox, AgentAdmission, AgentConnectionRecoveryCandidate,
@@ -10,6 +10,37 @@ use crate::sandbox::store::{
 use crate::sandbox::{AgentStatus, WorkspaceStatus};
 
 pub(super) mod startup;
+
+fn due_control<'a>(agent: &'a Agent, now: &str, now_ms: i64) -> Option<&'a ActiveOpLease> {
+    agent.operation_lease().filter(|lease| {
+        matches!(
+            (agent.status, lease.op_kind),
+            (AgentStatus::Stopping, MajorOpKind::StopAgent)
+                | (AgentStatus::Restarting, MajorOpKind::RestartAgent)
+                | (AgentStatus::Deleting, MajorOpKind::DeleteAgent)
+        ) && lease.op_fence == agent.operation_fence()
+            && lease.op_fence > 0
+            && agent.work.ready_at.as_str() <= now
+            && if lease.owner_member == "unclaimed" {
+                lease.phase == OpExecPhase::Executing && lease.originating_fence() == lease.op_fence
+            } else {
+                lease.lease_until_ms <= now_ms
+            }
+    })
+}
+
+fn due_skill(agent: &Agent, now: &str) -> bool {
+    agent.status == AgentStatus::Ready
+        && agent.requested_stop_reason.is_none()
+        && agent.work.skill_is_due(now)
+}
+
+fn work_time_ms(now: &str) -> Result<i64, SandboxStoreError> {
+    crate::seconds_from_rfc3339(now)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or_else(|| SandboxStoreError::InvalidTransaction("invalid Agent work time".into()))
+}
 
 pub(super) fn verify_startup_replay(
     state: &State,
@@ -133,12 +164,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let mut candidates: Vec<_> = state
             .agents
             .values()
-            .filter(|agent| {
-                agent.status == AgentStatus::Ready
-                    && agent.requested_stop_reason.is_none()
-                    && !receiver_holds.contains(&agent.id)
-                    && agent.work.skill_is_due(&now)
-            })
+            .filter(|agent| !receiver_holds.contains(&agent.id) && due_skill(agent, &now))
             .filter_map(|agent| {
                 let candidate = ScopedCandidate {
                     id: agent.id.clone(),
@@ -184,11 +210,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let Some(current) = state.agents.get(&candidate.id) else {
             return Ok(None);
         };
-        if current.sandbox_id != candidate.sandbox_id
-            || current.status != AgentStatus::Ready
-            || current.requested_stop_reason.is_some()
-            || !current.work.skill_is_due(&now)
-        {
+        if current.sandbox_id != candidate.sandbox_id || !due_skill(current, &now) {
             return Ok(None);
         }
         let mut claimed = current.clone();
@@ -318,32 +340,16 @@ impl AgentWorkerStore for InMemorySandboxStore {
         if limit == 0 || limit > MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
+        let now_ms = work_time_ms(now)?;
         let state = self.lock();
         let mut ids: Vec<_> = state
             .agents
             .values()
             .filter(|agent| {
-                !(agent.status == AgentStatus::Starting
-                    && state.agent_startup.contains_key(&agent.id))
-                    && agent.work.is_due(now)
+                due_control(agent, now, now_ms).is_some()
+                    || (!filter.receiver_holds.contains(&agent.id) && due_skill(agent, now))
             })
             .filter(|agent| filter.startup.includes(agent))
-            .filter(|agent| {
-                let waits_for_receiver = match agent.status {
-                    AgentStatus::Starting => agent.requested_stop_reason.is_none(),
-                    AgentStatus::Ready => {
-                        agent.requested_stop_reason.is_none()
-                            && (agent.work.pending_skill().is_some()
-                                || agent
-                                    .conversation
-                                    .first_message
-                                    .as_ref()
-                                    .is_some_and(|first| !first.is_terminal()))
-                    }
-                    _ => false,
-                };
-                !(filter.receiver_holds.contains(&agent.id) && waits_for_receiver)
-            })
             .filter(|agent| {
                 !filter
                     .acquisition_cooldowns
@@ -364,29 +370,54 @@ impl AgentWorkerStore for InMemorySandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<Agent>, SandboxStoreError> {
+        let now_ms = work_time_ms(&now)?;
+        if holder.trim().is_empty() || holder == "unclaimed" {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "invalid Agent work holder".into(),
+            ));
+        }
         let mut state = self.lock();
         let Some(current) = state.agents.get(id) else {
             return Ok(None);
         };
-        if current.status == AgentStatus::Starting && state.agent_startup.contains_key(id) {
+        let control = due_control(current, &now, now_ms);
+        if control.is_none() && !due_skill(current, &now) {
             return Ok(None);
         }
         let parent = state
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
-        if !current.work.is_due(&now)
-            || parent.lifecycle.checkpoint_capture.is_some()
+        if parent.lifecycle.checkpoint_capture.is_some()
             || (parent.status == crate::sandbox::SandboxStatus::Rotating
                 && !parent.restored_connection_is_ready(current))
         {
             return Ok(None);
         }
         let mut claimed = current.clone();
-        claimed
-            .work
-            .claim(holder.to_string(), &now, lease_expires_at)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if let Some(previous) = control {
+            let lease = if previous.owner_member == "unclaimed" {
+                let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+                    .map_err(|_| SandboxStoreError::Conflict)?;
+                let mut lease = previous.clone();
+                lease.owner_member = holder.to_owned();
+                lease.lease_until_ms = now_ms
+                    .checked_add(duration)
+                    .ok_or(SandboxStoreError::Conflict)?;
+                Some(lease)
+            } else if previous.owner_member == holder {
+                previous.reacquire_expired(now_ms)
+            } else {
+                previous.take_over(holder.to_owned(), now_ms)
+            }
+            .ok_or(SandboxStoreError::Conflict)?;
+            claimed.hydrate_operation_lease(Some(lease));
+        } else {
+            claimed
+                .work
+                .claim_skill(holder.to_owned(), &now, lease_expires_at)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        }
         claimed.revision = claimed
             .revision
             .checked_add(1)

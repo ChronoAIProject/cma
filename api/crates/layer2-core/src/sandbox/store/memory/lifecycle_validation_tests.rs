@@ -544,8 +544,8 @@ fn lease_for(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
 
 fn claimed_pause() -> Sandbox {
     let mut value = retained_fixture();
-    value.begin_pause(NOW.into(), None).unwrap();
-    value.hydrate_operation_lease(Some(lease_for(&value, MajorOpKind::PauseSandbox)));
+    let lease = lease_for(&value, MajorOpKind::PauseSandbox);
+    value.begin_pause(NOW.into(), None, lease).unwrap();
     value.revision = 1;
     value.validate().unwrap();
     value
@@ -557,14 +557,14 @@ fn claimed_revive() -> Sandbox {
     value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     value.status = SandboxStatus::Paused;
     value.work = SandboxWorkState::settled(NOW.into());
+    let lease = lease_for(&value, MajorOpKind::ReviveSandbox);
     value
-        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
         .unwrap();
     runtime.provision_generation = Some(5);
     runtime.boot_id = Some("b".repeat(32));
     value.runtime = Some(runtime);
     value.lifecycle.runtime_generation_high_water = 5;
-    value.hydrate_operation_lease(Some(lease_for(&value, MajorOpKind::ReviveSandbox)));
     value.revision = 1;
     value.validate().unwrap();
     value

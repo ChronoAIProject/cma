@@ -42,7 +42,7 @@ pub fn agentless_idle_refusal(
         {
             return Some(Refusal::InvalidAgentSet);
         }
-        if agent.work.step.is_pending()
+        if !agent.work.is_settled()
             || agent.work.lease.is_some()
             || agent.conversation.active_turn.is_some()
             || !agent.conversation.queued_messages.is_empty()

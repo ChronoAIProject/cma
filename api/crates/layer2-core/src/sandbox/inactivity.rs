@@ -99,7 +99,7 @@ impl SandboxAgentActivity {
             runtime_generation: agent.conversation.runtime_generation,
             last_seq: agent.conversation.last_seq,
             active_turn: agent.conversation.active_turn,
-            work_pending: agent.work.step.is_pending(),
+            work_pending: !agent.work.is_settled() || agent.work.lease.is_some(),
             stop_requested: agent.requested_stop_reason.is_some(),
             queued_messages_present: !agent.conversation.queued_messages.is_empty(),
             external_activity_present: false,
