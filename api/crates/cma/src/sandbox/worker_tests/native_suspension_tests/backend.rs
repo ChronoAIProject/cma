@@ -367,27 +367,6 @@ impl HostedBackend for NativeBackend {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;
         }
-        if matches!(request, RequestFrame::CloseAgent(_))
-            && self.fail_close_transiently.load(Ordering::SeqCst)
-        {
-            return Err(layer3_adapter::AdapterError::Unavailable(
-                "fixture close was interrupted".into(),
-            ));
-        }
-        if matches!(request, RequestFrame::PrepareWorkspace(_))
-            && self.interrupted_workspace.load(Ordering::SeqCst)
-        {
-            self.calls.push("workspace-indeterminate");
-            return Ok(ResponseFrame::Failure(layer3_adapter::wire::WireFailure {
-                operation: WireOperation::PrepareWorkspace,
-                code: "workspace_prepare_outcome_unknown".into(),
-                detail: "staged preparation has no completed identity metadata".into(),
-                retryable: false,
-            }));
-        }
-        if matches!(request, RequestFrame::Credential(_)) {
-            self.credential_delivery_fault()?;
-        }
         let mut response = self
             .inner
             .exchange(&self.pod(handle).await?, request)
@@ -409,6 +388,29 @@ impl HostedBackend for NativeBackend {
         if let Some((transport, target)) = self.retirement_mutation(request) {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange_mutation(&target, request).await;
+        }
+        if matches!(request, HostedMutation::Stop(_))
+            && self.fail_close_transiently.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture stop was interrupted".into(),
+            ));
+        }
+        if matches!(request, HostedMutation::InitializeWorkspace(_))
+            && self.interrupted_workspace.load(Ordering::SeqCst)
+        {
+            self.calls.push("workspace-indeterminate");
+            return Err(layer3_adapter::AdapterError::Rejected(
+                "staged preparation has no completed identity metadata".into(),
+            ));
+        }
+        if matches!(
+            request,
+            HostedMutation::Bootstrap(_)
+                | HostedMutation::RestoreAndReopen(_)
+                | HostedMutation::RotateCredential(_)
+        ) {
+            self.credential_delivery_fault()?;
         }
         self.inner
             .exchange_mutation(&self.pod(handle).await?, request)
