@@ -2,6 +2,7 @@
 use layer2_core::resource_access::{
     ResourceAccessStoreError, ResourceLineage, ResourcePolicyRecord, ResourceTarget,
 };
+use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
 use mongodb::bson::{doc, Document};
 use mongodb::{ClientSession, Collection};
 
@@ -10,6 +11,8 @@ use super::super::{
     workspaces::read_workspace, worktrees::read_worktree,
 };
 use super::{records, ReadError};
+
+pub(in crate::store) type SandboxReader = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 
 const FIELDS: [&str; 6] = [
     "agent",
@@ -46,7 +49,15 @@ pub(in crate::store) async fn read_from(
     session: &mut ClientSession,
     snapshot_session: bool,
 ) -> Result<(ResourceLineage, Option<ResourcePolicyRecord>), ReadError> {
-    read_initial(collections, target, session, snapshot_session, false).await
+    read_initial(
+        collections,
+        target,
+        session,
+        snapshot_session,
+        false,
+        read_sandbox,
+    )
+    .await
 }
 
 pub(super) async fn read_initial(
@@ -55,6 +66,7 @@ pub(super) async fn read_initial(
     session: &mut ClientSession,
     snapshot_session: bool,
     observe_absence: bool,
+    read_parent: SandboxReader,
 ) -> Result<(ResourceLineage, Option<ResourcePolicyRecord>), ReadError> {
     let (collection, pipeline) = plan_from(collections, target);
     let collection = super::super::snapshot_collection::collection(collection, snapshot_session);
@@ -70,20 +82,21 @@ pub(super) async fn read_initial(
             return Err(ResourceAccessStoreError::Corrupt.into());
         }
     }
-    decode_initial(target, documents, observe_absence).map_err(Into::into)
+    decode_initial(target, documents, observe_absence, read_parent).map_err(Into::into)
 }
 
 pub(super) fn decode(
     target: &ResourceTarget,
     documents: Vec<Document>,
 ) -> Result<(ResourceLineage, Option<ResourcePolicyRecord>), ResourceAccessStoreError> {
-    decode_initial(target, documents, false)
+    decode_initial(target, documents, false, read_sandbox)
 }
 
 fn decode_initial(
     target: &ResourceTarget,
     documents: Vec<Document>,
     observe_absence: bool,
+    read_parent: SandboxReader,
 ) -> Result<(ResourceLineage, Option<ResourcePolicyRecord>), ResourceAccessStoreError> {
     if documents.is_empty() {
         return Err(ResourceAccessStoreError::NotFound);
@@ -124,7 +137,7 @@ fn decode_initial(
             )));
         }
     }
-    let sandbox = read_sandbox(&sandbox).map_err(|_| ResourceAccessStoreError::Corrupt)?;
+    let sandbox = read_parent(&sandbox).map_err(|_| ResourceAccessStoreError::Corrupt)?;
     let lineage = ResourceLineage {
         sandbox,
         workspace,

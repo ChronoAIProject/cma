@@ -255,6 +255,7 @@ pub(super) async fn save_failed_revival(store: &MongoSandboxStore, id: &SandboxI
     failed.runtime = Some(replacement);
     failed.lifecycle.home_recovery = None;
     failed.lifecycle.runtime_provision = None;
+    failed.lifecycle.paused_notice = None;
     failed.work.settle(at.clone());
     let failure =
         SandboxReviveFailureClass::RestoreFailed.typed_failure("synthetic failed installation");
