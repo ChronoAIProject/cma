@@ -123,7 +123,7 @@ async fn apply(
             AgentControlStoreError::RestartEvidenceRequired,
         ));
     }
-    let (mut next, acceptance) = plan(&current, request).map_err(ApplyError::Domain)?;
+    let (mut next, acceptance, logs) = plan(&current, request).map_err(ApplyError::Domain)?;
     let stop_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
         current
             .row
@@ -283,8 +283,12 @@ async fn apply(
             operation: &identity,
             current: &current.agent,
             next: &next,
-            logs: &[],
-            capacity: AppendCapacity::Normal,
+            logs: &logs,
+            capacity: if logs.is_empty() {
+                AppendCapacity::Normal
+            } else {
+                AppendCapacity::StopOrFailure
+            },
             result_digest: publication::result_digest(&acceptance)
                 .map_err(store_error)
                 .map_err(ApplyError::Domain)?,
@@ -468,7 +472,11 @@ pub(in crate::store) fn qualified_restart_source<'acceptance>(
         && acceptance.revision > 0
         && acceptance.revision <= agent.revision
         && acceptance.next_incarnation > 1
-        && agent.conversation.runtime_generation == Some(acceptance.next_incarnation)
+        && agent
+            .conversation
+            .runtime_generation
+            .and_then(|generation| generation.checked_add(1))
+            == Some(acceptance.next_incarnation)
         && !source.conversation_id.trim().is_empty()
         && agent.conversation.conversation_id.as_deref() == Some(source.conversation_id.as_str())
         && stop.agent_id == agent.id
