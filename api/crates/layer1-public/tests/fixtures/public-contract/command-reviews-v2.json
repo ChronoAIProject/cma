@@ -13,6 +13,7 @@
       "response": {
         "status": 200,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -45,6 +46,7 @@
       "response": {
         "status": 200,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -69,6 +71,7 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -95,6 +98,34 @@
       "response": {
         "status": 404,
         "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "code": "response_not_found",
+            "message": "The requested response or conversation is unavailable.",
+            "param": null
+          }
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "command-reviews-v2-owner-without-access",
+      "operation": "GET /api/v2/agents/{agent_id}/command-reviews",
+      "scenario": "response_controls_v2_review_owner_without_access",
+      "request": {
+        "method": "GET",
+        "path": "/api/v2/agents/agt_fixture/command-reviews",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -121,6 +152,7 @@
       "response": {
         "status": 401,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
@@ -147,6 +179,7 @@
       "response": {
         "status": 503,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json",
           "retry-after": "1"
         },
