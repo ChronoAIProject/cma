@@ -1,9 +1,10 @@
-import { taskTemplate } from './task-template.js';
-import type { ResolvedConfig } from '../config.js';
-import type { OperationOptions } from '../http.js';
-import { ProtocolError } from '../errors.js';
+import { responseRequestId, type ResolvedConfig } from '../config.js';
+import { ApiError, ProtocolError } from '../errors.js';
+import { errorFromBody, retryAfterMilliseconds, type OperationOptions } from '../http.js';
+import { requestOutcome } from '../http/outcome.js';
 import { command, identity, input, read, segment, type CommandOptions } from '../resources.js';
 import { agent } from './types.js';
+import { taskTemplate } from './task-template.js';
 import { sandboxQuotaUsage } from '../instances/capacity.js';
 import {
   array,
@@ -57,12 +58,19 @@ export const agentLifecycleCreateRequest = object({
 /** Inline configuration; omitted image and profile options use deployment defaults. */
 export type AgentLifecycleCreateRequest = Output<typeof agentLifecycleCreateRequest>;
 
+/** The runtime canary redemption endpoint returns its own admission receipt. */
 export const agentLifecycleCreateReceipt = object({
   id: text,
   status: enumeration('provisioning'),
 });
-/** Durable admission receipt. Poll the operation before opening its Agent. */
-export type AgentLifecycleCreateReceipt = Output<typeof agentLifecycleCreateReceipt>;
+const pendingCreation = object({
+  id: text,
+  status: enumeration('provisioning', 'queued', 'running', 'waiting_for_connection'),
+});
+const readyCreation = object({ id: text, status: enumeration('ready'), agent_id: text });
+/** Admission returns the operation ID. Successful terminal replay also returns the Agent ID. */
+export type AgentLifecycleCreateReceipt =
+  Output<typeof pendingCreation> | Output<typeof readyCreation>;
 
 export const agentLifecycleConnectionTarget = tagged({
   sandbox_profile: variant('sandbox_profile', {
@@ -92,6 +100,14 @@ export const agentLifecycleFailure = object({
   quota_usage: optional(sandboxQuotaUsage),
 });
 export type AgentLifecycleFailure = Output<typeof agentLifecycleFailure>;
+
+const failedCreation = object({
+  id: text,
+  status: enumeration('failed'),
+  agent_id: optional(text),
+  error: optional(text),
+  failure: optional(agentLifecycleFailure),
+});
 
 export const repositoryAccessRefusal = enumeration(
   'verification_unavailable',
@@ -141,13 +157,39 @@ export function createAgentLifecycle(
   config: ResolvedConfig,
   body: AgentLifecycleCreateRequest,
   options: CommandOptions,
-) {
-  return read(config, '/api/v1/agents', agentLifecycleCreateReceipt, {
+): Promise<AgentLifecycleCreateReceipt> {
+  return requestOutcome(config, '/api/v1/agents', {
     ...command(options),
     method: 'POST',
     body: input(agentLifecycleCreateRequest, body),
-    expectedStatus: 202,
-  });
+    expectedStatus: [200, 202, 409, 429],
+  }).then(decodeCreationReceipt);
+}
+
+function decodeCreationReceipt({
+  response,
+  body,
+}: {
+  response: Response;
+  body: unknown;
+}): AgentLifecycleCreateReceipt {
+  if (response.status === 202) return pendingCreation(body);
+  if (response.status === 200) return readyCreation(body);
+
+  if (typeof body === 'object' && body !== null && 'status' in body && body.status === 'failed') {
+    const failure = failedCreation(body);
+    const message = failure.error || failure.failure?.code;
+    if (!message) throw new ProtocolError('Agent creation failure carried no detail');
+    throw new ApiError(
+      response.status,
+      message,
+      failure.failure?.code,
+      responseRequestId(response),
+      retryAfterMilliseconds(response),
+      Object.freeze(failure),
+    );
+  }
+  throw errorFromBody(response, body);
 }
 
 export function readAgentLifecycle(config: ResolvedConfig, id: string, options: OperationOptions) {

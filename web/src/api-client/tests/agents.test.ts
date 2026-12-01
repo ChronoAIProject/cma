@@ -270,6 +270,88 @@ describe('Agent resource commands', () => {
     ]);
   });
 
+  it('replays Agent creation with the same identity and exposes payload mismatch', async () => {
+    const test = transport();
+    const request = { name: 'Original', workspace_id: workspace.id };
+    const pending = { id: 'original-operation', status: 'provisioning' };
+    test.answer(pending, 202);
+    expect(await test.client.agents.createLifecycle(request, command)).toEqual(pending);
+    expect(await test.client.agents.createLifecycle(request, command)).toEqual(pending);
+
+    const mismatch = { status: 422, code: 'idempotency_key_reused', detail: 'Input changed' };
+    test.answer(mismatch, 422);
+    await expect(
+      test.client.agents.createLifecycle({ ...request, name: 'Changed' }, command),
+    ).rejects.toMatchObject({ status: 422, code: 'idempotency_key_reused' });
+
+    const terminal = { status: 409, code: 'original_code', detail: 'Recorded failure' };
+    test.answer(terminal, 409);
+    for (let replay = 0; replay < 2; replay += 1) {
+      await expect(test.client.agents.createLifecycle(request, command)).rejects.toMatchObject({
+        status: 409,
+        code: 'original_code',
+      });
+    }
+    expect(test.calls).toHaveLength(5);
+    for (const { url, init } of test.calls) {
+      expect(url).toMatch(/\/api\/v1\/agents$/);
+      expect(new Headers(init.headers).get('idempotency-key')).toBe(command.idempotencyKey);
+    }
+    expect(test.calls[1]?.init.body).toBe(test.calls[0]?.init.body);
+    expect(test.calls[4]?.init.body).toBe(test.calls[0]?.init.body);
+  });
+
+  it.each([
+    [202, { id: 'original-operation', status: 'queued' }],
+    [202, { id: 'original-operation', status: 'running' }],
+    [202, { id: 'original-operation', status: 'waiting_for_connection' }],
+    [200, { id: 'original-operation', status: 'ready', agent_id: agent.id }],
+  ] as const)(
+    'replays the recorded Agent admission HTTP %s receipt %j',
+    async (status, receipt) => {
+      const test = transport();
+      const request = { name: 'Original', workspace_id: workspace.id };
+      test.answer(receipt, status);
+      for (let replay = 0; replay < 2; replay += 1) {
+        expect(await test.client.agents.createLifecycle(request, command)).toEqual(receipt);
+      }
+      expect(test.calls).toHaveLength(2);
+      expect(test.calls[1]?.init.body).toBe(test.calls[0]?.init.body);
+      expect(new Headers(test.calls[1]?.init.headers).get('idempotency-key')).toBe(
+        command.idempotencyKey,
+      );
+    },
+  );
+
+  it('exposes a recorded Agent creation failure on same-key replays', async () => {
+    const test = transport();
+    const request = { name: 'Original', workspace_id: workspace.id };
+    const terminal = { id: 'original-operation', status: 'failed', error: 'Recorded failure' };
+    test.answer(terminal, 409);
+    for (let replay = 0; replay < 2; replay += 1) {
+      await expect(test.client.agents.createLifecycle(request, command)).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 409,
+        message: terminal.error,
+      });
+    }
+    expect(test.calls).toHaveLength(2);
+  });
+
+  it.each([
+    [202, { status: 'unknown' }],
+    [202, { status: 'ready', agent_id: agent.id }],
+    [200, { status: 'queued' }],
+    [200, { status: 'ready' }],
+    [200, { status: 'ready', agent_id: 42 }],
+  ] as const)('refuses malformed Agent admission HTTP %s receipt %j', async (status, fields) => {
+    const test = transport();
+    test.answer({ id: 'original-operation', ...fields }, status);
+    await expect(
+      test.client.agents.createLifecycle({ name: 'Original', workspace_id: workspace.id }, command),
+    ).rejects.toBeInstanceOf(ProtocolError);
+  });
+
   it('rejects invalid command keys before sending and cancelled calls without fetching', async () => {
     const test = transport();
     for (const idempotencyKey of ['', 'two words', '\n', 'a'.repeat(256), '\u0080']) {
