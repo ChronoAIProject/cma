@@ -329,7 +329,7 @@ async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
     assert!(ready.conversation.active_turn.is_none());
     f.cleanup().await;
 }
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn pause_turn_settlement_preserves_the_other_command() {
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};

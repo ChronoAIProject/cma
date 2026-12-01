@@ -389,6 +389,7 @@ pub(super) async fn exercise_startup_release() {
     agent.capabilities = RuntimeCapabilities::new([
         RuntimeCapability::Conversation,
         RuntimeCapability::Interrupt,
+        RuntimeCapability::Usage,
     ]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
