@@ -91,7 +91,7 @@ async fn upgrade_replay_preserves_replaced_comparison_tree_even_with_identical_b
     let receipt = install(&config, &client, &request).await.unwrap();
     assert!(receipt.matches(&request));
     assert_eq!(
-        std::fs::read(&comparison.join("SKILL.md")).unwrap(),
+        std::fs::read(comparison.join("SKILL.md")).unwrap(),
         b"# Research 1.0\n"
     );
     assert_eq!(
