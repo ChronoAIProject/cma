@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 
 use super::{corrupt, io_error, Record, Status, MAX_JOURNAL_BYTES, MAX_JOURNAL_ENTRIES};
-use crate::failure::{Result, RuntimeError};
+use crate::failure::Result;
+#[cfg(test)]
+use crate::failure::RuntimeError;
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const TEMP_PREFIX: &str = ".workspace-journal-";
