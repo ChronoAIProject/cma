@@ -183,7 +183,9 @@ async fn publish_ready(segmented: bool) {
         store.agent_message_checkpoint(&claimed.id).await.unwrap(),
         old_checkpoint
     );
-    let expected = owner_restart_ready(&claimed, &lease, &response, at.clone()).unwrap();
+    let mut expected = owner_restart_ready(&claimed, &lease, &response, at.clone()).unwrap();
+    expected.conversation.runtime_generation = Some(accepted.next_incarnation);
+    expected.conversation.last_seq = claimed.conversation.last_seq + 2;
     let events = store
         .sandbox_events(&claimed.sandbox_id, 0, 100)
         .await
@@ -229,6 +231,14 @@ async fn publish_ready(segmented: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        row.get_document("agent_settled_operation").unwrap(),
+        &doc! {
+            "operation_id": &lease.op_id,
+            "op_fence": i64::try_from(lease.op_fence).unwrap(),
+            "observation_generation": i64::try_from(ready.revision).unwrap(),
+        }
+    );
     let retained: AgentOpenRequest = mongodb::bson::deserialize_from_document(
         row.get_document("control_restart_connection_v1")
             .unwrap()
@@ -258,7 +268,31 @@ async fn publish_ready(segmented: bool) {
         }
     );
     let after = store.agent_log(&ready.id, 0, 20).await.unwrap();
-    assert_eq!(after, history);
+    assert_eq!(&after[..history.len()], history);
+    assert_eq!(
+        &after[history.len()..],
+        &[
+            AgentLogEntry {
+                agent_id: ready.id.clone(),
+                seq: claimed.conversation.last_seq + 1,
+                appended_at: at.clone(),
+                kind: AgentLogKind::ConversationOpened {
+                    conversation_id: source.conversation_id.clone(),
+                    runtime_generation: accepted.next_incarnation,
+                },
+            },
+            AgentLogEntry {
+                agent_id: ready.id.clone(),
+                seq: claimed.conversation.last_seq + 2,
+                appended_at: at.clone(),
+                kind: AgentLogKind::StatusChanged {
+                    from: AgentStatus::Restarting,
+                    to: AgentStatus::Ready,
+                },
+            }
+        ]
+    );
+    let restarted_history = after;
     original.target = AgentControlTarget::from(&ready);
     original.observed_process = None;
     assert_eq!(
@@ -293,8 +327,8 @@ async fn publish_ready(segmented: bool) {
         accepted.next_incarnation
     );
     let after = store.agent_log(&ready.id, 0, 20).await.unwrap();
-    assert_eq!(&after[..history.len()], history);
-    assert_eq!(after.len(), history.len() + 1);
+    assert_eq!(&after[..restarted_history.len()], restarted_history);
+    assert_eq!(after.len(), restarted_history.len() + 1);
     let ready = store.get_agent(&ready.id).await.unwrap().unwrap();
     let (execution, sends) = fixture_command_execution(&store, &ready);
     let worker =
