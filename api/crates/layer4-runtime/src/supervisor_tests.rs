@@ -425,7 +425,10 @@ while IFS= read -r request; do
 done"#
                         .into(),
                 ],
-                env: BTreeMap::from([("AGENT_ONLY".into(), "agent-visible".into())]),
+                env: BTreeMap::from([
+                    ("AGENT_ONLY".into(), "agent-visible".into()),
+                    ("CODEX_HOME".into(), agent_home.to_str().unwrap().into()),
+                ]),
             },
         },
     );
