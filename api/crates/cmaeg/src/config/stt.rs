@@ -7,12 +7,14 @@
 //! enabling it can never be the first moment a bad value is noticed. An empty
 //! `CMAEG_STT_URL` disables it, and the platform key is then ignored.
 use super::{
-    media::{bounded, read_env},
+    media::{bounded, media_input},
     ConfigError,
 };
 use std::{collections::BTreeSet, fmt, time::Duration};
 
 mod endpoint;
+use crate::effective_config::{self as capture, origins::Origins, registry};
+use cma_effective_config::Origin;
 pub use endpoint::SttEndpoint;
 
 pub const CMAEG_STT_URL: &str = "CMAEG_STT_URL";
@@ -185,18 +187,65 @@ impl SttConfig {
 /// platform key goes from the OS string straight into the value that becomes
 /// its [`Secret`](cmaeg_core::channel::Secret), and no error ever carries it.
 pub(super) fn config_from_env() -> Result<SttConfig, ConfigError> {
-    SttConfig::from_lookup(|key| {
+    let origins = Origins::default();
+    let config = SttConfig::from_lookup(|key| {
         if key != CMAEG_STT_API_KEY {
-            return read_env(key);
+            let input = match key {
+                CMAEG_STT_MAX_SECONDS => origins.read(&registry::CMAEG_STT_MAX_SECONDS),
+                CMAEG_STT_MAX_BYTES => origins.read(&registry::CMAEG_STT_MAX_BYTES),
+                CMAEG_STT_RATE_PER_MINUTE => origins.read(&registry::CMAEG_STT_RATE_PER_MINUTE),
+                CMAEG_STT_CHANNEL_SECONDS_PER_HOUR => {
+                    origins.read(&registry::CMAEG_STT_CHANNEL_SECONDS_PER_HOUR)
+                }
+                CMAEG_STT_SECONDS_PER_HOUR => origins.read(&registry::CMAEG_STT_SECONDS_PER_HOUR),
+                CMAEG_STT_EAGER_MAX_SECONDS => origins.read(&registry::CMAEG_STT_EAGER_MAX_SECONDS),
+                CMAEG_STT_URL => origins.read(&registry::CMAEG_STT_URL),
+                CMAEG_STT_MODEL => origins.read(&registry::CMAEG_STT_MODEL),
+                CMAEG_STT_FORMATS => origins.read(&registry::CMAEG_STT_FORMATS),
+                CMAEG_STT_TIMEOUT_MS => origins.read(&registry::CMAEG_STT_TIMEOUT_MS),
+                _ => unreachable!("unregistered speech-to-text input"),
+            };
+            return media_input(key, input);
         }
-        std::env::var_os(key)
+        capture::native(&registry::CMAEG_STT_API_KEY)
             .map(|value| {
                 value.into_string().map_err(|_| ConfigError::InvalidMedia {
                     detail: format!("{CMAEG_STT_API_KEY} must be printable ASCII"),
                 })
             })
             .transpose()
-    })
+    })?;
+    origins.resolve(
+        &registry::CMAEG_STT_MAX_SECONDS,
+        u64::from(config.max_seconds),
+    );
+    origins.resolve(&registry::CMAEG_STT_MAX_BYTES, config.max_bytes);
+    origins.resolve(
+        &registry::CMAEG_STT_RATE_PER_MINUTE,
+        u64::from(config.rate_per_minute),
+    );
+    origins.resolve(
+        &registry::CMAEG_STT_CHANNEL_SECONDS_PER_HOUR,
+        u64::from(config.channel_seconds_per_hour),
+    );
+    origins.resolve(
+        &registry::CMAEG_STT_SECONDS_PER_HOUR,
+        u64::from(config.seconds_per_hour),
+    );
+    origins.resolve(
+        &registry::CMAEG_STT_EAGER_MAX_SECONDS,
+        u64::from(config.eager_max_seconds),
+    );
+    origins.masked(&registry::CMAEG_STT_URL);
+    origins.masked(&registry::CMAEG_STT_MODEL);
+    origins.masked(&registry::CMAEG_STT_FORMATS);
+    origins.resolve(&registry::CMAEG_STT_TIMEOUT_MS, config.timeout);
+    if config.endpoint.is_some() {
+        capture::masked(&registry::CMAEG_STT_API_KEY, Origin::Env);
+    } else {
+        capture::conditional(&registry::CMAEG_STT_API_KEY);
+    }
+    Ok(config)
 }
 
 /// Every key here is bounded far below `u32::MAX`, so narrowing cannot fail.

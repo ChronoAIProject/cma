@@ -1,28 +1,41 @@
 import { useEffect, useState } from 'react';
-import { readRepositoryConnections, type ConnectionTarget } from './client';
-import { parseGitHubInventory } from './githubConnectionSchema';
-import type { GitHubConnectionReport } from './githubConnectionPresenter';
+import {
+  readRepositoryConnections,
+  type ConnectionTarget,
+  type GitHubScopeRequest,
+} from './client';
+import {
+  parseGitHubConnectionReport,
+  type GitHubConnectionReport,
+} from './githubConnectionProjection';
 
-export function useGithubConnectionReport(owner: string, target: ConnectionTarget) {
-  const [report, setReport] = useState<GitHubConnectionReport>({ kind: 'loading' });
+const loading: GitHubConnectionReport = { kind: 'loading' };
+
+export function useGithubConnectionReport(
+  owner: string | undefined,
+  target: ConnectionTarget,
+  scope?: GitHubScopeRequest,
+) {
   const [revision, setRevision] = useState(0);
+  const key = JSON.stringify([owner, target, scope, revision]);
+  const [result, setResult] = useState<{ key: string; report: GitHubConnectionReport }>();
   useEffect(() => {
+    if (!owner) return;
     const controller = new AbortController();
     void (async () => {
+      let report: GitHubConnectionReport;
       try {
-        const raw = await readRepositoryConnections(target, controller.signal);
-        if (!controller.signal.aborted) setReport(parseGitHubInventory(raw, owner));
+        const raw = await readRepositoryConnections(target, controller.signal, scope);
+        report = parseGitHubConnectionReport(raw, owner, target);
       } catch {
-        if (!controller.signal.aborted) setReport({ kind: 'unavailable' });
+        report = { kind: 'unavailable' };
       }
+      if (!controller.signal.aborted) setResult({ key, report });
     })();
     return () => controller.abort();
-  }, [target, owner, revision]);
+  }, [key, owner, target, scope]);
   return {
-    report,
-    refresh() {
-      setReport({ kind: 'loading' });
-      setRevision((previous) => previous + 1);
-    },
+    report: result?.key === key ? result.report : loading,
+    refresh: () => setRevision((previous) => previous + 1),
   };
 }

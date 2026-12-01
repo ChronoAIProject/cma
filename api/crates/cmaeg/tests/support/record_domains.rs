@@ -168,7 +168,7 @@ async fn verify_import(
         serde_json::json!({"kind":"interaction","record_id":expired,"owner":"legacy-expired","version":"3","blob":"ZXhwaXJlZA==","expires_at":1}),
     ];
     std::fs::write(&path, rows.map(|row| row.to_string()).join("\n"))?;
-    // Opaque record mechanics only; the GitHub write gate has its own contract.
+    // Opaque record mechanics only. The GitHub import has its own contract.
     for _ in 0..2 {
         assert_eq!(cmaeg::records::import::import(db, &path).await?, 4);
     }

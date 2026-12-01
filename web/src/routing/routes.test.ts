@@ -36,6 +36,7 @@ const ROUTES: readonly AppRoute[] = [
   { kind: 'launch', launchId: 'lch_123' },
   { kind: 'operations' },
   { kind: 'usage' },
+  { kind: 'account_deletion' },
 ];
 
 describe('application routes', () => {

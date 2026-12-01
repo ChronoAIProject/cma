@@ -11,6 +11,7 @@ use mongodb::{
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture with failpoints"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn migration_cli_reports_uncertain_abort_on_stderr_without_rust_log() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
@@ -76,6 +77,7 @@ mod record_domains;
 mod shared_schema;
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn gateway_records_are_exclusive_owner_immutable_and_revision_fenced() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
@@ -86,6 +88,7 @@ async fn gateway_records_are_exclusive_owner_immutable_and_revision_fenced() {
 }
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+#[allow(clippy::disallowed_methods, reason = "local test fixture environment")]
 async fn github_import_admits_channels_and_replays_without_overwriting() {
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
@@ -154,7 +157,7 @@ async fn exercise(uri: &str, admin: &Client, name: &str) -> Result<(), Box<dyn s
     let path = std::env::temp_dir().join(format!("cma-record-export-{}", uuid::Uuid::new_v4()));
     let export = serde_json::json!({"record_id":imported_id,"owner":"imported-owner","version":"7","blob":"b3BhcXVl"}).to_string();
     std::fs::write(&path, format!("{export}\n"))?;
-    // Opaque record mechanics only; the GitHub write gate has its own contract.
+    // Opaque record mechanics only. The GitHub import has its own contract.
     let imported = import(&migrator.database(name), &path).await?;
     assert_eq!(imported, 1);
     assert_eq!(import(&migrator.database(name), &path).await?, 1);

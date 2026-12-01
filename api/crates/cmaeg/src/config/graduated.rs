@@ -88,28 +88,57 @@ fn prerequisites(name: &str) -> Option<&'static [&'static str]> {
 ///
 /// Exact `true` and `false` are honoured as given. Unset is off, unless the
 /// gate has graduated and each of its prerequisites is effectively on.
+#[cfg(test)]
 pub(super) fn flag(
     name: &str,
     lookup: &mut impl FnMut(&str) -> Result<String, VarError>,
 ) -> Result<bool, ConfigError> {
-    match lookup(name).as_deref() {
-        Ok("true") => Ok(true),
-        Ok("false") => Ok(false),
+    resolve(name, lookup, &mut |_, _, _| {})
+}
+
+pub(super) fn observe(name: &str) -> Result<bool, ConfigError> {
+    use crate::effective_config::{self as capture, registry::flags};
+    resolve(
+        name,
+        &mut |key| capture::unicode(flags::get(key).expect("registered rollout gate")),
+        &mut |key, value, source| {
+            capture::resolved(
+                flags::get(key).expect("registered rollout gate"),
+                value,
+                source,
+            );
+        },
+    )
+}
+
+fn resolve(
+    name: &str,
+    lookup: &mut impl FnMut(&str) -> Result<String, VarError>,
+    observe: &mut impl FnMut(&str, bool, cma_effective_config::Origin),
+) -> Result<bool, ConfigError> {
+    let input = lookup(name);
+    let source = crate::effective_config::origin(&input);
+    let value = match input.as_deref() {
+        Ok("true") => true,
+        Ok("false") => false,
         Err(VarError::NotPresent) => {
-            let Some(requires) = prerequisites(name) else {
-                return Ok(false);
-            };
-            for prerequisite in requires {
-                if !flag(prerequisite, lookup)? {
-                    return Ok(false);
+            let mut enabled = prerequisites(name).is_some();
+            for prerequisite in prerequisites(name).into_iter().flatten() {
+                if !resolve(prerequisite, lookup, observe)? {
+                    enabled = false;
+                    break;
                 }
             }
-            Ok(true)
+            enabled
         }
-        _ => Err(ConfigError::InvalidManagement {
-            detail: format!("{name} must be true or false"),
-        }),
-    }
+        _ => {
+            return Err(ConfigError::InvalidManagement {
+                detail: format!("{name} must be true or false"),
+            })
+        }
+    };
+    observe(name, value, source);
+    Ok(value)
 }
 
 #[cfg(test)]

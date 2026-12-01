@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DocumentsClient, DocumentView } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
@@ -18,14 +18,9 @@ import { downloadDocumentDraft } from './documentDownload';
 import { documentLimit, MAX_DOCUMENT_BYTES, type DocumentLimit } from './documentLimits';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
 import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
-import {
-  downloadSavedDocument,
-  ownsSavedDocument,
-  prepareSavedDocumentExport,
-  SavedDocumentAccessError,
-  SavedDocumentExportError,
-} from './savedExport';
+import { ownsSavedDocument } from './savedExport';
 import { savedDocumentExportEnabled } from './savedExportFeature';
+import { useSavedDocumentExport } from './useSavedDocumentExport';
 const RichDocumentEditor = lazy(() => import('./RichDocumentEditor'));
 interface Loaded {
   readonly document: DocumentView;
@@ -62,8 +57,13 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [intent, setIntent] = useState<DocumentSaveIntent>();
   const loadRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef<AbortController | undefined>(undefined);
-  const exportRequest = useRef<AbortController | undefined>(undefined);
-  const [exporting, setExporting] = useState<AbortController>();
+  const exportButton = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  const focusReloadAfterExport = useRef(false);
+  const exportHelp = useId();
+  const exportEnabled = savedDocumentExportEnabled();
+  const canExport =
+    exportEnabled && loaded?.document.id === id && ownsSavedDocument(loaded.document, viewer);
   const owner = loaded?.document.access === 'owner';
   const dirty = owner && (title !== loaded.document.title || markdown !== loaded.markdown);
   const canChange = owner && !preview && !busy && !conflict;
@@ -80,7 +80,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const revoke = () => {
     loadRequest.current?.abort();
     mutation.current?.abort();
-    exportRequest.current?.abort();
+    cancelExport();
     retainDocumentDraft(viewer, id);
     setLoaded(undefined);
     setTitle('');
@@ -91,11 +91,27 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setShareOpen(false);
     setDiscardOpen(false);
   };
+  const { announcement, exporting, exportSaved, cancelExport } = useSavedDocumentExport({
+    client,
+    id,
+    viewer,
+    allowed: canExport && !busy && intent === undefined,
+    onAccessLost: () => {
+      focusReloadAfterExport.current = exportButton.current?.matches(':focus') ?? false;
+      revoke();
+    },
+    onError: setError,
+  });
+  useLayoutEffect(() => {
+    // The recovery action is mounted after the focused export control is removed.
+    if (canExport || !focusReloadAfterExport.current || !reloadButton.current) return;
+    focusReloadAfterExport.current = false;
+    reloadButton.current.focus();
+  }, [canExport, error]);
   useEffect(() => {
     retainDocumentShareToken(id);
   }, [id]);
   useEffect(() => () => mutation.current?.abort(), []);
-  useEffect(() => () => exportRequest.current?.abort(), [client, id, viewer]);
   useEffect(() => {
     const request = new AbortController();
     loadRequest.current = request;
@@ -219,46 +235,6 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setRevision((value) => value + 1);
   };
   const download = () => downloadDocumentDraft(title, markdown);
-  const exportSaved = async () => {
-    if (
-      (exportRequest.current && !exportRequest.current.signal.aborted) ||
-      !savedDocumentExportEnabled() ||
-      !loaded ||
-      loaded.document.id !== id ||
-      !ownsSavedDocument(loaded.document, viewer)
-    )
-      return;
-    const request = new AbortController();
-    exportRequest.current = request;
-    setExporting(request);
-    setError(undefined);
-    try {
-      const result = await prepareSavedDocumentExport(client, id, viewer, request.signal);
-      if (request.signal.aborted) return;
-      downloadSavedDocument(result);
-      console.info('Saved document export download started.');
-    } catch (cause) {
-      if (!request.signal.aborted) {
-        const accessLost = cause instanceof SavedDocumentAccessError;
-        if (accessLost) revoke();
-        const failure = accessLost ? cause.cause : cause;
-        console.warn('Saved document export failed.', {
-          status: failure instanceof DocumentError ? failure.status : undefined,
-          accessLost,
-        });
-        setError(
-          cause instanceof SavedDocumentExportError
-            ? cause.message
-            : 'The saved document could not be exported. Reload the document and try again.',
-        );
-      }
-    } finally {
-      if (exportRequest.current === request) {
-        exportRequest.current = undefined;
-        setExporting(undefined);
-      }
-    }
-  };
   return (
     <section className="document-workspace document-page" aria-label="Document">
       <DocumentNavigationGuard
@@ -330,7 +306,6 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               ) : null}
               <Button
                 size="sm"
-                variant="ghost"
                 aria-expanded={commentsOpen}
                 onClick={() => setCommentsOpen(!commentsOpen)}
               >
@@ -346,20 +321,16 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                   Share
                 </Button>
               ) : null}
-              {savedDocumentExportEnabled() &&
-              loaded.document.id === id &&
-              ownsSavedDocument(loaded.document, viewer) ? (
+              {canExport ? (
                 <Button
                   size="sm"
+                  ref={exportButton}
+                  aria-describedby={exportHelp}
                   icon={<IconDownloadOutline16 />}
-                  disabled={
-                    (exporting && !exporting.signal.aborted) || busy || intent !== undefined
-                  }
+                  aria-disabled={exporting || busy || intent !== undefined}
                   onClick={() => void exportSaved()}
                 >
-                  {exporting && !exporting.signal.aborted
-                    ? 'Exporting saved JSON…'
-                    : 'Export saved JSON'}
+                  {exporting ? 'Exporting saved JSON…' : 'Export saved document (JSON)'}
                 </Button>
               ) : null}
               {owner ? (
@@ -377,7 +348,24 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             </div>
           </div>
         ) : null}
+        {canExport ? (
+          <p id={exportHelp} className="document-page__subtitle">
+            Includes the latest saved Markdown and its SHA-256 checksum. Keep a downloaded copy for
+            access after deletion.
+          </p>
+        ) : null}
       </header>
+      {exportEnabled ? (
+        <p
+          className="sr-only"
+          role="status"
+          aria-label="Saved document export"
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {announcement}
+        </p>
+      ) : null}
       {owner && new TextEncoder().encode(title.trim()).length > 240 ? (
         <Alert tone="warning">Keep the document title within 240 bytes.</Alert>
       ) : null}
@@ -389,6 +377,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             <>
               <Button
                 size="sm"
+                ref={reloadButton}
                 onClick={() => (loaded && dirty ? setDiscardOpen(true) : reloadLatest())}
               >
                 Reload latest
