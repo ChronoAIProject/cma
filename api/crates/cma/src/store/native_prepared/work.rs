@@ -1,5 +1,5 @@
 use super::{model::Record, read, unavailable, NativePreparedPlan};
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
+use crate::store::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
 use layer2_core::sandbox::{SandboxStoreError, WarmSandbox, WarmSandboxState};
 use mongodb::bson::{doc, Bson, DateTime, Document};
 use mongodb::options::ReturnDocument;
@@ -8,7 +8,37 @@ pub(crate) struct NativePreparedClaim {
     pub record: WarmSandbox,
     pub plan: NativePreparedPlan,
     pub workspace_proof: Option<super::NativePreparedWorkspaceProof>,
-    token: String,
+    /// The atomic claim returns the exact token used by renewal and completion.
+    /// Keeping the token on release preserves the counter through plan changes.
+    holder: String,
+    operation_id: String,
+    originating_fence: u64,
+    claim_fence: u64,
+}
+
+impl NativePreparedClaim {
+    pub(crate) fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
+    pub(crate) fn originating_fence(&self) -> u64 {
+        self.originating_fence
+    }
+
+    pub(crate) fn claim_fence(&self) -> u64 {
+        self.claim_fence
+    }
+
+    fn token(&self) -> Result<Document, SandboxStoreError> {
+        Ok(doc! {
+            "holder": &self.holder,
+            "operation_id": self.operation_id(),
+            "originating_fence": signed(self.originating_fence(), "native preparation origin")
+                .map_err(SandboxStoreError::Corrupt)?,
+            "fence": signed(self.claim_fence(), "native preparation fence")
+                .map_err(SandboxStoreError::Corrupt)?,
+        })
+    }
 }
 
 impl MongoSandboxStore {
@@ -54,13 +84,12 @@ impl MongoSandboxStore {
                 states.push(doc! {"state":"ready","machine":channel});
             }
         }
-        let token = uuid::Uuid::new_v4().to_string();
         let mut eligible = doc! {"kind":"reservation","$or":states,
         "lease_until":{"$lte":at,"$regex":CANONICAL_TIME},
         "check_after":{"$lte":at,"$regex":CANONICAL_TIME},
         "$expr":{"$and":[
             server_due("lease_until"),server_due("check_after"),
-            {"$gt":[until_date,"$$NOW"]},
+            {"$gt":[until_date,"$$NOW"]}, eligible_claim_token(),
         ]}};
         eligible.extend(lane_filter);
         // Keep indexed caller bounds as discovery hints, but an ahead caller
@@ -68,7 +97,15 @@ impl MongoSandboxStore {
         self.native_prepared
             .find_one_and_update(
                 eligible,
-                doc! {"$set":{"lease_token":&token,"lease_until":until}},
+                vec![doc! {"$set":{
+                    "lease_token":{
+                        "holder": {"$literal": format!("prepared-worker:{}", std::process::id())},
+                        "operation_id": preparation_operation_id(),
+                        "originating_fence": {"$literal":1_i64},
+                        "fence": {"$add":[previous_claim_fence(),1_i64]},
+                    },
+                    "lease_until": {"$literal":until},
+                }}],
             )
             .sort(doc! {"check_after":1,"_id":1})
             .return_document(ReturnDocument::After)
@@ -78,11 +115,17 @@ impl MongoSandboxStore {
             .map(|value| {
                 let record = read(value)?;
                 let workspace_proof = super::workspace_proof::read(value, &record.payload)?;
+                let token = value
+                    .get_document("lease_token")
+                    .map_err(|_| SandboxStoreError::Conflict)?;
                 Ok(NativePreparedClaim {
                     record: record.payload,
                     plan: record.plan,
                     workspace_proof,
-                    token,
+                    holder: claim_token_text(token, "holder")?,
+                    operation_id: claim_token_text(token, "operation_id")?,
+                    originating_fence: claim_token_fence(token, "originating_fence")?,
+                    claim_fence: claim_token_fence(token, "fence")?,
                 })
             })
             .transpose()
@@ -165,7 +208,7 @@ impl MongoSandboxStore {
             },
             workspace_proof.as_ref(),
         )?;
-        value.insert("lease_token", Bson::Null);
+        value.insert("lease_token", claim.token()?);
         value.insert("lease_until", at);
         value.insert("check_after", check_after);
         let mut fence = filter(claim)?;
@@ -201,9 +244,47 @@ fn allowed(old: WarmSandboxState, next: WarmSandboxState) -> bool {
 }
 fn filter(claim: &NativePreparedClaim) -> Result<mongodb::bson::Document, SandboxStoreError> {
     Ok(
-        doc! {"_id":claim.record.id.as_str(),"kind":"reservation","lease_token":&claim.token,
+        doc! {"_id":claim.record.id.as_str(),"kind":"reservation","lease_token":claim.token()?,
         "revision":signed(claim.record.revision,"native prepared revision").map_err(SandboxStoreError::Corrupt)?},
     )
+}
+
+fn eligible_claim_token() -> Document {
+    doc! {"$or":[
+        {"$in":[{"$type":"$lease_token"},["missing","null","string"]]},
+        {"$and":[
+            {"$eq":[{"$type":"$lease_token"},"object"]},
+            {"$eq":[{"$type":"$lease_token.holder"},"string"]},
+            {"$eq":["$lease_token.operation_id",preparation_operation_id()]},
+            {"$eq":[{"$type":"$lease_token.originating_fence"},"long"]},
+            {"$eq":["$lease_token.originating_fence",1_i64]},
+            {"$eq":[{"$type":"$lease_token.fence"},"long"]},
+            {"$gte":["$lease_token.fence",1_i64]},
+            {"$lt":["$lease_token.fence",i64::MAX]},
+        ]},
+    ]}
+}
+
+fn previous_claim_fence() -> Document {
+    doc! {"$ifNull":["$lease_token.fence",0_i64]}
+}
+
+fn preparation_operation_id() -> Document {
+    doc! {"$concat":["native-preparation:","$_id"]}
+}
+
+fn claim_token_text(token: &Document, field: &str) -> Result<String, SandboxStoreError> {
+    token
+        .get_str(field)
+        .map(str::to_owned)
+        .map_err(|_| SandboxStoreError::Conflict)
+}
+
+fn claim_token_fence(token: &Document, field: &str) -> Result<u64, SandboxStoreError> {
+    let stored = token
+        .get_i64(field)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    unsigned(stored, field).map_err(SandboxStoreError::Corrupt)
 }
 
 // Lease metadata keeps its existing canonical string format. Parsing in the
