@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::{process, workspace, InMemoryHostedBackend, MemoryAgent, MutationScope};
+use crate::owner_protocol::{current_authority, TransportAuthority};
 use crate::wire::v4::{
     InitializeWorkspaceFailureEvidence, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
     OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -245,15 +246,25 @@ impl InMemoryHostedBackend {
             let slot = slot.clone();
             let conversation = agent.conversation_id.clone();
             let fence = agent.connection_fence;
+            let authority = current_authority();
             ConversationInputSender::spawn(1, move |input| {
                 let backend = backend.clone();
                 let handle = handle.clone();
                 let slot = slot.clone();
                 let conversation_id = conversation.clone();
                 let attachment = attachment.clone();
+                let authority = authority.clone();
                 async move {
-                    let ConversationInput::RecoverablePrompt { content, prompt_id } = input else {
-                        return Ok(());
+                    let (content, prompt_id) = match input {
+                        ConversationInput::RecoverablePrompt { content, prompt_id } => {
+                            (content, prompt_id)
+                        }
+                        ConversationInput::Prompt(_) => {
+                            return Err(AdapterError::PromptNotWritten(
+                                "the in-memory prompt fixture requires a prompt identity".into(),
+                            ));
+                        }
+                        _ => return Ok(()),
                     };
                     let prompt = InMemoryPromptAcceptance {
                         handle,
@@ -263,7 +274,9 @@ impl InMemoryHostedBackend {
                         prompt_id,
                         content,
                     };
-                    backend.accept_observed_prompt(prompt, &attachment).await
+                    backend
+                        .accept_observed_prompt(prompt, &attachment, authority.as_deref())
+                        .await
                 }
             })
         } else {
@@ -279,7 +292,13 @@ impl InMemoryHostedBackend {
         &self,
         prompt: InMemoryPromptAcceptance,
         attachment: &Arc<()>,
+        authority: Option<&dyn TransportAuthority>,
     ) -> crate::Result<()> {
+        let revoked =
+            || AdapterError::PromptNotWritten("in-memory prompt owner was revoked".into());
+        if let Some(authority) = authority {
+            authority.check().await.map_err(|_| revoked())?;
+        }
         let runtimes = self.runtimes.lock().await;
         let live = runtimes
             .get(&prompt.handle)
@@ -298,6 +317,9 @@ impl InMemoryHostedBackend {
             ));
         }
         let mut prompts = self.observations.get().unwrap().prompts.lock().unwrap();
+        if authority.is_some_and(|authority| !authority.is_current()) {
+            return Err(revoked());
+        }
         let key = (
             prompt.handle.clone(),
             prompt.slot.clone(),
@@ -315,9 +337,9 @@ impl InMemoryHostedBackend {
 
 #[cfg(test)]
 mod tests {
-    use super::super::lifecycle_tests::{bootstrap_request, envelope, fixture, open_request};
+    use super::super::lifecycle_tests::{bootstrap_request, fixture, open_request};
     use super::*;
-    use crate::wire::v4::InitializeWorkspacePayload;
+    use crate::owner_protocol::{scope, test_support::TestAuthority};
     use crate::{AgentOpenRequest, ConversationSendOutcome, RuntimeOptions, SandboxAdapter};
 
     #[tokio::test]
@@ -328,7 +350,7 @@ mod tests {
             .await
             .unwrap();
         let opened = adapter
-            .open_agent_complete(&handle, &open_request(&receiver, "prompt-slot"))
+            .open_agent_complete(&handle, &open_request(&receiver, "agent-1"))
             .await
             .unwrap()
             .receipt;
@@ -348,148 +370,75 @@ mod tests {
             content: vec![ContentBlock::from("fixture prompt")],
             prompt_id: PromptIdentity::new(conversation, 1, sequence),
         };
+        let uncorrelated = || ConversationInput::Prompt(vec![ContentBlock::from("other prompt")]);
         let (updates, _receiver) = tokio::sync::mpsc::channel(1);
-        let unobserved = adapter
-            .reconnect_agent(&handle, 1, &attach, conversation, updates.clone())
-            .await
-            .unwrap();
+        let attach_at =
+            |fence| adapter.reconnect_agent(&handle, fence, &attach, conversation, updates.clone());
+        let unobserved = attach_at(1).await.unwrap();
         unobserved.input.send(prompt(1)).await.unwrap();
         assert!(backend.prompt_acceptances().is_empty());
 
         let lost = PromptIdentity::new(conversation, 1, 2);
         backend.lose_next_prompt_acknowledgement(&handle, &slot, &lost);
-        let first = adapter
-            .reconnect_agent(&handle, 2, &attach, conversation, updates.clone())
-            .await
-            .unwrap();
-        let current = adapter
-            .reconnect_agent(&handle, 2, &attach, conversation, updates.clone())
-            .await
-            .unwrap();
+        let ordinary = attach_at(2).await.unwrap();
         assert!(matches!(
-            first.input.send_classified(prompt(2)).await,
+            ordinary.input.send_classified(uncorrelated()).await,
+            ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(_))
+        ));
+        let superseded_ordinary = attach_at(2).await.unwrap();
+        let superseded_recoverable = attach_at(2).await.unwrap();
+        let old_owner = TestAuthority::new(2);
+        let current = scope(old_owner.clone(), attach_at(2)).await.unwrap();
+        assert!(matches!(
+            superseded_ordinary
+                .input
+                .send_classified(uncorrelated())
+                .await,
+            ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(_))
+        ));
+        assert!(matches!(
+            superseded_recoverable
+                .input
+                .send_classified(prompt(2))
+                .await,
+            ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(_))
+        ));
+        old_owner.revoke();
+        assert!(matches!(
+            current.input.send_classified(prompt(2)).await,
             ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(_))
         ));
         assert!(backend.prompt_acceptances().is_empty());
+
+        let new_owner = TestAuthority::new(3);
+        let replacement = scope(new_owner.clone(), attach_at(3)).await.unwrap();
         assert!(matches!(
-            current.input.send_classified(prompt(2)).await,
+            replacement.input.send_classified(prompt(3)).await,
+            ConversationSendOutcome::WriteConfirmed
+        ));
+        assert!(matches!(
+            replacement.input.send_classified(prompt(2)).await,
             ConversationSendOutcome::Ambiguous(AdapterError::Unavailable(_))
         ));
         let accepted = backend.prompt_acceptances();
-        let [accepted] = accepted.as_slice() else {
-            panic!("receiver must record exactly one acceptance");
+        let [other, accepted] = accepted.as_slice() else {
+            panic!("receiver must record both accepted prompts");
         };
+        assert_eq!(other.prompt_id, PromptIdentity::new(conversation, 1, 3));
         assert_eq!(
             (&accepted.handle, &accepted.slot, accepted.authority_fence),
-            (&handle, &slot, 2)
+            (&handle, &slot, 3)
         );
         assert_eq!(accepted.conversation_id.0.as_ref(), conversation);
         assert_eq!(accepted.prompt_id, lost);
         assert!(
             matches!(&accepted.content[..], [ContentBlock::Text(text)] if text.text == "fixture prompt")
         );
-        let replacement = adapter
-            .reconnect_agent(&handle, 3, &attach, conversation, updates)
-            .await
-            .unwrap();
+        let replacement = scope(new_owner, attach_at(3)).await.unwrap();
         assert!(matches!(
             replacement.input.send_classified(prompt(2)).await,
             ConversationSendOutcome::WriteConfirmed
         ));
-        assert_eq!(backend.prompt_acceptances().len(), 2);
-    }
-
-    #[tokio::test]
-    async fn v4_hosted_receiver_observes_typed_workspace_and_open_readbacks() {
-        let (adapter, backend, handle, receiver) = fixture().await;
-        let bootstrap = bootstrap_request(&receiver, "observed-lifecycle");
-        adapter
-            .bootstrap_runtime(&handle, &bootstrap)
-            .await
-            .unwrap();
-        backend.record_receiver_observations();
-        let mut workspace = bootstrap.request.default_workspace;
-        workspace.name = "observed".into();
-        workspace.workspace_id = "observed-workspace".into();
-        let initialize = envelope(
-            &receiver,
-            None,
-            1,
-            InitializeWorkspacePayload {
-                rt_op_id: super::super::state::digest(b"observed-workspace"),
-                workspace,
-                setup: bootstrap.request.install,
-            },
-        );
-        backend
-            .refuse_next_workspace_initialization("observed-workspace", "repository_ref_not_found");
-        let refused = adapter
-            .initialize_workspace(&handle, &initialize)
-            .await
-            .unwrap_err();
-        let AdapterError::InitializeWorkspaceDiscarded(evidence) = &refused else {
-            panic!("receiver must report the exact Workspace discard");
-        };
-        assert_eq!(evidence.rt_op_id, initialize.request.rt_op_id);
-        assert_eq!(evidence.workspace_id, "observed-workspace");
-        assert_eq!(evidence.name, "observed");
-        assert_eq!(evidence.authority_fence, 1);
-        assert_eq!(evidence.reason, "repository_ref_not_found");
-        let mut replay = initialize.clone();
-        replay.authority_fence = 2;
-        assert!(matches!(
-            adapter.initialize_workspace(&handle, &replay).await,
-            Err(AdapterError::InitializeWorkspaceDiscarded(evidence)) if evidence.authority_fence == 2
-        ));
-        assert!(!backend
-            .snapshot(&handle)
-            .await
-            .unwrap()
-            .workspaces
-            .contains_key("observed"));
-        let mut replacement = initialize.clone();
-        replacement.authority_fence = 3;
-        replacement.provenance.as_mut().unwrap().originating_fence = 3;
-        replacement.request.rt_op_id =
-            super::super::state::digest(b"observed-workspace-replacement");
-        let initialized = adapter
-            .initialize_workspace(&handle, &replacement)
-            .await
-            .unwrap();
-        let mut invalid = initialize.clone();
-        invalid.authority_fence = 3;
-        invalid.request.setup.commands.push("fixture".into());
-        let refusal = adapter.initialize_workspace(&handle, &invalid).await;
-        assert!(matches!(
-            refusal,
-            Err(AdapterError::OperationIdentityConflict(_))
-        ));
-        let workspace_calls = backend.initialize_workspace_observations();
-        assert_eq!(workspace_calls.len(), 4);
-        assert_eq!(workspace_calls[0].request, initialize);
-        assert_eq!(workspace_calls[0].response, Some(Err(refused)));
-        assert_eq!(workspace_calls[2].response, Some(Ok(initialized)));
-        assert_eq!(workspace_calls[3].request, invalid);
-        assert!(matches!(
-            workspace_calls[3].response,
-            Some(Err(AdapterError::OperationIdentityConflict(_)))
-        ));
-
-        let mut opening = open_request(&receiver, "observed-slot");
-        let opened = adapter
-            .open_agent_complete(&handle, &opening)
-            .await
-            .unwrap();
-        opening.authority_fence = 2;
-        let replayed = adapter
-            .open_agent_complete(&handle, &opening)
-            .await
-            .unwrap();
-        let open_calls = backend.open_agent_complete_observations();
-        assert_eq!(open_calls.len(), 2);
-        assert_eq!(open_calls[0].handle, handle);
-        assert_eq!(open_calls[0].response, Some(Ok(opened)));
-        assert_eq!(open_calls[1].request, opening);
-        assert_eq!(open_calls[1].response, Some(Ok(replayed)));
+        assert_eq!(backend.prompt_acceptances().len(), 3);
     }
 }

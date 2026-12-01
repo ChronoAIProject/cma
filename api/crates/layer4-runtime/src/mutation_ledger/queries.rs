@@ -40,6 +40,79 @@ pub(crate) struct Snapshot {
 }
 
 impl Ledger {
+    /// Read the exact Home mutation and its publication evidence on the live ledger connection.
+    pub(crate) async fn trash_receipt_evidence(
+        &self,
+        operation: String,
+    ) -> Result<Option<crate::workspace_journal::IndexedTrashEvidence>> {
+        use crate::failure::RuntimeError;
+        use crate::workspace_journal::IndexedTrashEvidence;
+        use rusqlite::OptionalExtension;
+
+        let guard = self.guard.clone().ok_or_else(invalid)?;
+        guard.verify()?;
+        let evidence = self
+            .storage
+            .call(move |db| {
+                guard.verify()?;
+                // A read failure leaves trash isolated without releasing the ledger's reserve.
+                let read_error = |_| {
+                    RuntimeError::unavailable(
+                        "mutation_ledger_trash_read_unavailable",
+                        "could not read terminal trash evidence",
+                    )
+                };
+                let tx = db.transaction().map_err(read_error)?;
+                let evidence = tx
+                    .query_row(
+                        "SELECT scope, action, outcome, fingerprint FROM mutation_receipts
+                         WHERE operation = ? AND generation = zeroblob(8) AND state IN (2, 3)",
+                        [operation],
+                        |row| {
+                            Ok(IndexedTrashEvidence {
+                                scope: row.get(0)?,
+                                action: row.get(1)?,
+                                outcome: row.get(2)?,
+                                fingerprint: row.get(3)?,
+                                workspace_publications: Vec::new(),
+                            })
+                        },
+                    )
+                    .optional()
+                    .map_err(read_error)?;
+                let evidence = if let Some(mut evidence) = evidence {
+                    if evidence.action == "remove_workspace" {
+                        let mut statement = tx
+                            .prepare(
+                                "SELECT action, outcome FROM mutation_receipts
+                                 WHERE scope IN (?1, '{\"kind\":\"sandbox\"}')
+                                   AND terminal_rank IS NOT NULL AND state = 2
+                                   AND ((scope = ?1 AND action = 'initialize_workspace'
+                                         AND generation = zeroblob(8))
+                                     OR (scope = '{\"kind\":\"sandbox\"}' AND action = 'bootstrap'))
+                                 ORDER BY terminal_rank DESC LIMIT 512",
+                            )
+                            .map_err(read_error)?;
+                        let publications = statement
+                            .query_map([&evidence.scope], |row| Ok((row.get(0)?, row.get(1)?)))
+                            .map_err(read_error)?;
+                        evidence.workspace_publications = publications
+                            .collect::<rusqlite::Result<_>>()
+                            .map_err(read_error)?;
+                    }
+                    Some(evidence)
+                } else {
+                    None
+                };
+                tx.commit().map_err(read_error)?;
+                guard.verify()?;
+                Ok(evidence)
+            })
+            .await?;
+        self.verify()?;
+        Ok(evidence)
+    }
+
     #[cfg(test)]
     pub(crate) async fn admitted(&self, operation: Operation) -> Result<bool> {
         Ok(self.read_status(operation).await?.is_some())

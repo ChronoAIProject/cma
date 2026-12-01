@@ -1,8 +1,93 @@
 //! Filter held IDs before the page limit; optional ownership hints join their parent.
-use super::discovery_probe::pacing_latest;
+use super::discovery_probe::{pacing_latest, startup_pipeline};
 pub(in crate::store) use super::discovery_probe::{pipeline_hint, probe_scope, DiscoveryScope};
 use super::*;
-use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
+use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::sandbox::store::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
+use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
+
+pub(in crate::store) async fn due_startup(
+    store: &MongoSandboxStore,
+    scope: &WorkScope<'_>,
+    now: SystemTime,
+    after: Option<&ScopedCursor<(String, AgentId)>>,
+    limit: u16,
+    filter: AgentWorkDiscovery<'_>,
+) -> Result<DuePage<AgentId, (String, AgentId)>, SandboxStoreError> {
+    if !(1..=layer2_core::sandbox::store::MAX_PAGE_SIZE).contains(&limit)
+        || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
+    {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    if scope.buckets.is_empty() {
+        return Ok(DuePage {
+            candidates: Vec::new(),
+            next: None,
+        });
+    }
+    let (mut cursor, mut candidates) = (
+        store
+            .agents
+            .aggregate(startup_pipeline(store, scope, now, after, limit, filter))
+            .await
+            .map_err(unavailable)?,
+        Vec::new(),
+    );
+    let mut next_key = None;
+    for scanned in 0..=limit {
+        if !cursor.advance().await.map_err(unavailable)? {
+            break;
+        }
+        if scanned == limit {
+            return Ok(DuePage {
+                candidates,
+                next: next_key.map(|after| ScopedCursor {
+                    placement_revision: scope.placement_revision,
+                    after,
+                }),
+            });
+        }
+        let row: Document = cursor.deserialize_current().map_err(unavailable)?;
+        let id = AgentId(row.get_str("_id").map_err(corrupt_candidate)?.to_owned());
+        let ready_at = row.get_str("work_ready_at").map_err(corrupt_candidate)?;
+        next_key = Some((ready_at.to_owned(), id.clone()));
+        let sandbox_id = row
+            .get_str("sandbox_id")
+            .ok()
+            .map(|value| SandboxId(value.to_owned()));
+        let stored = row
+            .get_i32("shard_id")
+            .map(i64::from)
+            .or_else(|_| row.get_i64("shard_id"))
+            .ok();
+        let candidate = sandbox_id.and_then(|sandbox_id| {
+            let shard_id = sandbox_shard_id(sandbox_id.as_str());
+            (!id.as_str().is_empty()
+                && layer2_core::seconds_from_rfc3339(ready_at).is_some()
+                && stored == Some(i64::from(shard_id))
+                && scope.buckets.binary_search(&shard_id).is_ok())
+            .then_some(ScopedCandidate {
+                id: id.clone(),
+                sandbox_id,
+                shard_id,
+                placement_revision: scope.placement_revision,
+            })
+        });
+        if let Some(candidate) = candidate {
+            candidates.push(candidate);
+        } else {
+            tracing::warn!(agent = %id, "Skipping Agent startup with invalid shard custody");
+        }
+    }
+    Ok(DuePage {
+        candidates,
+        next: None,
+    })
+}
+
+fn corrupt_candidate(error: mongodb::bson::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Corrupt(error.to_string())
+}
 
 #[cfg(test)]
 pub(in crate::store) fn pipeline(
@@ -147,6 +232,7 @@ fn build_scoped(
         // Discovery supplies candidates only. The claim path validates the
         // exact envelope and current parents before granting a writer lease.
         "document_schema_version": {"$in": [1_i64, 2_i64]}, "work_pending": true,
+        "op_lease.op_kind": {"$ne": "start_agent"},
     };
     let mut excluded = Vec::new();
     if !filter.receiver_holds.is_empty() {
@@ -161,20 +247,7 @@ fn build_scoped(
     if let Some(cooldowns) = filter.acquisition_cooldowns {
         // Both arms match the current task before their limits. A replacement
         // task on the same ID, including a new Stop or Delete, is eligible.
-        excluded.extend(cooldowns.iter().filter_map(|(id, work)| {
-            let mut exact = doc! {
-                "_id": id.as_str(),
-                "record.status": work.status.name(),
-                "record.work.step": work.step.operation_name(),
-                "record.work.ready_at": &work.ready_at,
-                "record.work.attempts": i64::from(work.attempts),
-                "record.work.next_fence": i64::try_from(work.next_fence).ok()?,
-            };
-            if let Some(revision) = work.control_revision {
-                exact.insert("record.revision", i64::try_from(revision).ok()?);
-            }
-            Some(exact)
-        }));
+        excluded.extend(cooldowns.iter().filter_map(acquisition_cooldown));
     }
     match filter.startup {
         StartupWorkFilter::All => {}
@@ -302,6 +375,21 @@ fn startup_candidate() -> Document {
         "record.work.lease": Bson::Null,
         "record.work.cleanup_debt.0": {"$exists": false},
     }
+}
+
+fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) -> Option<Document> {
+    let mut exact = doc! {
+        "_id": id.as_str(),
+        "record.status": work.status.name(),
+        "record.work.step": work.step.operation_name(),
+        "record.work.ready_at": &work.ready_at,
+        "record.work.attempts": i64::from(work.attempts),
+        "record.work.next_fence": i64::try_from(work.next_fence).ok()?,
+    };
+    if let Some(revision) = work.control_revision {
+        exact.insert("record.revision", i64::try_from(revision).ok()?);
+    }
+    Some(exact)
 }
 
 fn page(limit: u16) -> [Document; 3] {
