@@ -197,9 +197,12 @@ pub(super) async fn fence(
                     .cleanup_debt
                     .iter()
                     .any(|debt| debt.step == agent.work.step)
-                || !matches!(mutation.agent_logs.as_slice(),
-                    [AgentLogKind::WorkStepFailed { step, failure }]
-                    if *step == agent.work.step && failure.class == "agent_lineage_invalid")
+                || !matches!(
+                    mutation.agent_logs.as_slice(),
+                    [AgentLogKind::InitialPreparationFailed { failure, .. }]
+                        if failure.class == "agent_lineage_invalid"
+                            && mutation.agent.failure.as_ref() == Some(failure)
+                )
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
