@@ -1,5 +1,5 @@
 use super::release_race::{self, ReleaseRace};
-use super::{Sandbox, SandboxStatus, TARGET};
+use super::{SandboxStatus, TARGET};
 use crate::sandbox::worker::{
     execution::{CreatePath, SandboxOperationEffects},
     fenced_timeout::{

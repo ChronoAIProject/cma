@@ -9,7 +9,7 @@ use layer2_core::sandbox::{
     Sandbox,
 };
 use layer2_core::DeterministicKeyTree;
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::{

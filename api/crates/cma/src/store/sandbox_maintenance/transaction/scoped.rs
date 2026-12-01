@@ -10,7 +10,6 @@ use crate::store::{
     },
 };
 use layer2_core::sandbox::SandboxStatus;
-use mongodb::bson;
 
 pub(in crate::store) struct MaintenancePlan(Plan);
 
