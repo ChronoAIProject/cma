@@ -232,12 +232,17 @@ fn ordinary_unscoped_failed_retry_and_recovery_remain_available() {
     assert!(retried
         .request_runtime_update("image-v2".into(), false, NOW.into())
         .unwrap());
+    let lease = current
+        .sandbox
+        .operation_lease()
+        .expect("parked update keeps its lease");
     assert_eq!(
-        retried.lifecycle.operation,
-        current.sandbox.lifecycle.operation
+        lease.op_kind,
+        crate::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage
     );
+    assert_eq!(retried.operation_lease(), Some(lease));
     assert!(retried.runtime_update_request().unwrap().failure.is_none());
-    assert_eq!(retried.work.step, SandboxWorkStep::RunLifecycleOperation);
+    assert_eq!(retried.status, SandboxStatus::Rotating);
     assert!(apply_unpublished_runtime_recovery(&current, &request(current.clone())).is_ok());
 }
 
