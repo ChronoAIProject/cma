@@ -129,13 +129,15 @@ async fn restart_reattaches_without_overwriting_first_message_work() {
     let (harness, ready, original, fence) =
         memory_ready_first_message("Inspect after restart").await;
     let id = &original.envelope.command_id;
-    let initial = harness.store.get_command(id).await.unwrap().unwrap();
+    let mut expected = harness.store.get_command(id).await.unwrap().unwrap();
     let worker =
         super::sdk_conformance_tests::command_worker_for_startup(&harness, "waiting-worker").await;
     worker.run_scheduled(id).await.unwrap();
+    // The claim and release each advance the command revision.
+    expected.revision += 2;
     assert_eq!(
         harness.store.get_command(id).await.unwrap().unwrap(),
-        initial
+        expected
     );
     assert_eq!(harness.stored(&ready.id).await, ready);
 

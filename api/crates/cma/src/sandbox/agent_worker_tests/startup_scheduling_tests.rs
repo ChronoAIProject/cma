@@ -196,6 +196,11 @@ async fn fresh_agent_startup_publishes_one_open_for_its_worktree_home_and_conver
 async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
     let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("scheduled-retry", vec![]).await;
+    let operation_id = layer2_core::DeterministicKeyTree::ingress_scope_key(
+        admitted.owner.as_str(),
+        "start_agent",
+        &admitted.creation_key,
+    );
     let mut pending = admitted.clone();
     pending.revision += 1;
     pending.work.ready_at = rfc3339_at(SystemTime::now() + Duration::from_secs(30));
@@ -216,12 +221,10 @@ async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
     pending.work.ready_at = rfc3339_at(SystemTime::now());
     harness.store.save_agent(revision, pending).await.unwrap();
     let claim = claim_memory_startup(&harness, &admitted).await;
+    assert_eq!(claim.lease.op_id, operation_id);
     assert_eq!(
-        claim.lease.op_id,
-        admitted
-            .operation_lease()
-            .expect("admitted startup custody")
-            .op_id
+        harness.store.startup_custody(&claim, None).await.unwrap(),
+        Some(claim.lease.clone())
     );
     let proof = memory_startup_receipt(&harness, &claim).await;
     assert_eq!(proof, memory_startup_receipt(&harness, &claim).await);

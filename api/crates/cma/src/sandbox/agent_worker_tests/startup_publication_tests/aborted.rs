@@ -17,7 +17,10 @@ async fn unchanged_agent_after_aborted_publication_reuses_its_open_identity() {
     let proof = memory_startup_receipt(&harness, &claim).await;
     let pending = harness.stored(&current.id).await;
     assert_eq!(pending.status, AgentStatus::Starting);
-    assert_eq!(pending.operation_lease(), Some(&claim.lease));
+    assert_eq!(
+        harness.store.startup_custody(&claim, None).await.unwrap(),
+        Some(claim.lease.clone())
+    );
     assert!(pending.conversation.conversation_id.is_none());
     let repeated = memory_startup_receipt(&harness, &claim).await;
     assert_eq!(proof, repeated);
