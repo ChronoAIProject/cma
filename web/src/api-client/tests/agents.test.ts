@@ -338,6 +338,44 @@ describe('Agent resource commands', () => {
     expect(test.calls).toHaveLength(2);
   });
 
+  it('exposes quota details on a recorded Agent creation failure', async () => {
+    const test = transport();
+    const terminal = {
+      id: 'original-operation',
+      status: 'failed',
+      error: 'Recorded quota refusal',
+      failure: { code: 'sandbox_limit_reached', limit: 2, live: 2 },
+    };
+    test.answer(terminal, 429);
+    await expect(
+      test.client.agents.createLifecycle({ name: 'Original', workspace_id: workspace.id }, command),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 429,
+      message: terminal.error,
+      code: terminal.failure.code,
+      extensions: terminal,
+    });
+  });
+
+  it('preserves retry metadata when a proxy throttles Agent creation without a problem document', async () => {
+    const test = transport();
+    test.fetch.mockResolvedValueOnce(
+      new Response('<p>Throttled</p>', {
+        status: 429,
+        headers: { 'retry-after': '3', 'x-request-id': 'proxy-throttle' },
+      }),
+    );
+    await expect(
+      test.client.agents.createLifecycle({ name: 'Original', workspace_id: workspace.id }, command),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 429,
+      retryAfterMs: 3000,
+      requestId: 'proxy-throttle',
+    });
+  });
+
   it.each([
     [202, { status: 'unknown' }],
     [202, { status: 'ready', agent_id: agent.id }],

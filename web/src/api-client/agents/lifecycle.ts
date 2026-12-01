@@ -1,7 +1,15 @@
-import { responseRequestId, type ResolvedConfig } from '../config.js';
+import type { ResolvedConfig } from '../config.js';
 import { ApiError, ProtocolError } from '../errors.js';
-import { errorFromBody, retryAfterMilliseconds, type OperationOptions } from '../http.js';
-import { requestOutcome } from '../http/outcome.js';
+import {
+  errorFromBody,
+  readJsonBody,
+  readText,
+  requireSuccess,
+  retryAfterMilliseconds,
+  send,
+  withDeadline,
+  type OperationOptions,
+} from '../http.js';
 import { command, identity, input, read, segment, type CommandOptions } from '../resources.js';
 import { agent } from './types.js';
 import { taskTemplate } from './task-template.js';
@@ -158,38 +166,58 @@ export function createAgentLifecycle(
   body: AgentLifecycleCreateRequest,
   options: CommandOptions,
 ): Promise<AgentLifecycleCreateReceipt> {
-  return requestOutcome(config, '/api/v1/agents', {
+  const request = {
     ...command(options),
     method: 'POST',
     body: input(agentLifecycleCreateRequest, body),
-    expectedStatus: [200, 202, 409, 429],
-  }).then(decodeCreationReceipt);
+  };
+  return withDeadline(config, request, async (signal, requestId) => {
+    const { response, metadata } = await send(config, '/api/v1/agents', request, signal, requestId);
+    if (response.status === 409 || response.status === 429) {
+      throw await decodeCreationFailure(response, signal, metadata.requestId);
+    }
+    await requireSuccess(response, [200, 202], signal, metadata.requestId);
+    const receipt = await readJsonBody(response, signal);
+    return response.status === 202 ? pendingCreation(receipt) : readyCreation(receipt);
+  });
 }
 
-function decodeCreationReceipt({
-  response,
-  body,
-}: {
-  response: Response;
-  body: unknown;
-}): AgentLifecycleCreateReceipt {
-  if (response.status === 202) return pendingCreation(body);
-  if (response.status === 200) return readyCreation(body);
+async function decodeCreationFailure(
+  response: Response,
+  signal: AbortSignal,
+  requestId: string | undefined,
+): Promise<ApiError | ProtocolError> {
+  const raw = await readText(response, signal);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    const message = `HTTP ${String(response.status)} did not carry a machine-readable problem document`;
+    if (response.status === 429)
+      return new ApiError(
+        response.status,
+        message,
+        undefined,
+        requestId,
+        retryAfterMilliseconds(response),
+      );
+    return new ProtocolError(message);
+  }
 
   if (typeof body === 'object' && body !== null && 'status' in body && body.status === 'failed') {
     const failure = failedCreation(body);
     const message = failure.error || failure.failure?.code;
     if (!message) throw new ProtocolError('Agent creation failure carried no detail');
-    throw new ApiError(
+    return new ApiError(
       response.status,
       message,
       failure.failure?.code,
-      responseRequestId(response),
+      requestId,
       retryAfterMilliseconds(response),
       Object.freeze(failure),
     );
   }
-  throw errorFromBody(response, body);
+  return errorFromBody(response, body, requestId);
 }
 
 export function readAgentLifecycle(config: ResolvedConfig, id: string, options: OperationOptions) {
