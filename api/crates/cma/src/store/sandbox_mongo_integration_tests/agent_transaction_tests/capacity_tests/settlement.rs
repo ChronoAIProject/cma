@@ -75,8 +75,16 @@ fn capacity_failure_proposal_releases_only_claimed_work_and_retains_conversation
         assert_eq!(decoded.operation_fence(), 0);
         decoded.hydrate_operation_fence(fence);
         assert_eq!(decoded, *failed);
-        assert!(matches!(&publication.agent_logs[..],
-            [AgentLogKind::StatusChanged { from, to: AgentStatus::Failed }] if *from == status));
+        assert!(matches!(
+            &publication.agent_logs[..],
+            [AgentLogKind::LifecycleCapacityExhausted { failure }]
+                if Some(failure) == failed.failure.as_ref()
+        ));
+        assert!(matches!(
+            publication.sandbox_event.as_ref(),
+            Some(SandboxEventKind::AgentStatusChanged { agent_id, from, to: AgentStatus::Failed })
+                if agent_id == &current.id && *from == status
+        ));
     }
 }
 
