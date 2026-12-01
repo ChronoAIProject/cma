@@ -125,7 +125,10 @@ pub(super) fn loss_identity(agent: &Agent) -> LiveAgentAttachmentIdentity {
 
 #[derive(Debug, PartialEq, Eq)]
 struct RouteObservation {
-    candidate: AgentConnectionRecoveryCandidate,
+    agent_id: AgentId,
+    revision: u64,
+    conversation_id: String,
+    runtime_generation: u64,
     action: ReconnectAction,
     placement: Option<AgentPlacementTarget>,
     member: Option<String>,
@@ -167,7 +170,10 @@ impl CapacityRecoveryReconnect for ObservedReconnect {
         let authority = execution_authority();
         let action = self.inner.route(id).await?;
         self.routes.lock().unwrap().push(RouteObservation {
-            candidate,
+            agent_id: candidate.agent_id,
+            revision: candidate.revision,
+            conversation_id: candidate.conversation_id,
+            runtime_generation: candidate.runtime_generation,
             action,
             placement: authority
                 .as_ref()
@@ -181,11 +187,12 @@ impl CapacityRecoveryReconnect for ObservedReconnect {
 }
 
 fn expected_route(agent: &Agent, scoped: bool) -> RouteObservation {
-    let candidate =
-        AgentConnectionRecoveryCandidate::from_agent(agent).expect("eligible retained Agent");
-    assert!(candidate.recovery_eligible);
+    let target = runtime_target(agent);
     RouteObservation {
-        candidate,
+        agent_id: target.agent_id,
+        revision: agent.revision,
+        conversation_id: target.conversation_id,
+        runtime_generation: target.runtime_generation,
         action: ReconnectAction::Ordinary {
             expected_revision: agent.revision,
         },
@@ -238,13 +245,22 @@ async fn assert_scoped_recovery(
         buckets: &buckets,
         placement_revision: 1,
     };
-    let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
+    let target = runtime_target(agent);
     let page = store
         .live_agent_connections_in(&scope, None, 100)
         .await
         .unwrap();
-    assert!(page.candidates.iter().any(|entry| entry.id == candidate));
-    observer.take();
+    let candidate = &page
+        .candidates
+        .iter()
+        .find(|entry| entry.id.agent_id == target.agent_id)
+        .expect("scoped discovery includes the exact Agent")
+        .id;
+    assert_eq!(candidate.revision, agent.revision);
+    assert_eq!(candidate.conversation_id, target.conversation_id);
+    assert_eq!(candidate.runtime_generation, target.runtime_generation);
+    assert!(candidate.recovery_eligible);
+    assert!(observer.take().is_empty());
     let connections = worker.scoped_connections(store.clone());
     connections
         .reconcile_in(&scope, SystemTime::now())
@@ -253,7 +269,7 @@ async fn assert_scoped_recovery(
     let routes = observer.take();
     let target_routes: Vec<_> = routes
         .into_iter()
-        .filter(|route| route.candidate.agent_id == agent.id)
+        .filter(|route| route.agent_id == agent.id)
         .collect();
     assert_eq!(target_routes, vec![expected_route(agent, true)]);
 
@@ -283,7 +299,7 @@ async fn assert_scoped_recovery(
     );
     assert!(matches!(
         store
-            .admit_connection_retry(&candidate, SystemTime::now())
+            .admit_connection_retry(candidate, SystemTime::now())
             .await
             .unwrap(),
         ConnectionRetryAdmission::Held
