@@ -246,13 +246,7 @@ impl MongoSandboxStore {
     async fn commit_aggregate_transaction(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<
-        (
-            bool,
-            Option<crate::sandbox::native_retire::RetirementReceipt>,
-        ),
-        SandboxTransactionError,
-    > {
+    ) -> Result<(bool, Option<RetirementReceipt>), SandboxTransactionError> {
         validate_transaction(&transaction)?;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -297,7 +291,7 @@ impl MongoSandboxStore {
                 return Err(error.into());
             }
             let stop_wake = matches!(&receipt, Receipt::SaveSandbox(_, _, _, Some(_)));
-            let retirement = match &receipt {
+            let mut retirement = match &receipt {
                 Receipt::SaveWorkspace(_, Some(RetirementOutcome::Sealed(receipt))) => {
                     Some(receipt.clone())
                 }
@@ -316,11 +310,15 @@ impl MongoSandboxStore {
                     let unresolved = commit_error.clone();
                     let store = self.clone();
                     return wait_for_reconciliation("sandbox transaction", async move {
-                        if reconcile(&store, &transaction, &receipt, snapshot_time)
-                            .await
-                            .map_err(|error| {
-                                SandboxTransactionError::Unresolved(error.to_string())
-                            })?
+                        if reconcile(
+                            &store,
+                            &transaction,
+                            &receipt,
+                            snapshot_time,
+                            &mut retirement,
+                        )
+                        .await
+                        .map_err(|error| SandboxTransactionError::Unresolved(error.to_string()))?
                         {
                             Ok((stop_wake, retirement))
                         } else {

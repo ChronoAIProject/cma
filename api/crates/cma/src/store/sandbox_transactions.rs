@@ -12,7 +12,7 @@ use super::sandbox_mongo::{
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
-use crate::sandbox::native_retire::RetirementOutcome;
+use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
@@ -383,6 +383,7 @@ async fn reconcile(
     transaction: &SandboxTransaction,
     receipt: &Receipt,
     snapshot_time: Timestamp,
+    retirement_wake: &mut Option<RetirementReceipt>,
 ) -> Result<bool, SandboxStoreError> {
     let mut session = store
         .client
@@ -526,16 +527,18 @@ async fn reconcile(
                     ApplyError::Domain(error) => error,
                     ApplyError::Driver(error) => SandboxStoreError::Unavailable(error.to_string()),
                 })?;
-            Ok(seal.receipt == *receipt
-                && match sandbox.status {
-                    layer2_core::sandbox::SandboxStatus::Retiring => {
-                        row.get_str("status").ok() == Some("retiring")
-                    }
-                    layer2_core::sandbox::SandboxStatus::Retired => {
-                        row.get_str("status").ok() == Some("retired")
-                    }
-                    _ => false,
-                })
+            if seal.receipt != *receipt {
+                return Ok(false);
+            }
+            use layer2_core::sandbox::SandboxStatus;
+            Ok(match (sandbox.status, row.get_str("status").ok()) {
+                (SandboxStatus::Retiring, Some("retiring")) => true,
+                (SandboxStatus::Retired, Some("retired")) => {
+                    *retirement_wake = None;
+                    true
+                }
+                _ => false,
+            })
         }
         _ => Err(SandboxStoreError::Corrupt(
             "transaction receipt kind does not match its command".into(),
