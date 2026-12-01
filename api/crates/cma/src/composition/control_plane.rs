@@ -183,8 +183,18 @@ impl ControlPlaneComposition {
         ));
         let (recorder, activity_worker) = activity::compose(config, &activity, &stores);
         let profile_authoring = profiles::authoring_router(config, &auth, authoring_bounds)?;
-        let sandbox_credentials =
-            credentials::sandbox_credentials(config, auth.clone(), &stores, broker.clone());
+        let credential_authority =
+            credentials::managed_credential_authority(config, auth.clone(), &stores);
+        let credentials::SandboxCredentials {
+            controller: sandbox_credentials,
+            managed: managed_credentials,
+        } = credentials::sandbox_credentials(
+            config,
+            &auth,
+            &stores,
+            broker.clone(),
+            credential_authority.as_ref(),
+        );
         let model_routes = routes::models(
             config,
             projections.reads(),
@@ -205,6 +215,9 @@ impl ControlPlaneComposition {
                 }),
                 adapter: adapter.clone(),
                 credentials: sandbox_credentials,
+                managed_credentials,
+                credential_store: stores.sandbox_credentials.clone(),
+                sandbox_receiver: None,
                 registry: Arc::clone(&live_agents),
                 workspaces: Arc::clone(&workspace_service),
                 agents: projections.agents(),
