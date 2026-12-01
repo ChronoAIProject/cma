@@ -32,9 +32,12 @@ it('blocks executable and unsupported image URL schemes', () => {
     'data:image/svg+xml;base64,PHN2Zz4=',
     'file:///etc/passwd',
     '//example.test/tracker',
+    './image.png',
+    'not a URL',
   ])
     expect(safeDocumentImage(url)).toBeUndefined();
   expect(safeDocumentImage('https://example.test/image.png')).toBeDefined();
+  expect(safeDocumentImage('data:image/png;base64,AA==')).toBeDefined();
   const manager = new MarkdownManager({ extensions: documentExtensions() });
   expect(JSON.stringify(manager.parse('![unsafe](javascript:alert)'))).not.toContain(
     '"type":"image"',
