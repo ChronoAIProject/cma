@@ -794,11 +794,7 @@ fn check_memory_claim<'a>(
         .lease
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    if current.owner != claimed.owner
-        || current.sandbox_id != claimed.sandbox_id
-        || current.revision != claimed.revision
-        || current.status != claimed.status
-        || !claimed.work.owns(&work.holder, work.fence)
+    if !super::super::workspace_content_matches(Some(current), claimed)
         || workspace_timestamp_ms(&work.expires_at)? <= now
         || effect.lease.owner_member != work.holder
         || effect.lease.lease_until_ms <= now

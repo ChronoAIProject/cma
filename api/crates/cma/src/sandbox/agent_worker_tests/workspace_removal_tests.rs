@@ -137,6 +137,15 @@ async fn workspace_worker_refuses_stale_in_memory_custody_after_takeover() {
     assert_eq!(current.deadline_at_ms, lease.deadline_at_ms);
     assert!(current.op_fence > lease.op_fence);
     assert_eq!(origin_after_takeover, originating_fence);
+    let mut changed = second.clone();
+    changed.path = "/home/cma/different-workspace".into();
+    assert!(matches!(
+        harness
+            .store
+            .pin_workspace_effect_target(&changed, &current, &parent, &[])
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
     assert!(matches!(
         harness
             .store
