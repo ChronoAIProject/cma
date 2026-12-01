@@ -1,3 +1,5 @@
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
 use super::{
     refused, SandboxEventKind, SandboxStoreError, SandboxUnpublishedRecoveryMutation,
     SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
@@ -8,10 +10,24 @@ use super::{
 pub fn apply_unpublished_runtime_recovery(
     current: &SandboxUnpublishedRecoverySnapshot,
     request: &SandboxUnpublishedRecoveryRequest,
+    lease: ActiveOpLease,
 ) -> Result<SandboxUnpublishedRecoveryMutation, SandboxStoreError> {
     if current != &request.snapshot {
         return Err(SandboxStoreError::Conflict);
     }
+    let parent = &current.sandbox;
+    if matches!(
+        parent.status,
+        crate::sandbox::SandboxStatus::Reviving | crate::sandbox::SandboxStatus::Rotating
+    ) && parent
+        .in_flight_operation()
+        .is_none_or(|incumbent| incumbent.phase != OpExecPhase::FencingRollback)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    parent
+        .validate_operation_successor(&lease, MajorOpKind::UpdateSandboxImage)
+        .map_err(|_| refused())?;
     request.proof.validate_for(current)?;
     if request.automatic
         && (current.sandbox.legacy_unpublished_allocation()
@@ -36,6 +52,7 @@ pub fn apply_unpublished_runtime_recovery(
             &request.target_runtime_version,
             request.automatic,
             &request.requested_at,
+            lease,
         )
         .map_err(|_| refused())?;
     Ok(SandboxUnpublishedRecoveryMutation {
