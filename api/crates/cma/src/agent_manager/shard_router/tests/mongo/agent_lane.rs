@@ -137,6 +137,7 @@ pub(super) async fn assert_agent_lane(scope: &WorkScope<'_>, members: usize) {
         .store
         .claim_in(&stale, candidate, now, None)
         .await
+        .map_err(|error| error.store_error)
         .unwrap()
         .is_none());
     assert!(test.take_commands("agents").is_empty());
@@ -148,7 +149,10 @@ pub(super) async fn assert_agent_lane(scope: &WorkScope<'_>, members: usize) {
         test.store.claim_in(scope, candidate, now, None),
         test.store.claim_in(&contender, candidate, now, None),
     );
-    let (winner, member) = match (left.unwrap(), right.unwrap()) {
+    let (winner, member) = match (
+        left.map_err(|error| error.store_error).unwrap(),
+        right.map_err(|error| error.store_error).unwrap(),
+    ) {
         (Some(winner), None) => (winner, scope.member_instance_id),
         (None, Some(winner)) => (winner, contender.member_instance_id),
         _ => panic!("exactly one guarded Agent claim must commit"),
