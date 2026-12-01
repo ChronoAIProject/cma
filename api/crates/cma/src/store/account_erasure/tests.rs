@@ -43,7 +43,7 @@ pub(super) async fn count(db: &Database, collection: &str) -> u64 {
 }
 
 pub(super) async fn migrate_outbox_fixture() -> Database {
-    use cma_service_migrations::{lifecycle_v2, Release};
+    use cma_service_migrations::{lifecycle_v2, Release, Runner};
     use futures_util::TryStreamExt;
 
     let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
@@ -69,13 +69,37 @@ pub(super) async fn migrate_outbox_fixture() -> Database {
     let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
     let digest = "b".repeat(64);
     let image = format!("ghcr.io/fixture/cma-agent-manager@sha256:{digest}");
-    let release = Release {
-        source: &"a".repeat(40),
+    let source = "a".repeat(40);
+    let release = || Release {
+        source: &source,
         image: &image,
     };
-    lifecycle_v2::apply(&runner, &manifest.checksum(), release)
+    lifecycle_v2::apply(&runner, &manifest.checksum(), release())
         .await
         .unwrap();
+    let ledger = db.collection::<Document>(lifecycle_v2::LEDGER);
+    let convergence = doc! {"_id": format!("completed:{}", manifest.id)};
+    let original_receipt = ledger.find_one(convergence.clone()).await.unwrap().unwrap();
+    let plan = runner.plan_outbox_owner_index().await.unwrap();
+    assert_eq!(plan["postcondition_ready"], false);
+    let index_manifest = runner
+        .manifest(Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID)
+        .unwrap();
+    let checksum = index_manifest.checksum();
+    let applied = runner
+        .apply_outbox_owner_index(&checksum, release())
+        .await
+        .unwrap();
+    assert_eq!(applied["outcome"], "completed");
+    let replay = runner
+        .apply_outbox_owner_index(&checksum, release())
+        .await
+        .unwrap();
+    assert_eq!(replay["outcome"], "already_completed");
+    assert_eq!(
+        ledger.find_one(convergence).await.unwrap(),
+        Some(original_receipt)
+    );
     let debts = db.collection::<Document>(lifecycle_v2::OUTBOX_DEBTS);
     let mut indexes = debts.list_indexes().await.unwrap();
     while let Some(index) = indexes.try_next().await.unwrap() {

@@ -444,7 +444,11 @@ async fn d5_outbox_erasure_retains_unsettled_or_orphaned_owner_debt() {
 #[tokio::test]
 #[ignore = "requires CMA_AUTHENTICATED_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
-    use cma_service_migrations::lifecycle_v2::{LEDGER, OUTBOX_DEBTS};
+    use cma_service_migrations::{
+        lifecycle_v2::{LEDGER, MIGRATION_ID, OUTBOX_DEBTS},
+        Runner,
+    };
+    use futures_util::TryStreamExt;
 
     let db = migrate_outbox_fixture().await;
     let owner = "acct:target";
@@ -453,7 +457,25 @@ async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
     let migration = doc! {"_id": "fixture-migration", "state": "completed", "version": 1_i32};
     put(&db, OUTBOX_DEBTS, other.clone()).await;
     put(&db, OUTBOX_DEBTS, target).await;
-    put(&db, LEDGER, migration.clone()).await;
+    put(&db, LEDGER, migration).await;
+    let ledger = db.collection::<Document>(LEDGER);
+    let receipts = doc! {"_id": {"$in": [
+        format!("completed:{MIGRATION_ID}"),
+        format!("completed:{}", Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID),
+        "fixture-migration".to_owned(),
+    ]}};
+    let read_receipts = || async {
+        ledger
+            .find(receipts.clone())
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap()
+    };
+    let original_receipts = read_receipts().await;
+    assert_eq!(original_receipts.len(), 3);
     assert_eq!(
         drain(&db, owner, &mut ErasureInventory::default())
             .await
@@ -468,15 +490,10 @@ async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
             .unwrap(),
         Some(other)
     );
-    assert_eq!(
-        db.collection::<Document>(LEDGER)
-            .find_one(doc! {"_id": "fixture-migration"})
-            .await
-            .unwrap(),
-        Some(migration)
-    );
+    assert_eq!(read_receipts().await, original_receipts);
     assert!(drain(&db, owner, &mut ErasureInventory::default())
         .await
         .is_empty());
+    assert_eq!(read_receipts().await, original_receipts);
     db.drop().await.unwrap();
 }
