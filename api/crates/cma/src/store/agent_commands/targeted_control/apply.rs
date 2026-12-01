@@ -6,7 +6,7 @@ use layer2_core::sandbox::agent_io::{
     AgentCommand, AgentResponseStatus, CommandLedgerError, CommandReservationResult,
     TargetedControlBinding, TargetedControlInspection, TargetedControlReservation,
 };
-use layer2_core::sandbox::lifecycle::{AgentStatus, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, PendingAgentApprovals};
 use mongodb::{
     bson::{doc, Document},
@@ -27,6 +27,154 @@ pub struct TurnInterruptPublication<'a> {
 }
 
 impl MongoSandboxStore {
+    /// Settle the exact turn captured before Op 6, after its interruption and
+    /// the Paused Agent have been staged in the caller's transaction.
+    #[allow(dead_code, reason = "Published before the B3 pause transaction")]
+    pub async fn settle_pause_turn(
+        &self,
+        tx: &mut ClientSession,
+        pause: &ActiveOpLease,
+        previous: &Agent,
+        agent_fence: u64,
+        cutoff: &AgentLogEntry,
+    ) -> Result<(), ApplyError> {
+        let AgentLogKind::TurnInterrupted { turn_sequence } = cutoff.kind else {
+            return Err(CommandLedgerError::Invalid.into());
+        };
+        let generation = previous
+            .conversation
+            .runtime_generation
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        if pause.op_kind != MajorOpKind::PauseSandbox
+            || cutoff.agent_id != previous.id
+            || cutoff.seq <= previous.conversation.last_seq
+            || previous.conversation.active_turn != Some(turn_sequence)
+        {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        for (collection, id, fence) in [
+            (
+                &self.sandboxes,
+                previous.sandbox_id.as_str(),
+                pause.op_fence,
+            ),
+            (&self.agents, previous.id.as_str(), agent_fence),
+        ] {
+            if check_fence(collection, tx, id, fence)
+                .await
+                .map_err(records::guard_error)?
+                != FenceCheck::Current
+            {
+                return Err(CommandLedgerError::StaleClaim.into());
+            }
+        }
+        let pause_kind = record_bson(&pause.op_kind).map_err(|_| CommandLedgerError::Corrupt)?;
+        let parent = self
+            .sandboxes
+            .find_one(doc! {
+                "_id": previous.sandbox_id.as_str(), "status": SandboxStatus::Pausing.as_str(),
+                "op_lease.op_id": &pause.op_id, "op_lease.op_kind": pause_kind,
+            })
+            .projection(doc! {"_id": 1})
+            .session(&mut *tx)
+            .await?;
+        if parent.is_none() {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        let row = self
+            .agents
+            .find_one(doc! {"_id": previous.id.as_str(), "status": AgentStatus::Paused.as_str()})
+            .session(&mut *tx)
+            .await?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        let paused =
+            crate::store::agents::read_agent(&row).map_err(|_| CommandLedgerError::Corrupt)?;
+        if paused.created_at != previous.created_at
+            || paused.sandbox_id != previous.sandbox_id
+            || paused.owner != previous.owner
+            || paused.conversation.conversation_id != previous.conversation.conversation_id
+            || paused.conversation.active_turn.is_some()
+            || paused.conversation.last_seq < cutoff.seq
+        {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
+        require_interrupt_event(self, &row, cutoff, tx).await?;
+        let generation =
+            signed(generation, "runtime generation").map_err(|_| CommandLedgerError::Invalid)?;
+        let turn_sequence =
+            signed(turn_sequence, "turn sequence").map_err(|_| CommandLedgerError::Invalid)?;
+        let proof = doc! {
+            "op_id": &pause.op_id,
+            "op_fence": signed(agent_fence, "Agent fence").map_err(|_| CommandLedgerError::Invalid)?,
+            "pause_fence": signed(pause.op_fence, "pause fence").map_err(|_| CommandLedgerError::Invalid)?,
+            "event_cursor": signed(cutoff.seq, "turn cutoff").map_err(|_| CommandLedgerError::Invalid)?,
+            "runtime_generation": generation,
+            "turn_sequence": turn_sequence,
+            "at": &cutoff.appended_at,
+        };
+        let mut rows = self
+            .agent_commands
+            .find(doc! {
+                "agent_id": previous.id.as_str(),
+                "record.receipt.envelope.command.type": "message",
+                "record.work.dispatch.turn_sequence": turn_sequence,
+                "record.work.dispatch.runtime_generation": generation,
+            })
+            .limit(2)
+            .session(&mut *tx)
+            .await?;
+        let command = rows.next(&mut *tx).await.transpose()?;
+        if rows.next(&mut *tx).await.transpose()?.is_some() {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        if let Some(row) = command {
+            let mut command = records::read(&row)?;
+            if command.status.is_terminal() {
+                if row.get_document("interruption").ok() != Some(&proof) {
+                    return Err(CommandLedgerError::Conflict.into());
+                }
+            } else {
+                if command.work.dispatch.as_ref().is_none_or(|dispatch| {
+                    dispatch.operation_sequence > previous.conversation.last_seq
+                }) {
+                    return Err(CommandLedgerError::Conflict.into());
+                }
+                let id = previous.id.as_str();
+                let lane = self
+                    .agent_command_orders
+                    .find_one(doc! {"_id": id})
+                    .session(&mut *tx)
+                    .await?
+                    .ok_or(CommandLedgerError::Corrupt)?;
+                let mut lane = lane_records::read(&lane, id)?;
+                if command.receipt.agent_order > lane.last_order {
+                    return Err(CommandLedgerError::Corrupt.into());
+                }
+                records::interrupt(self, &mut command, &proof, tx).await?;
+                if lane.lease.as_ref().is_some_and(|lease| {
+                    lease.claim.command_id == command.receipt.envelope.command_id
+                }) {
+                    lane.lease = None;
+                    let updated = self
+                        .agent_command_orders
+                        .update_one(
+                            doc! {"_id": id},
+                            doc! {"$set": lane_records::fields(&lane)?},
+                        )
+                        .session(&mut *tx)
+                        .await?;
+                    if updated.matched_count != 1 {
+                        return Err(CommandLedgerError::Conflict.into());
+                    }
+                }
+            }
+        }
+        // Legacy turns can have a held turn budget without a command row.
+        super::super::super::budget::settle_owner_stop(self, previous, &cutoff.appended_at, tx)
+            .await?;
+        Ok(())
+    }
+
     /// Called by the output publisher after confirmed physical cancellation
     /// and the guarded TurnInterrupted/Ready write in this same session.
     #[allow(dead_code, reason = "Published before the C6 output transaction")]
