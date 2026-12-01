@@ -109,21 +109,24 @@ describe('SandboxDetail Always on control', () => {
 });
 
 describe('SandboxDetail lifecycle status presentation', () => {
-  it.each(['image_rotation', 'revive'] as const)(
+  it.each([
+    ['update_sandbox_image', 'rotating'],
+    ['revive_sandbox', 'reviving'],
+  ] as const)(
     'shows Runtime update needs attention for parked %s instead of raw status',
-    async (purpose) => {
+    async (opKind, status) => {
       const client = operatorClient();
-      const status = purpose === 'revive' ? 'reviving' : 'rotating';
       const parked: AdminSandboxDetail = {
         ...detail,
         sandbox: { ...detail.sandbox, status },
         lifecycle: {
           pause: { allowed: false },
           revive: { allowed: false },
-          operation: { purpose, phase: 'conversation_reopen', started_at: now },
+          operation: { op_id: 'current', op_kind: opKind, phase: 'executing' },
           result: {
             state: 'failed',
             code: 'runtime_update_parked',
+            operation_id: 'current',
             started_at: now,
             continuing: false,
             actions: ['observe'],
@@ -142,15 +145,23 @@ describe('SandboxDetail lifecycle status presentation', () => {
     },
   );
 
-  it('recognizes legacy failed runtime_update on rotating details as parked', async () => {
+  it('keeps the running badge when a parked result belongs to a prior operation', async () => {
     const client = operatorClient();
-    const legacyParked: AdminSandboxDetail = {
+    const priorResult: AdminSandboxDetail = {
       ...detail,
       sandbox: { ...detail.sandbox, status: 'rotating' },
       lifecycle: {
         pause: { allowed: false },
         revive: { allowed: false },
-        operation: { purpose: 'image_rotation', phase: 'conversation_reopen', started_at: now },
+        operation: { op_id: 'current', op_kind: 'update_sandbox_image', phase: 'executing' },
+        result: {
+          state: 'failed',
+          code: 'runtime_update_parked',
+          operation_id: 'previous',
+          started_at: now,
+          continuing: false,
+          actions: ['observe'],
+        },
       },
       runtime_update: {
         current_version: 'runtime-1',
@@ -163,13 +174,13 @@ describe('SandboxDetail lifecycle status presentation', () => {
         preserves_home: true,
       },
     };
-    client.admin.readSandbox.mockResolvedValue(legacyParked);
+    client.admin.readSandbox.mockResolvedValue(priorResult);
 
     render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
 
-    const badge = await screen.findByText('Runtime update needs attention');
-    expect(badge.closest('.badge')).toHaveAttribute('data-tone', 'error');
-    expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+    const badge = await screen.findByText('Updating runtime');
+    expect(badge.closest('.badge')).toHaveAttribute('data-tone', 'active');
+    expect(screen.queryByText('Runtime update needs attention')).not.toBeInTheDocument();
   });
 
   it('shows canonical badges for active update, live, and failed sandboxes', async () => {
@@ -181,9 +192,10 @@ describe('SandboxDetail lifecycle status presentation', () => {
         lifecycle: {
           pause: { allowed: false },
           revive: { allowed: false },
-          operation: { purpose: 'image_rotation', phase: 'runtime_provisioning', started_at: now },
+          operation: { op_id: 'current', op_kind: 'update_sandbox_image', phase: 'executing' },
           result: {
             state: 'in_progress',
+            operation_id: 'current',
             started_at: now,
             continuing: true,
             actions: ['observe'],

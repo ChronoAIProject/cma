@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { workspaceDetail } from '../../api/rest/hierarchy';
+import { sandboxLifecycle, workspaceDetail } from '../../api/rest/hierarchy';
+import { Administration } from '../admin/index.js';
 import { object, text } from '../schema';
 import { ProtocolError, ValidationError } from '../index.js';
 import {
@@ -54,10 +55,24 @@ describe('Sandbox hierarchy resources', () => {
       };
       test.answer(detail);
       expect(await test.client.workspaces.read(workspace.id)).toEqual(detail);
-      test.answer({ ...detail, status: 'unknown' });
-      await expect(test.client.workspaces.read(workspace.id)).rejects.toBeInstanceOf(ProtocolError);
     },
   );
+
+  it('refuses an unknown Workspace status', async () => {
+    const test = transport();
+    test.answer({
+      ...workspace,
+      status: 'unknown',
+      worktrees: [],
+      agents: [],
+      worktree_count: 0,
+      agent_count: 0,
+    });
+    await expect(test.client.workspaces.read(workspace.id)).rejects.toMatchObject({
+      name: 'ProtocolError',
+      message: expect.stringMatching(/status: expected one of/),
+    });
+  });
 
   it('recovers original Workspace preparation with a keyed empty command and exact identity', async () => {
     const test = transport();
@@ -137,27 +152,27 @@ describe('Sandbox hierarchy resources', () => {
       agent_count: 0,
       workspaces: [],
     };
-    for (const phase of ['capture', 'resume_writers']) {
-      const lifecycle = {
-        pause: { allowed: false, reason: 'checkpoint_in_progress' },
-        revive: { allowed: false, reason: 'not_paused' },
-        checkpoint: { phase, started_at: now, epoch: 6 },
-      };
-      test.answer({ ...base, lifecycle });
-      expect((await test.client.sandboxes.read(sandbox.id)).lifecycle).toEqual(lifecycle);
-    }
-    for (const operation of [
-      { purpose: 'pause', phase: 'pause_agents', started_at: now },
-      { purpose: 'revive', phase: 'conversation_reopen', started_at: now },
-      { purpose: 'image_rotation', phase: 'home_restore', started_at: now },
+    for (const [status, opKind, phase] of [
+      ['provisioning', 'claim_prepared_sandbox', 'executing'],
+      ['provisioning', 'provision_sandbox', 'executing'],
+      ['pausing', 'pause_sandbox', 'executing'],
+      ['reviving', 'revive_sandbox', 'fencing_rollback'],
+      ['rotating', 'update_sandbox_image', 'fencing_rollback'],
+      ['retiring', 'retire_sandbox', 'executing'],
     ]) {
       const lifecycle = {
-        pause: { allowed: false, reason: 'not_active' },
+        pause: { allowed: false, reason: 'work_in_progress' },
         revive: { allowed: false, reason: 'not_paused' },
-        operation,
+        operation: { op_id: 'operation-one', op_kind: opKind, phase },
       };
-      test.answer({ ...base, lifecycle });
-      expect((await test.client.sandboxes.read(sandbox.id)).lifecycle).toEqual(lifecycle);
+      test.answer({ ...base, status, lifecycle });
+      const observed = (await test.client.sandboxes.read(sandbox.id)).lifecycle;
+      expect(observed).toEqual(lifecycle);
+      expect(sandboxLifecycle(observed)?.operation).toEqual({
+        opId: 'operation-one',
+        opKind,
+        phase,
+      });
     }
     test.answer(base);
     expect((await test.client.sandboxes.read(sandbox.id)).lifecycle).toBeUndefined();
@@ -168,7 +183,22 @@ describe('Sandbox hierarchy resources', () => {
       {
         pause: { allowed: false },
         revive: { allowed: false },
-        checkpoint: { phase: 'unknown', started_at: now, epoch: 6 },
+        operation: { op_id: 'operation-one', op_kind: 'pause_sandbox', phase: 'unknown' },
+      },
+      {
+        pause: { allowed: false },
+        revive: { allowed: false },
+        operation: { op_id: 'operation-one', op_kind: 'stop_agent', phase: 'executing' },
+      },
+      {
+        pause: { allowed: false },
+        revive: { allowed: false },
+        operation: { op_kind: 'pause_sandbox', phase: 'executing' },
+      },
+      {
+        pause: { allowed: false },
+        revive: { allowed: false },
+        operation: { op_id: '', op_kind: 'pause_sandbox', phase: 'executing' },
       },
       {
         pause: { allowed: false },
@@ -179,6 +209,71 @@ describe('Sandbox hierarchy resources', () => {
       test.answer({ ...base, lifecycle: malformed });
       await expect(test.client.sandboxes.read(sandbox.id)).rejects.toBeInstanceOf(ProtocolError);
     }
+  });
+
+  it('preserves a recorded retirement failure and its allowed action', async () => {
+    const test = transport();
+    const result = {
+      state: 'failed',
+      code: 'retirement_retry_exhausted',
+      operation_id: 'retirement-one',
+      started_at: now,
+      continuing: false,
+      owner_slot_released: false,
+      actions: ['observe'],
+    };
+    const lifecycle = {
+      result,
+      pause: { allowed: false, reason: 'not_active' },
+      revive: { allowed: false, reason: 'not_paused' },
+    };
+    test.answer({
+      ...sandbox,
+      status: 'retiring',
+      workspace_count: 0,
+      worktree_count: 0,
+      agent_count: 0,
+      workspaces: [],
+      lifecycle,
+    });
+    expect((await test.client.sandboxes.read(sandbox.id)).lifecycle).toEqual(lifecycle);
+  });
+
+  it('preserves the shared operator operation and result identity', async () => {
+    const test = transport();
+    const admin = new Administration(test.client.config);
+    test.answer({
+      sandbox: {
+        ...sandbox,
+        status: 'rotating',
+        owner: 'owner-1',
+        profile: { ...sandbox.profile, digest: 'profile-digest' },
+        revision: 1,
+      },
+      workspaces: [],
+      agents: [],
+      lifecycle: {
+        pause: { allowed: false },
+        revive: { allowed: false },
+        operation: {
+          op_id: 'update-one',
+          op_kind: 'update_sandbox_image',
+          phase: 'fencing_rollback',
+        },
+        result: {
+          state: 'failed',
+          code: 'runtime_update_parked',
+          operation_id: 'update-one',
+          continuing: false,
+          actions: ['observe'],
+        },
+      },
+    });
+    const detail = await admin.readSandbox(sandbox.id);
+    expect(sandboxLifecycle(detail.lifecycle)).toMatchObject({
+      operation: { opId: 'update-one', opKind: 'update_sandbox_image', phase: 'fencing_rollback' },
+      result: { operationId: 'update-one', state: 'failed', continuing: false },
+    });
   });
 
   it('retains explicit interruption evidence while accepting older lifecycle responses', async () => {
@@ -247,6 +342,45 @@ describe('Sandbox hierarchy resources', () => {
     expect(await test.client.sandboxes.events(sandbox.id, { after: 1, limit: 5 })).toEqual([event]);
     expect(test.calls.at(-1)?.url).toContain('/events?after=1&limit=5');
     await expect(test.client.sandboxes.events('other')).rejects.toBeInstanceOf(ProtocolError);
+  });
+
+  it('retains Sandbox event sequences across filtered history', async () => {
+    const test = transport();
+    const event = { sandbox_id: sandbox.id, appended_at: now };
+    const history = [
+      { ...event, seq: 2, kind: { type: 'status_changed', from: 'paused', to: 'reviving' } },
+      {
+        ...event,
+        seq: 5,
+        kind: {
+          type: 'home_restored',
+          restore_id: 'restore-one',
+          backup_id: 'backup-one',
+          restored_to: 'home-one',
+        },
+      },
+      {
+        ...event,
+        seq: 8,
+        kind: { type: 'failed', failure: { class: 'restore_failed', detail: 'Restore failed' } },
+      },
+    ];
+    test.answer(history);
+    expect(await test.client.sandboxes.events(sandbox.id, { after: 1 })).toEqual(history);
+    expect(new URL(test.calls[0]!.url).searchParams.get('after')).toBe('1');
+  });
+
+  it('refuses retired Sandbox event shapes', async () => {
+    const test = transport();
+    const event = { sandbox_id: sandbox.id, seq: 1, appended_at: now };
+    for (const kind of [
+      { type: 'work_step_completed', step: { kind: 'stop_agents' } },
+      { type: 'checkpoint_sealed', object_reference: 'fixture-checkpoint' },
+      { type: 'status_changed', from: 'installing', to: 'active' },
+    ]) {
+      test.answer([{ ...event, kind }]);
+      await expect(test.client.sandboxes.events(sandbox.id)).rejects.toBeInstanceOf(ProtocolError);
+    }
   });
 
   it('creates Workspace base views and reads expanded Workspace and Worktree projections', async () => {

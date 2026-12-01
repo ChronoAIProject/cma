@@ -1,6 +1,12 @@
-import type { AgentStatus, SandboxStatus, WorkspaceStatus } from '@cma/client';
+import type {
+  AgentStatus,
+  SandboxLifecycleEligibility,
+  SandboxLifecycleOperation,
+  SandboxStatus,
+  WorkspaceStatus,
+} from '@cma/client';
 
-export type { AgentStatus, SandboxStatus, WorkspaceStatus };
+export type { AgentStatus, SandboxLifecycleEligibility, SandboxStatus, WorkspaceStatus };
 export type WorktreeStatus = 'creating' | 'ready' | 'failed' | 'removing' | 'removed';
 
 export interface ProfileReference {
@@ -31,11 +37,6 @@ export interface ResourcePage<T, Cursor = string> {
   readonly next?: Cursor;
 }
 
-export interface SandboxLifecycleEligibility {
-  readonly allowed: boolean;
-  readonly reason?: 'not_active' | 'not_paused' | 'checkpoint_in_progress' | 'work_in_progress';
-}
-
 export interface SandboxLifecycle {
   readonly result?: {
     readonly state: 'in_progress' | 'recoverable_pending' | 'failed';
@@ -47,7 +48,6 @@ export interface SandboxLifecycle {
     readonly actions: readonly ('observe' | 'retire')[];
     readonly retryAfterSeconds?: number;
     readonly ownerSlotReleased?: boolean;
-    readonly blockedRetirementStep?: string;
   };
   readonly pause: SandboxLifecycleEligibility;
   readonly revive: SandboxLifecycleEligibility;
@@ -56,28 +56,10 @@ export interface SandboxLifecycle {
     readonly detectedAt: string;
     readonly memoryLimitMib: number;
   };
-  readonly checkpoint?: {
-    readonly phase: 'capture' | 'resume_writers';
-    readonly startedAt: string;
-    readonly epoch: number;
-  };
-  readonly backgroundSave?: {
-    readonly phase:
-      | 'capturing'
-      | 'preparing_export'
-      | 'exporting'
-      | 'uploading'
-      | 'finishing'
-      | 'saved'
-      | 'cancelled';
-    readonly startedAt: string;
-    readonly capturedAt?: string;
-    readonly epoch: number;
-  };
   readonly operation?: {
-    readonly purpose: 'pause' | 'revive' | 'image_rotation';
-    readonly phase: string;
-    readonly startedAt: string;
+    readonly opId: SandboxLifecycleOperation['op_id'];
+    readonly opKind: SandboxLifecycleOperation['op_kind'];
+    readonly phase: SandboxLifecycleOperation['phase'];
   };
 }
 
