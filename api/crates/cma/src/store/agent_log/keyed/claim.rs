@@ -2,9 +2,13 @@
 //! Receipt absence never releases it. Only a locally known abort may do so;
 //! successful publication consumes it atomically with the immutable receipt.
 use super::*;
-use mongodb::{bson::Document, options::WriteConcern};
+use mongodb::{
+    bson::{Bson, Document},
+    options::WriteConcern,
+};
 
 const FIELD: &str = "keyed_publication_attempt_v1";
+const FENCE: &str = "keyed_publication_fence";
 
 pub(super) async fn ensure_clear(
     store: &MongoSandboxStore,
@@ -38,6 +42,27 @@ impl Claim {
         operation: &PublicationIdentity,
         entry: &AgentLogEntry,
     ) -> Result<Self, SandboxStoreError> {
+        let source = store
+            .agents
+            .find_one(doc! {"_id":current.id.as_str()})
+            .projection(doc! {FENCE:1})
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(driver)?
+            .ok_or(SandboxStoreError::NotFound)?;
+        let previous_fence = source.get(FENCE);
+        let fence = match previous_fence {
+            None => Some(1_i64),
+            Some(Bson::Int64(value)) if *value > 0 => value.checked_add(1),
+            _ => None,
+        }
+        .ok_or_else(|| SandboxStoreError::Corrupt("invalid keyed publication fence".into()))?;
+        let writer_generation = current
+            .conversation
+            .runtime_generation
+            .map(|generation| signed(generation, "publication writer generation"))
+            .transpose()
+            .map_err(SandboxStoreError::Corrupt)?;
         let claim = Self {
             agent_id: current.id.clone(),
             record: doc! {
@@ -48,15 +73,19 @@ impl Claim {
                 "expected_revision":signed(current.revision,"publication revision").map_err(SandboxStoreError::Corrupt)?,
                 "expected_seq":signed(current.conversation.last_seq,"publication sequence").map_err(SandboxStoreError::Corrupt)?,
                 "result_digest":publication::result_digest(entry)?,
-                "token":uuid::Uuid::new_v4().to_string(),
+                "writer_generation":writer_generation,
+                "claim_fence":fence,
             },
         };
         let result = store.agents.update_one(doc! {
             "_id":current.id.as_str(),"revision":current.revision as i64,
             "last_seq":current.conversation.last_seq as i64,
             "creation_key":&current.creation_key,"creation_fingerprint":&current.creation_fingerprint,
-            "record.created_at":&current.created_at,FIELD:{"$exists":false},
-        }, doc! {"$set":{FIELD:&claim.record}})
+            "record.created_at":&current.created_at,
+            "record.conversation.runtime_generation":writer_generation,
+            FIELD:{"$exists":false},
+            FENCE:previous_fence.cloned().unwrap_or_else(|| doc! {"$exists":false}.into()),
+        }, doc! {"$set":{FIELD:&claim.record,FENCE:fence}})
             .write_concern(WriteConcern::majority()).await.map_err(driver)?;
         if result.matched_count != 1 {
             return Err(SandboxStoreError::Unavailable(

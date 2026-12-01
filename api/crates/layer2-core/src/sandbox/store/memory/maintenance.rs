@@ -1,6 +1,8 @@
+use super::super::lifecycle_command::memory_lifecycle_lease;
 use super::*;
 
 use crate::now_rfc3339;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     apply_image_rotation, apply_proved_inactivity_pause, validate_image_rotation_request,
     validate_inactivity_pause_request, SandboxImageRotationRequest, SandboxInactivityPauseRequest,
@@ -62,7 +64,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         if !request.cause.honours_keep_alive() {
             return persist_application(
                 &mut state,
-                apply_proved_inactivity_pause(&current, &activities, &request, proved_empty)?,
+                plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
                 request.requested_at,
             );
         }
@@ -73,7 +75,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         if request.auto_pause_enabled {
             return persist_application(
                 &mut state,
-                apply_proved_inactivity_pause(&current, &activities, &request, proved_empty)?,
+                plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
                 request.requested_at,
             );
         }
@@ -104,7 +106,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
                 }
                 persist_application(
                     &mut state,
-                    apply_proved_inactivity_pause(&current, &activities, &request, proved_empty)?,
+                    plan_inactivity_pause(&current, &activities, &request, proved_empty)?,
                     request.requested_at,
                 )
             })
@@ -217,7 +219,9 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         }
         persist_application(
             &mut state,
-            apply_image_rotation(&current, &agents, &request)?,
+            apply_image_rotation(&current, &agents, &request, |kind| {
+                memory_lifecycle_lease(&current, kind, &request.requested_at)
+            })?,
             request.requested_at,
         )
     }
@@ -361,13 +365,24 @@ pub(super) fn persist_application(
     Ok(SandboxMaintenanceOutcome::Scheduled)
 }
 
+fn plan_inactivity_pause(
+    current: &Sandbox,
+    activities: &[SandboxAgentActivity],
+    request: &SandboxInactivityPauseRequest,
+    proved_empty: bool,
+) -> Result<SandboxMaintenanceApplication, SandboxStoreError> {
+    apply_proved_inactivity_pause(current, activities, request, proved_empty, || {
+        memory_lifecycle_lease(current, MajorOpKind::PauseSandbox, &request.requested_at)
+    })
+}
+
 fn preview_application(
     current: &Sandbox,
     activities: &[SandboxAgentActivity],
     request: &SandboxInactivityPauseRequest,
     proved_empty: bool,
 ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
-    match apply_proved_inactivity_pause(current, activities, request, proved_empty)? {
+    match plan_inactivity_pause(current, activities, request, proved_empty)? {
         SandboxMaintenanceApplication::Complete(outcome) => Ok(outcome),
         SandboxMaintenanceApplication::Persist { .. } => Ok(SandboxMaintenanceOutcome::Scheduled),
     }
