@@ -24,11 +24,32 @@ function failure(error: unknown): Result {
   return { kind: 'failed' };
 }
 
-export function EffectiveConfig({ client }: { readonly client: OperatorClient }) {
+function snapshotStatus(result: Result | undefined, serviceLabel: string): string {
+  switch (result?.kind) {
+    case undefined:
+      return `Reading ${serviceLabel} startup configuration…`;
+    case 'denied':
+      return 'This account does not have permission to read this startup snapshot.';
+    case 'unavailable':
+      return `${serviceLabel} startup snapshot is unavailable. The service may still be rolling out.`;
+    case 'failed':
+      return 'Could not read the startup snapshot. Refresh to try again.';
+    case 'ready':
+      return result.snapshot.settings.length === 0 && result.snapshot.effects.length === 0
+        ? 'No settings were reported in this snapshot.'
+        : `${serviceLabel} startup snapshot loaded.`;
+  }
+}
+
+type EffectiveConfigClient = {
+  readonly admin: Pick<OperatorClient['admin'], 'readEffectiveConfig'>;
+};
+
+export function EffectiveConfig({ client }: { readonly client: EffectiveConfigClient }) {
   const [service, setService] = useState<EffectiveConfigService>('agent-manager');
   const [attempt, refresh] = useState(0);
   const [read, setRead] = useState<{
-    client: OperatorClient;
+    client: EffectiveConfigClient;
     service: EffectiveConfigService;
     attempt: number;
     result: Result;
@@ -52,17 +73,6 @@ export function EffectiveConfig({ client }: { readonly client: OperatorClient })
     );
     return () => controller.abort();
   }, [client, service, attempt]);
-
-  const status =
-    result === undefined
-      ? `Reading ${serviceLabel} startup configuration…`
-      : result.kind === 'denied'
-        ? 'This account does not have permission to read this startup snapshot.'
-        : result.kind === 'unavailable'
-          ? `${serviceLabel} startup snapshot is unavailable. The service may still be rolling out.`
-          : result.kind === 'failed'
-            ? 'Could not read the startup snapshot. Refresh to try again.'
-            : `${serviceLabel} startup snapshot loaded.`;
 
   return (
     <section className="operator-settings" aria-label="Effective configuration">
@@ -95,7 +105,7 @@ export function EffectiveConfig({ client }: { readonly client: OperatorClient })
         </Button>
       </div>
       <p id={statusId} role="status" aria-atomic="true" className="operator-notice">
-        {status}
+        {snapshotStatus(result, serviceLabel)}
       </p>
       {result?.kind === 'ready' ? (
         <EffectiveConfigSnapshotView snapshot={result.snapshot} serviceLabel={serviceLabel} />

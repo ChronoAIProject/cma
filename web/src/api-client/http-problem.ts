@@ -68,8 +68,9 @@ export function errorFromBody(
     );
   }
   const code = nonEmptyText(body.code);
-  const detail = nonEmptyText(body.detail) ?? nonEmptyText(body.title);
-  if (detail === undefined) {
+  const detail = nonEmptyText(body.detail);
+  const message = detail ?? nonEmptyText(body.title);
+  if (message === undefined) {
     return new ProtocolError(`HTTP ${String(response.status)} problem document carried no detail`);
   }
   const standard = new Set(['type', 'title', 'status', 'detail', 'instance', 'code']);
@@ -82,13 +83,14 @@ export function errorFromBody(
       : null;
   return new ApiError(
     response.status,
-    detail,
+    message,
     code,
     requestId,
     retryAfterMilliseconds(response),
     extensions,
     statusLink !== null && statusLink.length <= MAX_REVOCATION_LINK_LENGTH ? statusLink : undefined,
     nonEmptyText(body.type),
+    detail,
   );
 }
 

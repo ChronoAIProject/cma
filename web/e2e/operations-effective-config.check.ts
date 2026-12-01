@@ -4,6 +4,8 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 
+const longSetting = 'EXAMPLE_FEATURE_BUNDLE_STARTUP_SETTING_WITH_A_LONG_NAME';
+
 test('reads available startup configuration and preserves focus through a refusal', async ({
   page,
   baseURL,
@@ -19,7 +21,11 @@ test('reads available startup configuration and preserves focus through a refusa
   const gateway = '/api/event-gateway/v1/admin/effective-config';
   await page.route('**' + gateway, async (route) => {
     expect(route.request().method()).toBe('GET');
-    if (!refuse) return route.fulfill({ json: configSnapshot() });
+    if (!refuse) {
+      const snapshot = configSnapshot();
+      snapshot.settings[1]!.name = longSetting;
+      return route.fulfill({ json: snapshot });
+    }
     await pending;
     return route.fulfill({ status: 403, json: { status: 403, detail: 'Refused' } });
   });
@@ -41,6 +47,24 @@ test('reads available startup configuration and preserves focus through a refusa
   await expect(table.getByText('9007199254740993')).toBeVisible();
   await expect(table.getByText('[REDACTED]')).toBeVisible();
   await expect(picker).toBeFocused();
+  const scrollRegion = panel.getByRole('region', { name: 'Event Gateway settings' });
+  await scrollRegion.focus();
+  await expect(scrollRegion).toBeFocused();
+  for (const [name, value, source] of [
+    [longSetting, '9007199254740993', 'Standalone override'],
+    ['EXAMPLE_TOKEN', '[REDACTED]', 'Environment'],
+  ] as const) {
+    const row = table.getByRole('row').filter({ hasText: name });
+    await row.scrollIntoViewIfNeeded();
+    const bounds = (await scrollRegion.boundingBox())!;
+    for (const text of [name, value, source]) {
+      const field = row.getByText(text, { exact: true });
+      await expect(field).toBeInViewport();
+      const box = (await field.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    }
+  }
   await page.screenshot({ path: info.outputPath('startup-snapshot.png') });
 
   refuse = true;

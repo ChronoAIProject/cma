@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
-import { ApiError } from '@cma/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, createClient } from '@cma/client';
 import { parseEffectiveConfig } from '../api-client/admin/effective-config';
 import { configSnapshot } from '../api-client/tests/effective-config.fixture';
 import { chooseOptionValue } from '../test/select';
@@ -119,5 +119,58 @@ describe('Effective configuration', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Could not read'));
     await userEvent.click(screen.getByRole('button', { name: 'Refresh snapshot' }));
     expect(await screen.findByText('Snapshot coverage is incomplete.')).toBeVisible();
+  });
+
+  it.each([
+    [
+      'missing',
+      503,
+      { code: 'provider_unavailable', detail: 'effective_config_unavailable' },
+      'startup snapshot is unavailable',
+    ],
+    [
+      'identity failure',
+      503,
+      { code: 'provider_unavailable', detail: 'identity unavailable' },
+      'Refresh to try again',
+    ],
+    [
+      'generic failure',
+      503,
+      { title: 'effective_config_unavailable', code: 'provider_unavailable' },
+      'Refresh to try again',
+    ],
+    ['unauthenticated', 401, { detail: 'Refused' }, 'does not have permission'],
+    ['forbidden', 403, { detail: 'Refused' }, 'does not have permission'],
+    ['old deployment', 404, { detail: 'Not found' }, 'startup snapshot is unavailable'],
+  ])('handles an Event Gateway %s through the SDK', async (_, status, problem, message) => {
+    const fetch = vi.fn(async (input: RequestInfo | URL) =>
+      String(input).startsWith('/api/event-gateway/')
+        ? Response.json(
+            { type: 'about:blank', title: 'provider unavailable', status, ...problem },
+            { status },
+          )
+        : Response.json(configSnapshot('agent-manager')),
+    );
+    render(<EffectiveConfig client={createClient({ fetch })} />);
+    await screen.findByRole('table', { name: 'Agent Manager settings' });
+    await chooseOptionValue(
+      userEvent.setup(),
+      screen.getByRole('button', { name: 'Configuration service' }),
+      'event-gateway',
+    );
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(message));
+  });
+
+  it('announces an empty snapshot through the existing live region', async () => {
+    const client = operatorClient();
+    const snapshot = parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager');
+    client.admin.readEffectiveConfig.mockResolvedValue({ ...snapshot, settings: [] });
+    render(<EffectiveConfig client={client} />);
+    const status = screen.getByRole('status');
+    await waitFor(() =>
+      expect(status).toHaveTextContent('No settings were reported in this snapshot.'),
+    );
+    expect(screen.getByRole('status')).toBe(status);
   });
 });

@@ -1,8 +1,8 @@
 import type { EffectiveConfigRow, EffectiveConfigSnapshot } from '@cma/client';
-import { Table, TableCell } from '../ui/Table';
+import { Table } from '../ui/Table';
 import { Timestamp } from './records';
 
-const columns = [{ header: 'Setting' }, { header: 'Startup value' }, { header: 'Source' }];
+const columns = [{ header: 'Setting' }, { header: 'Startup value' }, { header: 'Source' }] as const;
 
 const origins = {
   default: 'Default',
@@ -58,9 +58,7 @@ export function EffectiveConfigSnapshotView({
       {!snapshot.hash_complete ? (
         <p className="operator-notice">Snapshot coverage is incomplete.</p>
       ) : null}
-      {snapshot.settings.length === 0 && snapshot.effects.length === 0 ? (
-        <p>No settings were reported in this snapshot.</p>
-      ) : (
+      {snapshot.settings.length === 0 && snapshot.effects.length === 0 ? null : (
         <>
           <ConfigTable label={`${serviceLabel} settings`} rows={snapshot.settings} />
           {snapshot.effects.length > 0 ? (
@@ -87,10 +85,22 @@ function ConfigTable({
       empty="No settings were reported."
     >
       {rows.map((row) => (
-        <tr key={row.name}>
-          <TableCell mono>{row.name}</TableCell>
-          <TableCell>{valueLabel(row)}</TableCell>
-          <TableCell>{sourceLabel(row)}</TableCell>
+        <tr key={row.name} role="row">
+          <th scope="row" role="rowheader">
+            <span>{row.name}</span>
+          </th>
+          <td role="cell">
+            <span className="effective-config__field-label" aria-hidden="true">
+              {columns[1].header}
+            </span>
+            <span>{valueLabel(row)}</span>
+          </td>
+          <td role="cell">
+            <span className="effective-config__field-label" aria-hidden="true">
+              {columns[2].header}
+            </span>
+            <span>{sourceLabel(row)}</span>
+          </td>
         </tr>
       ))}
     </Table>

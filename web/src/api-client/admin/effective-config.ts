@@ -170,6 +170,25 @@ export function readEffectiveConfig(
     try {
       await requireSuccess(response, 200, signal, metadata.requestId);
     } catch (error) {
+      // Gateway uses the generic provider code for both missing snapshots and transient failures.
+      if (
+        service === 'event-gateway' &&
+        error instanceof ApiError &&
+        error.status === 503 &&
+        error.code === 'provider_unavailable' &&
+        error.problemDetail === 'effective_config_unavailable'
+      )
+        throw new ApiError(
+          error.status,
+          'Startup snapshot is unavailable',
+          'effective_config_unavailable',
+          error.requestId,
+          error.retryAfterMs,
+          error.extensions,
+          error.statusLink,
+          error.problemType,
+          error.problemDetail,
+        );
       // Proxy refusals and older services may return these statuses without a problem body.
       if (error instanceof ProtocolError && [401, 403, 404].includes(response.status))
         throw new ApiError(
