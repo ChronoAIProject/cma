@@ -76,6 +76,7 @@ pub(crate) enum PendingIntent {
     CredentialRevoke(Vec<CredentialTarget>),
     ChannelUnbind(Vec<UnbindTarget>),
     HomeStorageRelease(Box<HomeTarget>),
+    HomeReservationRelease(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,14 @@ pub(crate) struct ExpectedDebtGroups {
     pub credential: ExpectedDebtGroup,
     pub channel: ExpectedDebtGroup,
     pub home: ExpectedDebtGroup,
+}
+
+/// Written with the first slot release and retained across later operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OwnerSlotReleaseOrigin {
+    pub op_id: Option<String>,
+    pub op_fence: u64,
 }
 
 /// Stored by B5 on the Sandbox as `retirement_no_effect_proofs` in its seal
@@ -157,6 +166,7 @@ pub(crate) struct DebtCandidate {
     stored_origin_fence: Option<Bson>,
     stored_claim: Option<Bson>,
     stored_claim_revision: Option<Bson>,
+    stored_effect: Document,
 }
 
 impl DebtCandidate {
@@ -179,6 +189,7 @@ pub(crate) enum DebtPayload {
     Credentials(Vec<CredentialTarget>),
     Channels(Vec<UnbindTarget>),
     Home(Box<HomeTarget>),
+    HomeReservation(Box<layer3_adapter::agent_sandbox::NativePoolCleanup>),
     MigratedCredential {
         mint: Option<CredentialTarget>,
         key_ids: Vec<String>,
@@ -195,11 +206,15 @@ pub(crate) struct ClaimToken {
     pub revision: u64,
     pub expires_at_ms: i64,
     invalid: Option<AttemptError>,
+    settlement_blocked: bool,
+    reservation: Option<Box<layer3_adapter::agent_sandbox::NativePoolCleanup>>,
+    stored_effect: Document,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClaimOutcome {
     Claimed(ClaimToken),
+    Isolated(AttemptError),
     Superseded,
 }
 
@@ -207,6 +222,9 @@ pub(crate) enum ClaimOutcome {
 pub(crate) enum AttemptResult {
     Settled {
         evidence_id: String,
+    },
+    ReservationSettled {
+        finality: Box<HomeReservationFinality>,
     },
     Retry {
         next_attempt_at_ms: i64,
@@ -217,6 +235,13 @@ pub(crate) enum AttemptResult {
     },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HomeReservationFinality {
+    pub evidence_id: String,
+    pub observed: layer3_adapter::agent_sandbox::NativePoolCleanup,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttemptError {
     Unavailable,
@@ -225,19 +250,7 @@ pub(crate) enum AttemptError {
     ProofUnavailable,
     InvalidPayload,
     InvalidEnvelope,
-}
-
-impl AttemptError {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Unavailable => "unavailable",
-            Self::ReauthorizationRequired => "reauthorization_required",
-            Self::AuthorityMismatch => "authority_mismatch",
-            Self::ProofUnavailable => "proof_unavailable",
-            Self::InvalidPayload => "invalid_payload",
-            Self::InvalidEnvelope => "invalid_envelope",
-        }
-    }
+    CounterExhausted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -412,6 +425,8 @@ pub(crate) trait DebtWriter {
 }
 
 mod identity;
+mod quota;
+mod row_state;
 mod settlement;
 mod worker;
 mod writer;
