@@ -406,10 +406,11 @@ mod b3_mongo_contracts {
             .await
             .unwrap()
             .unwrap();
+        let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
         let worker = retained_worker(store.clone(), adapter.clone()).await;
         let publication = async {
             let receipt = worker
-                .fence_retained_revive_for_rollback(&store, &rollback, &reviving)
+                .fence_retained_revive_for_rollback(&store, &rollback, &current)
                 .await
                 .unwrap()
                 .expect("exact retained runtime has no compute");
