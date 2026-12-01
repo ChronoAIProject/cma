@@ -292,12 +292,12 @@ async fn provision_profile_parent(harness: &Harness, homes: &Arc<home_tests::Hom
     parent.credential.key_generation = 1;
     parent.credential.delivered = true;
     parent.work.execution = Some(execution);
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent
         .work
         .schedule(SandboxWorkStep::CreateProfileWorkspace(0), at.clone());
-    parent
-        .transition(SandboxStatus::Installing, at, None)
-        .unwrap();
+    parent.updated_at = at;
+    parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
     parent
 }
@@ -449,7 +449,7 @@ async fn adoption_failures_keep_parent_categories_and_prevent_workspace_effects(
                 assert_eq!(parent.failure.unwrap().class, class);
             }
             None => {
-                assert_eq!(parent.status, SandboxStatus::Installing);
+                assert_eq!(parent.status, SandboxStatus::Provisioning);
                 assert_eq!(parent.work.step, SandboxWorkStep::CreateProfileWorkspace(0));
                 assert_eq!(parent.work.attempts, 1);
             }

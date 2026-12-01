@@ -69,7 +69,7 @@ async fn installation_transfer_survives_worker_restart_and_checks_again_before_d
         .unwrap()
         .is_none());
     let installed = harness.stored(&sandbox.id).await;
-    assert_eq!(installed.status, SandboxStatus::Installing);
+    assert_eq!(installed.status, SandboxStatus::Provisioning);
     assert_eq!(installed.work.step, SandboxWorkStep::MintInitialCredential);
     assert_eq!(installed.runtime, original);
     assert!(harness.actions.snapshot().is_empty());

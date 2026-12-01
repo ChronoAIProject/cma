@@ -4,6 +4,7 @@ use crate::store::agent_admission::helper_error::HelperError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use layer2_core::sandbox::store::{AgentAdmission, AgentCreation};
 use layer2_core::sandbox::{
+    lifecycle::{MajorOpKind, OpExecPhase},
     AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, SandboxStoreError, Workspace,
     WorkspaceOrigin, WorkspaceStatus,
 };
@@ -13,10 +14,11 @@ pub(in crate::store) async fn completed_installation_digest(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
 ) -> Result<Option<String>, SandboxStoreError> {
-    use layer2_core::sandbox::SandboxWorkStep;
     if sandbox.status != SandboxStatus::Provisioning
-        || sandbox.work.step != SandboxWorkStep::ProvisionRuntime
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.operation_lease().is_none_or(|lease| {
+            lease.op_kind != MajorOpKind::ClaimPreparedSandbox
+                || lease.phase != OpExecPhase::Executing
+        })
         || !matches!(sandbox.origin, SandboxOrigin::Lifecycle { .. })
         || !sandbox.credential.source.is_managed()
         || sandbox.credential.key_generation != 0
@@ -209,7 +211,7 @@ pub(super) fn workspace_completion(
         || !sandbox.credential.delivered
         || !matches!(
             sandbox.status,
-            SandboxStatus::Installing | SandboxStatus::Active
+            SandboxStatus::Provisioning | SandboxStatus::Active
         )
         || sandbox.lifecycle.operation.is_some()
         || sandbox.lifecycle.checkpoint_capture.is_some()

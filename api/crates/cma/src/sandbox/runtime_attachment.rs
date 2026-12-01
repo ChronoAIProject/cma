@@ -1,4 +1,4 @@
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, Sandbox, SandboxStatus};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeStatus,
     RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
@@ -12,18 +12,13 @@ pub(crate) fn native_pause_teardown(sandbox: &Sandbox) -> bool {
             .runtime
             .as_ref()
             .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"))
-        && matches!(
-            sandbox.lifecycle.operation,
-            Some(layer2_core::sandbox::SandboxLifecycleOperation::Pause {
-                phase: layer2_core::sandbox::SandboxPausePhase::TeardownRuntime,
-                ..
-            }) | Some(
-                layer2_core::sandbox::SandboxLifecycleOperation::ImageRotation {
-                    phase: layer2_core::sandbox::SandboxImageRotationPhase::TeardownRuntime,
-                    ..
-                }
+        && sandbox.operation_lease().is_some_and(|lease| {
+            matches!(
+                (sandbox.status, lease.op_kind),
+                (SandboxStatus::Pausing, MajorOpKind::PauseSandbox)
+                    | (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
             )
-        )
+        })
 }
 
 pub(crate) fn retained_runtime_request(

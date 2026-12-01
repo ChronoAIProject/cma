@@ -66,7 +66,7 @@ impl SandboxWorker {
                         runtime_version: self.config.runtime_version.clone(),
                         bound_at: layer2_core::rfc3339_at(now),
                     };
-                    self.publish_installing(
+                    self.publish_runtime_binding(
                         claimed.clone(),
                         binding,
                         SandboxWorkStep::RunInstall,

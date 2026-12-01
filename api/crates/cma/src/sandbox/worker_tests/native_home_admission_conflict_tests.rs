@@ -150,7 +150,7 @@ async fn native_home_receipt_survives_concurrent_early_agent_admission_without_r
     pools.resume.notify_one();
     assert!(job.await.unwrap().unwrap());
     let provisioned = harness.stored(&created.id).await;
-    assert_eq!(provisioned.status, SandboxStatus::Installing);
+    assert_eq!(provisioned.status, SandboxStatus::Provisioning);
     assert_eq!(provisioned.work.step, SandboxWorkStep::RunInstall);
     assert!(provisioned.work.lease.is_none());
     assert_eq!(provisioned.work.attempts, 0);

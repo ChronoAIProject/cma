@@ -50,7 +50,7 @@ async fn owned(
     parent.lifecycle.home = prepared.home.clone();
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.work.execution = Some(prepared.plan.execution);
-    parent.status = SandboxStatus::Installing;
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent.work.step = SandboxWorkStep::MintInitialCredential;
     parent.revision += 1;
     harness

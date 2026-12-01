@@ -174,26 +174,17 @@ impl SandboxTransactionStore for MongoSandboxStore {
         transaction: SandboxTransaction,
     ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
         let wake = matches!(&transaction,
-            SandboxTransaction::SaveSandboxAndAppend { sandbox, event_at, .. }
-            if sandbox.work.lease.is_none() && sandbox.work.attempts == 0
-                && sandbox.work.is_due(event_at)
-                && matches!(sandbox.work.step,
-                    layer2_core::sandbox::SandboxWorkStep::RunLifecycleOperation
-                    | layer2_core::sandbox::SandboxWorkStep::StopAgents))
-            || matches!(&transaction,
-            SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
-            if sandbox.work.lease.is_none()
-                && matches!(event, SandboxEventKind::WorkStepFailed {
-                    step: layer2_core::sandbox::SandboxWorkStep::ProvisionRuntime,
-                    ..
-                }))
-            || matches!(
-                &transaction,
-                SandboxTransaction::SaveWorkspaceAndAppend {
-                    repository_runtime: Some(_),
-                    ..
-                }
-            );
+        SandboxTransaction::SaveSandboxAndAppend { sandbox, .. }
+        if sandbox.operation_lease().is_some_and(|lease| {
+            crate::sandbox::worker::execution::persisted_sandbox_status(lease.op_kind)
+                .is_ok_and(|status| status.as_str() == sandbox.status.name())
+        })) || matches!(
+            &transaction,
+            SandboxTransaction::SaveWorkspaceAndAppend {
+                repository_runtime: Some(_),
+                ..
+            }
+        );
         let parent_ready = match &transaction {
             SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. } => {
                 sandbox.status == layer2_core::sandbox::SandboxStatus::Active

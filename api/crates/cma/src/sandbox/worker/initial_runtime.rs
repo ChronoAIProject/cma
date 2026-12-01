@@ -143,8 +143,13 @@ impl SandboxWorker {
         match next {
             Ok(Some(step)) => {
                 let binding = binding.clone();
-                self.publish_installing(sandbox, binding, step, now + inspection_started.elapsed())
-                    .await?;
+                self.publish_runtime_binding(
+                    sandbox,
+                    binding,
+                    step,
+                    now + inspection_started.elapsed(),
+                )
+                .await?;
                 Ok(None)
             }
             Ok(None) => {

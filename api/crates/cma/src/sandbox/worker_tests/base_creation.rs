@@ -71,9 +71,8 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     assert_eq!(events[0].kind, SandboxEventKind::Created);
     assert_eq!(
         events[1].kind,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Provisioning,
-            to: SandboxStatus::Installing,
+        SandboxEventKind::WorkStepCompleted {
+            step: SandboxWorkStep::ProvisionRuntime,
         }
     );
     assert_eq!(
@@ -107,7 +106,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
     assert_eq!(
         events[7].kind,
         SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Installing,
+            from: SandboxStatus::Provisioning,
             to: SandboxStatus::Active,
         }
     );
