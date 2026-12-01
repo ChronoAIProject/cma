@@ -126,11 +126,20 @@ export class AgentConversations {
   /** Only read-only replay reconnects, from the last fully delivered durable projection. */
   async replay(threadId: string, options: AgentReplayOptions): Promise<void> {
     validateThread(threadId);
-    let cursor = options.after ?? 0;
+    const turn = options.turnId;
+    const lastSeqNo = options.lastSeqNo ?? 0;
+    const turnFloor = turn === undefined ? 0 : turn - 1;
+    let cursor = options.after ?? turnFloor + lastSeqNo;
     const maxReconnects = options.maxReconnects ?? 4;
     if (
       !Number.isSafeInteger(cursor) ||
-      cursor < 0 ||
+      cursor < turnFloor ||
+      (turn !== undefined && (!Number.isSafeInteger(turn) || turn < 1)) ||
+      (options.lastSeqNo !== undefined &&
+        (turn === undefined ||
+          !Number.isSafeInteger(lastSeqNo) ||
+          lastSeqNo < 0 ||
+          cursor !== turnFloor + lastSeqNo)) ||
       !Number.isSafeInteger(maxReconnects) ||
       maxReconnects < 0 ||
       maxReconnects > 20
@@ -144,11 +153,14 @@ export class AgentConversations {
     let failures = 0;
     while (true) {
       if (options.signal?.aborted === true) throw new RequestAborted();
-      const query = new URLSearchParams({
-        thread_id: threadId,
-        starting_after: String(cursor),
-        follow: String(follow),
-      });
+      const query = new URLSearchParams({ thread_id: threadId });
+      if (turn === undefined) {
+        query.set('starting_after', String(cursor));
+      } else {
+        query.set('turn_id', String(turn));
+        query.set('last_seq_no', String(cursor - turnFloor));
+      }
+      query.set('follow', String(follow));
       let retryAfterMs = 0;
       try {
         const stream = connection(
@@ -162,11 +174,20 @@ export class AgentConversations {
           if (nextCursor !== undefined && nextCursor <= cursor) {
             throw new ProtocolError('AG-UI replay did not advance its durable cursor');
           }
+          if (turn !== undefined && events.some((event) => event.runId !== String(turn))) {
+            throw new ProtocolError('AG-UI replay returned a different turn');
+          }
           for (const event of events) await acknowledge(options, event);
           if (nextCursor !== undefined) {
             cursor = nextCursor;
             failures = 0;
           }
+          if (
+            turn !== undefined &&
+            nextCursor !== undefined &&
+            events.some((event) => event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR')
+          )
+            return;
         }
         if (!follow) return;
       } catch (cause) {

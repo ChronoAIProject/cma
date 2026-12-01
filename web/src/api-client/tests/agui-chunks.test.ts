@@ -107,6 +107,60 @@ it('accepts a retained one-MiB message split into 8-KiB committed content frames
   expect(h.events.at(-1)?.cursor).toBe(2);
 });
 
+it('resumes the same turn after five disconnects from the last applied event', async () => {
+  vi.useFakeTimers();
+  const h = harness();
+  const turn = 17;
+  const run = { runId: String(turn) };
+  const message = (cursor: number) => {
+    const fields = { ...run, messageId: `msg_${String(cursor)}` };
+    return (
+      frame('TEXT_MESSAGE_START', undefined, { ...fields, role: 'assistant' }) +
+      frame('TEXT_MESSAGE_CONTENT', undefined, { ...fields, delta: 'repeat Ω' }) +
+      frame('TEXT_MESSAGE_END', cursor, fields)
+    );
+  };
+  const encode = new TextEncoder();
+  const unfinished = encode.encode(message(turn + 1));
+  const split = unfinished.indexOf(0xce) + 1;
+  expect(split).toBeGreaterThan(0);
+  h.fetch.mockResolvedValueOnce(
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encode.encode(frame('RUN_STARTED', turn, run)));
+          controller.enqueue(unfinished.subarray(0, split));
+          controller.close();
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    ),
+  );
+  for (let cursor = turn + 1; cursor <= turn + 4; cursor += 1)
+    h.fetch.mockResolvedValueOnce(sse(message(cursor)));
+  h.fetch.mockResolvedValueOnce(sse(frame('RUN_FINISHED', turn + 5, run)));
+  const result = h.client.replay(agent, { turnId: turn, maxReconnects: 5, onEvent: h.onEvent });
+  const completion = expect(result).resolves.toBeUndefined();
+  await vi.runAllTimersAsync();
+  await completion;
+  expect(
+    h.fetch.mock.calls.map(([url]) => {
+      const query = new URL(String(url)).searchParams;
+      expect(query.get('turn_id')).toBe(String(turn));
+      return query.get('last_seq_no');
+    }),
+  ).toEqual(['0', '1', '2', '3', '4', '5']);
+  expect(h.events.flatMap(({ cursor }) => (cursor === undefined ? [] : [cursor]))).toEqual([
+    17, 18, 19, 20, 21, 22,
+  ]);
+  expect(
+    h.events
+      .filter(({ type }) => type === 'TEXT_MESSAGE_CONTENT')
+      .map(({ delta }) => delta)
+      .join(''),
+  ).toBe('repeat Ω'.repeat(4));
+});
+
 it('refuses excessive text fragments and does not group different messages to bypass projection bounds', async () => {
   for (const sameMessage of [false, true]) {
     const h = harness();

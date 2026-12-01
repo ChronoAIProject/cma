@@ -40,7 +40,7 @@ impl Following {
         }
     }
 
-    pub(super) async fn initialize(&mut self) -> Result<(), OpenError> {
+    pub(super) async fn initialize(&mut self, resume_turn: bool) -> Result<(), OpenError> {
         let header = self.observe(true).await?;
         if self.after > header.head {
             self.header = Some(header);
@@ -53,6 +53,7 @@ impl Following {
         self.header = Some(header);
         let prefix = self.after.max(self.run.unwrap_or(0).saturating_sub(1));
         let mut found = false;
+        let mut terminal = None;
         // Seek using bounded pages. A page that has not reached the requested
         // run coordinate says nothing about whether that run exists.
         while self.cursor.sequence() < prefix {
@@ -62,6 +63,18 @@ impl Following {
                     if let AgentLogKind::TurnStarted { turn_sequence, .. } = kind {
                         self.turn = turn_sequence;
                         found |= self.run == Some(entry.seq) && entry.seq == turn_sequence;
+                    }
+                    if self.run == Some(self.turn)
+                        && matches!(
+                            kind,
+                            AgentLogKind::TurnCompleted { .. }
+                                | AgentLogKind::TurnFailed { .. }
+                                | AgentLogKind::TurnInterrupted { .. }
+                                | AgentLogKind::Stopped { .. }
+                                | AgentLogKind::Deleted
+                        )
+                    {
+                        terminal = Some(entry.seq);
                     }
                     if matches!(kind, AgentLogKind::AgentMessage { .. }) {
                         self.committed_message_seq = entry.seq;
@@ -79,8 +92,17 @@ impl Following {
             if self.after >= turn && !found {
                 return Err(OpenError::UnknownRun);
             }
+            if resume_turn {
+                if terminal.is_some_and(|last| self.after > last) {
+                    return Err(AgentReadError::InvalidPage.into());
+                }
+                if terminal == Some(self.after) {
+                    self.ended = true;
+                    return Ok(());
+                }
+            }
             self.turn = turn;
-            if self.after >= turn {
+            if self.after >= turn && !resume_turn {
                 self.pending.push_back(AguiEvent {
                     kind: "RUN_STARTED",
                     thread_id: self.id.to_string(),

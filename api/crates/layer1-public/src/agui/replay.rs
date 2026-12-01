@@ -57,12 +57,35 @@ pub(super) struct ReplayQuery {
     thread_id: String,
     #[serde(default, alias = "after")]
     starting_after: Option<u64>,
+    turn_id: Option<u64>,
+    last_seq_no: Option<u64>,
     follow: Option<bool>,
+}
+
+impl ReplayQuery {
+    fn position(&self) -> Option<(u64, Option<u64>)> {
+        let Some(turn) = self.turn_id else {
+            return self
+                .last_seq_no
+                .is_none()
+                .then_some((self.starting_after.unwrap_or(0), None));
+        };
+        let start = turn.checked_sub(1)?;
+        let after = match (self.starting_after, self.last_seq_no) {
+            (Some(global), Some(local)) if start.checked_add(local) == Some(global) => global,
+            (Some(_), Some(_)) => return None,
+            (Some(global), None) if global >= start => global,
+            (Some(_), None) => return None,
+            (None, local) => start.checked_add(local.unwrap_or(0))?,
+        };
+        Some((after, Some(turn)))
+    }
 }
 
 #[utoipa::path(get, path = "/api/v1/agui/events", tag = "ag-ui",
     params(("thread_id" = String, Query), ("starting_after" = Option<u64>, Query),
-    ("after" = Option<u64>, Query), ("follow" = Option<bool>, Query)),
+        ("after" = Option<u64>, Query), ("turn_id" = Option<u64>, Query),
+        ("last_seq_no" = Option<u64>, Query), ("follow" = Option<bool>, Query)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 400, body = crate::rest::ProblemDocument), (status = 404, body = crate::rest::ProblemDocument)))]
 pub(super) async fn replay(
@@ -71,43 +94,50 @@ pub(super) async fn replay(
     resource: Option<AuthenticatedResourceCaller>,
     query: Result<Query<ReplayQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-    let Query(query) = match query {
-        Ok(query) => query,
-        Err(_) => {
-            return failure(
-                StatusCode::BAD_REQUEST,
-                "invalid_replay_query",
-                "The replay query is invalid.",
-            )
-        }
+    let Some((query, (after, turn))) = query
+        .ok()
+        .and_then(|Query(query)| query.position().map(|position| (query, position)))
+    else {
+        return failure(
+            StatusCode::BAD_REQUEST,
+            "invalid_replay_query",
+            "The replay query is invalid.",
+        );
     };
     let id = AgentId(query.thread_id);
     let watching = match state.watch(&id).await {
         Ok(watching) => watching,
         Err(response) => return response,
     };
-    if let Some(resource) = resource {
-        return authorized::open(
-            state,
-            resource,
-            id,
-            query.starting_after.unwrap_or(0),
-            query.follow.unwrap_or(true),
-            None,
-            watching,
-        )
-        .await;
+    let follow = query.follow.unwrap_or(true);
+    if let Some(turn) = turn {
+        let run = ReplayRun {
+            sequence: turn,
+            resume: true,
+        };
+        return match resource {
+            Some(resource) => {
+                authorized::open_bounded(state, resource, id, after, follow, Some(run), watching)
+                    .await
+            }
+            None => {
+                begin(
+                    state,
+                    (caller, None),
+                    id,
+                    after,
+                    follow,
+                    Some(run),
+                    watching,
+                )
+                .await
+            }
+        };
     }
-    open(
-        state,
-        caller,
-        id,
-        query.starting_after.unwrap_or(0),
-        query.follow.unwrap_or(true),
-        None,
-        watching,
-    )
-    .await
+    if let Some(resource) = resource {
+        return authorized::open(state, resource, id, after, follow, None, watching).await;
+    }
+    open(state, caller, id, after, follow, None, watching).await
 }
 
 pub(super) async fn open_run(
@@ -133,7 +163,23 @@ pub(super) async fn open(
     if !state.bounded_replay {
         return legacy::open(state, caller, id, after, follow, run, watching).await;
     }
+    let run = run.map(ReplayRun::submitted);
     begin(state, (caller, None), id, after, follow, run, watching).await
+}
+
+#[derive(Clone, Copy)]
+struct ReplayRun {
+    sequence: u64,
+    resume: bool,
+}
+
+impl ReplayRun {
+    fn submitted(sequence: u64) -> Self {
+        Self {
+            sequence,
+            resume: false,
+        }
+    }
 }
 
 async fn begin(
@@ -142,7 +188,7 @@ async fn begin(
     id: AgentId,
     after: u64,
     follow: bool,
-    run: Option<u64>,
+    run: Option<ReplayRun>,
     watching: Option<AgentLiveSubscription>,
 ) -> Response {
     let (caller, mut authorization) = authority;
@@ -174,7 +220,7 @@ async fn begin(
         pending: VecDeque::new(),
         replay_queue: Default::default(),
         follow,
-        run,
+        run: run.map(|run| run.sequence),
         ended: false,
         watching,
         committed_message_seq: 0,
@@ -191,8 +237,15 @@ async fn begin(
         observed_at: tokio::time::Instant::now(),
         observed_header: None,
     };
-    if let Err(error) = open.initialize().await {
+    if let Err(error) = open.initialize(run.is_some_and(|run| run.resume)).await {
         let error = match error {
+            following::OpenError::UnknownRun if run.is_some_and(|run| run.resume) => {
+                return failure(
+                    StatusCode::NOT_FOUND,
+                    "turn_not_found",
+                    "The replay turn was not found.",
+                );
+            }
             following::OpenError::UnknownRun => {
                 return crate::rest::instance_problem::InstanceProblem::Unavailable.into_response();
             }

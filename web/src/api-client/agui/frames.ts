@@ -1,5 +1,5 @@
 import { createParser, type EventSourceMessage } from 'eventsource-parser';
-import { ProtocolError } from '../errors.js';
+import { ProtocolError, TransportError } from '../errors.js';
 import { raceWithAbortSignal } from '../http.js';
 import { retainedOutputAvailability } from '../agents/retained-output.js';
 import { record, text } from '../schema.js';
@@ -41,15 +41,22 @@ export async function* frames(
       if (value !== undefined && value.byteLength > MAX_PENDING_BYTES) {
         throw new ProtocolError('AG-UI transport chunk exceeds the decoding boundary');
       }
+      if (done) {
+        try {
+          decoder.decode();
+        } catch (cause) {
+          throw new TransportError('AG-UI stream ended during a UTF-8 character', { cause });
+        }
+        return;
+      }
       try {
-        parser.feed(done ? decoder.decode() : decoder.decode(value, { stream: true }));
+        parser.feed(decoder.decode(value, { stream: true }));
       } catch (cause) {
         throw new ProtocolError('AG-UI stream is not valid UTF-8 or SSE', { cause });
       }
       if (failure !== undefined) throw failure;
       while (pending.length > 0) yield pending.shift() as AgentConversationEvent;
       pendingBytes = 0;
-      if (done) return;
     }
   } finally {
     void reader.cancel().catch(() => undefined);
