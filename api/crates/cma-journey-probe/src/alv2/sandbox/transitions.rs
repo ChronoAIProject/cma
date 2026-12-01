@@ -88,6 +88,8 @@ pub struct Revive<'a> {
     pub launched_image: &'a str,
     pub original_pvc: &'a str,
     pub settled_home: Home<'a>,
+    pub before_data: RetainedData<'a>,
+    pub after_data: RetainedData<'a>,
     pub original_sessions: BTreeMap<&'a str, &'a str>,
     pub child_outcomes: BTreeMap<&'a str, ChildOutcome<'a>>,
     pub state: SandboxState,
@@ -107,6 +109,10 @@ pub fn check_revive(
     observation
         .settled_home
         .check_retained(observation.original_pvc)?;
+    require(
+        observation.before_data == observation.after_data,
+        "revive_data_and_history",
+    )?;
     require(
         observation.state == SandboxState::Active,
         "revived_sandbox_active",
@@ -327,7 +333,10 @@ pub fn check_update(
             .map_or(Duration::ZERO, |revive| revive.elapsed),
     );
     require(
-        observation.full_e2e >= transition_elapsed,
+        observation.full_e2e >= transition_elapsed
+            && observation
+                .fallback
+                .is_none_or(|fallback| observation.full_e2e >= fallback.original_leg),
         "update_total_covers_all_legs",
     )?;
 

@@ -116,12 +116,18 @@ fn pause_requires_exact_original_bound_home_and_no_compute() {
 
 #[test]
 fn revive_keeps_original_image_and_individual_session_outcomes() {
+    let data = RetainedData {
+        data: "data",
+        history: "history",
+    };
     let mut observation = Revive {
         original_image: "image-original",
         released_default: "image-current-default",
         launched_image: "image-original",
         original_pvc: "home-original",
         settled_home: home("home-original"),
+        before_data: data,
+        after_data: data,
         original_sessions: BTreeMap::from([
             ("one", "session-1"),
             ("two", "session-2"),
@@ -154,6 +160,12 @@ fn revive_keeps_original_image_and_individual_session_outcomes() {
     assert_eq!(
         check_revive(&observation, true, Some("two")),
         Err(Finding::Failed("revive_uses_original_image"))
+    );
+    observation.launched_image = observation.original_image;
+    observation.after_data.history = "different-history";
+    assert_eq!(
+        check_revive(&observation, true, Some("two")),
+        Err(Finding::Failed("revive_data_and_history"))
     );
 }
 
