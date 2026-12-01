@@ -9,7 +9,8 @@ pub(super) use super::super::admin::settings::{
     UsageReportingSettingsBody,
 };
 pub(super) use super::super::admin::{
-    ActivityActorView, ActivityPageView, ActivityView, RuntimeEntryView, RuntimeInventoryView,
+    ActivityActorView, ActivityCoverageView, ActivityPageView, ActivityView, RuntimeEntryView,
+    RuntimeInventoryView,
 };
 pub(super) use super::super::agent_openapi_shapes::*;
 pub(super) use super::super::agent_shared_shapes::*;
