@@ -195,3 +195,96 @@ fn tombstone_error(error: crate::store::workspace_admission::ApplyError) -> Appl
         WorkspaceError::Driver(error) | WorkspaceError::Retry(error) => ApplyError::Driver(error),
     }
 }
+
+#[cfg(test)]
+impl MongoSandboxStore {
+    pub(crate) async fn admit_reopen_fixture(
+        &self,
+        at: &str,
+    ) -> (
+        Sandbox,
+        layer2_core::sandbox::lifecycle::ActiveOpLease,
+        layer2_core::sandbox::Agent,
+        layer2_core::sandbox::agent_io::AdmittedAgentCommand,
+    ) {
+        use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+        use crate::store::sandbox_maintenance::mongo_integration_tests::{
+            insert_agent, ready_agent,
+        };
+        use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
+            record, work_tests::live_request,
+        };
+        use layer2_core::sandbox::agent_io::AgentCommandStore;
+        use layer2_core::sandbox::{AgentStatus, SandboxReviveCause};
+
+        let paused = self
+            .seed_retained_paused_sandbox("sbx_retained_batch")
+            .await;
+        let mut agent = ready_agent(&paused, "agt_retained_batch");
+        agent.status = AgentStatus::Paused;
+        insert_agent(self, &agent, at).await;
+        let mut tx = self.client.start_session().await.unwrap();
+        start_transaction(&mut tx).await.unwrap();
+        let admission = self
+            .admit_same_image_revive(
+                &mut tx,
+                &paused,
+                SameImageRevive {
+                    operation_id: "fixture-reopen",
+                    owner_member: "fixture-member",
+                    owner_epoch: 1,
+                    cause: SandboxReviveCause::ExplicitRequest,
+                    at,
+                    pending_followup_update: None,
+                },
+            )
+            .await;
+        let (reviving, lease) = match admission {
+            Ok(admitted) => admitted,
+            Err(ApplyError::Domain(error)) => panic!("retained reopen admission: {error}"),
+            Err(ApplyError::Driver(error)) => panic!("retained reopen admission: {error}"),
+        };
+        assert!(matches!(
+            commit_transaction(&mut tx).await,
+            CommitOutcome::Committed
+        ));
+        // The command arrives during Reviving and joins this exact operation.
+        let request = live_request(&agent, &reviving, "first-retained-input");
+        let command = record(self.reserve_command(request).await.unwrap());
+        (reviving, lease, agent, command)
+    }
+
+    pub(crate) async fn replace_reopen_fixture_owner(
+        &self,
+        sandbox: &Sandbox,
+        lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    ) -> layer2_core::sandbox::lifecycle::ActiveOpLease {
+        use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+
+        let successor = lease
+            .take_over("successor-member".into(), lease.lease_until_ms)
+            .unwrap();
+        let mut tx = self.client.start_session().await.unwrap();
+        start_transaction(&mut tx).await.unwrap();
+        let replaced = preempt_with_fence(
+            &self.sandboxes,
+            &mut tx,
+            sandbox.id.as_str(),
+            mongodb::bson::serialize_to_document(&successor).unwrap(),
+            doc! { "$set": { "owner_epoch": 2_i64 } },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            replaced,
+            PreemptionOutcome::Applied {
+                fence: successor.op_fence
+            }
+        );
+        assert!(matches!(
+            commit_transaction(&mut tx).await,
+            CommitOutcome::Committed
+        ));
+        successor
+    }
+}
