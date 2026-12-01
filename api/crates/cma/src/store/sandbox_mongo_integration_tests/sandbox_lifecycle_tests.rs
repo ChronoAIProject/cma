@@ -76,6 +76,16 @@ async fn repeated_pause_custody_preserves_parked_agents_and_the_latest_offline_a
     let (client, name) = database("lifecycle_recapture").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (mut parent, agents) = active_pause_fixture(&store, "recapture").await;
+    let original = &agents[0];
+    let mut already_parked = original.clone();
+    already_parked
+        .transition(AgentStatus::Paused, NOW.into(), None)
+        .unwrap();
+    store
+        .save_agent(original.revision, already_parked.clone())
+        .await
+        .unwrap();
+    let parked_log = store.agent_log(&original.id, 0, 10).await.unwrap();
     for _ in 0..2 {
         let (claimed, mutation) = ready_offline_publication(&store, &parent, &agents, NOW).await;
         store
@@ -116,7 +126,15 @@ async fn repeated_pause_custody_preserves_parked_agents_and_the_latest_offline_a
         Err(ApplyError::Domain(SandboxStoreError::Conflict))
     ));
     stale.abort_transaction().await.unwrap();
-    assert_parked_cohort(&reopened, &agents, &lease).await;
+    assert_eq!(
+        reopened.get_agent(&original.id).await.unwrap(),
+        Some(already_parked)
+    );
+    assert_eq!(
+        reopened.agent_log(&original.id, 0, 10).await.unwrap(),
+        parked_log
+    );
+    assert_parked_cohort(&reopened, &agents[1..], &lease).await;
     assert_eq!(
         pausing.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
         2
@@ -165,23 +183,24 @@ pub(in crate::store) async fn active_pause_fixture(
         provision_generation: Some(1),
         bound_at: NOW.into(),
     });
+    parent.credential.current.as_mut().unwrap().expires_at = "2099-01-01T00:00:00Z".into();
     parent.lifecycle.home = Some(Box::new(home));
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(parent.clone()).await.unwrap();
-    let agents = ["a", "b"]
+    let mut agents = ["a", "b"]
         .map(|label| {
             let mut agent = crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent(
                 &parent,
                 &format!("agt_{suffix}_{label}"),
             );
             agent.work = AgentWorkState::settled(NOW.into());
-            agent.conversation.last_seq = 0;
             agent
         })
         .to_vec();
-    for agent in &agents {
-        store.create_agent(agent.clone()).await.unwrap();
+    for agent in &mut agents {
+        store.insert_retained_history_fixture(agent, NOW).await;
+        store.install_segmented_control_fixture(agent).await;
     }
     (parent, agents)
 }

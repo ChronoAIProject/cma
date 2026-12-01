@@ -294,7 +294,13 @@ async fn checkpoint_publication_retries_only_aborted_authority_fence_case(scoped
     assert_fresh_transactions(&starts, 2);
     assert_eq!(observed.0, Some(mutation.sandbox));
     assert_eq!(observed.1, agents);
-    assert_eq!(observed.2, vec![0, 0]);
+    assert_eq!(
+        observed.2,
+        agents
+            .iter()
+            .map(|agent| agent.conversation.last_seq as usize)
+            .collect::<Vec<_>>()
+    );
     assert_eq!(observed.3, 1);
     assert_eq!(checkpoints, 1);
 }

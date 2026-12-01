@@ -142,11 +142,10 @@ async fn lifecycle_checkpoint_and_all_agent_phase_commit_atomically() {
             store.get_agent(&original.id).await.unwrap(),
             Some(original.clone())
         );
-        assert!(store
-            .agent_log(&original.id, 0, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            store.agent_log(&original.id, 0, 10).await.unwrap().len() as u64,
+            original.conversation.last_seq
+        );
     }
     assert!(matches!(
         commit_transaction(session).await,
@@ -206,11 +205,10 @@ async fn one_stale_agent_aborts_the_entire_lifecycle_phase() {
             store.get_agent(&original.id).await.unwrap(),
             Some(original.clone())
         );
-        assert!(store
-            .agent_log(&original.id, 0, 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            store.agent_log(&original.id, 0, 10).await.unwrap().len() as u64,
+            original.conversation.last_seq
+        );
     }
     assert_eq!(
         store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
@@ -275,11 +273,10 @@ async fn offline_checkpoint_rejects_stale_runtime_and_missing_export_evidence() 
                 store.get_agent(&original.id).await.unwrap(),
                 Some(original.clone())
             );
-            assert!(store
-                .agent_log(&original.id, 0, 10)
-                .await
-                .unwrap()
-                .is_empty());
+            assert_eq!(
+                store.agent_log(&original.id, 0, 10).await.unwrap().len() as u64,
+                original.conversation.last_seq
+            );
         }
     }
     client.database(&name).drop().await.unwrap();
