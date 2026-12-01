@@ -1,7 +1,3 @@
-use std::time::{Duration, SystemTime};
-
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::resource_access::AccessPurpose;
 use crate::rfc3339_at;
 use crate::sandbox::store::SandboxMutationGuard;
 
@@ -10,7 +6,7 @@ use super::*;
 const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 
 impl AgentCommandService {
-    pub(super) async fn prepare(
+    pub(in crate::sandbox::agent_io) async fn prepare(
         &self,
         context: &CallerContext,
         credential: &str,
