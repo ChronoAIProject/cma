@@ -178,7 +178,9 @@ async fn ordinary_segmented_agent_reconnects_across_all_three_paths() {
     let sweep_agent = segmented_agent(&store, "path-reconcile", AgentStatus::Ready).await;
     let worker = later::support::worker(&store, router.clone());
     let connections = worker.scoped_connections(Arc::new(store.clone()));
-    let buckets = [layer2_core::sandbox_shard_id(sweep_agent.sandbox_id.as_str())];
+    let buckets = [layer2_core::sandbox_shard_id(
+        sweep_agent.sandbox_id.as_str(),
+    )];
     let scope = WorkScope {
         member_instance_id: "current-restart",
         protocol: PROTOCOL_VERSION,
