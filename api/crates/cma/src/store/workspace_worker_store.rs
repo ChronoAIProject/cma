@@ -35,6 +35,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         workspace: &Workspace,
         at: String,
     ) -> Result<bool, SandboxStoreError> {
+        WorkAuthority::current()?;
         match self
             .commit_workspace_removal(&workspace.id, &workspace.owner, at, Some(workspace))
             .await

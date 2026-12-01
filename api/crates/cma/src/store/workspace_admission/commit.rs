@@ -5,6 +5,21 @@ use crate::store::workspaces::workspace_replacement_fields;
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence, GuardedWriteError, TransitionOutcome,
 };
+use mongodb::options::{ReadConcern, WriteConcern};
+
+async fn start_paused_settlement(
+    session: &mut mongodb::ClientSession,
+) -> Result<(), mongodb::error::Error> {
+    // The worker's prior parent binding is the live runtime that just stopped.
+    // apply_removal guards the original child custody and the freshly read
+    // Paused parent in this snapshot.
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .write_concern(WriteConcern::majority())
+        .await?;
+    crate::store::transaction_barrier::open(session).await
+}
 
 pub(in crate::store) async fn settle_paused_workspace_removal(
     store: &MongoSandboxStore,
@@ -205,7 +220,12 @@ impl MongoSandboxStore {
                 .start_session()
                 .await
                 .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            if let Err(error) = start_transaction(&mut session).await {
+            let opened = if claimed.is_some() {
+                start_paused_settlement(&mut session).await
+            } else {
+                start_transaction(&mut session).await
+            };
+            if let Err(error) = opened {
                 if is_transient(&error) {
                     last_transient = Some(error.to_string());
                     continue;

@@ -138,7 +138,11 @@ impl MongoSandboxStore {
         }
         let row = self
             .sandboxes
-            .find_one(doc! {"_id": id, "owner": expected.sandbox.owner.as_str()})
+            .find_one(doc! {
+                "_id": id,
+                "owner": expected.sandbox.owner.as_str(),
+                "ledger_maintenance": {"$exists": false},
+            })
             .session(tx)
             .await
             .map_err(ApplyError::Driver)?
