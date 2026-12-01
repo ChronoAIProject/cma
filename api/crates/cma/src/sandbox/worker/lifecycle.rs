@@ -11,7 +11,6 @@ pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) mod reopen_owned;
 mod reopen_publisher;
 mod reopen_refusal;
-pub(super) use reopen_owned::{PendingReopen, ReopenGates};
 mod restore;
 mod service_access;
 mod support;
