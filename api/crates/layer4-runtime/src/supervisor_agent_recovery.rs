@@ -117,13 +117,8 @@ impl Supervisor {
         if let Err(refusal) = self.check_slot_publication(permit).await? {
             return Ok(Err(refusal));
         }
-        self.install_credential(&layer3_adapter::CredentialFrame {
-            operation_id: request.rt_op_id.clone(),
-            value: request.credential.value,
-            custody_generation: request.credential.custody_generation,
-            github_route: request.credential.github_route,
-        })
-        .await?;
+        self.install_credential(&request.rt_op_id, &request.credential)
+            .await?;
         if binding.home_adoption.is_none()
             && binding.home_plan_digest.as_ref() == Some(&plan.request_sha256)
         {

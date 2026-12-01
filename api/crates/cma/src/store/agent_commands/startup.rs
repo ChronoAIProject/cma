@@ -4,7 +4,8 @@ use layer2_core::ids::{AgentCommandId, AgentId};
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentResponseStatus, CommandFailure, CommandLedgerError,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::AgentStatus;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 

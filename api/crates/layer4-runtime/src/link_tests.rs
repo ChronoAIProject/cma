@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
-use layer3_adapter::{AgentLaunch, AgentSlot, CredentialFrame, RuntimeCredential};
+use layer3_adapter::{wire::v4::CredentialPlan, AgentLaunch, AgentSlot, RuntimeCredential};
 use tokio_tungstenite::tungstenite::Message as ClientMessage;
 
 use super::*;
@@ -88,12 +88,14 @@ async fn prepare_test_installation(supervisor: &Supervisor, operation: &str) {
 async fn install_and_credential(supervisor: &Supervisor) {
     prepare_test_installation(supervisor, "install-link").await;
     supervisor
-        .install_credential_for_test(&CredentialFrame {
-            operation_id: "credential-fixture".into(),
-            value: RuntimeCredential::new("credential-fixture"),
-            custody_generation: Some(1),
-            github_route: None,
-        })
+        .install_credential_for_test(
+            "credential-fixture",
+            &CredentialPlan {
+                value: RuntimeCredential::new("credential-fixture"),
+                custody_generation: Some(1),
+                github_route: None,
+            },
+        )
         .await
         .unwrap();
 }

@@ -4,9 +4,9 @@ use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
     CommandDispatch, CommandFailure, CommandLedgerError,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentStatus};
+use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;

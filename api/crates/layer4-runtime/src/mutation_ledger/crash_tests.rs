@@ -4,11 +4,12 @@ use std::process::Command;
 use super::ring_tests::{admit_started, complete_effect};
 use super::tests::{close, Fixture};
 use super::*;
+use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::Status;
-use layer3_adapter::{wire::AgentCloseReceipt, AgentSlot};
+use layer3_adapter::AgentSlot;
 
-fn receipt() -> AgentCloseReceipt {
-    AgentCloseReceipt {
+fn receipt() -> HistoricalAgentRemoval {
+    HistoricalAgentRemoval {
         operation_id: close().operation_id,
         request_sha256: close().request_sha256,
         agent_id: AgentSlot::new("agent"),
@@ -103,7 +104,7 @@ async fn abrupt_exit_at_started_effect_and_terminal_boundaries_preserves_exact_s
         if stage == "terminal" {
             assert_eq!(entry.record.status(), Status::Completed);
             assert_eq!(
-                entry.record.receipt::<AgentCloseReceipt>().unwrap(),
+                entry.record.receipt::<HistoricalAgentRemoval>().unwrap(),
                 receipt()
             );
         } else {
