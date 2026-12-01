@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use std::future::Future;
 use std::time::Duration;
 
@@ -10,6 +12,11 @@ use tokio::sync::mpsc;
 
 const OUTPUT_REFUSED: &str =
     "durable reopen output was refused: runtime output receipt is not contiguous with its conversation";
+
+enum RecordingError {
+    Discontinuity,
+    Adapter(AdapterError),
+}
 
 /// Acknowledge output after the fenced Agent restart recorder commits it.
 pub(crate) async fn drain<T>(
@@ -46,13 +53,13 @@ pub(crate) async fn drain<T>(
                             Ok(_) => break,
                             Err(AgentConversationError::Unavailable(_)) => tokio::time::sleep(Duration::from_secs(1)).await,
                             Err(AgentConversationError::ReopenOutputDiscontinuity) if terminal_discontinuity => {
-                                return Err(AdapterError::Rejected(OUTPUT_REFUSED.into()));
+                                return Err(RecordingError::Discontinuity);
                             }
-                            Err(error) => return Err(AdapterError::Unavailable(format!("durable reopen output was refused: {error}"))),
+                            Err(error) => return Err(RecordingError::Adapter(AdapterError::Unavailable(format!("durable reopen output was refused: {error}")))),
                         }
                     }
                     if let Some(receipt) = receipt {
-                        receipt.acknowledge().await?;
+                        receipt.acknowledge().await.map_err(RecordingError::Adapter)?;
                     }
                     Ok(())
                 };
@@ -68,15 +75,16 @@ pub(crate) async fn drain<T>(
                         result = &mut recording => break result,
                     }
                 };
-                if let Err(error) = recorded {
-                    if matches!(&error, AdapterError::Rejected(detail) if detail == OUTPUT_REFUSED) {
-                        return Err(error);
+                match recorded {
+                    Ok(()) => {}
+                    Err(RecordingError::Discontinuity) => {
+                        return Err(AdapterError::Rejected(OUTPUT_REFUSED.into()));
                     }
-                    return match completed {
+                    Err(RecordingError::Adapter(error)) => return match completed {
                         Some(Err(original)) => Err(original),
                         Some(Ok(_)) => Err(error),
                         None => prefer_opening_failure(operation.as_mut(), error),
-                    };
+                    },
                 }
                 if let Some(result) = completed {
                     return result;
@@ -100,6 +108,5 @@ fn prefer_opening_failure<T>(
     }
 }
 
-#[cfg(test)]
 #[path = "reopen_output_tests.rs"]
 mod tests;
