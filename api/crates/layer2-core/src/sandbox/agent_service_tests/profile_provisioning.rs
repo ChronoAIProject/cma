@@ -1,7 +1,7 @@
 use super::*;
+use crate::WorktreeId;
 use crate::profiles::AgentProfileSnapshot;
 use crate::sandbox::store::{AgentAdmission, AgentAdmissionStore};
-use crate::WorktreeId;
 
 #[tokio::test]
 async fn trigger_reuses_automatic_agent_and_initializes_its_first_prompt_once() {
@@ -228,7 +228,7 @@ async fn automatic_profile_agents_do_not_replace_stopped_or_deleted_children() {
         .await
         .unwrap();
     let mut stopped = scheduled.clone();
-    stopped.work.schedule(AgentWorkStep::None, NOW.into());
+    stopped.work.settle(NOW.into());
     stopped
         .transition(
             AgentStatus::Stopped,
@@ -249,7 +249,7 @@ async fn automatic_profile_agents_do_not_replace_stopped_or_deleted_children() {
         .await
         .unwrap();
     let mut deleted = deleting.clone();
-    deleted.work.schedule(AgentWorkStep::None, NOW.into());
+    deleted.work.settle(NOW.into());
     deleted
         .transition(AgentStatus::Deleted, NOW.into(), None)
         .unwrap();
@@ -289,12 +289,14 @@ async fn automatic_profile_agents_do_not_revive_or_create_before_readiness() {
                 .unwrap(),
             0
         );
-        assert!(store
-            .list_agents(&workspace.owner, &Default::default())
-            .await
-            .unwrap()
-            .items
-            .is_empty());
+        assert!(
+            store
+                .list_agents(&workspace.owner, &Default::default())
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 }
 
@@ -346,11 +348,13 @@ async fn automatic_profile_admission_refuses_unpinned_children_and_public_origin
             store.admit_agent(admission).await,
             Err(SandboxStoreError::InvalidTransaction(_))
         ));
-        assert!(store
-            .list_agents(&workspace.owner, &Default::default())
-            .await
-            .unwrap()
-            .items
-            .is_empty());
+        assert!(
+            store
+                .list_agents(&workspace.owner, &Default::default())
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 }

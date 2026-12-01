@@ -6,7 +6,7 @@ mod lifecycle;
 mod profile_provisioning;
 
 use crate::profiles::store::AgentProfileStore;
-use crate::profiles::{content_digest, AgentProfileRef, AgentProfileRevision, ProfileVisibility};
+use crate::profiles::{AgentProfileRef, AgentProfileRevision, ProfileVisibility, content_digest};
 use crate::sandbox::service_trust::{validate_agent_profile, validate_agent_revision};
 use crate::sandbox::store::{
     AgentLogStore, AgentStore, SandboxEventStore, SandboxStore, SandboxStoreError, WorktreeStore,
@@ -87,7 +87,7 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
     let revision = parent.revision;
     parent.status = SandboxStatus::Paused;
     parent.runtime = None;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.work = SandboxWorkState::settled(NOW.into());
     parent.lifecycle.checkpoints.latest = Some(super::lifecycle_test_support::checkpoint(1, NOW));
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
@@ -105,13 +105,11 @@ async fn paused_agent_creation_admits_first_message_and_schedules_revival() {
         FirstMessageDelivery::Queued
     );
     let reviving = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    assert!(matches!(
-        reviving.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            cause: SandboxReviveCause::AgentCreation,
-            ..
-        })
-    ));
+    assert_eq!(reviving.status, SandboxStatus::Reviving);
+    assert_eq!(
+        reviving.operation_lease().map(|lease| lease.op_kind),
+        Some(crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
+    );
     assert!(!reviving.restores_agent(&agent));
 }
 
@@ -143,12 +141,14 @@ async fn create_refuses_a_runtime_without_conversation_and_records_nothing() {
             capability: crate::RuntimeCapability::Conversation,
         })
     );
-    assert!(store
-        .list_agents(&crate::SubjectId::new("owner"), &Default::default())
-        .await
-        .unwrap()
-        .items
-        .is_empty());
+    assert!(
+        store
+            .list_agents(&crate::SubjectId::new("owner"), &Default::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -582,7 +582,7 @@ fn service_error_codes_are_stable() {
         ),
         (
             AgentServiceError::WorkConflict {
-                step: AgentWorkStep::PublishStopped,
+                op_kind: crate::sandbox::lifecycle::MajorOpKind::StopAgent,
             },
             "agent_work_conflict",
         ),

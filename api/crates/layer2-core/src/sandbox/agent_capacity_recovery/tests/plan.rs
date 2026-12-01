@@ -5,8 +5,8 @@ fn failure(f: &Fixture) -> AgentLogEntry {
         agent_id: f.agent.id.clone(),
         seq: f.agent.conversation.last_seq,
         appended_at: f.agent.updated_at.clone(),
-        kind: AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::PublishConnection,
+        kind: AgentLogKind::InitialPreparationFailed {
+            stage: AgentPreparationStage::PublishReady,
             failure: f.agent.failure.clone().unwrap(),
         },
     }
@@ -19,11 +19,8 @@ fn storage_proposal_fences_old_writer_without_consuming_a_log_slot() {
     for head in [10_000, 10_001, 10_064, 10_128] {
         let mut f = Fixture::new();
         f.agent.conversation.last_seq = head;
-        f.agent.work.lease = Some(AgentWorkLease {
-            holder: "expired-worker".into(),
-            fence: 7,
-            expires_at: NOW.into(),
-        });
+        f.agent
+            .hydrate_operation_lease(Some(agent_lease(MajorOpKind::StartAgent, NOW)));
         let log = failure(&f);
         let plan = f.context().plan(&log, NOW).unwrap();
         let next = plan.fenced_agent(&f.context(), NOW).unwrap();
@@ -35,7 +32,7 @@ fn storage_proposal_fences_old_writer_without_consuming_a_log_slot() {
         let mut expected = f.agent.clone();
         expected.revision += 1;
         expected.work.next_fence += 1;
-        expected.work.lease = None;
+        expected.hydrate_operation_lease(None);
         expected.updated_at = NOW.into();
         assert_eq!(next, expected);
     }
@@ -51,14 +48,13 @@ fn wrong_failure_source_never_gets_an_admission_proposal() {
             1 => log.agent_id = crate::ids::AgentId("another-agent".into()),
             2 => log.appended_at = LATER.into(),
             3 => {
-                log.kind = AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::CloseProcess,
-                    failure: f.agent.failure.clone().unwrap(),
+                log.kind = AgentLogKind::Stopped {
+                    reason: "owner".into(),
                 }
             }
             _ => {
-                log.kind = AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::PublishConnection,
+                log.kind = AgentLogKind::InitialPreparationFailed {
+                    stage: AgentPreparationStage::PublishReady,
                     failure: TypedFailure {
                         class: AGENT_LOG_CAPACITY_FAILURE.into(),
                         detail: "changed".into(),
@@ -97,8 +93,8 @@ fn known_abort_retry_preserves_timestamp_and_every_input_fact() {
         assert_eq!(first_proposal, retried);
         assert_eq!(retried.conversation.first_message, Some(first));
         assert_eq!(retried.conversation, f.agent.conversation);
-        assert_eq!(retried.work.receipts, f.agent.work.receipts);
-        assert_eq!(retried.work.step, AgentWorkStep::None);
+        assert_eq!(retried.work.original_open, f.agent.work.original_open);
+        assert!(retried.work.is_settled());
     }
 }
 
@@ -137,7 +133,8 @@ fn pending_original_work_never_gets_a_second_recovery_operation() {
     let original_failure = failure(&f);
     f.agent.status = AgentStatus::Ready;
     f.agent.failure = None;
-    f.agent.work.step = AgentWorkStep::PublishConnection;
+    f.agent
+        .hydrate_operation_lease(Some(agent_lease(MajorOpKind::StartAgent, NOW)));
     assert!(matches!(
         f.context().plan(&original_failure, NOW),
         Err(CapacityRecoveryDisposition::ContinueOriginalWork)

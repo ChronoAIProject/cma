@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::agent_attachments::*;
-use crate::{resource_access::*, Authorization, Caller, Capability};
+use crate::{Authorization, Caller, Capability, resource_access::*};
 use layer3_adapter::*;
 #[path = "agent_attachments_test_runtime.rs"]
 pub(super) mod runtime;
@@ -39,7 +39,7 @@ async fn fixture() -> (
     a.status = AgentStatus::Ready;
     a.conversation.conversation_id = Some("conversation".into());
     a.conversation.runtime_generation = Some(1);
-    a.work.step = AgentWorkStep::None;
+    a.work.settle(a.updated_at.clone());
     store.create_agent(a).await.unwrap();
     let service = AgentAttachmentService::new(
         Arc::new(ResourceAccessService::new(
@@ -405,7 +405,7 @@ async fn attachment_runtime_writer_requires_actual_capability_and_exact_boot() {
         a.status = AgentStatus::Ready;
         a.conversation.conversation_id = Some("conversation".into());
         a.conversation.runtime_generation = Some(1);
-        a.work.step = AgentWorkStep::None;
+        a.work.settle(a.updated_at.clone());
         store.create_agent(a).await.unwrap();
         let service = AgentAttachmentService::new(
             Arc::new(ResourceAccessService::new(store, Arc::new(NoOrganizations))),

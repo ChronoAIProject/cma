@@ -5,15 +5,12 @@ use sha2::{Digest, Sha256};
 
 use super::ports::RecoveryError as Error;
 use super::{
-    home_identity, valid_sha256, CapacityRecoveryContext, CapacityRecoveryDisposition,
-    CapacityRecoveryPlan,
+    CapacityRecoveryContext, CapacityRecoveryDisposition, CapacityRecoveryPlan, home_identity,
+    valid_sha256,
 };
 use crate::sandbox::store::AgentLogPublicationIdentity;
-use crate::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkLease, AgentWorkReceipt, AgentWorkStep,
-    RuntimeBinding,
-};
-use crate::{seconds_from_rfc3339, AgentId};
+use crate::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkLease, RuntimeBinding};
+use crate::{AgentId, seconds_from_rfc3339};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +57,94 @@ impl RecoveryRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct OriginalOpenReceipt {
+    step: OriginalOpenKind,
+    pub operation_id: String,
+    pub request_sha256: String,
+    pub completed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    startup: Option<OriginalStartup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OriginalStartup {
+    operation_id: String,
+    originating_fence: u64,
+    conversation_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum OriginalOpenKind {
+    #[serde(rename = "open_conversation")]
+    Open,
+}
+
+impl OriginalOpenReceipt {
+    /// Keep the persisted receipt layout used for recovery admission fingerprints.
+    pub fn new(operation_id: String, request_sha256: String, completed_at: String) -> Self {
+        Self {
+            step: OriginalOpenKind::Open,
+            operation_id,
+            request_sha256,
+            completed_at,
+            startup: None,
+        }
+    }
+
+    /// Bind the original publication to its admitted operation and retained conversation.
+    pub fn from_startup(
+        operation_id: String,
+        originating_fence: u64,
+        proof: &crate::sandbox::store::AgentStartupReady,
+        completed_at: String,
+    ) -> Option<Self> {
+        if proof.authority_fence < originating_fence || proof.runtime_generation == 0 {
+            return None;
+        }
+        let receipt = Self {
+            step: OriginalOpenKind::Open,
+            operation_id: proof.effect_key.clone(),
+            request_sha256: proof.open_request_sha256.clone(),
+            completed_at,
+            startup: Some(OriginalStartup {
+                operation_id,
+                originating_fence,
+                conversation_id: proof.conversation_id.clone(),
+            }),
+        };
+        receipt
+            .matches(&proof.agent_id, &proof.conversation_id)
+            .then_some(receipt)
+    }
+
+    pub(in crate::sandbox) fn matches(&self, agent_id: &AgentId, conversation_id: &str) -> bool {
+        if !valid_sha256(&self.request_sha256) || seconds_from_rfc3339(&self.completed_at).is_none()
+        {
+            return false;
+        }
+        match &self.startup {
+            Some(startup) => {
+                startup.originating_fence > 0
+                    && !startup.operation_id.trim().is_empty()
+                    && !startup.conversation_id.trim().is_empty()
+                    && startup.conversation_id == conversation_id
+                    && crate::operation_keys::DeterministicKeyTree::new(
+                        agent_id.as_str(),
+                        &startup.operation_id,
+                        startup.originating_fence,
+                    )
+                    .supervisor_operation_key("open_agent_complete")
+                    .as_str()
+                        == self.operation_id
+            }
+            None => self.operation_id == format!("agent:{agent_id}:open:v1"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecoveryTarget {
     pub agent_id: AgentId,
     pub creation_key: String,
@@ -68,7 +153,7 @@ pub struct RecoveryTarget {
     pub conversation_generation: u64,
     pub runtime: RuntimeBinding,
     pub home_identity: String,
-    pub original_open: AgentWorkReceipt,
+    pub original_open: OriginalOpenReceipt,
     pub active_turn: Option<u64>,
     /// Hashes original input facts, never copies input content into work rows.
     pub input_sha256: String,
@@ -96,13 +181,7 @@ impl RecoveryTarget {
                 .clone()
                 .ok_or(Error::InvalidEvidence)?,
             home_identity: home_identity(context.sandbox).ok_or(Error::InvalidEvidence)?,
-            original_open: a
-                .work
-                .receipts
-                .iter()
-                .find(|r| r.step == AgentWorkStep::OpenConversation)
-                .cloned()
-                .ok_or(Error::InvalidEvidence)?,
+            original_open: a.work.original_open.clone().ok_or(Error::InvalidEvidence)?,
             active_turn: a.conversation.active_turn,
             input_sha256: input_digest(a)?,
         })
@@ -280,10 +359,10 @@ impl RecoveryWork {
             || self.target.runtime.runtime_version.trim().is_empty()
             || seconds_from_rfc3339(&self.target.runtime.bound_at).is_none()
             || !valid_sha256(&self.target.input_sha256)
-            || self.target.original_open.operation_id
-                != format!("agent:{}:open:v1", self.request.agent_id)
-            || !valid_sha256(&self.target.original_open.request_sha256)
-            || self.target.original_open.step != AgentWorkStep::OpenConversation
+            || !self
+                .target
+                .original_open
+                .matches(&self.request.agent_id, &self.target.conversation_id)
             || seconds_from_rfc3339(&self.target.original_open.completed_at)
                 .is_none_or(|at| Some(at) > seconds_from_rfc3339(&self.request.requested_at))
             || seconds_from_rfc3339(&self.ready_at).is_none()
