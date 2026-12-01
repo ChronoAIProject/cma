@@ -2,6 +2,7 @@
 use super::*;
 use crate::store::agent_log_integrity::trusted_summary_at_head;
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentUpdateOutcome};
+use mongodb::bson::{Bson, Document};
 
 #[cfg(test)]
 pub(super) async fn apply_mutation(
@@ -257,17 +258,29 @@ pub(in crate::store) async fn bind_domain(
     Ok(command_dispatch)
 }
 
+fn saved_checkpoint_lease<'a>(row: &'a Document, update_id: &str) -> Option<&'a Bson> {
+    row.get_document(checkpoint::LEASE_FIELD)
+        .ok()
+        .filter(|record| record.get_str("update_id").ok() == Some(update_id))
+        .and_then(|record| record.get("lease"))
+}
+
+pub(super) fn checkpoint_lease_record(row: &Document, update_id: &str) -> Document {
+    let lease = saved_checkpoint_lease(row, update_id)
+        .or_else(|| row.get("op_lease"))
+        .unwrap_or(&Bson::Null);
+    doc! {"update_id": update_id, "lease": lease}
+}
+
 pub(in crate::store) fn require_checkpoint_replay(
     expected: &Agent,
     actual: &Agent,
-    row: &mongodb::bson::Document,
+    row: &Document,
     saved: &AgentMessageCheckpoint,
     request: &AgentMessageCheckpoint,
 ) -> Result<(), SandboxStoreError> {
-    use mongodb::bson::Bson;
-
     let current_lease = row.get("op_lease").unwrap_or(&Bson::Null);
-    let same_lease = match row.get(checkpoint::LEASE_FIELD) {
+    let same_lease = match saved_checkpoint_lease(row, &saved.update_id) {
         Some(saved_lease) => saved_lease == current_lease,
         // Older checkpoints have no saved lease. Historical rows have no
         // operation document. A settled operation must still match the

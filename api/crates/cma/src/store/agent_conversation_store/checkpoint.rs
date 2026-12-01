@@ -372,7 +372,7 @@ pub(in crate::store) async fn write_from_row(
             let value: Bson = record_bson(checkpoint)
                 .map_err(SandboxStoreError::Corrupt)
                 .map_err(ApplyError::Domain)?;
-            let lease = row.get("op_lease").unwrap_or(&Bson::Null);
+            let lease = publication::checkpoint_lease_record(row, &checkpoint.update_id);
             doc! { "$set": { FIELD: value, LEASE_FIELD: lease } }
         }
         None => doc! { "$unset": { FIELD: "", LEASE_FIELD: "" } },
