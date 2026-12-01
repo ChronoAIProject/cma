@@ -380,6 +380,7 @@ pub(super) fn open_fixture() -> (
             workspace_id: Some("logical-workspace".into()),
         },
     );
+    let branch = format!("cma/worktree-{rt_op_id}");
     let response = FencedReceipt::new(
         7,
         OpenAgentCompleteReceipt {
@@ -387,7 +388,7 @@ pub(super) fn open_fixture() -> (
             resources: PreparedAgentResources {
                 agent_id,
                 worktree_path: "/home/workspace/.worktrees/worktree".into(),
-                branch: "cma/worktree".into(),
+                branch,
                 base_commit: base,
                 home: "/home/.cma/agents/agent-1/home".into(),
             },
