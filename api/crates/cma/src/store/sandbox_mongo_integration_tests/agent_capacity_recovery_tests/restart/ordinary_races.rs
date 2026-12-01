@@ -218,7 +218,7 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
         run_path(&store, &agent, router, path).await;
         let after = store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(after.status, AgentStatus::Failed);
-        assert_eq!(after.work.step, AgentWorkStep::None);
+        assert!(after.work.is_settled());
         assert_eq!(after.revision, agent.revision + 1);
         assert_eq!(native.attaches.load(Ordering::SeqCst), 0);
         client.database(&name).drop().await.unwrap();
@@ -242,10 +242,9 @@ async fn concurrent_capacity_admission_both_orderings_across_all_three_paths() {
             });
             run_path(&store, &agent, router, path).await;
             let after = store.get_agent(&agent.id).await.unwrap().unwrap();
-            assert_eq!(
-                after.work.step,
-                AgentWorkStep::None,
-                "stale Ordinary decision must never schedule PublishConnection after concurrent admission"
+            assert!(
+                after.work.is_settled(),
+                "stale Ordinary decision must never admit connection work after concurrent admission"
             );
             assert_eq!(after.revision, agent.revision + 1);
             assert_eq!(
