@@ -1,9 +1,8 @@
 use super::certification::automatic;
 use super::*;
-use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
-use layer2_core::sandbox::store::{AgentConnectionRecoveryCandidate, WorktreeStore};
+use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
+use layer2_core::sandbox::store::WorktreeStore;
 use layer2_core::sandbox::{InactivityPauseRefusal, Worktree, WorktreeStatus};
-use std::time::{Duration, SystemTime};
 
 const RECOVERY_AT: &str = "2026-09-05T00:27:00Z";
 const REPEATED_AT: &str = "2026-09-05T00:28:00Z";
@@ -15,43 +14,42 @@ pub(super) fn retained_connection_publication() -> AgentLogKind {
     }
 }
 
-async fn retry_retained_attachment(store: &MongoSandboxStore, agent: &Agent, at: &str) {
-    let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
-    let time = SystemTime::UNIX_EPOCH
-        + Duration::from_secs(layer2_core::seconds_from_rfc3339(at).unwrap());
-    let ConnectionRetryAdmission::Due(observed) = store
-        .admit_connection_retry(&candidate, time)
-        .await
-        .unwrap()
-    else {
-        panic!("the retained attachment should be due for observation");
-    };
-    assert!(observed.parents_ready);
-    let delay = Duration::from_secs(5);
-    assert!(store
-        .record_connection_retry(
-            &observed,
-            ConnectionRetryRefusal::RuntimeUnavailable,
-            time,
-            delay
-        )
-        .await
-        .unwrap());
+async fn record_historical_reconnection(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    at: &str,
+) -> Agent {
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let entry = crate::store::agent_log::append_in_transaction(
+        store,
+        &mut session,
+        &agent.id,
+        at.into(),
+        retained_connection_publication(),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
-        store
-            .admit_connection_retry(&candidate, time)
-            .await
-            .unwrap(),
-        ConnectionRetryAdmission::Held
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
     ));
-    let ConnectionRetryAdmission::Due(expired) = store
-        .admit_connection_retry(&candidate, time + delay)
+    let mut next = agent.clone();
+    next.conversation.last_seq += 1;
+    assert_eq!(entry.seq, next.conversation.last_seq);
+    let entries = store
+        .agent_log(&agent.id, agent.conversation.last_seq, 2)
         .await
-        .unwrap()
-    else {
-        panic!("the retained attachment retry should be due again");
-    };
-    assert!(store.clear_connection_retry(&expired).await.unwrap());
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].seq, next.conversation.last_seq);
+    assert_eq!(entries[0].appended_at, at);
+    assert_eq!(entries[0].kind, retained_connection_publication());
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(next.clone())
+    );
+    next
 }
 
 #[tokio::test]
@@ -70,17 +68,6 @@ async fn quiet_connection_recovery_keeps_the_material_clock_and_exact_log_head()
         let mut history = small_history(&agent, rows);
         if recent_work {
             history.last_mut().unwrap().appended_at = RECOVERY_AT.into();
-        }
-        // Existing connection bookkeeping remains readable after the cutover.
-        for at in [RECOVERY_AT, REPEATED_AT] {
-            agent.conversation.last_seq += 1;
-            let mut entry = log(
-                &agent,
-                agent.conversation.last_seq,
-                retained_connection_publication(),
-            );
-            entry.appended_at = at.into();
-            history.push(entry);
         }
         seed_legacy(&f.store, &agent, &history).await;
         let workspace = super::super::runtime_update_integration_tests::workspace(&sandbox);
@@ -102,12 +89,8 @@ async fn quiet_connection_recovery_keeps_the_material_clock_and_exact_log_head()
             .await
             .unwrap();
 
-        retry_retained_attachment(&f.store, &agent, RECOVERY_AT).await;
-        retry_retained_attachment(&f.store, &agent, REPEATED_AT).await;
-        assert_eq!(
-            f.store.agent_log(&agent.id, rows, 3).await.unwrap(),
-            &history[usize::try_from(rows).unwrap()..]
-        );
+        let recovered = record_historical_reconnection(&f.store, &agent, RECOVERY_AT).await;
+        let recovered = record_historical_reconnection(&f.store, &recovered, REPEATED_AT).await;
         let request = f.request(&sandbox);
         if rows > MAX_LEGACY_ROWS as u64 {
             for _ in 0..3 {
@@ -135,7 +118,7 @@ async fn quiet_connection_recovery_keeps_the_material_clock_and_exact_log_head()
                 SandboxMaintenanceOutcome::Scheduled
             }
         );
-        assert_eq!(f.store.get_agent(&agent.id).await.unwrap(), Some(agent));
+        assert_eq!(f.store.get_agent(&agent.id).await.unwrap(), Some(recovered));
     }
     f.cleanup().await;
 }
