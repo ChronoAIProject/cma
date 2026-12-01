@@ -122,16 +122,12 @@ pub(super) async fn hierarchy_with_claims(
     input.origin = AgentOrigin::Lifecycle { operation_id };
     input.creation_key = format!("lifecycle:{}", content_digest(&input.origin).unwrap());
     let admitted = store.admit_agent(input).await.unwrap();
-    let agent = store
-        .claim_agent_work(
-            &admitted.creation().agent.id,
-            "pair-worker",
-            NOW.into(),
-            EXPIRED.into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let agent = super::open_ready_fixture::seed_retained_claim(
+        store,
+        admitted.creation().agent.clone(),
+        "pair-worker",
+    )
+    .await;
     let tree = store
         .get_worktree(&agent.worktree_id)
         .await
