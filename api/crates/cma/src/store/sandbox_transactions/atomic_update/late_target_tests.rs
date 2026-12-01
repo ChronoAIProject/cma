@@ -21,6 +21,14 @@ impl MongoSandboxStore {
             .await
             .unwrap()
             .is_none());
+        assert!(store
+            .matches_open_image_update(&sandbox, &image)
+            .await
+            .unwrap());
+        assert!(!store
+            .matches_open_image_update(&sandbox, &original.runtime_version)
+            .await
+            .unwrap());
         let home_identity = sandbox
             .lifecycle
             .home
@@ -209,6 +217,10 @@ impl MongoSandboxStore {
         assert_eq!(qualified.operation_id, ctx.lease.op_id);
         assert_eq!(qualified.write_fence, ctx.lease.op_fence);
         assert_eq!(qualified.retry_target(), Some(image.as_str()));
+        assert!(!store
+            .matches_open_image_update(&paused, &image)
+            .await
+            .unwrap());
         client.database(&name).drop().await.unwrap();
     }
 }
