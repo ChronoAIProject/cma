@@ -21,6 +21,7 @@ use crate::{
 use super::{credential_identity, ownership::MutationTarget as Target, respond, IdentifiedPayload};
 
 mod dispatch;
+pub(crate) use dispatch::startup_access_tool;
 use dispatch::{dispatch, observe};
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
@@ -184,7 +185,7 @@ async fn open(
         request.request.resources.agent_id.0.clone(),
         Some(request.request.resources.worktree.clone()),
     );
-    let fingerprint = fingerprint(&request.request);
+    let fingerprint = startup_fingerprint(&request);
     let mut action = action!(
         "open_agent_complete",
         Preserve,
@@ -299,7 +300,7 @@ pub(super) async fn control(
                 request.request.agent.agent_id.0.clone(),
                 request.request.agent.cwd.clone(),
             );
-            let fingerprint = fingerprint(&request.request);
+            let fingerprint = startup_fingerprint(&request);
             dispatch_control!(
                 request,
                 target,
@@ -360,6 +361,13 @@ pub(super) async fn control(
                 RotateCredential
             )
         }
+    }
+}
+
+fn startup_fingerprint<P: Serialize>(request: &FencedRequest<P>) -> Result<[u8; 32]> {
+    match &request.startup_access_tool {
+        Some(tool) => fingerprint(&(&request.request, tool)),
+        None => fingerprint(&request.request),
     }
 }
 

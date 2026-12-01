@@ -4,6 +4,9 @@
 //! authority before consulting the receipt ledger by the body's derived
 //! `rt_op_id`. An old fence is an HTTP 409 even for a recorded operation.
 
+mod agent_startup_access_tool;
+pub use agent_startup_access_tool::AgentStartupAccessTool;
+
 use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};

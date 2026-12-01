@@ -42,6 +42,9 @@ pub struct FencedRequest<T> {
     pub request: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<v4::MutationProvenance>,
+    /// Transport-only consent tool material for numbered Agent Open and Restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_access_tool: Option<v4::AgentStartupAccessTool>,
 }
 
 impl<T> FencedRequest<T> {
@@ -50,6 +53,7 @@ impl<T> FencedRequest<T> {
             authority_fence,
             request,
             provenance: None,
+            startup_access_tool: None,
         }
     }
 
@@ -58,6 +62,7 @@ impl<T> FencedRequest<T> {
             authority_fence,
             request,
             provenance: Some(provenance),
+            startup_access_tool: None,
         }
     }
 }
