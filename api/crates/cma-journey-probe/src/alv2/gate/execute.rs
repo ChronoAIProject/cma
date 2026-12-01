@@ -15,11 +15,7 @@ pub(in crate::alv2) async fn execute(lane: &Path, scope: Scope, evidence: &Path)
     if std::path::absolute(evidence)? != config.evidence_directory {
         return Err(Error::Invalid("evidence directory differs from the lane"));
     }
-    let mut registered = create::cases();
-    registered.extend(sandbox::cases());
-    registered.extend(workspace_agent::cases());
-    registered.extend(idempotency::cases());
-    registered.extend(multireplica::cases());
+    let registered = coverage::registered_cases();
     coverage::validate(&config.manifest, &scope, &registered)
         .map_err(|issue| Error::Invalid(issue.reason()))?;
     let client = LifecycleClient::new(Arc::clone(&config))?;

@@ -38,6 +38,7 @@ pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
         global_checks.push(missing("full_gate_coverage"));
     }
     global_checks.push(candidate(&bundle.manifest));
+    global_checks.push(planned_coverage(&bundle.manifest));
     global_checks.extend(super::redlines::checks(&bundle.manifest));
     global_checks.sort_by(|left, right| left.check_id.cmp(&right.check_id));
     let verdict = combine(
@@ -90,6 +91,29 @@ pub(super) fn compute(root: &Path, bundle: &EvidenceBundle) -> Result<Report> {
     };
     report.review_payload_sha256 = review_digest(&report)?;
     Ok(report)
+}
+
+fn planned_coverage(manifest: &crate::alv2::types::Manifest) -> Check {
+    let mut check = missing("planned_case_coverage");
+    let scope = match manifest.purpose {
+        Purpose::FullGate => Some(super::Scope::All),
+        Purpose::RowDiagnostic => manifest
+            .cases
+            .first()
+            .map(|case| super::Scope::Row(coverage::requirement(case.row_id))),
+    };
+    let covered = scope
+        .ok_or(coverage::Issue::InvalidScope)
+        .and_then(|scope| coverage::validate(manifest, &scope, &coverage::registered_cases()));
+    let (verdict, reason) = match covered {
+        Ok(()) => (Verdict::Pass, "verified_case_plan"),
+        Err(issue) => (issue.verdict(), issue.code()),
+    };
+    check.verdict = verdict;
+    check.observed =
+        (verdict != Verdict::Blocked).then_some(FactValue::Bool(verdict == Verdict::Pass));
+    check.reason_code = timing::id(reason);
+    check
 }
 
 fn assess_row(

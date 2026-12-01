@@ -1,6 +1,10 @@
 use super::catalog::{self, Class, Row as RequiredRow};
 use super::Scope;
-use crate::alv2::types::{CaseClass, CaseSpec, Manifest, PlanCase, Purpose, Row};
+use crate::alv2::{
+    create, idempotency, multireplica, sandbox,
+    types::{CaseClass, CaseSpec, Manifest, PlanCase, Purpose, Row, Verdict},
+    workspace_agent,
+};
 use std::collections::BTreeMap;
 
 pub(super) const ROW_IDS: [Row; 19] = [
@@ -39,6 +43,7 @@ pub(super) enum Issue {
     MissingRegistration,
     DuplicateRegistration,
     UnregisteredCase,
+    InvalidPopulation,
     MissingPopulation,
     InsufficientCases,
     MissingFaultKind,
@@ -51,11 +56,47 @@ impl Issue {
             Self::MissingRegistration => "required scenario runner unavailable",
             Self::DuplicateRegistration => "duplicate scenario runner registration",
             Self::UnregisteredCase => "planned case was not registered",
+            Self::InvalidPopulation => "unexpected qualification population",
             Self::MissingPopulation => "missing planned population",
             Self::InsufficientCases => "insufficient planned cases",
             Self::MissingFaultKind => "planned fixture or fault coverage differs",
         }
     }
+
+    pub(super) fn verdict(self) -> Verdict {
+        match self {
+            Self::InvalidScope
+            | Self::DuplicateRegistration
+            | Self::UnregisteredCase
+            | Self::InvalidPopulation => Verdict::Fail,
+            Self::MissingRegistration
+            | Self::MissingPopulation
+            | Self::InsufficientCases
+            | Self::MissingFaultKind => Verdict::Blocked,
+        }
+    }
+
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::InvalidScope => "invalid_plan_scope",
+            Self::DuplicateRegistration => "duplicate_case_registration",
+            Self::UnregisteredCase => "unregistered_case",
+            Self::InvalidPopulation => "invalid_population",
+            Self::MissingRegistration => "missing_case_registration",
+            Self::MissingPopulation => "missing_planned_population",
+            Self::InsufficientCases => "insufficient_planned_cases",
+            Self::MissingFaultKind => "missing_planned_fault",
+        }
+    }
+}
+
+pub(super) fn registered_cases() -> Vec<CaseSpec> {
+    let mut registered = create::cases();
+    registered.extend(sandbox::cases());
+    registered.extend(workspace_agent::cases());
+    registered.extend(idempotency::cases());
+    registered.extend(multireplica::cases());
+    registered
 }
 
 pub(super) fn validate(
@@ -94,11 +135,13 @@ pub(super) fn validate(
         let spec = groups
             .get(&(case.row_id, case.variant.as_str(), case.class))
             .ok_or(Issue::UnregisteredCase)?;
-        if !same_population(case, spec)
-            || !spec
-                .expected_fault_kinds
-                .iter()
-                .all(|kind| case.expected_fault_kinds.contains(kind))
+        if !same_population(case, spec) {
+            return Err(Issue::InvalidPopulation);
+        }
+        if !spec
+            .expected_fault_kinds
+            .iter()
+            .all(|kind| case.expected_fault_kinds.contains(kind))
         {
             return Err(Issue::MissingFaultKind);
         }

@@ -143,6 +143,32 @@ fn sandbox_rows_require_each_independent_replay_group() {
 }
 
 #[test]
+fn offline_verifier_distinguishes_incomplete_and_invalid_plans() {
+    use super::validator_fixtures::empty_bundle;
+    use crate::alv2::types::{Purpose, Verdict};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut bundle = empty_bundle(Purpose::RowDiagnostic);
+    for (population, expected, reason) in [
+        (None, Verdict::Blocked, "insufficient_planned_cases"),
+        (Some("wrong"), Verdict::Fail, "invalid_population"),
+    ] {
+        if let Some(population) = population {
+            bundle.manifest.cases[0].population = timing::id(population);
+        }
+        let report = report::compute(scratch.path(), &bundle).unwrap();
+        let check = report
+            .global_checks
+            .iter()
+            .find(|check| check.check_id.as_str() == "planned_case_coverage")
+            .unwrap();
+        assert_eq!(check.verdict, expected);
+        assert_eq!(check.reason_code.as_str(), reason);
+        assert_eq!(report.global_verdict, expected);
+    }
+}
+
+#[test]
 fn review_digest_binds_exact_inputs_and_role_decisions() {
     use super::validator_fixtures::empty_bundle;
     use crate::alv2::{evidence, types::Verdict};
