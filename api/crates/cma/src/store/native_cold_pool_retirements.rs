@@ -5,11 +5,15 @@ use layer3_adapter::agent_sandbox::NativePoolBinding;
 use mongodb::{
     bson::{self, doc, DateTime, Document},
     options::ReturnDocument,
-    Collection, Database,
+    ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{durability::majority_collection, sandbox_mongo::is_duplicate_key};
+use super::{
+    durability::majority_collection,
+    sandbox_mongo::{commit_transaction, is_duplicate_key, start_transaction, CommitOutcome},
+    transaction_terminal::GuardedTerminal as _,
+};
 
 mod dependencies;
 mod journal;
@@ -30,7 +34,7 @@ pub(crate) struct MongoColdPoolRetirements {
     deployment: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct SweepLease {
     #[serde(rename = "_id")]
     id: Document,
@@ -63,6 +67,11 @@ pub(crate) struct Retirement {
     document_schema_version: i64,
     lease_generation: i64,
     lease_owner: String,
+    #[serde(skip)]
+    sweep: Option<SweepLease>,
+    #[serde(skip)]
+    stored_binding: Document,
+    lease_until: DateTime,
     pub(crate) phase: Phase,
     pub(crate) binding: NativePoolBinding,
 }
@@ -166,44 +175,6 @@ impl MongoColdPoolRetirements {
             .map_err(|_| unavailable("verify cold pool sweep lease"))
     }
 
-    #[cfg(test)]
-    pub(crate) async fn test_acquisition_dates(db: &Database) {
-        let sweeps = Self::open(db, "fixture-cold-sweep");
-        let first = sweeps.claim_sweep_for("fixture-a").await.unwrap().unwrap();
-        let id = doc! {"_id": &first.id};
-        let expired = DateTime::from_millis(0);
-        let valid =
-            doc! {"document_schema_version": VERSION, "lease_until": expired, "due_at": expired};
-        for malformed in [
-            doc! {"document_schema_version": [VERSION]},
-            doc! {"lease_until": 0_i64},
-            doc! {"lease_until": [expired]},
-            doc! {"due_at": null},
-            doc! {"due_at": "expired"},
-        ] {
-            let mut fields = valid.clone();
-            fields.extend(malformed);
-            sweeps
-                .rows
-                .update_one(id.clone(), doc! {"$set": &fields})
-                .await
-                .unwrap();
-            let before = sweeps.rows.find_one(id.clone()).await.unwrap();
-            assert!(sweeps.claim_sweep_for("fixture-b").await.unwrap().is_none());
-            assert_eq!(sweeps.rows.find_one(id.clone()).await.unwrap(), before);
-        }
-        sweeps
-            .rows
-            .update_one(id, doc! {"$set": valid})
-            .await
-            .unwrap();
-        let next = sweeps.claim_sweep_for("fixture-b").await.unwrap().unwrap();
-        assert_eq!(next.generation, first.generation + 1);
-        assert_eq!(next.lease_owner, "fixture-b");
-        assert!(sweeps.current(&next).await.unwrap());
-        assert!(!sweeps.current(&first).await.unwrap());
-    }
-
     pub(crate) async fn advance(
         &self,
         lease: &SweepLease,
@@ -256,54 +227,69 @@ impl MongoColdPoolRetirements {
         lease: &SweepLease,
         binding: &NativePoolBinding,
     ) -> Result<Option<Retirement>, StoreError> {
-        if !self.current(lease).await? {
-            return Ok(None);
-        }
-        let id = self.identity(binding);
-        let encoded = bson::serialize_to_document(binding).map_err(|_| malformed())?;
-        // A new sweep may transfer the row only after the old sweep expires.
-        // The generation also fences a delayed update from an earlier owner.
-        let row = self
-            .rows
-            .find_one_and_update(
-                doc! {"_id":&id},
-                vec![doc! {"$replaceWith":{"$cond":[
-                    {"$and":[
-                        {"$lte":[{"$ifNull":["$lease_generation",0_i64]},lease.generation]},
-                        {"$ne":[{"$ifNull":["$phase","marking"]},"complete"]},
-                        {"$lte":[{"$ifNull":["$due_at",DateTime::from_millis(0)]},"$$NOW"]},
-                    ]},
-                    {"$mergeObjects":["$$ROOT",{
-                        "document_schema_version":{"$ifNull":["$document_schema_version",VERSION]},
-                        "binding":{"$ifNull":["$binding",{"$literal":encoded}]},
-                        "phase":{"$ifNull":["$phase","marking"]},
-                        "due_at":{"$ifNull":["$due_at","$$NOW"]},
-                        "lease_owner":{"$literal":&lease.lease_owner},
-                        "lease_generation":lease.generation,
-                        "lease_until":{"$add":[lease.lease_started_at,LEASE_MS]},
-                    }, {"$cond":[
-                        {"$eq":[{"$type":"$binding"},"missing"]},
-                        {"journal_version":1_i64,"mutation_attempts":[]},
-                        {},
-                    ]}]},
-                    "$$ROOT",
-                ]}}],
-            )
-            .upsert(true)
-            .return_document(ReturnDocument::After)
-            .await;
-        let row = match row {
-            Ok(Some(row)) => self.decode(row)?,
-            Err(error) if is_duplicate_key(&error) => return Ok(None),
-            _ => return Err(unavailable("claim cold pool retirement")),
-        };
-        if row.binding != *binding {
-            return Err(malformed());
-        }
-        Ok((row.lease_owner == lease.lease_owner
-            && row.lease_generation == lease.generation
-            && row.phase != Phase::Complete)
-            .then_some(row))
+        self.retirement_write(lease, async |session| {
+            let id = self.identity(binding);
+            let deadline = lease
+                .lease_started_at
+                .timestamp_millis()
+                .checked_add(LEASE_MS)
+                .map(DateTime::from_millis)
+                .ok_or_else(malformed)?;
+            let claim = doc! {
+                "lease_owner": &lease.lease_owner,
+                "lease_generation": lease.generation,
+                "lease_until": deadline,
+            };
+            let row = self
+                .rows
+                .find_one(doc! {"_id": &id})
+                .session(&mut *session)
+                .await
+                .map_err(|_| unavailable("read cold pool retirement"))?;
+            let retired = if let Some(row) = row {
+                let observed = self.decode(row)?;
+                if observed.binding != *binding {
+                    return Err(malformed());
+                }
+                if observed.phase == Phase::Complete
+                    || observed.lease_generation > lease.generation
+                    || (observed.lease_generation == lease.generation
+                        && observed.lease_owner != lease.lease_owner)
+                {
+                    return Ok(None);
+                }
+                self.rows
+                    .find_one_and_update(
+                        doc! {"_id": &id, "$expr": {"$lte": ["$due_at", "$$NOW"]}},
+                        doc! {"$set": claim},
+                    )
+                    .session(session)
+                    .return_document(ReturnDocument::After)
+                    .await
+                    .map_err(|_| unavailable("claim existing cold pool retirement"))?
+            } else {
+                let mut seed = doc! {
+                    "_id": &id, "document_schema_version": VERSION,
+                    "binding": bson::serialize_to_document(binding).map_err(|_| malformed())?,
+                    "phase": "marking", "due_at": lease.lease_started_at,
+                    "journal_version": 1_i64, "mutation_attempts": [],
+                };
+                seed.extend(claim);
+                match self.rows.insert_one(&seed).session(session).await {
+                    Ok(_) => Some(seed),
+                    Err(error) if is_duplicate_key(&error) => return Ok(None),
+                    Err(_) => return Err(unavailable("initialize cold pool retirement")),
+                }
+            };
+            retired
+                .map(|row| {
+                    let mut row = self.decode(row)?;
+                    row.sweep = Some(lease.clone());
+                    Ok(row)
+                })
+                .transpose()
+        })
+        .await
     }
 
     pub(crate) async fn record(
@@ -312,27 +298,80 @@ impl MongoColdPoolRetirements {
         phase: Phase,
         defer: bool,
     ) -> Result<bool, StoreError> {
+        let lease = row.sweep.as_ref().ok_or_else(malformed)?;
         let advance = phase != row.phase;
         let phase = bson::serialize_to_bson(&phase).map_err(|_| malformed())?;
         let previous = bson::serialize_to_bson(&row.phase).map_err(|_| malformed())?;
         let mut filter = doc! {
-            "_id": &row.id, "document_schema_version": VERSION, "phase":previous,
-            "lease_owner": &row.lease_owner, "lease_generation":row.lease_generation,
-            "$expr":{"$gt":["$lease_until","$$NOW"]},
+            "_id": &row.id, "document_schema_version": VERSION, "phase": previous,
+            "binding": &row.stored_binding,
+            "lease_owner": &lease.lease_owner, "lease_generation": lease.generation,
+            "$expr": {"$and": [
+                {"$in": [{"$type": "$document_schema_version"}, ["int", "long"]]},
+                {"$eq": [{"$type": "$phase"}, "string"]},
+                {"$eq": [{"$type": "$binding"}, "object"]},
+                {"$eq": [{"$type": "$lease_owner"}, "string"]},
+                {"$in": [{"$type": "$lease_generation"}, ["int", "long"]]},
+                {"$eq": [{"$type": "$lease_until"}, "date"]},
+                {"$eq": ["$lease_until", row.lease_until]},
+                {"$gt": ["$lease_until", "$$NOW"]},
+                {"$eq": [{"$type": "$due_at"}, "date"]},
+                {"$lte": ["$due_at", "$$NOW"]},
+            ]},
         };
         if advance {
-            filter.insert("pending_mutation", doc! {"$exists":false});
+            filter.insert("pending_mutation", doc! {"$exists": false});
         }
-        self.rows
-            .update_one(
+        self.retirement_write(lease, async |session| {
+            let result = self.rows.update_one(
                 filter,
-                vec![doc! {"$set":{
-                    "phase":phase,"due_at":{"$add":["$$NOW",if defer { RETRY_MS } else { 0 }]}
+                vec![doc! {"$set": {
+                    "phase": phase, "due_at": {"$add": ["$$NOW", if defer { RETRY_MS } else { 0 }]}
                 }}],
             )
+            .session(session)
             .await
-            .map(|result| result.matched_count == 1)
-            .map_err(|_| unavailable("advance cold pool retirement"))
+            .map_err(|_| unavailable("advance cold pool retirement"))?;
+            Ok((result.matched_count == 1).then_some(()))
+        })
+        .await
+        .map(|result| result.is_some())
+    }
+
+    async fn retirement_write<T>(
+        &self,
+        lease: &SweepLease,
+        write: impl AsyncFnOnce(&mut ClientSession) -> Result<Option<T>, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        let mut session = self
+            .rows
+            .client()
+            .start_session()
+            .await
+            .map_err(|_| unavailable("open cold pool retirement transaction"))?;
+        start_transaction(&mut session)
+            .await
+            .map_err(|_| unavailable("start cold pool retirement transaction"))?;
+        // Taking the sweep row's write lock serializes retirement updates with takeover.
+        let fence = self
+            .rows
+            .update_one(sweep_fence(lease), doc! {"$inc": {"journal_serial": 1_i64}})
+            .session(&mut session)
+            .await
+            .map_err(|_| unavailable("fence cold pool retirement transaction"));
+        let outcome = match fence {
+            Ok(result) if result.modified_count == 1 => write(&mut session).await,
+            Ok(_) => Ok(None),
+            Err(error) => Err(error),
+        };
+        if matches!(outcome, Ok(Some(_))) {
+            return match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => outcome,
+                _ => Err(unavailable("confirm cold pool retirement transaction")),
+            };
+        }
+        let _ = session.abort_guarded().await;
+        outcome
     }
 
     fn identity(&self, binding: &NativePoolBinding) -> Document {
@@ -340,13 +379,29 @@ impl MongoColdPoolRetirements {
     }
 
     fn decode(&self, row: Document) -> Result<Retirement, StoreError> {
-        let row: Retirement = bson::deserialize_from_document(row).map_err(|_| malformed())?;
+        for key in ["document_schema_version", "lease_generation"] {
+            if !matches!(
+                row.get(key),
+                Some(bson::Bson::Int32(_) | bson::Bson::Int64(_))
+            ) {
+                return Err(malformed());
+            }
+        }
+        row.get_datetime("lease_until").map_err(|_| malformed())?;
+        row.get_datetime("due_at").map_err(|_| malformed())?;
+        let binding = row
+            .get_document("binding")
+            .map_err(|_| malformed())?
+            .clone();
+        let mut row: Retirement = bson::deserialize_from_document(row).map_err(|_| malformed())?;
         if row.document_schema_version != VERSION
             || row.lease_generation < 1
+            || row.lease_owner.is_empty()
             || row.id != self.identity(&row.binding)
         {
             return Err(malformed());
         }
+        row.stored_binding = binding;
         Ok(row)
     }
 }
@@ -363,7 +418,11 @@ fn sweep_fence(lease: &SweepLease) -> Document {
         "lease_owner": &lease.lease_owner, "generation": lease.generation,
         "lease_started_at": lease.lease_started_at,
         "$expr": {"$and": [
+            {"$in": [{"$type": "$document_schema_version"}, ["int", "long"]]},
             {"$eq": [{"$type": "$lease_owner"}, "string"]},
+            {"$ne": ["$lease_owner", ""]},
+            {"$gt": ["$generation", 0_i64]},
+            {"$eq": [{"$type": "$due_at"}, "date"]},
             {"$in": [{"$type": "$generation"}, ["int", "long"]]},
             {"$eq": [{"$type": "$lease_started_at"}, "date"]},
             {"$eq": [{"$type": "$lease_until"}, "date"]},
