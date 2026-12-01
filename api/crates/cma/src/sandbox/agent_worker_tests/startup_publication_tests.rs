@@ -59,28 +59,6 @@ async fn wait_for_majority_ready(database: &mongodb::Database, agent_id: &AgentI
 mod notice;
 pub(super) use notice::first_prompt_attached_before_sign_in_notice_preserves_both_logs;
 
-async fn claimed_startup(harness: &Harness) -> (Agent, Sandbox) {
-    let admitted = harness.admit("publication-fence", vec![]).await;
-    let current = harness
-        .store
-        .claim_agent_work(
-            &admitted.id,
-            "agent-worker",
-            rfc3339_at(harness.now),
-            rfc3339_at(harness.now + Duration::from_secs(30)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let parent = harness
-        .store
-        .get_sandbox(&current.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    (current, parent)
-}
-
 pub(super) async fn completed_open_cannot_publish_after_parent_or_lease_custody_changes() {
     use super::first_message_contention_tests::scoped_startup;
     use mongodb::bson::{doc, Document};
