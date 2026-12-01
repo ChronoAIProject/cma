@@ -172,8 +172,10 @@ impl MongoColdPoolRetirements {
         let first = sweeps.claim_sweep_for("fixture-a").await.unwrap().unwrap();
         let id = doc! {"_id": &first.id};
         let expired = DateTime::from_millis(0);
-        let valid = doc! {"lease_until": expired, "due_at": expired};
+        let valid =
+            doc! {"document_schema_version": VERSION, "lease_until": expired, "due_at": expired};
         for malformed in [
+            doc! {"document_schema_version": [VERSION]},
             doc! {"lease_until": 0_i64},
             doc! {"lease_until": [expired]},
             doc! {"due_at": null},

@@ -194,11 +194,8 @@ impl MongoSandboxStore {
         let mut claim = retained
             .native_pool
             .as_ref()
-            .unwrap()
-            .claim
-            .as_ref()
-            .unwrap()
-            .clone();
+            .and_then(|pool| pool.claim.clone())
+            .unwrap();
         sandbox.lifecycle.home = Some(Box::new(retained));
         sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
             home_identity: attachment.identity().unwrap(),
