@@ -1,19 +1,25 @@
 use super::*;
 use crate::sandbox::runtime_update_lifecycle_tests::successor;
+use crate::sandbox::{lifecycle::MajorOpKind, next_replacement_runtime_generation};
 
 fn failed_revival() -> SandboxUnpublishedRecoverySnapshot {
     fail(stalled_revival())
 }
 
 fn fail(mut held: SandboxUnpublishedRecoverySnapshot) -> SandboxUnpublishedRecoverySnapshot {
-    let fence = held
-        .sandbox
-        .work
-        .claim(HOLDER.into(), NOW, END.into())
+    let sandbox = &mut held.sandbox;
+    let evidence = sandbox.failed_provision_evidence().unwrap();
+    sandbox.lifecycle.cancel_operation();
+    sandbox.lifecycle.failed_provision = Some(evidence);
+    sandbox.work.settle(NOW.into());
+    sandbox
+        .transition(
+            SandboxStatus::Failed,
+            NOW.into(),
+            Some(failure("provisioning_failed")),
+        )
         .unwrap();
-    held.sandbox
-        .fail_lifecycle("runtime startup failed".into(), HOLDER, fence, NOW.into())
-        .unwrap();
+    sandbox.validate().unwrap();
     held
 }
 
@@ -23,7 +29,10 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
     let held = fail(original.clone());
     held.validate().unwrap();
     assert_eq!(held.sandbox.status, SandboxStatus::Failed);
-    assert!(held.sandbox.lifecycle.operation.is_none());
+    assert_eq!(
+        held.sandbox.operation_lease(),
+        original.sandbox.operation_lease()
+    );
     assert!(held.sandbox.lifecycle.runtime_provision.is_none());
     assert!(held.sandbox.in_flight_operation().is_none());
     let evidence = held.sandbox.lifecycle.failed_provision.as_ref().unwrap();
@@ -41,7 +50,8 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
     );
     assert_eq!(held.sandbox.lifecycle.home, original.sandbox.lifecycle.home);
     let encoded = serde_json::to_vec(&held.sandbox).unwrap();
-    let decoded: Sandbox = serde_json::from_slice(&encoded).unwrap();
+    let mut decoded: Sandbox = serde_json::from_slice(&encoded).unwrap();
+    decoded.hydrate_operation_lease(held.sandbox.operation_lease().cloned());
     assert_eq!(decoded, held.sandbox);
     decoded.validate().unwrap();
 
@@ -49,9 +59,13 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
     requested.proof.boot_id = None;
     requested.proof.runtime_process_absent = true;
     requested.proof.reserved_provision = Some(evidence.reservation.clone());
-    let mut after = apply_unpublished_runtime_recovery(&held, &requested)
-        .unwrap()
-        .sandbox;
+    let mut after = apply_unpublished_runtime_recovery(
+        &held,
+        &requested,
+        successor(&held.sandbox, MajorOpKind::UpdateSandboxImage),
+    )
+    .unwrap()
+    .sandbox;
     assert!(after.lifecycle.failed_provision.is_none());
     assert_eq!(after.lifecycle.home, held.sandbox.lifecycle.home);
     assert_eq!(
@@ -62,20 +76,26 @@ fn terminal_failed_allocation_retains_exact_source_and_can_recover_above_reserve
         .validate_runtime_generation_successor(&after)
         .unwrap();
     assert_eq!(after.retained_home_recovery().unwrap().source_generation, 1);
+    assert!(after.require_unpublished_runtime_quiescence().is_err());
     let receipt = quiescence(&after);
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    let lease = after.in_flight_operation().unwrap().clone();
     after
-        .complete_unpublished_runtime_quiescence(receipt, HOLDER, fence, NOW.into())
+        .complete_unpublished_runtime_quiescence(
+            receipt,
+            &lease.owner_member,
+            lease.op_fence,
+            NOW.into(),
+        )
         .unwrap();
-    let source = after.retained_home_recovery().unwrap().clone();
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
     after
-        .complete_lifecycle_home_verification(&source, HOLDER, fence, NOW.into())
+        .retained_home_recovery()
+        .unwrap()
+        .validate_for(&after)
         .unwrap();
-    let fence = after.work.claim(HOLDER.into(), NOW, END.into()).unwrap();
+    after.require_unpublished_runtime_quiescence().unwrap();
+    assert_eq!(after.in_flight_operation(), Some(&lease));
     assert_eq!(
-        after
-            .reserve_lifecycle_runtime_generation(2, HOLDER, fence, NOW.into())
+        next_replacement_runtime_generation(after.lifecycle.runtime_generation_high_water, &[])
             .unwrap(),
         3
     );
@@ -91,7 +111,12 @@ fn failed_allocation_never_recovers_from_high_water_without_exact_retained_evide
     legacy.validate().unwrap();
     // Selection permits a trusted fresh inspection, never admission from the
     // ceiling alone or a recreated historical reservation.
-    assert!(apply_unpublished_runtime_recovery(&legacy, &request(legacy.clone())).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &legacy,
+        &request(legacy.clone()),
+        successor(&legacy.sandbox, MajorOpKind::UpdateSandboxImage)
+    )
+    .is_err());
 }
 
 #[test]
@@ -159,7 +184,12 @@ fn failed_allocation_refuses_changed_source_home_authority_or_children() {
             "proof" => {
                 let mut requested = request(held.clone());
                 requested.proof.runtime_process_absent = false;
-                assert!(apply_unpublished_runtime_recovery(&held, &requested).is_err());
+                assert!(apply_unpublished_runtime_recovery(
+                    &held,
+                    &requested,
+                    successor(&held.sandbox, MajorOpKind::UpdateSandboxImage)
+                )
+                .is_err());
                 continue;
             }
             _ => unreachable!(),
@@ -230,10 +260,20 @@ fn unfinished_empty_workspace_requires_process_absence_and_keeps_prepare_pending
     };
     held.workspaces.push(workspace.clone());
     let mut request = request(held.clone());
-    assert!(apply_unpublished_runtime_recovery(&held, &request).is_err());
+    assert!(apply_unpublished_runtime_recovery(
+        &held,
+        &request,
+        successor(&held.sandbox, MajorOpKind::UpdateSandboxImage)
+    )
+    .is_err());
     request.proof.boot_id = None;
     request.proof.runtime_process_absent = true;
-    let after = apply_unpublished_runtime_recovery(&held, &request).unwrap();
+    let after = apply_unpublished_runtime_recovery(
+        &held,
+        &request,
+        successor(&held.sandbox, MajorOpKind::UpdateSandboxImage),
+    )
+    .unwrap();
     assert_eq!(request.snapshot.workspaces, vec![workspace]);
     assert!(after
         .sandbox
