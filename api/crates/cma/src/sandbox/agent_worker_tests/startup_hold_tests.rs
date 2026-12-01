@@ -1,66 +1,157 @@
-use super::ledger_hold_tests::{due, prepare, preserved, worker, CASES};
+use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+use super::ledger_hold_tests::{prepare_control, scoped_receiver, ReceiverEffect};
 use super::*;
-use crate::sandbox::agent_worker::WorkerFailure;
+use crate::sandbox::agent_worker::{ScheduleOutcome, WorkerFailure};
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
+use layer3_adapter::{RuntimeStartupFailure, RuntimeStartupFailureClass};
+use mongodb::bson::{doc, DateTime, Document};
 
 mod sibling;
 
-#[tokio::test]
-async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover() {
-    for (step, _, _) in CASES {
-        let h = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
-        let initial = prepare(&h, step).await;
-        let mut at = due(&initial).max(h.now);
+pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_worker_takeover(
+) {
+    for (kind, effect) in [
+        (MajorOpKind::StopAgent, ReceiverEffect::Stop),
+        (MajorOpKind::DeleteAgent, ReceiverEffect::Purge),
+        (MajorOpKind::StartAgent, ReceiverEffect::Open),
+    ] {
+        let (fixture, receiver) = scoped_receiver().await;
+        let h = &fixture.harness;
+        let (initial, admitted) = prepare_control(&fixture, "runtime-startup-hold", kind).await;
+        let original_tail = h
+            .store
+            .agent_log_entry(&initial.id, initial.conversation.last_seq)
+            .await
+            .unwrap()
+            .unwrap();
+        let original_digest =
+            MongoSandboxStore::agent_control_retry_tail_digest(&original_tail).unwrap();
+        let initial_calls = receiver.count(effect);
+        let mut previous_fence = None;
         for (attempt, delay) in [30, 60, 120, 240, 300, 300].into_iter().enumerate() {
-            let holder = format!("hold-worker-{attempt}");
-            let worker = worker(&h, h.store.clone(), &holder);
-            let claimed = h
-                .store
-                .claim_agent_work(
-                    &initial.id,
-                    &holder,
-                    rfc3339_at(at),
-                    rfc3339_at(at + Duration::from_secs(900)),
-                )
-                .await
-                .unwrap()
-                .unwrap();
-            worker
-                .handle_failure(
-                    claimed,
-                    WorkerFailure::retryable(
-                        AGENT_RUNTIME_STARTUP_HOLD,
-                        AGENT_RUNTIME_STARTUP_HOLD_DETAIL,
-                    ),
-                    at,
-                )
-                .await
-                .unwrap();
-            let held = h.stored(&initial.id).await;
-            preserved(&initial, &held);
-            assert_eq!(held.work.step, step);
-            assert_eq!(held.status, initial.status);
-            assert_eq!(held.work.attempts, attempt as u32 + 1);
-            assert_eq!(
-                held.conversation.last_seq,
-                initial.conversation.last_seq + 1
+            let candidate = fixture.candidate(&initial.id).await;
+            receiver.refuse(
+                effect,
+                AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+                    RuntimeStartupFailureClass::ExitedBeforeServing,
+                    3,
+                )),
             );
-            assert_eq!(due(&held), at + Duration::from_secs(delay), "{step:?}");
-            let marker = h
-                .store
-                .agent_log_entry(&held.id, held.conversation.last_seq)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(matches!(
-                marker.kind,
-                AgentLogKind::LifecycleCapacityExhausted { failure }
-                    if failure.class == AGENT_RUNTIME_STARTUP_HOLD
-                        && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
-            ));
-            at = due(&held);
+            let began = DateTime::now().timestamp_millis();
+            assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+            let ended = DateTime::now().timestamp_millis();
+            let held = h.stored(&initial.id).await;
+            let lease = fixture.lease(&initial.id).await;
+            assert_eq!(held.status, initial.status);
+            assert_eq!(held.work.receipts, initial.work.receipts);
+            assert_eq!(held.work.cleanup_debt, initial.work.cleanup_debt);
+            assert_eq!(held.work.resolved_skills, initial.work.resolved_skills);
+            assert_eq!(held.failure, initial.failure);
+            assert_eq!(held.requested_stop_reason, initial.requested_stop_reason);
+            assert_eq!(held.stopped_at, initial.stopped_at);
+            assert_eq!(held.deleted_at, initial.deleted_at);
+            let mut conversation = initial.conversation.clone();
+            conversation.last_seq = held.conversation.last_seq;
+            assert_eq!(held.conversation, conversation);
+            assert_eq!(held.work.attempts, attempt as u32 + 1);
+            assert_eq!(lease.op_kind, kind);
+            assert_eq!(lease.op_id, admitted.op_id);
+            assert_eq!(lease.originating_fence(), admitted.originating_fence());
+            assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
+            assert_eq!(lease.phase, OpExecPhase::Executing);
+            assert!(previous_fence.is_none_or(|prior| lease.op_fence > prior));
+            previous_fence = Some(lease.op_fence);
+            let ready_at = DateTime::parse_rfc3339_str(&held.work.ready_at).unwrap();
+            if kind == MajorOpKind::StartAgent {
+                let delay_ms = delay * 1_000;
+                let deadline = admitted.deadline_at_ms;
+                let earliest = (began + delay_ms).min(deadline);
+                let latest = (ended + delay_ms).min(deadline);
+                assert!(
+                    (earliest..=latest).contains(&ready_at.timestamp_millis()),
+                    "startup retry due at {ready_at} outside {earliest}..={latest} ms"
+                );
+                assert_eq!(held.conversation.last_seq, original_tail.seq + 1);
+                let marker = h
+                    .store
+                    .agent_log_entry(&held.id, held.conversation.last_seq)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(matches!(
+                    marker.kind,
+                    AgentLogKind::LifecycleCapacityExhausted { failure }
+                        if failure.class == AGENT_RUNTIME_STARTUP_HOLD
+                            && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
+                ));
+            } else {
+                let updated_at = DateTime::parse_rfc3339_str(&held.updated_at)
+                    .unwrap()
+                    .to_system_time();
+                assert_eq!(
+                    ready_at.to_system_time(),
+                    updated_at + Duration::from_secs(u64::try_from(delay).unwrap())
+                );
+                assert_eq!(held.conversation.last_seq, original_tail.seq);
+                let row = fixture.row(&initial.id).await;
+                let retry = row.get_document("agent_control_retry").unwrap();
+                assert_eq!(retry.get_str("operation_id").unwrap(), admitted.op_id);
+                assert_eq!(
+                    retry.get_i64("attempts").unwrap(),
+                    i64::from(held.work.attempts)
+                );
+                assert_eq!(
+                    retry.get_str("failure_class").unwrap(),
+                    "agent_cleanup_receiver_unavailable"
+                );
+                assert_eq!(
+                    retry.get_binary_generic("tail_digest").unwrap(),
+                    &original_digest.bytes
+                );
+            }
+            assert_eq!(
+                h.store
+                    .agent_log_entry(&held.id, original_tail.seq)
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(&original_tail)
+            );
+            assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
+            assert_eq!(receiver.count(effect), initial_calls + attempt + 1);
+            make_retry_due(&fixture, &held, &lease).await;
         }
+        fixture.database.drop().await.unwrap();
     }
+}
+
+async fn make_retry_due(fixture: &ScopedDeleteFixture, held: &Agent, lease: &ActiveOpLease) {
+    // Advance this fixture to its next admission without moving the original
+    // operation deadline or waiting through the real multi-minute backoff.
+    let now = DateTime::now();
+    let due = layer2_core::now_rfc3339();
+    let result = fixture
+        .database
+        .collection::<Document>("agents")
+        .update_one(
+            doc! {
+                "_id": held.id.as_str(),
+                "op_lease.op_id": &lease.op_id,
+                "op_lease.op_fence": i64::try_from(lease.op_fence).unwrap(),
+                "op_lease.lease_until_ms": lease.lease_until_ms,
+                "work_ready_at": &held.work.ready_at,
+            },
+            doc! {"$set": {
+                "work_ready_at": &due,
+                "record.work.ready_at": &due,
+                "op_lease.lease_until_ms": now.timestamp_millis() - 1,
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.modified_count, 1);
 }
 
 #[tokio::test]
