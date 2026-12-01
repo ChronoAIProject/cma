@@ -348,3 +348,136 @@ async fn connection_recovery_rechecks_owner_after_handoff() {
     assert_fresh(&commands, 0);
     f.cleanup().await;
 }
+
+pub(super) async fn revive_owner_fixture(
+    store: &MongoSandboxStore,
+    active: layer2_core::sandbox::Sandbox,
+    agents: Vec<Agent>,
+) -> (
+    layer2_core::sandbox::Sandbox,
+    Vec<Agent>,
+    layer2_core::sandbox::store::SandboxLifecycleMutation,
+) {
+    use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::{
+        assert_parked_cohort, stage_pause,
+    };
+    use layer2_core::sandbox::{
+        store::{
+            SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
+            SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
+        },
+        AgentLogKind, AgentStatus, SandboxEventKind, SandboxReviveCause, SandboxStatus,
+    };
+    let at = layer2_core::now_rfc3339();
+    let mut session = store.client.start_session().await.unwrap();
+    let (transaction, pausing, pause) =
+        stage_pause(store, &mut session, &active, "owner-pause", &at)
+            .await
+            .unwrap();
+    assert!(matches!(
+        commit_transaction(transaction).await,
+        CommitOutcome::Committed
+    ));
+    assert_parked_cohort(store, &agents, &pause).await;
+    let mut paused = pausing.clone();
+    paused
+        .complete_lifecycle_runtime_suspension(&pause.owner_member, pause.op_fence, at.clone())
+        .unwrap();
+    store
+        .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&pausing),
+            sandbox: paused.clone(),
+            agents: Vec::new(),
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: at.clone(),
+            events: vec![SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Pausing,
+                to: SandboxStatus::Paused,
+            }],
+        })
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let (reviving, revive) = store
+        .admit_same_image_revive(
+            &mut session,
+            &paused,
+            SameImageRevive {
+                operation_id: "owner-revive",
+                owner_member: "fixture-worker",
+                owner_epoch: 1,
+                cause: SandboxReviveCause::ExplicitRequest,
+                at: &at,
+                pending_followup_update: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    let generation = reviving.lifecycle.runtime_generation_high_water;
+    let mut binding = reviving
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .unwrap()
+        .clone();
+    binding.boot_id = Some("b".repeat(32));
+    binding.provision_generation = Some(generation);
+    binding.bound_at = at.clone();
+    let mut next = reviving.clone();
+    next.publish_same_image_revival(&revive, binding, at.clone())
+        .unwrap();
+    let mut parked = Vec::new();
+    let mut changes = Vec::new();
+    let mut events = vec![
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Reviving,
+            to: SandboxStatus::Active,
+        },
+        SandboxEventKind::Revived,
+    ];
+    for agent in agents {
+        let previous = store.get_agent(&agent.id).await.unwrap().unwrap();
+        assert_eq!(previous.status, AgentStatus::Paused);
+        let mut ready = previous.clone();
+        ready.conversation.runtime_generation = Some(generation);
+        ready.conversation.last_seq += 2;
+        ready
+            .transition(AgentStatus::Ready, at.clone(), None)
+            .unwrap();
+        changes.push(SandboxLifecycleAgentMutation {
+            expected_revision: previous.revision,
+            logs: vec![
+                AgentLogKind::ConversationOpened {
+                    conversation_id: ready.conversation.conversation_id.clone().unwrap(),
+                    runtime_generation: generation,
+                },
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Paused,
+                    to: AgentStatus::Ready,
+                },
+            ],
+            agent: ready,
+        });
+        events.push(SandboxEventKind::AgentStatusChanged {
+            agent_id: previous.id.clone(),
+            from: AgentStatus::Paused,
+            to: AgentStatus::Ready,
+        });
+        parked.push(previous);
+    }
+    let mutation = SandboxLifecycleMutation {
+        guard: SandboxMutationGuard::capture(&reviving),
+        sandbox: next,
+        agents: changes,
+        agent_scope: SandboxLifecycleAgentScope::RestoreParticipants,
+        appended_at: at,
+        events,
+    };
+    (reviving, parked, mutation)
+}
