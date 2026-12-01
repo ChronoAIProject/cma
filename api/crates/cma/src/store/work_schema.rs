@@ -1,12 +1,12 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
 use super::sandbox_mongo::signed;
+use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
-use layer2_core::sandbox::SandboxStatus;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
+use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
-use mongodb::bson::{Bson, Document, doc};
+use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
 pub(super) mod floor;
@@ -107,7 +107,8 @@ pub(super) fn sandbox_phase_filter(
     let epoch = signed(ctx.owner_epoch, "owner_epoch").map_err(SandboxStoreError::Corrupt)?;
     let generation =
         signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?;
-    let invalid = |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    let invalid =
+        |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
     let mut filter = doc! {
         "_id": ctx.sandbox_id.as_str(),
         "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
@@ -146,8 +147,8 @@ pub(super) mod admitted {
     use crate::store::MongoSandboxStore;
     use futures_util::TryStreamExt as _;
     use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-    use layer2_core::sandbox::store::{MAX_PAGE_SIZE, SandboxStoreError};
-    use layer2_core::{SandboxId, sandbox_shard_id};
+    use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
+    use layer2_core::{sandbox_shard_id, SandboxId};
 
     pub(crate) type DueKey = (i64, SandboxId);
 

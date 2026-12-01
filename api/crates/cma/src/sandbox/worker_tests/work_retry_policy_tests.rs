@@ -96,6 +96,7 @@ struct RetryRevive<'a> {
 #[async_trait::async_trait]
 impl SandboxOperationEffects for RetryRevive<'_> {
     type Receipt = DerivedOpKey;
+    type RollbackReceipt = ();
 
     async fn create(
         &self,
@@ -125,7 +126,7 @@ impl SandboxOperationEffects for RetryRevive<'_> {
     async fn fence_and_confirm(
         &self,
         _: &OperationContext,
-    ) -> Result<Option<QuiescenceProof>, ExecError> {
+    ) -> Result<Option<(QuiescenceProof, Self::RollbackReceipt)>, ExecError> {
         panic!("retry remains inside the original hard deadline");
     }
     async fn commit_phase_c(
@@ -143,6 +144,7 @@ impl SandboxOperationEffects for RetryRevive<'_> {
         &self,
         _: &OperationContext,
         _: QuiescenceProof,
+        _: Self::RollbackReceipt,
         _: RollbackCause,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         panic!("unexpected rollback");

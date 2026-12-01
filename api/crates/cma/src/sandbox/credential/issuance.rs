@@ -1,7 +1,7 @@
 //! Durable no-resend custody for a managed credential obligation.
 use super::*;
-use layer2_core::ServiceId;
 use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,10 +106,19 @@ impl ManagedSandboxCredentials {
                 "provided credential is absent from custody".into(),
             ));
         }
-        let issuance = format!("legacy-credential-generation:{generation}");
-        let operation_id = DeterministicKeyTree::new(sandbox.id.as_str(), issuance, original.fence)
-            .credential_issuance_key()
-            .to_string();
+        let keys = sandbox.operation_lease().map_or_else(
+            || {
+                // Pre-cutover records have no admitted operation identity.
+                // Their durable credential generation identifies the obligation.
+                DeterministicKeyTree::new(
+                    sandbox.id.as_str(),
+                    "retained-credential-issuance",
+                    generation,
+                )
+            },
+            |lease| lease.effect_keys(sandbox.id.as_str()),
+        );
+        let operation_id = keys.credential_issuance_key().to_string();
         let token = self.owner_token(sandbox).await?;
         // All safe preparation failures occur before any durable intent. A
         // successor may repeat preparation, but cannot repeat a possible POST.

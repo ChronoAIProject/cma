@@ -1,13 +1,13 @@
 //! Cross-collection transactions required by the sandbox store contract.
 use super::agents::{agent_document, read_agent};
 use super::sandbox_events::{
-    TransactionEventError, append_in_transaction, event_document,
-    reconcile_event_with_snapshot_session,
+    append_in_transaction, event_document, reconcile_event_with_snapshot_session,
+    TransactionEventError,
 };
 use super::sandbox_mongo::{
-    CommitOutcome, DOCUMENT_SCHEMA_VERSION, MongoSandboxStore, TRANSACTION_ATTEMPTS,
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, unsigned,
-    wait_for_reconciliation,
+    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+    TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
@@ -16,7 +16,7 @@ use crate::sandbox::worker::fenced_timeout::Confirmed;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
-use mongodb::bson::{Timestamp, doc};
+use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
 mod channel_reuse;
@@ -43,11 +43,11 @@ impl From<TransitionOutcome> for Confirmed<()> {
 }
 
 mod operation_renewal {
-    use super::sandbox_save::operation_phase::{MongoSandboxPhases, guarded_error, unavailable};
+    use super::sandbox_save::operation_phase::{guarded_error, unavailable, MongoSandboxPhases};
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
     use crate::store::transaction_terminal::GuardedTerminal;
-    use cma_am_mongo_primitives::guarded::{FenceCheck, check_fence};
+    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
     impl MongoSandboxPhases<'_> {
@@ -107,12 +107,16 @@ mod operation_renewal {
             let mut predicate = self.filters(ctx, renewed.phase, true)?;
             predicate.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
             let mutation = doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } };
-            let mut outcome = self.write_phase_where(ctx, session, predicate, mutation.clone()).await?;
+            let mut outcome = self
+                .write_phase_where(ctx, session, predicate, mutation.clone())
+                .await?;
             if outcome == Confirmed::Superseded && renewed.phase == OpExecPhase::Executing {
                 // A concurrent R1 can preserve the lease while advancing its phase.
                 let mut rollback = self.filters(ctx, OpExecPhase::FencingRollback, true)?;
                 rollback.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-                outcome = self.write_phase_where(ctx, session, rollback, mutation).await?;
+                outcome = self
+                    .write_phase_where(ctx, session, rollback, mutation)
+                    .await?;
                 renewed.phase = OpExecPhase::FencingRollback;
             }
             Ok(match outcome {

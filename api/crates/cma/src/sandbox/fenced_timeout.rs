@@ -105,6 +105,22 @@ pub(crate) enum QuiescenceEvidence {
 #[derive(Debug)]
 pub(crate) struct QuiescenceProof(QuiescenceEvidence);
 
+pub(crate) trait RollbackConfirmation {
+    fn proof(&self) -> &QuiescenceProof;
+}
+
+impl RollbackConfirmation for QuiescenceProof {
+    fn proof(&self) -> &QuiescenceProof {
+        self
+    }
+}
+
+impl<T> RollbackConfirmation for (QuiescenceProof, T) {
+    fn proof(&self) -> &QuiescenceProof {
+        &self.0
+    }
+}
+
 impl QuiescenceProof {
     pub(crate) fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
         let proof = Self(evidence);
@@ -258,18 +274,13 @@ impl<'a> FencedTimeoutGuard<'a> {
 
     /// C checks Executing in its guarded transaction. R checks FencingRollback
     /// and the proof under current custody in its guarded transaction.
-    pub(crate) async fn run<T>(
+    pub(crate) async fn run<T, R: RollbackConfirmation>(
         &self,
         ctx: &OperationContext,
         phase_b: impl Future<Output = Result<T, PhaseBError>>,
-        fence_and_confirm: impl AsyncFnOnce(
-            &OperationContext,
-        ) -> Result<Option<QuiescenceProof>, ExecError>,
+        fence_and_confirm: impl AsyncFnOnce(&OperationContext) -> Result<Option<R>, ExecError>,
         commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, SandboxStoreError>,
-        commit_r: impl AsyncFnOnce(
-            QuiescenceProof,
-            RollbackCause,
-        ) -> Result<Confirmed<()>, SandboxStoreError>,
+        commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, SandboxStoreError>,
     ) -> Result<Outcome, ExecError> {
         let deadline = ctx.lease.deadline_at_ms;
         let cause = if ctx.lease.phase == OpExecPhase::FencingRollback {
@@ -318,14 +329,14 @@ impl<'a> FencedTimeoutGuard<'a> {
             ?cause,
             "Rollback fence confirmed"
         );
-        let Some(proof) = fence_and_confirm(&rollback).await? else {
+        let Some(confirmed) = fence_and_confirm(&rollback).await? else {
             tracing::debug!(action_key = %action.as_str(), "Rollback awaits quiescence");
             return Ok(Outcome::AwaitingQuiescence);
         };
-        if !proof.matches(&rollback) {
+        if !confirmed.proof().matches(&rollback) {
             return Err(ExecError::MismatchedProof);
         }
-        let terminal = outcome(commit_r(proof, cause).await?, Outcome::RolledBack);
+        let terminal = outcome(commit_r(confirmed, cause).await?, Outcome::RolledBack);
         tracing::debug!(action_key = %action.as_str(), ?terminal, "Rollback publication resolved");
         Ok(terminal)
     }

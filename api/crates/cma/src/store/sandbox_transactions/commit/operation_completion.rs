@@ -4,14 +4,14 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::transaction_terminal::GuardedTerminal;
 use cma_am_mongo_primitives::guarded::{
-    FenceCheck, GuardedWriteError, TransitionOutcome, check_fence, transition_with_fence_where,
+    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::OpExecPhase;
-use mongodb::ClientSession;
 use mongodb::bson::{self, Document};
+use mongodb::ClientSession;
 use sha2::{Digest, Sha256};
 
-use super::super::sandbox_save::operation_phase::{CAUSE, MongoSandboxPhases, unavailable, value};
+use super::super::sandbox_save::operation_phase::{unavailable, value, MongoSandboxPhases, CAUSE};
 
 const TERMINAL_RESULT: &str = "op_terminal_result";
 const COMMITTED_PHASE: &str = "op_committed_phase";
