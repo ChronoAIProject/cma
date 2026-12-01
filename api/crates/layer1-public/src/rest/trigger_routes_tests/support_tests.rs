@@ -23,9 +23,8 @@ use layer2_core::profiles::{
     WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileStore,
 };
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState,
-    FirstMessageRecord, FixedSandboxCredentialPrerequisite, Sandbox, SandboxCredentialPrerequisite,
-    Workspace,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageRecord,
+    FixedSandboxCredentialPrerequisite, Sandbox, SandboxCredentialPrerequisite, Workspace,
 };
 use layer2_core::trigger_domain::{
     BrokerHandoff, BrokerHandoffState, InMemoryLaunchStore, InMemoryTriggerStore,

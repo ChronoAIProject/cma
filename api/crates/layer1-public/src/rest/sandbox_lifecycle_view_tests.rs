@@ -1,10 +1,7 @@
 use super::*;
-use runtime_update_tests::retained::reopen::{home, paused_with_retained_home};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{RuntimeBinding, SandboxReviveCause};
-use layer2_core::sandbox::{
-    SandboxRotationIdentity, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState, TypedFailure,
-};
+use layer2_core::sandbox::RuntimeBinding;
+use runtime_update_tests::retained::reopen::{home, paused_with_retained_home};
 
 fn observed_sandbox() -> Sandbox {
     let mut value = stored_sandbox("sbx_capturing", "owner", SandboxStatus::Active, 4);
@@ -36,53 +33,9 @@ fn observe_operation(value: &mut Sandbox, status: SandboxStatus, kind: MajorOpKi
 
 #[tokio::test]
 async fn parked_runtime_result_reaches_list_and_owner_detail_without_runtime_metadata() {
-    for revive in [false, true] {
+    for status in [SandboxStatus::Active, SandboxStatus::Paused] {
         let fixture = fixture(10);
-        let mut value = if revive {
-            paused_sandbox("sbx_parked", "owner")
-        } else {
-            observed_sandbox()
-        };
-        value.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
-            checked_at: NOW.into(),
-            observed_version: "runtime-target".into(),
-            request: Some(SandboxRuntimeUpdateRequest {
-                target_version: "runtime-target".into(),
-                requested_at: NOW.into(),
-                automatic: false,
-                started_at: Some(NOW.into()),
-                completed_at: None,
-                failure: None,
-                retained_transition: None,
-            }),
-        });
-        if revive {
-            value
-                .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
-                .unwrap();
-        } else {
-            let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
-            value
-                .begin_image_rotation("runtime-target".into(), identity, NOW.into())
-                .unwrap();
-        }
-        let fence = value
-            .work
-            .claim("fixture-worker".into(), NOW, "2026-09-05T01:00:00Z".into())
-            .unwrap();
-        value
-            .park_failed_runtime_update(
-                TypedFailure {
-                    class: "terminal_validation".into(),
-                    detail: "Synthetic refusal".into(),
-                },
-                "fixture-worker",
-                fence,
-                NOW.into(),
-            )
-            .unwrap();
-        value.revision = 1;
-        value.validate().unwrap();
+        let value = failed_runtime_update_sandbox("sbx_parked", status);
         let basic = serde_json::to_value(crate::rest::instances_openapi_shapes::SandboxView::from(
             &value,
         ))
@@ -103,7 +56,7 @@ async fn parked_runtime_result_reaches_list_and_owner_detail_without_runtime_met
         .unwrap();
         assert_eq!(admin["lifecycle"]["result"], basic["lifecycle"]["result"]);
         fixture.store.create_sandbox(value.clone()).await.unwrap();
-        let (status, detail) = json_response(
+        let (response_status, detail) = json_response(
             &fixture.router,
             authenticated(
                 Method::GET,
@@ -113,7 +66,7 @@ async fn parked_runtime_result_reaches_list_and_owner_detail_without_runtime_met
             ),
         )
         .await;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response_status, StatusCode::OK);
         assert_eq!(
             detail["lifecycle"]["result"]["actions"],
             json!(["observe", "retire"])
@@ -200,7 +153,11 @@ async fn retained_home_keeps_actions_available_and_hides_storage_authority() {
 async fn sandbox_list_and_detail_project_busy_lifecycle_and_refuse_competing_pause() {
     let fixture = fixture(10);
     let mut value = observed_sandbox();
-    observe_operation(&mut value, SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage);
+    observe_operation(
+        &mut value,
+        SandboxStatus::Rotating,
+        MajorOpKind::UpdateSandboxImage,
+    );
     fixture.store.create_sandbox(value.clone()).await.unwrap();
     for path in ["/api/v1/sandboxes", "/api/v1/sandboxes/sbx_capturing"] {
         let (status, body) = json_response(
@@ -247,8 +204,18 @@ async fn sandbox_list_and_detail_project_busy_lifecycle_and_refuse_competing_pau
 fn lifecycle_projection_tracks_fencing_and_clears_settled_operation() {
     use crate::rest::instances_openapi_shapes::SandboxView;
     for (status, settled, kind, wire_kind) in [
-        (SandboxStatus::Pausing, SandboxStatus::Active, MajorOpKind::PauseSandbox, "pause_sandbox"),
-        (SandboxStatus::Reviving, SandboxStatus::Paused, MajorOpKind::ReviveSandbox, "revive_sandbox"),
+        (
+            SandboxStatus::Pausing,
+            SandboxStatus::Active,
+            MajorOpKind::PauseSandbox,
+            "pause_sandbox",
+        ),
+        (
+            SandboxStatus::Reviving,
+            SandboxStatus::Paused,
+            MajorOpKind::ReviveSandbox,
+            "revive_sandbox",
+        ),
     ] {
         let mut value = observed_sandbox();
         observe_operation(&mut value, status, kind);
@@ -280,9 +247,16 @@ fn lifecycle_projection_tracks_fencing_and_clears_settled_operation() {
 async fn overdue_revival_result_preserves_status_and_advertises_only_owner_retirement() {
     let fixture = fixture(10);
     let mut value = paused_with_retained_home(stored_sandbox(
-        "sbx_overdue", "owner", SandboxStatus::Active, 4,
+        "sbx_overdue",
+        "owner",
+        SandboxStatus::Active,
+        4,
     ));
-    observe_operation(&mut value, SandboxStatus::Reviving, MajorOpKind::ReviveSandbox);
+    observe_operation(
+        &mut value,
+        SandboxStatus::Reviving,
+        MajorOpKind::ReviveSandbox,
+    );
     value.revision = 1;
     fixture.store.create_sandbox(value.clone()).await.unwrap();
     let (status, body) = json_response(

@@ -4,7 +4,9 @@ use layer2_core::{
             commands::{CapacityRecoveryCommands, RecoveryStatus},
             ports::{CommitOutcome, RecoveryError},
             preflight::CapacityRecoveryPreflightService,
-            state::{OriginalOpenReceipt, RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork},
+            state::{
+                OriginalOpenReceipt, RecoveryPhase, RecoveryRequest, RecoveryTarget, RecoveryWork,
+            },
             CapacityRecoveryDisposition,
         },
         RuntimeBinding,

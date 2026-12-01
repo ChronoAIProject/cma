@@ -67,9 +67,7 @@ impl AgentCommandStore for AdmissionFailureStore {
             let revision = agent.revision;
             agent.conversation.conversation_id = Some(conversation_id);
             agent.conversation.runtime_generation = Some(1);
-            agent
-                .transition(AgentStatus::Ready, at, None)
-                .unwrap();
+            agent.transition(AgentStatus::Ready, at, None).unwrap();
             agent.conversation.last_seq = event.seq;
             self.inner.save_agent(revision, agent).await.unwrap();
             assert_eq!(
