@@ -438,7 +438,9 @@ async fn v4_retained_receipt_uses_the_serialized_origin_key_and_current_fence() 
         .unwrap()
         .unwrap();
 
+    let scope = request.scope.clone();
     let takeover = permit(&ledger, 2, request).await;
+    assert_eq!(takeover.scope(), &scope);
     assert_eq!(
         ledger.begin_mutation(&admitted).await.unwrap().unwrap_err(),
         MutationRefusal::StaleFence { current_fence: 2 }

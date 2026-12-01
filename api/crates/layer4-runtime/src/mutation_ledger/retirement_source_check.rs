@@ -1,15 +1,72 @@
 //! Compare a bounded archived selection with the exact current source columns.
 //! These observations are not a complete-group proof or a mutation permit.
 use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::mutation_ledger::{fence, schema, Mutation, MutationOutcome, MutationScope};
+use crate::mutation_ledger::{
+    fence, ring::read_outcome, schema, Fenced, Mutation, MutationOutcome, MutationPermit,
+    MutationScope,
+};
 
 use super::{invalid, validate, Auxiliary, Context, Ledger, Result, SourceRow, BYTES, ROWS};
 
 impl Ledger {
+    /// Corroborate absence with the last admitted child effect under the
+    /// Workspace barrier that this removal just closed.
+    pub(crate) async fn workspace_slot_absent(
+        &self,
+        permit: &MutationPermit,
+        workspace_id: &str,
+        slot: &str,
+    ) -> Fenced<bool> {
+        let workspace_id = workspace_id.to_owned();
+        let slot = slot.to_owned();
+        self.with_mutation(permit, move |db, permit| {
+            let sandbox_barrier = permit.workspace_removal_barrier(&workspace_id)?;
+            if read_outcome(db, permit)?.0 != 1 {
+                return Err(invalid());
+            }
+            let workspace_scope = permit.scope().key()?;
+            let child_scope = MutationScope::AgentSlot {
+                workspace: workspace_id,
+                slot: slot.clone(),
+            }
+            .key()?;
+            let retained: Option<(String, Vec<u8>)> = db
+                .query_row(
+                    "SELECT r.operation, r.outcome
+                 FROM mutation_receipts AS r
+                 JOIN mutation_scopes AS child ON child.scope = r.scope
+                 JOIN mutation_scopes AS parent ON parent.scope = ?
+                 WHERE r.scope = ? AND r.admission_rank = child.admissions
+                   AND parent.blocked = 1 AND r.workspace_barrier = parent.barrier - 1
+                   AND r.sandbox_barrier = ? AND r.action = 'purge_agent_slot'
+                   AND r.generation = zeroblob(8) AND r.boot_id IS NULL AND r.state = 2",
+                    params![workspace_scope, child_scope, sandbox_barrier],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|_| invalid())?;
+            let Some((operation, outcome)) = retained else {
+                return Ok(false);
+            };
+            let MutationOutcome::Completed { receipt } =
+                serde_json::from_slice(&outcome).map_err(|_| invalid())?
+            else {
+                return Err(invalid());
+            };
+            let receipt: PurgeAgentSlotReceipt =
+                serde_json::from_value(receipt).map_err(|_| invalid())?;
+            if receipt.rt_op_id != operation || receipt.slot.as_str() != slot {
+                return Err(invalid());
+            }
+            Ok(true)
+        })
+        .await
+    }
+
     /// Every page must use the original full inventory context. A changed
     /// store, generation, revision or page geometry refuses the comparison.
     /// Deactivation must repeat these checks inside its own source transaction

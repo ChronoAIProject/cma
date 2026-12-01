@@ -18,6 +18,22 @@ use serde::Serialize;
 
 use super::{invalid, storage_error};
 use crate::failure::RuntimeError;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Descendants {
+    Preserve,
+    Invalidate,
+    ActivateOnSuccess,
+}
+
+impl Descendants {
+    pub(super) fn value(self) -> i64 {
+        match self {
+            Self::Preserve => 0,
+            Self::Invalidate => 1,
+            Self::ActivateOnSuccess => 2,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
