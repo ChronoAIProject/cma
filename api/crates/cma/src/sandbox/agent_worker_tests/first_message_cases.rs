@@ -222,7 +222,7 @@ pub(super) async fn memory_ready_first_message(
 ) -> (Harness, Agent, AdmissionReceipt, u64) {
     use super::startup_scheduling_tests::{claim_memory_startup, memory_startup_receipt};
 
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     let agent = harness
         .admit_with_first_message("first-message", Vec::new(), Some(text))

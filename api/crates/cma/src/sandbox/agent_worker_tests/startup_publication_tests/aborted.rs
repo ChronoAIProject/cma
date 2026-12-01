@@ -7,7 +7,7 @@ async fn unchanged_agent_after_aborted_publication_reuses_its_open_identity() {
     };
     use layer2_core::sandbox::store::AgentStartupPublication;
 
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let current = harness.admit("aborted-publication-reuse", Vec::new()).await;
     let claim = claim_memory_startup(&harness, &current).await;
     let proof = memory_startup_receipt(&harness, &claim).await;

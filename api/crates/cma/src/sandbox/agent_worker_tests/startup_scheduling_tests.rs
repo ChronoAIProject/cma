@@ -69,7 +69,7 @@ pub(super) async fn memory_startup_receipt(
         &CodexConfig::default(),
     )
     .unwrap();
-    let request_sha256 = layer2_core::profiles::content_digest(&payload).unwrap();
+    let request_sha256 = harness.store.pin_startup_open(claim, &payload).unwrap();
     let status = harness
         .adapter
         .runtime_status(&harness.runtime)
@@ -151,7 +151,7 @@ async fn worker_dispatch_fits_the_default_tokio_stack() {
 async fn fresh_agent_startup_publishes_one_open_for_its_worktree_home_and_conversation() {
     use layer2_core::sandbox::store::AgentStartupPublication;
 
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("fresh-scheduled", vec![]).await;
     assert!(admitted.work.warm_conversation_id.is_none());
     let claim = claim_memory_startup(&harness, &admitted).await;
@@ -194,7 +194,7 @@ async fn fresh_agent_startup_publishes_one_open_for_its_worktree_home_and_conver
 
 #[tokio::test]
 async fn startup_drain_stops_at_retry_deadline_without_issuing_open_early() {
-    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     let admitted = harness.admit("scheduled-retry", vec![]).await;
     let mut pending = admitted.clone();
     pending.revision += 1;
@@ -236,7 +236,7 @@ async fn worker_dispatches_the_original_command_released_by_ready() {
     use layer2_core::sandbox::agent_io::AgentCommandStore;
     use layer2_core::sandbox::store::AgentStartupPublication;
 
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     let agent = harness
         .admit_with_first_message("first-message", Vec::new(), Some("Inspect the workspace"))
@@ -305,7 +305,7 @@ async fn startup_without_a_first_prompt_releases_no_command() {
     use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
     use layer2_core::sandbox::store::{AgentStartupPublication, PageRequest};
 
-    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let mut harness = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;
     harness.now = SystemTime::now();
     let agent = harness
         .admit("startup-without-first-prompt", Vec::new())
