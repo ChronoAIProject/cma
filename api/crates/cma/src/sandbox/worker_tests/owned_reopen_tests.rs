@@ -55,7 +55,8 @@ mod b3b_mongo_contracts {
         AdmittedAgentCommand, AgentCommand, AgentCommandStore, AgentCommandWorkerStore,
         AgentContent, CommandClaimRequest,
     };
-    use layer2_core::sandbox::store::AgentStore as _;
+    use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
+    use layer2_core::sandbox::AgentLogKind;
     use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
     use layer3_adapter::{
         ContentBlock, ConversationInput, ConversationInputSender, PromptIdentity,
@@ -94,6 +95,8 @@ mod b3b_mongo_contracts {
         let readback = Arc::new(MongoSandboxStore::open(&peer, &name).await.unwrap());
         let at = layer2_core::now_rfc3339();
         let (reviving, lease, original, parked, requested) = store.admit_reopen_fixture(&at).await;
+        let original_log = readback.agent_log(&original.id, 0, 10).await.unwrap();
+        assert_eq!(original_log.len() as u64, original.conversation.last_seq);
         let command_id = &parked.receipt.envelope.command_id;
         let retained = reviving.retained_runtime_binding().unwrap();
         let handle = RuntimeHandle::new(retained.runtime_id.clone());
@@ -210,7 +213,11 @@ mod b3b_mongo_contracts {
             ));
             assert_eq!(
                 readback.get_agent(&original.id).await.unwrap(),
-                Some(original)
+                Some(original.clone())
+            );
+            assert_eq!(
+                readback.agent_log(&original.id, 0, 10).await.unwrap(),
+                original_log
             );
             assert_eq!(
                 readback.get_command(command_id).await.unwrap(),
@@ -246,6 +253,10 @@ mod b3b_mongo_contracts {
             );
             let original_position = readback.get_agent(&original.id).await.unwrap().unwrap();
             assert_eq!(original_position, original);
+            assert_eq!(
+                readback.agent_log(&original.id, 0, 10).await.unwrap(),
+                original_log
+            );
             let retry = worker
                 .dispatch_retained_reopen(
                     &readback,
@@ -286,12 +297,27 @@ mod b3b_mongo_contracts {
             );
             assert_eq!(
                 agent.conversation.last_seq,
-                original.conversation.last_seq + 1
+                original.conversation.last_seq + 2
             );
             assert_eq!(
                 agent.conversation.runtime_generation,
                 Some(runtime.generation)
             );
+            let published_log = store.agent_log(&agent.id, 0, 10).await.unwrap();
+            let (retained, appended) = published_log.split_at(original_log.len());
+            assert_eq!(retained, original_log.as_slice());
+            assert!(matches!(
+                appended,
+                [opened, changed] if matches!(
+                    &opened.kind,
+                    AgentLogKind::ConversationOpened { conversation_id, runtime_generation }
+                        if Some(conversation_id) == original.conversation.conversation_id.as_ref()
+                            && *runtime_generation == runtime.generation
+                ) && matches!(
+                    &changed.kind,
+                    AgentLogKind::StatusChanged { from: AgentStatus::Paused, to: AgentStatus::Ready }
+                )
+            ));
             let events = store.sandbox_events(&reviving.id, 0, 25).await.unwrap();
             assert_eq!(
                 events

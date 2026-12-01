@@ -209,9 +209,7 @@ impl MongoSandboxStore {
         Vec<layer3_adapter::wire::v4::RetainedDirectoryTombstone>,
     ) {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-        use crate::store::sandbox_maintenance::mongo_integration_tests::{
-            insert_agent, ready_agent,
-        };
+        use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
         use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
             record, work_tests::live_request,
         };
@@ -224,7 +222,7 @@ impl MongoSandboxStore {
             .await;
         let mut agent = ready_agent(&paused, "agt_retained_batch");
         agent.status = AgentStatus::Paused;
-        insert_agent(self, &agent, at).await;
+        self.insert_retained_history_fixture(&mut agent, at).await;
         let mut tx = self.client.start_session().await.unwrap();
         start_transaction(&mut tx).await.unwrap();
         let admission = self

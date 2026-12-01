@@ -3,21 +3,57 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable real MongoDB"]
 async fn full_data_archive_hold_keeps_unconfirmed_uploads_and_refuses_purge() {
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use layer2_core::sandbox::{retirement_archive::RetirementArchiveRequirement, SandboxStatus};
     let (client, _, database) = test_store("archive_hold").await;
     let resources = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let mut parent = sandbox("sbx_full_archive_hold");
-    parent.status = SandboxStatus::Retiring;
-    parent.work = SandboxWorkState::new(SandboxWorkStep::StopAgents, layer2_core::now_rfc3339());
-    parent.lifecycle.retirement_archive = Some(RetirementArchiveRequirement {
+    let parent = sandbox("sbx_full_archive_hold");
+    let operation_id = format!("retire-{}", parent.id);
+    resources.create_sandbox(parent.clone()).await.unwrap();
+    let outcome = resources
+        .seal_retirement_with_wake(
+            &RetireRequest {
+                sandbox_id: &parent.id,
+                owner: &parent.owner,
+                op_id: &operation_id,
+                member: "fixture-member",
+                now_ms: DateTime::now().timestamp_millis(),
+            },
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+    let RetirementOutcome::Sealed(seal) = outcome else {
+        panic!("expected a sealed retirement");
+    };
+    let archive = RetirementArchiveRequirement {
         format: 1,
-        operation_id: uuid::Uuid::new_v4().to_string(),
+        operation_id,
         plan_sha256: "a".repeat(64),
         source_sha256: "b".repeat(64),
         exclusion_sha256: "c".repeat(64),
         verified: None,
-    });
-    resources.create_sandbox(parent.clone()).await.unwrap();
+    };
+    assert_eq!(
+        resources
+            .sandboxes
+            .update_one(
+                doc! {
+                    "_id": parent.id.as_str(),
+                    "status": SandboxStatus::Retiring.as_str(),
+                    "op_lease.op_id": &seal.op_id,
+                    "op_lease.op_fence": i64::try_from(seal.op_fence).unwrap(),
+                },
+                doc! {"$set": {
+                    "record.lifecycle.retirement_archive":
+                        mongodb::bson::serialize_to_document(&archive).unwrap(),
+                }},
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1
+    );
     let objects = &resources.checkpoint_objects;
     let original = b"retain incomplete source upload until full archive is verified";
     let (reference, sha256) = sealed(original);

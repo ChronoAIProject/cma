@@ -8,8 +8,7 @@ use layer2_core::sandbox::store::{
     SandboxMutationGuard, SandboxReconciliationStore, SandboxStoreError,
 };
 use layer2_core::sandbox::{
-    sandbox_checkpoint_due_with_interval, Agent, Sandbox, SandboxEventKind, SandboxPolicySource,
-    SandboxWorkStep,
+    sandbox_checkpoint_due_with_interval, Agent, Sandbox, SandboxPolicySource,
 };
 
 mod export;
@@ -174,9 +173,7 @@ impl OfflineSnapshotExport {
                 agents: Vec::new(),
                 agent_scope: SandboxLifecycleAgentScope::Touched,
                 appended_at: at,
-                events: vec![SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunLifecycleOperation,
-                }],
+                events: Vec::new(),
             })
             .await;
         if result.is_err() && self.store.get_sandbox(&current.id).await?.as_ref() == Some(&next) {
