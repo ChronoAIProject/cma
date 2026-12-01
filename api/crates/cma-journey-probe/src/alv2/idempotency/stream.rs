@@ -61,10 +61,25 @@ pub(crate) fn observe_live_stream(scope: &str, trial: &LiveStream<'_>) -> Verdic
     evaluate_stream(scope, trial, true)
 }
 
+/// Check a rolling handoff against the output of the original durable turn.
+pub(crate) fn observe_handoff(scope: &str, trial: &LiveStream<'_>) -> Verdict<Value> {
+    evaluate(scope, trial, 1, false, None)
+}
+
 pub(super) fn evaluate_stream(
     scope: &str,
     trial: &LiveStream<'_>,
     deterministic: bool,
+) -> Verdict<Value> {
+    evaluate(scope, trial, 5, deterministic, Some(300_000_000))
+}
+
+fn evaluate(
+    scope: &str,
+    trial: &LiveStream<'_>,
+    reconnect_count: usize,
+    deterministic: bool,
+    resume_limit_ns: Option<u64>,
 ) -> Verdict<Value> {
     let original_replica = *trial.original_replica.require(scope, Source::Operator)?;
     check(
@@ -127,7 +142,7 @@ pub(super) fn evaluate_stream(
     } else {
         None
     };
-    check(trial.reconnects.len() == 5, "reconnect_count")?;
+    check(trial.reconnects.len() == reconnect_count, "reconnect_count")?;
     let mut replica = original_replica;
     let mut replicas = BTreeSet::from([replica]);
     let mut previous_after = None;
@@ -180,7 +195,10 @@ pub(super) fn evaluate_stream(
                 }),
             "reconnect_clock_lineage",
         )?;
-        check(resume <= 300_000_000, "resume_latency")?;
+        check(
+            resume_limit_ns.is_none_or(|limit| resume <= limit),
+            "resume_latency",
+        )?;
         if handoff.connection == index + 1 {
             handoff_confirmed = handoff.original_turn == trial.turn
                 && handoff.drained_replica == reconnect.from_replica

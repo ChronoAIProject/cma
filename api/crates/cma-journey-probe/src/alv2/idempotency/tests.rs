@@ -634,6 +634,12 @@ fn resume_requires_exact_bytes_and_contiguous_units() {
         observe_live_stream(SCOPE, &trial),
         Err(Issue::Missing("deterministic_reference"))
     );
+    let remaining = trial.reconnects.split_off(1);
+    assert_eq!(
+        observe_handoff(SCOPE, &trial).unwrap()["reconnect_count"],
+        1
+    );
+    trial.reconnects.extend(remaining);
     check_realism_turn(trial);
 }
 

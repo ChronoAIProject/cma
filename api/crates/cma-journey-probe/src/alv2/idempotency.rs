@@ -27,7 +27,7 @@ pub(crate) use settlement::{
     RuntimeEffect, RuntimeLedger, RuntimeRecovery, RuntimeUncertainty, SettlementAttempt,
 };
 pub(crate) use stream::{
-    observe_live_stream, Handoff, LiveStream, LogWitness, OutputUnit, Reconnect,
+    observe_handoff, observe_live_stream, Handoff, LiveStream, LogWitness, OutputUnit, Reconnect,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
