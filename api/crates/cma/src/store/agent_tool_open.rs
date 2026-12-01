@@ -7,21 +7,20 @@ use crate::store::{
     sandbox_mongo::{signed, MongoSandboxStore},
 };
 use layer2_core::profiles::content_digest;
+use layer2_core::resource_access::ResourceLineage;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+use layer2_core::sandbox::{
+    Agent, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus, WorktreeStatus,
+};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompletePayload, RestartAgentResponse,
 };
+use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::de::DeserializeOwned;
-
-use layer2_core::resource_access::ResourceLineage;
-use layer2_core::sandbox::{
-    Agent, AgentStatus, AgentWorkStep, SandboxStatus, WorkspaceStatus, WorktreeStatus,
-};
-use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
 pub(super) fn matches(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
     let (Some(agent), Some(tree)) = (&lineage.agent, &lineage.worktree) else {
@@ -126,7 +125,7 @@ pub(in crate::store) async fn read_verified(
     }
 }
 
-/// Verify settlement over the Agent and lineage from one already-read snapshot.
+/// Verify settlement from the caller's single snapshot.
 pub(in crate::store) fn verify_published_row(
     row: &Document,
     lineage: &ResourceLineage,
@@ -138,8 +137,7 @@ pub(in crate::store) fn verify_published_row(
     if !matches!(
         agent.status,
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) || agent.conversation.runtime_generation != Some(expected.provenance.runtime.generation)
-        || row.contains_key("channel_reuse_cleanup_execution")
+    ) || row.contains_key("channel_reuse_cleanup_execution")
         || row.contains_key("channel_history_seal")
         || read_agent(row)? != *agent
     {
@@ -270,11 +268,18 @@ fn settled(
         let Some(dispatch) = field::<PinnedRestartDispatch>(row, SETTLED_RESTART_DISPATCH)? else {
             return Ok(None);
         };
+        let runtime = lineage.sandbox.runtime.as_ref().expect("qualified runtime");
         let operation_id = dispatch.operation_id.as_str();
         let qualified = lease.get_str("op_id").ok() == Some(operation_id)
             && matches_settlement(row, operation_id, expected.write_fence, agent.revision)
             && restart_matches(lineage, expected, &dispatch)?
-            && restart_finality(row, expected, agent)?;
+            && restart_finality(row, expected, agent)?
+            && restart_attachment_matches(
+                row,
+                expected,
+                &runtime.runtime_id,
+                agent.conversation.runtime_generation,
+            );
         return Ok(qualified.then_some(OpenPublication::Published));
     }
     // Startup clears the active lease fields after writing its own Ready receipt.
@@ -374,6 +379,29 @@ fn restart_finality(
         && Some(reply.receipt.reopened.conversation_id.0.as_ref()) == expected.conversation_id)
 }
 
+fn restart_attachment_matches(
+    row: &Document,
+    expected: &OpenIdentity<'_>,
+    runtime_id: &str,
+    conversation_generation: Option<u64>,
+) -> bool {
+    row.get_document("runtime_attachment")
+        .is_ok_and(|attachment| {
+            number(attachment, "version") == Some(1)
+                && attachment.get_str("runtime_id").ok() == Some(runtime_id)
+                && number(attachment, "provision_generation")
+                    == Some(expected.provenance.runtime.generation)
+                && attachment.get_str("boot_id").ok()
+                    == Some(expected.provenance.runtime.boot_id.as_str())
+                && attachment.get_str("rt_op_id").ok() == Some(expected.effect_id)
+                && number(attachment, "authority_fence") == Some(expected.write_fence)
+                && attachment.get_str("conversation_id").ok() == expected.conversation_id
+                && conversation_generation.is_some_and(|generation| {
+                    number(attachment, "conversation_generation") == Some(generation)
+                })
+        })
+}
+
 fn field<T: DeserializeOwned>(
     document: &Document,
     name: &str,
@@ -408,8 +436,43 @@ fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
 
 #[cfg(test)]
 mod tests {
-    use super::matches_settlement;
+    use super::{matches_settlement, restart_attachment_matches, OpenIdentity};
+    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
     use mongodb::bson::{doc, Document};
+
+    #[test]
+    fn restart_checks_independent_runtime_and_conversation_generations() {
+        let provenance = MutationProvenance {
+            originating_fence: 1,
+            runtime: RuntimeIdentity {
+                sandbox_id: "sandbox".into(),
+                generation: 1,
+                boot_id: "boot".into(),
+                home_identity: "home".into(),
+            },
+            workspace_id: Some("workspace".into()),
+        };
+        let expected = OpenIdentity {
+            effect_id: "restart",
+            request_sha256: "digest",
+            provenance: &provenance,
+            conversation_id: Some("conversation"),
+            write_fence: 2,
+        };
+        let row = doc! {"runtime_attachment": {
+            "version": 1, "runtime_id": "runtime", "provision_generation": 1,
+            "boot_id": "boot", "rt_op_id": "restart", "authority_fence": 2,
+            "conversation_id": "conversation", "conversation_generation": 3,
+        }};
+        for (runtime, generation, accepted) in [
+            ("runtime", Some(3), true),
+            ("runtime", Some(1), false),
+            ("old-runtime", Some(3), false),
+        ] {
+            let matched = restart_attachment_matches(&row, &expected, runtime, generation);
+            assert_eq!(matched, accepted);
+        }
+    }
 
     #[test]
     fn open_requires_the_exact_settlement_under_the_observed_revision() {
