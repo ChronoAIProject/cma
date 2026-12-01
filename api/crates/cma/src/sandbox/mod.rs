@@ -11,6 +11,10 @@ mod capacity_scheduler;
     reason = "cleanup request seal awaits effect and restore integration"
 )]
 mod checkpoint_maintenance;
+#[cfg(test)]
+pub(crate) use checkpoint_maintenance::{
+    ExportDependencies, OfflineSnapshotExport, SnapshotExportStore,
+};
 mod composition;
 mod credential;
 pub(crate) mod funding;
