@@ -4,12 +4,59 @@ use crate::store::agent_log_segments::read_format;
 use crate::store::agents::read_agent;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, ready_agent};
 use crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentLogStore, SandboxEventStore, SandboxLifecycleCommandStore, SandboxStore,
 };
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_revive_checks_the_exact_issued_credential_plan_in_scope() {
+    use super::super::readback::read_revive_credential;
+    use layer3_adapter::RuntimeCredential;
+
+    let (client, name, store) = database().await;
+    let custody = MongoSandboxStore::retained_revive_fixture_custody(&client, &name).await;
+    let (active, material) = store
+        .admit_provided_credential_pause_fixture(&custody, &layer2_core::now_rfc3339())
+        .await;
+    let current = store.get_sandbox(&active.id).await.unwrap().unwrap();
+    let events = store.sandbox_events(&active.id, 0, 10).await.unwrap();
+    let authority = material.authority.clone();
+    let plan = material.into_runtime_plan();
+    let mut session = client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    assert_eq!(
+        read_revive_credential(&mut scope, &custody, &current, &authority, &plan)
+            .await
+            .map_err(|_| "issued custody was refused")
+            .unwrap(),
+        authority,
+    );
+    for changed in [
+        layer3_adapter::wire::v4::CredentialPlan {
+            custody_generation: Some(authority.generation + 1),
+            ..plan.clone()
+        },
+        layer3_adapter::wire::v4::CredentialPlan {
+            value: RuntimeCredential::new("different-synthetic-credential"),
+            ..plan
+        },
+    ] {
+        assert!(matches!(
+            read_revive_credential(&mut scope, &custody, &current, &authority, &changed).await,
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+    }
+    scope.release().abort_transaction().await.unwrap();
+    assert_eq!(store.get_sandbox(&active.id).await.unwrap(), Some(current));
+    assert_eq!(
+        store.sandbox_events(&active.id, 0, 10).await.unwrap(),
+        events
+    );
+    client.database(&name).drop().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
