@@ -125,6 +125,9 @@ impl SandboxWorker {
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        if failure.is_stale_fence() {
+            return Err(SandboxStoreError::Conflict);
+        }
         if sandbox.status == SandboxStatus::Retiring || failure.retryable {
             return self.retry_failure(sandbox, failure, now).await;
         }
@@ -161,6 +164,9 @@ impl SandboxWorker {
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        if failure.is_stale_fence() {
+            return Err(SandboxStoreError::Conflict);
+        }
         let decision = self.retry_decision(&sandbox, &failure, self.config.retry_delay);
         let telemetry = self.retry_telemetry(&sandbox, &failure, decision, now);
         let native_retry = self.native_retry_class(&sandbox, &failure);
@@ -317,6 +323,10 @@ impl WorkerFailure {
 
     pub(super) fn is_retryable(&self) -> bool {
         self.retryable
+    }
+
+    pub(super) fn is_stale_fence(&self) -> bool {
+        self.class == "stale_fence"
     }
 
     pub(super) fn detail(&self) -> &str {
