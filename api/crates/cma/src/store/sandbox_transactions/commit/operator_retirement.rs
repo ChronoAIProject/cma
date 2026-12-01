@@ -6,11 +6,58 @@ use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::operator_retirement_operation_id;
 use layer2_core::sandbox::Sandbox;
-use mongodb::bson::{Bson, DateTime};
+use mongodb::bson::{Bson, DateTime, Document};
 use mongodb::ClientSession;
 
 fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
+}
+
+fn predecessor_release(
+    row: &Document,
+    current: &Sandbox,
+    lease: &ActiveOpLease,
+    now_ms: i64,
+) -> Result<Option<Document>, ApplyError> {
+    // The deferred seal must still be able to attribute every possible effect.
+    // Keep authority at the predecessor when its provision or mint can be live.
+    if current.lifecycle.runtime_provision.is_some()
+        || current.operation_lease().is_some_and(|previous| {
+            matches!(
+                previous.op_kind,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            ) && (current.in_flight_operation().is_some()
+                || previous.op_fence != previous.originating_fence())
+        })
+    {
+        return Err(conflict());
+    }
+    let origin = crate::store::native_retirement_action::slot_release_origin(
+        row,
+        &RetirementReceipt {
+            sandbox_id: current.id.clone(),
+            owner: current.owner.clone(),
+            op_id: lease.op_id.clone(),
+            op_fence: lease.op_fence,
+            accepted_at_ms: now_ms,
+        },
+    )?;
+    Ok(row
+        .get_bool("owner_slot_released")
+        .unwrap_or(false)
+        .then_some(origin))
+}
+
+fn predicate_revision(sandbox: &Sandbox) -> Result<i64, ApplyError> {
+    signed(sandbox.revision, "Sandbox revision")
+        .map_err(|message| ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+}
+
+struct Admission {
+    sandbox: Sandbox,
+    event: SandboxEvent,
+    marker: Document,
+    release: Option<Document>,
 }
 
 async fn stage(
@@ -19,7 +66,7 @@ async fn stage(
     expected: &Sandbox,
     requested_at: &str,
     member: &str,
-) -> Result<(Sandbox, SandboxEvent), ApplyError> {
+) -> Result<Admission, ApplyError> {
     let identity = doc! {
         "_id": expected.id.as_str(),
         "owner": expected.owner.as_str(),
@@ -50,6 +97,7 @@ async fn stage(
         now_ms,
     )
     .ok_or_else(conflict)?;
+    let release = predecessor_release(&row, &current, &lease, now_ms)?;
     let mut next = current.clone();
     next.begin_retirement(requested_at.to_owned(), lease.clone())
         .map_err(|_| conflict())?;
@@ -57,11 +105,7 @@ async fn stage(
         .map_err(ApplyError::Domain)?;
 
     let mut predicate = identity;
-    predicate.insert(
-        "revision",
-        signed(current.revision, "Sandbox revision")
-            .map_err(|message| ApplyError::Domain(SandboxStoreError::Corrupt(message)))?,
-    );
+    predicate.insert("revision", predicate_revision(&current)?);
     predicate.insert(
         "op_lease",
         row.get("op_lease").cloned().unwrap_or(Bson::Null),
@@ -83,6 +127,9 @@ async fn stage(
     .map_err(ApplyError::Domain)?;
     let mut fields = sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?;
     fields.insert("op_lease", value(&lease).map_err(ApplyError::Domain)?);
+    if let Some(release) = &release {
+        fields.insert("owner_slot_release_origin", release.clone());
+    }
     fields.insert(
         "shard_id",
         i32::from(layer2_core::sandbox_shard_id(next.id.as_str())),
@@ -90,13 +137,16 @@ async fn stage(
     fields.insert("op_attempt", 0_i64);
     let fence = signed(lease.op_fence, "retirement fence")
         .map_err(|message| ApplyError::Domain(SandboxStoreError::Corrupt(message)))?;
-    fields.insert(
-        "operator_retirement_admission",
-        doc! {
-            "op_id": &lease.op_id,
-            "op_fence": fence,
+    let marker = doc! {
+        "op_id": &lease.op_id,
+        "op_fence": fence,
+        "predecessor": {
+            "status": current.status.as_str(),
+            "revision": predicate_revision(&current)?,
+            "op_lease": row.get("op_lease").cloned().unwrap_or(Bson::Null),
         },
-    );
+    };
+    fields.insert("operator_retirement_admission", marker.clone());
     let mut update = crate::store::work_lease_update::replacement(fields);
     update.push(doc! { "$unset": [
         "pending_followup_update", "op_retry_at_ms", "op_rollback_cause",
@@ -122,7 +172,12 @@ async fn stage(
         },
     )
     .await?;
-    Ok((next, event))
+    Ok(Admission {
+        sandbox: next,
+        event,
+        marker,
+        release,
+    })
 }
 
 pub(super) async fn admit(
@@ -142,12 +197,13 @@ pub(super) async fn admit(
     let expected = expected.clone();
     let requested_at = requested_at.to_owned();
     let member = member.to_owned();
-    let (sandbox, _) = store
+    let admission = store
         .retirement_transaction(
             async move |session| {
                 stage(&write_store, session, &expected, &requested_at, &member).await
             },
-            async move |(sandbox, event)| {
+            async move |admission| {
+                let sandbox = &admission.sandbox;
                 let mut session = verify_store
                     .client
                     .start_session()
@@ -164,17 +220,52 @@ pub(super) async fn admit(
                     .await
                     .map_err(unavailable)?;
                 let Some(row) = row else { return Ok(None) };
-                if read_sandbox(&row)? != sandbox
-                    || reconcile_event_with_snapshot_session(&verify_store, &event, &mut session)
-                        .await?
-                        .is_none()
+                if &read_sandbox(&row)? != sandbox
+                    || row.get_document("operator_retirement_admission").ok()
+                        != Some(&admission.marker)
+                    || row.get_document("owner_slot_release_origin").ok()
+                        != admission.release.as_ref()
+                    || reconcile_event_with_snapshot_session(
+                        &verify_store,
+                        &admission.event,
+                        &mut session,
+                    )
+                    .await?
+                    .is_none()
                 {
                     return Ok(None);
                 }
-                Ok(Some((sandbox, event)))
+                Ok(Some(admission))
             },
         )
         .await?;
     store.sandbox_admitted.notify_one();
-    Ok(sandbox)
+    Ok(admission.sandbox)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::SandboxRuntimeProvisionReservation;
+
+    #[test]
+    fn a_live_provision_reservation_prevents_replacing_the_incumbent() {
+        let mut parent = crate::store::sandbox_mongo_integration_tests::sandbox("sbx-retire-test");
+        parent.lifecycle.runtime_provision = Some(SandboxRuntimeProvisionReservation {
+            operation_id: "reserved-create".into(),
+            generation: 2,
+        });
+        let retire = ActiveOpLease::successor(
+            None,
+            "operator-retire".into(),
+            MajorOpKind::RetireSandbox,
+            "retire-member".into(),
+            10_000,
+        )
+        .unwrap();
+        assert!(matches!(
+            predecessor_release(&doc! {}, &parent, &retire, 10_000),
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+    }
 }

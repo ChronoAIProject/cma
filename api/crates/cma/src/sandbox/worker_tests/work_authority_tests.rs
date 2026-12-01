@@ -1117,6 +1117,107 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn operator_retirement_preserves_failed_create_slot_release_in_fresh_readback() {
+        use crate::sandbox::credential::tests::sandbox;
+        use crate::store::MongoSandboxStore;
+        use layer2_core::sandbox::store::{
+            SandboxEventStore, SandboxStore, SandboxTransactionStore,
+        };
+        use layer2_core::sandbox::{SandboxEventKind, SandboxStatus, TypedFailure};
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let store = fixture
+            .store
+            .clone()
+            .enable_agent_ownership("retire-member".into())
+            .await
+            .unwrap();
+        let fresh = MongoSandboxStore::open(&fixture.client, &fixture.rows.namespace().db)
+            .await
+            .unwrap();
+        let requested_at = "2026-09-05T00:01:00Z";
+        for numbered in [true, false] {
+            let mut parent = sandbox();
+            parent.id.0 = format!("sbx_operator_retire_{numbered}");
+            parent.name = format!("operator-retire-{numbered}");
+            parent
+                .transition(
+                    SandboxStatus::Failed,
+                    requested_at.into(),
+                    Some(TypedFailure {
+                        class: "fixture_failure".into(),
+                        detail: "synthetic create failure".into(),
+                    }),
+                )
+                .unwrap();
+            parent.work.next_fence = 4;
+            store.create_sandbox(parent.clone()).await.unwrap();
+            let predecessor = ActiveOpLease::successor(
+                None,
+                "failed-create".into(),
+                MajorOpKind::ProvisionSandbox,
+                "creator".into(),
+                fixture.now_ms - 60_000,
+            )
+            .unwrap();
+            let encoded = bson::serialize_to_document(&predecessor).unwrap();
+            let key = doc! { "_id": parent.id.as_str() };
+            let mut fields = doc! { "owner_slot_released": true };
+            if numbered {
+                fields.insert("op_lease", encoded.clone());
+            }
+            fixture
+                .rows
+                .update_one(key.clone(), doc! { "$set": fields })
+                .await
+                .unwrap();
+
+            let expected = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+            let admitted = store
+                .admit_operator_retirement(&expected, requested_at)
+                .await
+                .unwrap();
+            let row = fixture.rows.find_one(key).await.unwrap().unwrap();
+            let marker = row.get_document("operator_retirement_admission").unwrap();
+            let observed = marker.get_document("predecessor").unwrap();
+            assert_eq!(observed.get_str("status").unwrap(), "failed");
+            assert_eq!(
+                observed.get("op_lease"),
+                Some(&if numbered {
+                    bson::Bson::Document(encoded)
+                } else {
+                    bson::Bson::Null
+                })
+            );
+            let origin = if numbered {
+                doc! { "op_id": "failed-create", "op_fence": 1_i64 }
+            } else {
+                doc! { "op_id": bson::Bson::Null, "op_fence": 3_i64 }
+            };
+            assert_eq!(
+                row.get_document("owner_slot_release_origin").unwrap(),
+                &origin
+            );
+            assert_eq!(
+                fresh.get_sandbox(&parent.id).await.unwrap().as_ref(),
+                Some(&admitted)
+            );
+            let events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
+            let event = events.last().unwrap();
+            assert_eq!(event.appended_at, requested_at);
+            assert_eq!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Failed,
+                    to: SandboxStatus::Retiring,
+                }
+            );
+        }
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn routed_sweep_settles_a_sealed_retirement_without_receiver_custody() {
         use crate::agent_manager::shard_router::DispatchRouting;
         use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};

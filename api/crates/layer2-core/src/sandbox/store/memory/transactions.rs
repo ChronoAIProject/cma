@@ -10,13 +10,17 @@ impl SandboxTransactionStore for InMemorySandboxStore {
     ) -> Result<Sandbox, SandboxStoreError> {
         use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
-        let now_ms = crate::seconds_from_rfc3339(requested_at)
-            .and_then(|seconds| i64::try_from(seconds).ok())
-            .and_then(|seconds| seconds.checked_mul(1_000))
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "invalid retirement timestamp",
-            ))?;
+        crate::seconds_from_rfc3339(requested_at).ok_or(SandboxStoreError::InvalidTransaction(
+            "invalid retirement timestamp",
+        ))?;
         let mut state = self.lock();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("invalid in-memory store clock".into())
+            })?;
         let current = state
             .sandboxes
             .get(&sandbox.id)
@@ -157,4 +161,43 @@ impl SandboxTransactionStore for InMemorySandboxStore {
         *state = candidate;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn delayed_operator_retirement_uses_store_clock_and_keeps_event_time() {
+    use crate::sandbox::lifecycle::MajorOpKind;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let store = InMemorySandboxStore::default();
+    let parent = crate::sandbox::retained_reopen_tests::fixture()
+        .snapshot
+        .retained
+        .sandbox;
+    store
+        .lock()
+        .sandboxes
+        .insert(parent.id.clone(), parent.clone());
+    let requested_at = "2026-01-01T00:00:00Z";
+    let before_ms = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let retired = store
+        .admit_operator_retirement(&parent, requested_at)
+        .await
+        .unwrap();
+    let lease = retired.in_flight_operation().unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
+    assert!(lease.lease_until_ms >= before_ms + 5_000);
+    assert!(lease.deadline_at_ms >= before_ms + 30_000);
+    assert_eq!(retired.updated_at, requested_at);
+    let state = store.lock();
+    assert_eq!(
+        state.sandbox_events[&parent.id][0].appended_at,
+        requested_at
+    );
 }
