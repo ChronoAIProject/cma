@@ -500,7 +500,14 @@ async fn profile_upgrade_uses_archive_identity_after_provider_drops_display_name
                 install,
             },
         );
+        let original = request.clone();
+        backend.record_install_skill_requests();
+        backend.lose_next_lifecycle_response(&handle, &request.request.rt_op_id);
         let result = adapter.install_skill(&handle, &request).await;
+        assert_eq!(
+            backend.install_skill_requests(),
+            [(handle.clone(), original.clone())]
+        );
         if mismatch.is_some() {
             assert!(matches!(
                 result,
@@ -511,15 +518,23 @@ async fn profile_upgrade_uses_archive_identity_after_provider_drops_display_name
                 home
             );
         } else {
-            let initial =
-                result.expect("display names do not change the installed archive identity");
+            assert!(matches!(result, Err(AdapterError::Unavailable(_))));
             assert_eq!(
                 backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id].skills,
                 vec![skill("1.1")]
             );
             request.authority_fence = 3;
             let replay = adapter.install_skill(&handle, &request).await.unwrap();
-            assert_eq!(replay.receipt, initial.receipt);
+            assert_eq!(replay.authority_fence, 3);
+            assert_eq!(replay.receipt.rt_op_id, original.request.rt_op_id);
+            assert_eq!(
+                replay.receipt.installed,
+                crate::AgentSkillInstallReceipt::from_request(&original.request.install)
+            );
+            assert_eq!(
+                backend.install_skill_requests(),
+                [(handle.clone(), original), (handle.clone(), request)],
+            );
             assert_eq!(
                 backend.snapshot(&handle).await.unwrap().homes[&opened.agent_id].skills,
                 vec![skill("1.1")]
