@@ -162,7 +162,8 @@ pub(super) mod scoped_startup {
     };
     use crate::store::agent_ownership::MongoAgentOwnership;
     use layer2_core::agent_ownership::{
-        Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+        AgentPlacementTarget, Authority, Member, OwnershipCoordinator, ScopedCandidate, WorkScope,
+        PROTOCOL_VERSION,
     };
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
@@ -360,6 +361,17 @@ pub(super) mod scoped_startup {
             commands.find_one(filter).await.unwrap()
         }
 
+        pub async fn authority(&self, agent: &Agent) -> Arc<Authority> {
+            self.coordinator
+                .acquire_target(&AgentPlacementTarget {
+                    agent_id: agent.id.clone(),
+                    sandbox_id: agent.sandbox_id.clone(),
+                })
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
         pub async fn reconcile_connections(&self) -> usize {
             let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
             let scope = placement.work_scope().unwrap();
@@ -411,12 +423,13 @@ async fn c3_first_prompt_commits_with_ready() {
             assert_eq!(starting.status, AgentStatus::Starting);
             assert!(starting.conversation.conversation_id.is_none());
             let now = SystemTime::now();
-            assert!(fixture.harness.store.claim_next_command(CommandClaimRequest {
+            let authority = fixture.authority(&agent).await;
+            assert!(authority.run(fixture.harness.store.claim_next_command(CommandClaimRequest {
                 agent_id: agent.id.clone(),
                 holder: "held-command-worker".into(),
                 now: rfc3339_at(now),
                 expires_at: rfc3339_at(now + Duration::from_secs(5)),
-            }).await.unwrap().is_none());
+            })).await.unwrap().unwrap().is_none());
             release.send(()).unwrap();
             attempt.await
         }).await.expect("bounded Open publication");

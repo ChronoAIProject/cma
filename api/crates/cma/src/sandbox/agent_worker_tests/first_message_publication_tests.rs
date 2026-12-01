@@ -428,12 +428,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         1
     );
     let command_id = layer2_core::ids::AgentCommandId(retained.get_str("_id").unwrap().to_owned());
-    let authority = fixture
-        .coordinator
-        .acquire(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let authority = fixture.authority(&agent).await;
     if recover_attachment {
         super::first_message_cases::recover_startup_attachment(
             &mut fixture,
