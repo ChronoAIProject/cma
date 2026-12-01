@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{Sandbox, SandboxLifecycleState, SandboxModelError};
+use super::{Sandbox, SandboxLifecycleMetadata, SandboxModelError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +20,7 @@ pub struct SandboxRecoveryPause {
     pub notice: Option<String>,
 }
 
-impl SandboxLifecycleState {
+impl SandboxLifecycleMetadata {
     pub(super) fn select_home_recovery(
         &self,
     ) -> Result<Option<Box<SandboxHomeRecovery>>, SandboxModelError> {
