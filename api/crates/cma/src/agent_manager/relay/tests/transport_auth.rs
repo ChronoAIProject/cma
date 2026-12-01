@@ -120,11 +120,14 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
     pub(in crate::agent_manager::relay) async fn configure(
         instance: &Instance,
     ) -> (WakeAfterCommit, Lanes) {
-        let (wake, lanes, _) = configure_router(instance).await;
+        let (wake, lanes, _) = configure_router(instance, None).await;
         (wake, lanes)
     }
 
-    async fn configure_router(instance: &Instance) -> (WakeAfterCommit, Lanes, Arc<ShardRouter>) {
+    async fn configure_router(
+        instance: &Instance,
+        creation: Option<Arc<Notify>>,
+    ) -> (WakeAfterCommit, Lanes, Arc<ShardRouter>) {
         let coordinator = instance.coordinator.clone();
         coordinator.maintain().await.unwrap();
         let router = Arc::new(ShardRouter::new(coordinator.instance_id.clone()));
@@ -137,7 +140,7 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
             .relay
             .install_wake_after_commit(
                 DispatchRouting::new(coordinator, router.clone()),
-                lanes.clone(),
+                (lanes.clone(), creation),
             )
             .unwrap();
         (wake, lanes, router)
@@ -147,12 +150,29 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
     async fn signed_poke_wakes_remote_lanes() {
         let (_, replicas) = cluster(2).await;
         let (sender, sender_lanes) = configure(&replicas[0]).await;
-        let (receiver, receiver_lanes) = configure(&replicas[1]).await;
+        let creation = Arc::new(Notify::new());
+        let (receiver, receiver_lanes, _) =
+            configure_router(&replicas[1], Some(creation.clone())).await;
         let target = receiver.fixture_view().unwrap();
         let bucket = target.my_assigned_buckets()[0];
         let owner = target.owner_of(bucket).unwrap();
-        sender.committed_bucket(bucket, WorkKind::Sandbox);
-        for lane in &receiver_lanes {
+
+        receiver.committed_bucket(bucket, WorkKind::Agent);
+        assert!(receiver_lanes[WorkKind::Agent as usize]
+            .notified()
+            .now_or_never()
+            .is_some());
+        assert!(creation.notified().now_or_never().is_some());
+        receiver.committed_bucket(bucket, WorkKind::Workspace);
+        assert!(receiver_lanes[WorkKind::Workspace as usize]
+            .notified()
+            .now_or_never()
+            .is_some());
+        assert!(creation.notified().now_or_never().is_none());
+
+        let receiver_lanes = receiver_lanes.iter().chain(std::iter::once(&creation));
+        sender.committed_bucket(bucket, WorkKind::Agent);
+        for lane in receiver_lanes.clone() {
             timeout(Duration::from_secs(1), lane.notified())
                 .await
                 .unwrap();
@@ -203,7 +223,7 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
             let response = request.body(payload).send().await.unwrap();
             assert_eq!(response.status(), expected);
             assert!(receiver_lanes
-                .iter()
+                .clone()
                 .all(|lane| lane.notified().now_or_never().is_none()));
         }
         let (request, payload) = probe(&body, recipient(owner));
@@ -214,7 +234,7 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
             StatusCode::NO_CONTENT
         );
         assert_eq!(replay.send().await.unwrap().status(), StatusCode::FORBIDDEN);
-        for lane in &receiver_lanes {
+        for lane in receiver_lanes {
             assert!(lane.notified().now_or_never().is_some());
             assert!(lane.notified().now_or_never().is_none());
         }
@@ -329,7 +349,7 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
     #[tokio::test]
     async fn moved_bucket_and_expired_sender_cannot_wake_the_receiver() {
         let (_, replicas) = cluster(3).await;
-        let (receiver, lanes, router) = configure_router(&replicas[1]).await;
+        let (receiver, lanes, router) = configure_router(&replicas[1], None).await;
         let before = receiver.fixture_view().unwrap();
         replicas[0].coordinator.begin_drain().await;
         replicas[1].coordinator.maintain().await.unwrap();

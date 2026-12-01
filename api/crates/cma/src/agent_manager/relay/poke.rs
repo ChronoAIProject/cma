@@ -40,8 +40,36 @@ impl WorkKind {
 pub(crate) struct WakeAfterCommit {
     routing: DispatchRouting,
     local: String,
-    lanes: [Arc<Notify>; 4],
+    lanes: WakeLanes,
     peer: Option<Arc<Peer>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct WakeLanes {
+    workers: [Arc<Notify>; 4],
+    creation: Option<Arc<Notify>>,
+}
+
+impl From<[Arc<Notify>; 4]> for WakeLanes {
+    fn from(workers: [Arc<Notify>; 4]) -> Self {
+        (workers, None).into()
+    }
+}
+
+impl From<([Arc<Notify>; 4], Option<Arc<Notify>>)> for WakeLanes {
+    fn from((workers, creation): ([Arc<Notify>; 4], Option<Arc<Notify>>)) -> Self {
+        Self { workers, creation }
+    }
+}
+
+impl WakeLanes {
+    fn notify(&self, kind: WorkKind) {
+        self.workers[kind as usize].notify_one();
+        if let (WorkKind::Agent, Some(creation)) = (kind, &self.creation) {
+            // The creation dispatcher and Agent worker have separate waiters.
+            creation.notify_one();
+        }
+    }
 }
 
 struct Peer {
@@ -91,12 +119,12 @@ impl WakeAfterCommit {
     pub(crate) fn standalone(
         routing: DispatchRouting,
         local: String,
-        lanes: [Arc<Notify>; 4],
+        lanes: impl Into<WakeLanes>,
     ) -> Self {
         Self {
             routing,
             local,
-            lanes,
+            lanes: lanes.into(),
             peer: None,
         }
     }
@@ -132,7 +160,7 @@ impl WakeAfterCommit {
             return;
         };
         if owner.instance_id == self.local {
-            self.lanes[kind as usize].notify_one();
+            self.lanes.notify(kind);
             record("local");
         } else if let Some(peer) = &self.peer {
             peer.enqueue(self.clone(), owner.instance_id.clone(), bucket);
@@ -160,7 +188,7 @@ impl Relay {
     pub(crate) fn install_wake_after_commit(
         self: &Arc<Self>,
         routing: DispatchRouting,
-        lanes: [Arc<Notify>; 4],
+        lanes: impl Into<WakeLanes>,
     ) -> Result<WakeAfterCommit, String> {
         let mut wake =
             WakeAfterCommit::standalone(routing, self.coordinator.instance_id.clone(), lanes);
@@ -372,7 +400,7 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
         return StatusCode::FORBIDDEN;
     }
     for kind in WorkKind::ALL {
-        wake.lanes[kind as usize].notify_one();
+        wake.lanes.notify(kind);
     }
     record("accepted");
     StatusCode::NO_CONTENT
