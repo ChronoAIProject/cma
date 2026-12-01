@@ -43,11 +43,12 @@ mod retry {
     use crate::store::{
         agent_log_integrity::{AppendCapacity, TransactionLogError},
         agent_log_segments::{
-            capture::{capture_transaction, CapturedFormat},
+            capture::{capture_transaction_for, CapturedFormat},
             publication::{self, PublicationIdentity},
             transaction_scope::TransactionScope,
             writer_commit::{publish_captured, AggregateUpdate, PublicationInput},
         },
+        agent_log_telemetry::ScanCaller,
         sandbox_mongo::record_bson,
     };
     use cma_am_mongo_primitives::guarded::{
@@ -148,9 +149,14 @@ mod retry {
                 .ok_or(SandboxStoreError::Conflict)?;
 
             // Read history only after qualifying the lifecycle fence and exact live lease.
-            let captured = capture_transaction(self, agent, &mut scope)
-                .await
-                .map_err(log_error)?;
+            let captured = capture_transaction_for(
+                self,
+                agent,
+                &mut scope,
+                ScanCaller::CapacitySettlement(lease.op_kind),
+            )
+            .await
+            .map_err(log_error)?;
             let captured_tail = captured.latest_entry();
             if captured_tail != observed_tail {
                 return Err(SandboxStoreError::SequenceConflict);
