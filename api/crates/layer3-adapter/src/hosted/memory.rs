@@ -17,9 +17,10 @@ use crate::{
 #[path = "memory_state.rs"]
 mod state;
 use authority::{MutationLedger, MutationScope};
+use observations::MemoryObservations;
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
-    channel, memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
+    memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
     OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
@@ -30,6 +31,8 @@ mod bootstrap;
 mod home;
 #[path = "memory_mutations.rs"]
 mod mutations;
+#[path = "memory_observations.rs"]
+mod observations;
 #[path = "memory_probes.rs"]
 mod probes;
 #[path = "memory_process.rs"]
@@ -51,6 +54,7 @@ struct MemoryAgent {
     output_stream_id: uuid::Uuid,
     running: bool,
     connection_fence: u64,
+    observed_attachment: Option<Arc<()>>,
     updates: mpsc::Sender<ConversationUpdate>,
 }
 
@@ -91,6 +95,7 @@ pub struct InMemoryHostedBackend {
     credential_requests: Arc<OnceLock<CredentialRequests>>,
     install_skill_requests: Arc<OnceLock<InstallSkillRequests>>,
     workspace_recovery_requests: Arc<OnceLock<WorkspaceRecoveryRequests>>,
+    observations: Arc<OnceLock<MemoryObservations>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     lost_lifecycle_responses: Arc<OnceLock<LostLifecycleResponses>>,
@@ -212,14 +217,24 @@ impl HostedBackend for InMemoryHostedBackend {
                 HostedMutation::InitializeWorkspace(request.clone()),
             ));
         }
-        self.mutate(
-            handle,
-            MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
-            "initialize_workspace",
-            request,
-            workspace::initialize,
-        )
-        .await
+        let trace = self
+            .observations
+            .get()
+            .map(|observations| &observations.initialize_workspace);
+        let entry = trace.map(|trace| trace.record(handle, request));
+        let response = self
+            .mutate(
+                handle,
+                MutationScope::Workspace(request.request.workspace.workspace_id.clone()),
+                "initialize_workspace",
+                request,
+                workspace::initialize,
+            )
+            .await;
+        if let Some((trace, entry)) = trace.zip(entry) {
+            trace.complete(entry, &response);
+        }
+        response
     }
 
     async fn remove_workspace(
@@ -242,28 +257,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::OpenAgentCompleteRequest,
     ) -> crate::Result<lifecycle::OpenAgentCompleteResponse> {
-        let mut pause = None;
-        let fence = request.authority_fence;
-        let response = self
-            .mutate(
-                handle,
-                MutationScope::agent(request, &request.request.resources.agent_id)?,
-                "open_agent_complete",
-                request,
-                |runtime, request| {
-                    let receipt = process::open(runtime, request, fence)?;
-                    pause = self
-                        .open_complete_reply_pauses
-                        .get()
-                        .and_then(|pauses| pauses.take(handle, &request.rt_op_id));
-                    Ok(receipt)
-                },
-            )
-            .await?;
-        if let Some(pause) = pause {
-            pause.wait().await;
-        }
-        Ok(response)
+        self.observe_open_complete(handle, request).await
     }
 
     async fn purge_agent_slot(
@@ -468,7 +462,7 @@ impl HostedBackend for InMemoryHostedBackend {
         state::require_current_authority()?;
         agent.connection_fence = authority_fence;
         agent.updates = updates;
-        Ok(channel(Some(conversation_id.to_owned())))
+        Ok(self.observed_channel(handle, slot, agent))
     }
 
     async fn teardown(&self, handle: &RuntimeHandle) -> crate::Result<()> {
