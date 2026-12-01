@@ -514,34 +514,30 @@ impl layer2_core::sandbox::agent_io::AgentCommandAdmissionAuthority for AdvanceF
     }
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn mongo_notification_worker_uses_prepared_fence_at_command_reservation() {
-    use crate::agent_access_worker::AgentAccessWorker;
-    use crate::auth::{AuthMode, AuthState};
-    use crate::trigger::CmaServiceConnectionBroker;
-    use layer2_core::resource_access::{
-        CallerContext, CredentialContext, CredentialSource, ResourceAccessService, ResourceActor,
-    };
-    use layer2_core::sandbox::agent_io::AgentCommandService;
-    use layer2_core::{Authorization, Caller, Capability};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
+impl MongoSandboxStore {
+    pub(in crate::store) async fn run_access_notification_for_test(
+        self: &std::sync::Arc<Self>,
+        prepared: &AgentAccessRecord,
+        drift: bool,
+    ) {
+        use crate::agent_access_worker::AgentAccessWorker;
+        use crate::auth::{AuthMode, AuthState};
+        use crate::trigger::CmaServiceConnectionBroker;
+        use layer2_core::resource_access::{
+            CallerContext, CredentialContext, CredentialSource, ResourceAccessService,
+            ResourceActor,
+        };
+        use layer2_core::sandbox::agent_io::AgentCommandService;
+        use layer2_core::{Authorization, Caller, Capability};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
 
-    for drift in [false, true] {
-        let (client, name, store, record) = hot_notifying_fixture().await;
-        let lease = record.lease.as_ref().unwrap();
-        let prepared = store.prepare_access_notification(lease).await.unwrap();
-        assert!(prepared.progress.notification_intent.is_some());
-        assert_eq!(prepared.progress.sandbox_operation_fence, Some(0));
-        let (agent, sandbox) = store
-            .verify_access_request_lineage(&prepared)
-            .await
-            .unwrap();
+        let (agent, sandbox) = self.verify_access_request_lineage(prepared).await.unwrap();
 
-        let subject = record.requester.owner.clone();
+        let lease = prepared.lease.as_ref().unwrap();
+        let subject = prepared.requester.owner.clone();
         let mode = AuthMode::Trusted {
             subject: subject.to_string(),
         };
@@ -549,16 +545,16 @@ async fn mongo_notification_worker_uses_prepared_fence_at_command_reservation() 
         let broker = Arc::new(
             CmaServiceConnectionBroker::from_auth_config(&mode, None, auth.clone()).unwrap(),
         );
-        let access = Arc::new(ResourceAccessService::new(store.clone(), auth.clone()));
+        let access = Arc::new(ResourceAccessService::new(self.clone(), auth.clone()));
         let authority = Arc::new(AdvanceFenceOnLookup {
-            store: store.clone(),
+            store: self.clone(),
             record: prepared.clone(),
             drift,
             calls: AtomicUsize::new(0),
         });
-        let commands = AgentCommandService::new(store.clone(), access, authority.clone());
+        let commands = AgentCommandService::new(self.clone(), access, authority.clone());
         let worker =
-            AgentAccessWorker::new(store.clone(), auth, broker, commands, lease.holder.clone());
+            AgentAccessWorker::new(self.clone(), auth, broker, commands, lease.holder.clone());
         let context = CallerContext {
             caller: Caller::new(
                 subject.clone(),
@@ -577,10 +573,25 @@ async fn mongo_notification_worker_uses_prepared_fence_at_command_reservation() 
         };
 
         worker
-            .notify(&prepared, &context, "fixture-caller", &agent, &sandbox)
+            .notify(prepared, &context, "fixture-caller", &agent, &sandbox)
             .await
             .unwrap();
         assert_eq!(authority.calls.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn mongo_notification_worker_uses_prepared_fence_at_command_reservation() {
+    for drift in [false, true] {
+        let (client, name, store, record) = hot_notifying_fixture().await;
+        let lease = record.lease.as_ref().unwrap();
+        let prepared = store.prepare_access_notification(lease).await.unwrap();
+        assert!(prepared.progress.notification_intent.is_some());
+        assert_eq!(prepared.progress.sandbox_operation_fence, Some(0));
+        store
+            .run_access_notification_for_test(&prepared, drift)
+            .await;
         let result = store
             .agent_access_request(&record.id)
             .await

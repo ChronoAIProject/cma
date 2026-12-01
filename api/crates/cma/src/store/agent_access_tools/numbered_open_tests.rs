@@ -259,10 +259,11 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
             "runtime_id": &runtime.runtime_id,
             "provision_generation": i64::try_from(provision_generation).unwrap(),
             "boot_id": runtime.boot_id.as_deref().unwrap(),
-            "rt_op_id": "fictional-restart-attachment",
+            "rt_op_id": "a".repeat(64),
             "authority_fence": 7_i64,
             "conversation_id": &fixture.requester.conversation,
             "conversation_generation": i64::try_from(conversation_generation).unwrap(),
+            "stream_id": mongodb::bson::Bson::Null,
         };
         agent.conversation.runtime_generation = Some(conversation_generation);
         agent.revision += 1;
@@ -385,13 +386,20 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
         } else {
             let reservation = store.notification_reservation_for_test(&selected).await;
             let fence = selected.progress.sandbox_operation_fence.unwrap();
-            let CommandReservationResult::Created(command) = store
-                .reserve_command_at_sandbox_fence(reservation.clone(), fence)
+            store
+                .run_access_notification_for_test(&selected, false)
+                .await;
+            let current = store
+                .agent_access_request(&selected.id)
                 .await
                 .unwrap()
-            else {
-                panic!("fresh Restart notification must admit once");
-            };
+                .unwrap();
+            let id = current.progress.notification_command_id.as_ref().unwrap();
+            let command = store.get_command(id).await.unwrap().unwrap();
+            assert_eq!(
+                command.receipt.envelope.command,
+                selected.notification_command().unwrap()
+            );
             let recovered = store.prepare_access_notification(lease).await.unwrap();
             assert_eq!(recovered.notification_key(), selected.notification_key());
             assert_eq!(
@@ -402,7 +410,11 @@ async fn mongo_restart_attachment_binds_access_grant_and_notification_generation
                 store
                     .reserve_command_at_sandbox_fence(reservation, fence)
                     .await,
-                Ok(CommandReservationResult::Existing(command))
+                Ok(CommandReservationResult::Existing(Box::new(command)))
+            );
+            assert_eq!(
+                store.agent_commands.count_documents(doc! {}).await.unwrap(),
+                1
             );
         }
         client.database(&name).drop().await.unwrap();
