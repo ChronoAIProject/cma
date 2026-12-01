@@ -174,6 +174,9 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if state.agents.values().any(|agent| {
             agent.workspace_id == current.id
                 && (agent.owner != current.owner || agent.sandbox_id != current.sandbox_id)
+        }) || state.worktrees.values().any(|worktree| {
+            worktree.workspace_id == current.id
+                && (worktree.owner != current.owner || worktree.sandbox_id != current.sandbox_id)
         }) {
             return Err(SandboxStoreError::Corrupt(
                 "workspace child lineage is inconsistent".into(),

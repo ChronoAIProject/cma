@@ -18,6 +18,7 @@ use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::sandboxes::read_sandbox;
 use super::workspace_admission::{lock_sandbox, ApplyError};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
+use super::worktrees::read_worktree;
 
 const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 
@@ -306,9 +307,8 @@ pub(super) async fn apply_removal(
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
 
-    let expected = workspace.revision;
-    lock_workspace(store, id, expected, session).await?;
-    validate_agents(store, &workspace, session).await?;
+    lock_workspace(store, &workspace, session).await?;
+    validate_removal_children(store, &workspace, session).await?;
     workspace
         .transition(WorkspaceStatus::Removing, now.to_string(), None)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
@@ -357,14 +357,13 @@ pub(super) async fn apply_removal(
 
 async fn lock_workspace(
     store: &MongoSandboxStore,
-    id: &WorkspaceId,
-    revision: u64,
+    workspace: &Workspace,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
     let locked = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(workspace_revision_filter(id, revision)?),
+            crate::store::work_schema::query(workspace_removal_filter(workspace)?),
             doc! { "$inc": { "removal_lock_fence": 1_i64 } },
         )
         .session(session)
@@ -377,7 +376,7 @@ async fn lock_workspace(
     }
 }
 
-async fn validate_agents(
+async fn validate_removal_children(
     store: &MongoSandboxStore,
     workspace: &Workspace,
     session: &mut mongodb::ClientSession,
@@ -388,35 +387,50 @@ async fn validate_agents(
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    let documents = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
+    {
+        let mut agents = cursor.stream(&mut *session);
+        while let Some(document) = agents.try_next().await.map_err(ApplyError::Driver)? {
+            let agent = read_agent(&document).map_err(ApplyError::Domain)?;
+            if agent.workspace_id != workspace.id
+                || agent.owner != workspace.owner
+                || agent.sandbox_id != workspace.sandbox_id
+            {
+                return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
+                    "Workspace child Agent lineage is inconsistent".into(),
+                )));
+            }
+        }
+    }
+    let mut cursor = store
+        .worktrees
+        .find(doc! {"workspace_id": workspace.id.as_str()})
+        .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    for document in documents {
-        let agent = read_agent(&document).map_err(ApplyError::Domain)?;
-        if agent.workspace_id != workspace.id
-            || agent.owner != workspace.owner
-            || agent.sandbox_id != workspace.sandbox_id
+    let mut worktrees = cursor.stream(session);
+    while let Some(document) = worktrees.try_next().await.map_err(ApplyError::Driver)? {
+        let worktree = read_worktree(&document).map_err(ApplyError::Domain)?;
+        if worktree.workspace_id != workspace.id
+            || worktree.owner != workspace.owner
+            || worktree.sandbox_id != workspace.sandbox_id
         {
             return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-                "workspace child lineage is inconsistent".into(),
+                "Workspace child Worktree lineage is inconsistent".into(),
             )));
         }
     }
     Ok(())
 }
 
-fn workspace_revision_filter(
-    id: &WorkspaceId,
-    revision: u64,
-) -> Result<mongodb::bson::Document, ApplyError> {
+fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, ApplyError> {
     Ok(doc! {
-        "_id": id.as_str(),
+        "_id": workspace.id.as_str(),
+        "sandbox_id": workspace.sandbox_id.as_str(),
+        "owner": workspace.owner.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "channel_reuse_cleanup_execution": { "$exists": false },
-                "owned_workspace_cleanup_admission_v1": { "$exists": false },
-        "revision": signed(revision, "workspace removal revision")
+        "owned_workspace_cleanup_admission_v1": { "$exists": false },
+        "revision": signed(workspace.revision, "workspace removal revision")
             .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
     })
 }
