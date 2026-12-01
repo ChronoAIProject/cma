@@ -1,4 +1,4 @@
-use super::state::{self, require_credential, runtime_home, safe_identity, safe_name};
+use super::state::{self, refused, require_credential, runtime_home, safe_identity, safe_name};
 use super::{
     process, HostedBackend, HostedMutation, HostedMutationReceipt, InMemoryHostedBackend,
     MemoryRuntime,
@@ -6,9 +6,73 @@ use super::{
 use crate::wire::v4::{
     self, AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, PreparedAgentResources,
 };
-use crate::{AdapterError, AgentHomePlan, RuntimeHandle};
+use crate::wire::{RequestFrame, ResponseFrame};
+use crate::{AdapterError, AgentHomePlan, ResourceReading, RuntimeHandle};
 
 impl InMemoryHostedBackend {
+    pub(super) async fn exchange_control(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> crate::Result<ResponseFrame> {
+        let operation = request.operation();
+        self.requests
+            .lock()
+            .await
+            .push((handle.clone(), request.clone()));
+        if let Some(failure) = self.queued_failure(operation) {
+            return Ok(ResponseFrame::Failure(failure));
+        }
+
+        let mut runtimes = self.runtimes.lock().await;
+        let runtime = runtimes
+            .get_mut(handle)
+            .ok_or_else(|| AdapterError::Unavailable(format!("unknown runtime {}", handle.0)))?;
+        let response = match request {
+            RequestFrame::Browser(_) => return refused(operation, "browser_unsupported"),
+            RequestFrame::BrowserControl(_) => return refused(operation, "browser_unsupported"),
+            RequestFrame::UploadAgentAttachment(_) => {
+                return refused(operation, "attachment_upload_unsupported");
+            }
+            RequestFrame::ListAgentFiles(_)
+            | RequestFrame::ReadAgentFile(_)
+            | RequestFrame::WriteAgentFile(_)
+            | RequestFrame::RenameAgentFile(_)
+            | RequestFrame::DeleteAgentFile(_) => {
+                return refused(operation, "filesystem_unsupported");
+            }
+            RequestFrame::CacheSkillArchive(archive) => {
+                require_credential(runtime)?;
+                archive.validate()?;
+                Ok(ResponseFrame::CacheSkillArchive {
+                    sha256: archive.sha256,
+                })
+            }
+            RequestFrame::Resources => Ok(ResponseFrame::Resources(ResourceReading {
+                uptime_ms: 1,
+                cpu_millis_limit: runtime
+                    .request
+                    .resource_limits
+                    .get("cpu")
+                    .and_then(|value| value.strip_suffix('m'))
+                    .and_then(|value| value.parse().ok()),
+                ..ResourceReading::default()
+            })),
+            RequestFrame::RuntimeStatus(request) => state::inspect(runtime, request),
+            RequestFrame::ToolProxyStatus(_) => Err(AdapterError::Unsupported(
+                "this runtime has no credential tool proxy".into(),
+            )),
+            #[allow(unreachable_patterns)] // The wire enum still includes retired lifecycle tags.
+            _ => refused(operation, "unsupported_control_operation"),
+        }?;
+        if self.take_lost_response(operation) {
+            return Err(AdapterError::Unavailable(format!(
+                "{operation:?}: response lost after effect"
+            )));
+        }
+        Ok(response)
+    }
+
     /// Route fixture wrappers through the same admission and effect as the typed methods.
     pub(super) async fn dispatch_mutation(
         &self,

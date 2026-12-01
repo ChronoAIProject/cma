@@ -375,3 +375,120 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod takeover_tests {
+    use super::super::{
+        lifecycle_tests::{bootstrap_request, credential, envelope, fixture, open},
+        state,
+    };
+    use crate::wire::v4::{AgentReopenOutcome, RestoreAndReopenBatchPayload};
+    use crate::{AdapterError, SandboxAdapter};
+
+    #[tokio::test]
+    async fn v4_hosted_successor_boot_reestablishes_bootstrap_and_batch_once() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let mut bootstrap = bootstrap_request(&receiver, "fixture-successor-bootstrap");
+        let original = adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        let reboot = |boot: char| {
+            let backend = &backend;
+            let handle = &handle;
+            async move {
+                let mut runtimes = backend.runtimes.lock().await;
+                let runtime = runtimes.get_mut(handle).unwrap();
+                runtime.boot_id = boot.to_string().repeat(32);
+                runtime.credential = None;
+                runtime.credential_delivered = false;
+                runtime.agents.clear();
+                state::runtime_identity(runtime).unwrap()
+            }
+        };
+        let next = reboot('b').await;
+        bootstrap.provenance.as_mut().unwrap().runtime = next.clone();
+        assert!(matches!(
+            adapter.bootstrap_runtime(&handle, &bootstrap).await,
+            Err(AdapterError::Rejected(_))
+        ));
+        assert!(
+            !backend
+                .snapshot(&handle)
+                .await
+                .unwrap()
+                .credential_delivered
+        );
+        bootstrap.authority_fence += 1;
+        backend.lose_next_lifecycle_response(&handle, &bootstrap.request.rt_op_id);
+        assert!(matches!(
+            adapter.bootstrap_runtime(&handle, &bootstrap).await,
+            Err(AdapterError::Unavailable(_))
+        ));
+        assert!(
+            backend
+                .snapshot(&handle)
+                .await
+                .unwrap()
+                .credential_delivered
+        );
+        let replay = adapter
+            .bootstrap_runtime(&handle, &bootstrap)
+            .await
+            .unwrap();
+        assert_eq!(replay.receipt, original.receipt);
+        assert_eq!(backend.snapshot(&handle).await.unwrap().workspaces.len(), 1);
+
+        let (agent, _) = open(&adapter, &handle, &next, "restore").await;
+        backend
+            .runtimes
+            .lock()
+            .await
+            .get_mut(&handle)
+            .unwrap()
+            .agents
+            .clear();
+        let mut batch = envelope(
+            &next,
+            None,
+            5,
+            RestoreAndReopenBatchPayload {
+                rt_op_id: state::digest(b"fixture-successor-batch"),
+                credential: credential(),
+                pending_dir_tombstones: vec![],
+                agents: vec![agent],
+            },
+        );
+        let first = adapter
+            .restore_and_reopen_batch(&handle, &batch)
+            .await
+            .unwrap();
+        assert!(matches!(
+            first.receipt.agents.as_slice(),
+            [AgentReopenOutcome::Reopened(_)]
+        ));
+        batch.provenance.as_mut().unwrap().runtime = reboot('c').await;
+        assert!(matches!(
+            adapter.restore_and_reopen_batch(&handle, &batch).await,
+            Err(AdapterError::Rejected(_))
+        ));
+        assert!(backend.snapshot(&handle).await.unwrap().agents.is_empty());
+        batch.authority_fence += 1;
+        let restored = adapter
+            .restore_and_reopen_batch(&handle, &batch)
+            .await
+            .unwrap();
+        assert_eq!(restored.receipt, first.receipt);
+        let snapshot = backend.snapshot(&handle).await.unwrap();
+        assert!(snapshot.credential_delivered);
+        assert_eq!(snapshot.agents.len(), 1);
+        assert_eq!(
+            adapter
+                .restore_and_reopen_batch(&handle, &batch)
+                .await
+                .unwrap(),
+            restored
+        );
+        assert_eq!(backend.snapshot(&handle).await.unwrap(), snapshot);
+    }
+}

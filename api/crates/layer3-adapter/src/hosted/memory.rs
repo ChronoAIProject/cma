@@ -11,7 +11,7 @@ use crate::wire::v4 as lifecycle;
 use crate::wire::{RequestFrame, ResponseFrame, WireFailure, WireOperation};
 use crate::{
     AdapterError, AgentHomePlan, AgentSlot, ConversationChannel, ConversationId,
-    ConversationUpdate, ResourceReading, RuntimeHandle, RuntimeObservation,
+    ConversationUpdate, RuntimeHandle, RuntimeObservation,
 };
 
 #[path = "memory_state.rs"]
@@ -19,8 +19,8 @@ mod state;
 use authority::{MutationLedger, MutationScope};
 pub use state::InMemoryRuntimeSnapshot;
 use state::{
-    channel, memory_observation, refused, require_credential, CredentialRequests,
-    InstallSkillRequests, LostLifecycleResponses, OpenCompleteReplyPauses,
+    channel, memory_observation, CredentialRequests, InstallSkillRequests, LostLifecycleResponses,
+    OpenCompleteReplyPauses,
 };
 #[path = "memory_authority.rs"]
 mod authority;
@@ -109,46 +109,9 @@ impl HostedBackend for InMemoryHostedBackend {
         Some(usize::MAX)
     }
     async fn provision(&self, request: ProviderSandboxRequest) -> crate::Result<RuntimeHandle> {
-        let identity = provider_request_identity(&request)?;
-        let mut runtimes = self.runtimes.lock().await;
-        if let Some((handle, runtime)) = runtimes.iter().find(|(_, runtime)| {
-            provider_request_identity(&runtime.request).is_ok_and(|existing| {
-                existing.sandbox_id == identity.sandbox_id
-                    && existing.generation == identity.generation
-            })
-        }) {
-            return if provider_request_identity(&runtime.request)? == identity {
-                Ok(handle.clone())
-            } else {
-                Err(AdapterError::Rejected(
-                    "sandbox identity belongs to another specification".into(),
-                ))
-            };
-        }
-        let id = self.next_handle.fetch_add(1, Ordering::Relaxed) + 1;
-        let handle = RuntimeHandle(format!("runtime-{id}"));
-        let mut runtime = MemoryRuntime {
-            request,
-            boot_id: format!("{id:032x}"),
-            installation_ready: false,
-            bootstrap_operation: None,
-            credential_delivered: false,
-            credential: None,
-            workspaces: BTreeMap::new(),
-            ledger: MutationLedger::default(),
-            worktrees: BTreeMap::new(),
-            worktree_bindings: BTreeMap::new(),
-            homes: BTreeMap::new(),
-            agents: BTreeMap::new(),
-            restored_conversations: BTreeMap::new(),
-            removed_workspaces: BTreeSet::new(),
-            purged_slots: BTreeSet::new(),
-        };
-        let retained = self.retained_homes.lock().await;
-        home::attach(&mut runtime, &runtimes, &retained)?;
-        runtimes.insert(handle.clone(), runtime);
-        Ok(handle)
+        self.provision_runtime(request).await
     }
+
     async fn inventory(&self) -> crate::Result<Vec<RuntimeObservation>> {
         if self.inventory_unavailable.load(Ordering::SeqCst) {
             return Err(AdapterError::Unavailable(
@@ -196,62 +159,7 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> crate::Result<ResponseFrame> {
-        let operation = request.operation();
-        self.requests
-            .lock()
-            .await
-            .push((handle.clone(), request.clone()));
-        if let Some(failure) = self.queued_failure(operation) {
-            return Ok(ResponseFrame::Failure(failure));
-        }
-
-        let mut runtimes = self.runtimes.lock().await;
-        let runtime = runtimes
-            .get_mut(handle)
-            .ok_or_else(|| AdapterError::Unavailable(format!("unknown runtime {}", handle.0)))?;
-        let response = match request {
-            RequestFrame::Browser(_) => return refused(operation, "browser_unsupported"),
-            RequestFrame::BrowserControl(_) => return refused(operation, "browser_unsupported"),
-            RequestFrame::UploadAgentAttachment(_) => {
-                return refused(operation, "attachment_upload_unsupported");
-            }
-            RequestFrame::ListAgentFiles(_)
-            | RequestFrame::ReadAgentFile(_)
-            | RequestFrame::WriteAgentFile(_)
-            | RequestFrame::RenameAgentFile(_)
-            | RequestFrame::DeleteAgentFile(_) => {
-                return refused(operation, "filesystem_unsupported");
-            }
-            RequestFrame::CacheSkillArchive(archive) => {
-                require_credential(runtime)?;
-                archive.validate()?;
-                Ok(ResponseFrame::CacheSkillArchive {
-                    sha256: archive.sha256,
-                })
-            }
-            RequestFrame::Resources => Ok(ResponseFrame::Resources(ResourceReading {
-                uptime_ms: 1,
-                cpu_millis_limit: runtime
-                    .request
-                    .resource_limits
-                    .get("cpu")
-                    .and_then(|value| value.strip_suffix('m'))
-                    .and_then(|value| value.parse().ok()),
-                ..ResourceReading::default()
-            })),
-            RequestFrame::RuntimeStatus(request) => state::inspect(runtime, request),
-            RequestFrame::ToolProxyStatus(_) => Err(AdapterError::Unsupported(
-                "this runtime has no credential tool proxy".into(),
-            )),
-            #[allow(unreachable_patterns)] // The wire enum still includes retired lifecycle tags.
-            _ => refused(operation, "unsupported_control_operation"),
-        }?;
-        if self.take_lost_response(operation) {
-            return Err(AdapterError::Unavailable(format!(
-                "{operation:?}: response lost after effect"
-            )));
-        }
-        Ok(response)
+        self.exchange_control(handle, request).await
     }
 
     async fn bootstrap_runtime(
