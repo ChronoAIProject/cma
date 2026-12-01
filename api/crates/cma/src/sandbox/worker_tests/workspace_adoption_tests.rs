@@ -193,9 +193,6 @@ impl Fixture {
             adapter,
             credentials: harness.credentials.clone(),
             workspaces: provisioner.clone(),
-            agents: Arc::new(AgentStopRecorder {
-                actions: harness.actions.clone(),
-            }),
             registry: harness.registry.clone(),
             updates: DurableAgentUpdateRecorder::new(harness.store.clone()),
             operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),

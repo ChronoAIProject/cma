@@ -8,23 +8,25 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxHome, SandboxStatus};
 use layer2_core::{sandbox_shard_id, CompensationDebtKind};
-use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeRequest};
 use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
 use mongodb::ClientSession;
 
-use super::{signed, ApplyError};
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
 };
 use crate::store::outbox_debts::{
-    DebtResource, DebtWriter, GuardOutcome, GuardRef, HomeTarget, Op1RollbackAuthority,
-    Op1SuccessAuthority, Origin, OwnerSlotReleaseOrigin, PendingIntent, WriterError,
+    DebtResource, DebtWriter, GuardRef, HomeTarget, Op1RollbackAuthority, Op1SuccessAuthority,
+    Origin, OwnerSlotReleaseOrigin, PendingIntent, WriterError,
 };
 use crate::store::released_runtimes::pin_first_dispatch;
+use crate::store::sandbox_mongo::signed;
+use crate::store::sandbox_transactions::ApplyError;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
+pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
 
 pub(in crate::store) fn create_admission_context(
     store: &MongoSandboxStore,
@@ -105,7 +107,7 @@ pub(in crate::store) async fn insert_create_with_guard(
     ctx: &OperationContext,
     mut parent: Document,
     admitted_at_ms: i64,
-) -> Result<GuardRef, ApplyError> {
+) -> Result<Option<GuardRef>, ApplyError> {
     let invalid = || {
         ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "invalid initial Sandbox create authority",
@@ -162,11 +164,15 @@ pub(in crate::store) async fn insert_create_with_guard(
         .session(&mut *tx)
         .await
         .map_err(ApplyError::Driver)?;
+    if !sandbox.credential.source.is_managed() {
+        return Ok(None);
+    }
     let guard = create_guard(sandbox, ctx);
     store
         .outbox_debts()
         .put_guard(tx, &guard.origin, &guard.mint_key, admitted_at_ms)
         .await
+        .map(Some)
         .map_err(debt_error)
 }
 
@@ -206,7 +212,28 @@ pub(in crate::store) async fn settle_create_guard(
     sandbox: &Sandbox,
     ctx: &OperationContext,
     credential: &SandboxCredentialAuthority,
-) -> Result<GuardOutcome, ApplyError> {
+) -> Result<(), ApplyError> {
+    if !sandbox.credential.source.is_managed() {
+        let material = custody
+            .get_in_session(&sandbox.id, 1, tx)
+            .await
+            .map_err(|error| {
+                ApplyError::Domain(SandboxStoreError::Unavailable(error.to_string()))
+            })?;
+        return match material {
+            Some(material)
+                if material.sandbox_id == sandbox.id
+                    && material.owner == sandbox.owner
+                    && material.source == sandbox.credential.source
+                    && &material.authority == credential
+                    && material.matches_source()
+                    && material.matches_connection(sandbox) =>
+            {
+                Ok(())
+            }
+            _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+        };
+    }
     let prepared = custody
         .accepted_create_mint_in_session(tx, sandbox, ctx, credential)
         .await?;
@@ -218,6 +245,7 @@ pub(in crate::store) async fn settle_create_guard(
             &Op1SuccessAuthority { prepared },
         )
         .await
+        .map(|_| ())
         .map_err(debt_error)
 }
 
@@ -229,7 +257,7 @@ pub(in crate::store) async fn record_create_rollback_debts(
     sandbox: &Sandbox,
     ctx: &OperationContext,
     now_ms: i64,
-) -> Result<GuardOutcome, ApplyError> {
+) -> Result<(), ApplyError> {
     let home = sandbox
         .lifecycle
         .home
@@ -239,17 +267,19 @@ pub(in crate::store) async fn record_create_rollback_debts(
         .flatten();
     let writer = store.outbox_debts();
     let guard = create_guard(sandbox, ctx);
-    let result = writer
-        .activate_guard(tx, &guard, &Op1RollbackAuthority, now_ms)
-        .await
-        .map_err(debt_error)?;
+    if sandbox.credential.source.is_managed() {
+        writer
+            .activate_guard(tx, &guard, &Op1RollbackAuthority, now_ms)
+            .await
+            .map_err(debt_error)?;
+    }
     if let Some(home) = home {
         writer
             .upsert_pending(tx, &guard.origin, &[home], now_ms)
             .await
             .map_err(debt_error)?;
     }
-    Ok(result)
+    Ok(())
 }
 
 fn rollback_home(home: &SandboxHome) -> Result<Option<PendingIntent>, ApplyError> {
@@ -318,180 +348,29 @@ fn debt_error(error: WriterError) -> ApplyError {
     }
 }
 
+#[cfg(test)]
 impl MongoSandboxStore {
-    /// A single majority-acknowledged CAS records possible provider dispatch.
-    pub(crate) async fn begin_cold_create_allocation(
-        &self,
-        ctx: &OperationContext,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let unavailable =
-            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        record_create_allocation_dispatch(self, &mut session, ctx)
-            .await
-            .map_err(|error| match error {
-                ApplyError::Driver(error) => unavailable(error),
-                ApplyError::Domain(error) => error,
-            })
-    }
+    pub(crate) async fn create_credential_custody_fixture(&self) -> MongoSandboxCredentialStore {
+        use base64::Engine as _;
 
-    /// Publish a provider observation while retaining the original create lease.
-    pub(crate) async fn save_cold_create_progress(
-        &self,
-        ctx: &OperationContext,
-        expected_revision: u64,
-        next: &Sandbox,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        let marker = cold_allocation_dispatch(ctx)?;
-        if ctx.lease.phase != OpExecPhase::Executing
-            || next.id != ctx.sandbox_id
-            || next.status != SandboxStatus::Provisioning
-            || expected_revision.checked_add(1) != Some(next.revision)
-            || next.runtime.as_ref().is_some_and(|binding| {
-                binding.provision_generation != Some(ctx.runtime_generation)
-                    || !binding.valid_boot_id()
-            })
-        {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "invalid cold create progress",
-            ));
-        }
-        next.validate()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
-        let revision =
-            signed(expected_revision, "Sandbox revision").map_err(SandboxStoreError::Corrupt)?;
-        let predicate = doc! {"$and": [authority, {"$expr": {"$and": [
-            {"$eq": ["$revision", revision]},
-            {"$eq": ["$owner", {"$literal": next.owner.as_str()}]},
-            {"$eq": ["$op_create_allocation_dispatch", {"$literal": marker}]},
-            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-            {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-        ]}}]};
-        let fields = crate::store::sandboxes::sandbox_replacement_fields(next)?;
-        let unavailable =
-            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        transition_with_fence_where(
-            &self.sandboxes,
-            &mut session,
-            ctx.sandbox_id.as_str(),
-            ctx.lease.op_fence,
-            "provisioning",
-            predicate,
-            doc! {"$set": fields},
+        let key = base64::engine::general_purpose::STANDARD.encode([23; 32]);
+        let key = crate::store::AuthEncryptionKey::from_base64(&key).unwrap();
+        MongoSandboxCredentialStore::open(
+            &self.client,
+            &self.sandboxes.namespace().db,
+            "create-fixture",
+            &key,
         )
         .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => unavailable(error),
-            GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
-        })
+        .unwrap()
     }
 }
 
-pub(in crate::store) async fn record_create_allocation_dispatch(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    ctx: &OperationContext,
-) -> Result<TransitionOutcome, ApplyError> {
-    if ctx.lease.phase != OpExecPhase::Executing {
-        return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-            "create allocation dispatch requires an executing lease",
-        )));
-    }
-    let intent = cold_allocation_dispatch(ctx).map_err(ApplyError::Domain)?;
-    let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)
-        .map_err(ApplyError::Domain)?;
-    let envelope = doc! {
-        "$and": [
-            authority,
-            {"$expr": {"$and": [
-                {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-                {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-                {"$or": [
-                    {"$eq": [{"$type": "$op_create_allocation_dispatch"}, "missing"]},
-                    {"$eq": ["$op_create_allocation_dispatch", {"$literal": &intent}]},
-                ]},
-            ]}},
-        ],
-    };
-    let update = doc! {"$set": {ALLOCATION_DISPATCH: intent}};
-    transition_with_fence_where(
-        &store.sandboxes,
-        tx,
-        ctx.sandbox_id.as_str(),
-        ctx.lease.op_fence,
-        "provisioning",
-        envelope,
-        update,
-    )
-    .await
-    .map_err(|error| match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(_) => ApplyError::Domain(SandboxStoreError::Conflict),
-    })
-}
+#[path = "atomic_create/progress.rs"]
+mod progress;
+#[path = "atomic_create/terminal.rs"]
+mod terminal;
 
-/// A missing flag establishes no dispatch only while the exact pre-binding
-/// lease and parent are still current. A malformed marker fails closed.
-pub(in crate::store) async fn create_allocation_dispatch_recorded(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    ctx: &OperationContext,
-) -> Result<bool, ApplyError> {
-    let intent = cold_allocation_dispatch(ctx).map_err(ApplyError::Domain)?;
-    let authority = sandbox_phase_filter("provisioning", ctx, ctx.lease.phase, true)
-        .map_err(ApplyError::Domain)?;
-    let parent = store
-        .sandboxes
-        .find_one(doc! {"$and": [authority,
-            {"$expr": {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]}}
-        ]})
-        .projection(doc! {ALLOCATION_DISPATCH: 1})
-        .session(tx)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    match parent.get(ALLOCATION_DISPATCH) {
-        None => Ok(false),
-        Some(mongodb::bson::Bson::Document(recorded)) if recorded == &intent => Ok(true),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Corrupt(
-            "create allocation dispatch identity changed".into(),
-        ))),
-    }
-}
-
-pub(in crate::store) fn cold_allocation_dispatch(
-    ctx: &OperationContext,
-) -> Result<Document, SandboxStoreError> {
-    let invalid = || SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch");
-    let QuiescenceTarget::Allocation {
-        allocation_id,
-        claim: None,
-        controller: None,
-    } = &ctx.quiescence_target
-    else {
-        return Err(invalid());
-    };
-    if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-        || !matches!(ctx.resource, OperationResource::Sandbox)
-        || ctx.lease.op_id.is_empty()
-        || ctx.lease.originating_fence() == 0
-        || ctx.lease.originating_fence() > ctx.lease.op_fence
-        || ctx.runtime_generation == 0
-        || allocation_id
-            != &layer2_core::operation_keys::DeterministicKeyTree::runtime_allocation_name(
-                ctx.sandbox_id.as_str(),
-            )
-    {
-        return Err(invalid());
-    }
-    Ok(doc! {
-        "op_id": &ctx.lease.op_id,
-        "origin_fence": signed(ctx.lease.originating_fence(), "origin_fence")
-            .map_err(SandboxStoreError::Corrupt)?,
-        "allocation_id": allocation_id,
-        "runtime_generation": signed(ctx.runtime_generation, "runtime_generation")
-            .map_err(SandboxStoreError::Corrupt)?,
-    })
-}
+#[cfg(test)]
+pub(in crate::store) use progress::retirement_slot_release;
+pub(in crate::store) use progress::{cold_allocation_dispatch, cold_home_dispatch};

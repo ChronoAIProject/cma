@@ -7,80 +7,15 @@ use layer2_core::sandbox::{
     CreateWorkspace, ProvisioningExecution, WorkspaceService, WorkspaceWorkStep,
 };
 
+#[path = "execution_tests/b2_mongo_contracts.rs"]
+mod b2_mongo_contracts;
+
 fn custom_execution() -> ProvisioningExecution {
     ProvisioningExecution {
         command_timeout_seconds: 20,
         total_timeout_seconds: 30,
         clone_depth: 2,
     }
-}
-
-#[tokio::test]
-async fn pending_install_replays_the_persisted_policy_after_deployment_changes() {
-    let harness = Harness::new(vec!["true".into()], 0, Duration::from_secs(60)).await;
-    let created = harness.create().await;
-    let now = start_time(&created);
-    let original = harness.worker_with_execution(
-        "original",
-        harness.credentials.clone(),
-        Duration::from_secs(60),
-        Arc::new(harness.policy.clone()),
-        custom_execution(),
-    );
-    original.run_one(&created.id, now).await.unwrap();
-    assert_eq!(
-        harness.stored(&created.id).await.work.execution,
-        Some(custom_execution())
-    );
-    harness.backend.lose_next_response(WireOperation::Install);
-    original.run_one(&created.id, now).await.unwrap();
-    harness
-        .worker
-        .run_one(&created.id, now + Duration::from_secs(6))
-        .await
-        .unwrap();
-    let requests: Vec<_> = harness
-        .backend
-        .requests()
-        .await
-        .into_iter()
-        .filter_map(|(_, frame)| match frame {
-            RequestFrame::Install(request) => Some(request),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0], requests[1]);
-    assert_eq!(requests[1].timeout_seconds, 20);
-    assert_eq!(requests[1].total_timeout_seconds, 30);
-    let current = harness.stored(&created.id).await;
-    assert_eq!(current.work.step, SandboxWorkStep::MintInitialCredential);
-    let mut changed = current.clone();
-    changed.revision += 1;
-    changed.work.execution = None;
-    assert_eq!(
-        harness
-            .store
-            .save_sandbox(current.revision, changed.clone())
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        harness
-            .store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: current.revision,
-                sandbox: Box::new(changed),
-                event_at: rfc3339_at(now),
-                event: SandboxEventKind::WorkStepCompleted {
-                    step: SandboxWorkStep::RunInstall
-                }
-            })
-            .await,
-        Err(SandboxStoreError::Conflict)
-    );
 }
 
 #[tokio::test]

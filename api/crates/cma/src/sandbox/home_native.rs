@@ -76,7 +76,16 @@ pub(super) async fn next(
         None => {
             let allocation =
                 DeterministicKeyTree::runtime_allocation_name(&current.request.sandbox_id);
-            reservation.claim = Some(pools.claim_named(&native.request, &allocation).await?);
+            let claim = if crate::store::native_pool_admission::COLD_CREATE_LEASE
+                .try_with(|_| ())
+                .is_ok()
+            {
+                pools.claim_named(&native.request, &allocation).await?
+            } else {
+                // Idle preparation is governed by its independent pool lease.
+                pools.claim(&native.request).await?
+            };
+            reservation.claim = Some(claim);
         }
         Some(original) if original.sandbox_name.is_none() => {
             reservation.claim = Some(observe_assignment(pools, original).await?);

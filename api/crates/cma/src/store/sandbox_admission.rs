@@ -14,12 +14,12 @@ use mongodb::bson::{doc, Bson, DateTime};
 use super::outbox_debts::{DebtWriter, WriterError};
 use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use super::sandbox_transactions::{
-    atomic_create::{create_admission_context, insert_create_with_guard},
-    ApplyError as CreateApplyError,
-};
+use super::sandbox_transactions::ApplyError as CreateApplyError;
 use super::sandboxes::{admitted_sandbox_document, read_sandbox_admission_replay};
+use atomic_create::{create_admission_context, insert_create_with_guard};
 
+#[path = "sandbox_transactions/atomic_create.rs"]
+pub(in crate::store) mod atomic_create;
 mod canary;
 mod catalogue;
 mod global;
@@ -239,6 +239,8 @@ where
             usage,
         }));
     }
+    super::sandboxes::capacity::enforce_owner_physical_limit(store, owner, live_limit, session)
+        .await?;
     let ceilings = super::budget::require_open_protected(
         &store.budget_settings,
         &store.model_budget,
@@ -324,7 +326,7 @@ where
         CreateApplyError::Driver(error) => classify_insert(error),
         CreateApplyError::Domain(error) => AdmissionError::Domain(error),
     })?;
-    sandbox.hydrate_operation_lease(Some(ctx.lease));
+    sandbox.hydrate_operation_lease(Some(ctx.lease.clone()));
     store
         .sandbox_events
         .insert_one(event_document(&event).map_err(AdmissionError::Domain)?)
@@ -355,6 +357,11 @@ where
         return Err(AdmissionError::Domain(SandboxStoreError::Unavailable(
             "Sandbox creation evidence fence is no longer held".into(),
         )));
+    }
+    if prepared_outcome == "hit" {
+        store
+            .stage_prepared_create_children(&sandbox, &ctx, &admission.event_at, session)
+            .await?;
     }
     Ok(AdmissionReceipt::Created {
         sandbox,

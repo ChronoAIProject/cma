@@ -3,9 +3,13 @@
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProvider, ModelAccess, WorkspaceLocation};
 use layer2_core::sandbox::{RuntimeBinding, SandboxHome, WarmSandbox, WarmSandboxState};
+use layer3_adapter::wire::v4::{
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeRequest, CommandPlan,
+    MutationProvenance, RuntimeIdentity,
+};
 use layer3_adapter::{
-    AdapterError, HomeVolumePolicy, InstallRequest, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeProvisionRequest, RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
+    AdapterError, HomeVolumePolicy, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest,
+    RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
 };
 
 mod completion;
@@ -15,7 +19,8 @@ mod refill;
 mod worker;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
 pub(super) use completion::complete_step;
-pub(super) use hierarchy::prepared_create_request;
+pub(crate) use hierarchy::prepared_worktree_branch;
+pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
 pub(crate) use worker::NativePreparedWorker;
 
 /// The durable caller owns target bounds, leases, retries, and publication.
@@ -32,11 +37,42 @@ pub(crate) async fn prepare_step(
         .map(|(next, _)| next)
 }
 
+#[cfg(test)]
 pub(crate) async fn prepare_step_with_proof(
     adapter: &dyn SandboxAdapter,
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
+    workspace_proof: Option<NativePreparedWorkspaceProof>,
+) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
+    prepare_claim(
+        adapter,
+        deployment_id,
+        record,
+        home_policy,
+        PreparationAuthority {
+            operation_id: &format!("native-preparation:{}", record.id),
+            originating_fence: 1,
+            write_fence: 1,
+        },
+        workspace_proof,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+struct PreparationAuthority<'a> {
+    operation_id: &'a str,
+    originating_fence: u64,
+    write_fence: u64,
+}
+
+async fn prepare_claim(
+    adapter: &dyn SandboxAdapter,
+    deployment_id: &str,
+    record: &WarmSandbox,
+    home_policy: &HomeVolumePolicy,
+    authority: PreparationAuthority<'_>,
     mut workspace_proof: Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<(WarmSandbox, Option<NativePreparedWorkspaceProof>)> {
     if let Some(proof) = &workspace_proof {
@@ -49,6 +85,7 @@ pub(crate) async fn prepare_step_with_proof(
         deployment_id,
         record,
         home_policy,
+        authority,
         &mut workspace_proof,
     )
     .await?;
@@ -68,6 +105,7 @@ async fn prepare_step_inner(
     deployment_id: &str,
     record: &WarmSandbox,
     home_policy: &HomeVolumePolicy,
+    authority: PreparationAuthority<'_>,
     workspace_proof: &mut Option<NativePreparedWorkspaceProof>,
 ) -> layer3_adapter::Result<WarmSandbox> {
     validate_plan(record)?;
@@ -155,38 +193,110 @@ async fn prepare_step_inner(
         return Ok(next);
     };
     if record.installed_request_sha256.is_none() {
-        let execution = record.plan.execution;
-        let request = InstallRequest::with_timeouts(
-            format!("sandbox-install-v1:{}", record.id),
-            record
-                .plan
-                .profile
-                .content
-                .software_install_commands
-                .clone(),
-            execution.command_timeout_seconds,
-            execution.total_timeout_seconds,
-            layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-        );
-        let receipt = adapter.run_install(&handle, &request).await?;
-        if receipt.operation_id != request.operation_id
-            || receipt.request_sha256 != request.request_sha256
-            || receipt.commands.len() != request.commands.len()
-            || receipt
-                .commands
-                .iter()
-                .enumerate()
-                .any(|(index, command)| command.index as usize != index || command.exit_code != 0)
-        {
-            return Err(rejected(
-                "prepared installation receipt does not prove completion",
-            ));
-        }
-        next.installed_request_sha256 = Some(receipt.request_sha256);
+        next.installed_request_sha256 =
+            Some(bootstrap_prepared(adapter, &handle, record, authority).await?);
         return Ok(next);
     }
-    hierarchy::prepare_step(adapter, &mut next, &handle, workspace_proof).await?;
+    hierarchy::prepare_step(adapter, &mut next, &handle, authority, workspace_proof).await?;
     Ok(next)
+}
+
+async fn bootstrap_prepared(
+    adapter: &dyn SandboxAdapter,
+    handle: &RuntimeHandle,
+    record: &WarmSandbox,
+    authority: PreparationAuthority<'_>,
+) -> layer3_adapter::Result<String> {
+    let invalid = || rejected("prepared Bootstrap requires exact admitted authority");
+    if authority.operation_id.is_empty()
+        || authority.originating_fence == 0
+        || authority.write_fence < authority.originating_fence
+    {
+        return Err(invalid());
+    }
+    let keys = DeterministicKeyTree::new(
+        record.id.as_str(),
+        authority.operation_id,
+        authority.originating_fence,
+    );
+    let execution = record.plan.execution;
+    let request = BootstrapPreparedRuntimeRequest::new_v4(
+        authority.write_fence,
+        BootstrapPreparedRuntimePayload {
+            rt_op_id: keys
+                .supervisor_operation_key("bootstrap_prepared_runtime")
+                .to_string(),
+            install: CommandPlan {
+                commands: record
+                    .plan
+                    .profile
+                    .content
+                    .software_install_commands
+                    .clone(),
+                timeout_seconds: execution.command_timeout_seconds,
+                total_timeout_seconds: execution.total_timeout_seconds,
+                output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+            },
+        },
+        MutationProvenance {
+            originating_fence: authority.originating_fence,
+            runtime: prepared_runtime_identity(record)?,
+            workspace_id: None,
+        },
+    );
+    let response = adapter.bootstrap_prepared_runtime(handle, &request).await?;
+    let receipt = response.receipt;
+    let valid_digest = |digest: &str| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    };
+    if response.authority_fence != authority.write_fence
+        || receipt.rt_op_id != request.request.rt_op_id
+        || !valid_digest(&receipt.install_request_sha256)
+        || receipt.install_commands.len() != request.request.install.commands.len()
+        || receipt
+            .install_commands
+            .iter()
+            .enumerate()
+            .any(|(index, command)| {
+                command.index as usize != index
+                    || command.exit_code != 0
+                    || !valid_digest(&command.stdout_sha256)
+                    || !valid_digest(&command.stderr_sha256)
+            })
+    {
+        return Err(rejected(
+            "prepared Bootstrap receipt does not prove installation",
+        ));
+    }
+    Ok(receipt.install_request_sha256)
+}
+
+fn prepared_runtime_identity(record: &WarmSandbox) -> layer3_adapter::Result<RuntimeIdentity> {
+    let invalid = || rejected("prepared effect requires the bound runtime and home");
+    let binding = record.runtime.as_ref().ok_or_else(invalid)?;
+    let generation = binding
+        .provision_generation
+        .filter(|generation| *generation > 0)
+        .ok_or_else(invalid)?;
+    let boot_id = binding
+        .boot_id
+        .clone()
+        .filter(|_| binding.valid_boot_id())
+        .ok_or_else(invalid)?;
+    let home = record
+        .home
+        .as_deref()
+        .and_then(SandboxHome::attachment)
+        .ok_or_else(invalid)?;
+    Ok(RuntimeIdentity {
+        sandbox_id: record.id.to_string(),
+        generation,
+        home_identity: home.identity()?,
+        boot_id,
+    })
 }
 
 /// Native Claim/member cleanup is persisted before releasing its exact home.

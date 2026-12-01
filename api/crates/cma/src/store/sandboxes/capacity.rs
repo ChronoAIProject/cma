@@ -1,6 +1,6 @@
 use super::*;
+use crate::store::sandbox_admission::AdmissionError;
 use layer2_core::sandbox::{SandboxCapacitySnapshot, SandboxQuotaUsage, SandboxStatus};
-use mongodb::ClientSession;
 
 // Phase R and the Retire seal publish the local release in the owner-fenced
 // transaction. External settlement and physical-home limits are independent.
@@ -21,6 +21,46 @@ pub(in crate::store) fn charged_owner_slots(owner: &str) -> Document {
         "owner": owner, "retired_at": Bson::Null,
         "$expr": {"$not": [owner_slot_released()]},
     }
+}
+
+/// The owner CAS protects admission against creates and retirement seals.
+/// Failed or retiring rows still occupy physical capacity until exact release.
+pub(in crate::store) fn owner_physical_slots(owner: &str) -> Document {
+    doc! {
+        "owner": owner, "retired_at": Bson::Null,
+        "$expr": {"$or": [
+            {"$not": [owner_slot_released()]},
+            {"$not": [{"$or": [
+                {"$eq": [{"$ifNull": ["$record.lifecycle.home.released", false]}, true]},
+                {"$and": [
+                    {"$eq": ["$op_create_no_home", true]},
+                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                ]},
+            ]}]},
+        ]},
+    }
+}
+
+pub(in crate::store) async fn enforce_owner_physical_limit(
+    store: &MongoSandboxStore,
+    owner: &str,
+    live_limit: u16,
+    session: &mut ClientSession,
+) -> Result<(), AdmissionError> {
+    let physical_limit = u64::from(live_limit) * 2;
+    let physical = store
+        .sandboxes
+        .count_documents(owner_physical_slots(owner))
+        .limit(physical_limit)
+        .session(session)
+        .await
+        .map_err(AdmissionError::Driver)?;
+    if physical >= physical_limit {
+        return Err(AdmissionError::Domain(
+            SandboxStoreError::GlobalCapacityReached,
+        ));
+    }
+    Ok(())
 }
 
 pub(in crate::store) async fn quota_usage(

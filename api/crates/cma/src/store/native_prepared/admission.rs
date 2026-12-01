@@ -8,9 +8,7 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_admission::AdmissionError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
-use layer2_core::profiles::{
-    WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
-};
+use layer2_core::profiles::{WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::binding::ProviderBinding;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxAdmission;
@@ -27,8 +25,26 @@ const COLD_WORKSPACE: &str = "op_create_workspace";
 #[serde(deny_unknown_fields)]
 struct AdmittedColdWorkspace {
     id: WorkspaceId,
-    profile: WorkspaceProfileContent,
+    profile: WorkspaceProfileSnapshot,
 }
+
+pub(super) fn require_cold_workspace_pin(
+    row: &Document,
+    workspace: &layer2_core::sandbox::Workspace,
+) -> Result<(), SandboxStoreError> {
+    let document = row
+        .get_document(COLD_WORKSPACE)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let stored: AdmittedColdWorkspace = mongodb::bson::deserialize_from_document(document.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if stored.id != workspace.id || stored.profile != workspace.profile {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+#[path = "admission_transfer.rs"]
+mod transfer;
 
 impl MongoSandboxStore {
     /// Capture the initial Workspace while the caller still owns admission, its
@@ -58,10 +74,29 @@ impl MongoSandboxStore {
             fence
                 .require_sandbox(&binding, &admission.sandbox)
                 .map_err(domain)?;
-            let environment = binding.profile.environment.ok_or_else(missing)?;
+            let content = binding
+                .profile
+                .environment
+                .as_ref()
+                .ok_or_else(missing)?
+                .workspace
+                .clone();
+            // This is the immutable profile already owned by the binding.
+            let identity = layer2_core::profiles::content_digest(&(
+                &binding.binding_id,
+                &binding.owner,
+                &content,
+            ))
+            .map_err(corrupt)?;
+            let profile = WorkspaceProfileSnapshot {
+                id: layer2_core::WorkspaceProfileId(format!("wkp_{identity}")),
+                revision: 1,
+                digest: layer2_core::profiles::content_digest(&content).map_err(corrupt)?,
+                content,
+            };
             AdmittedColdWorkspace {
                 id: binding.workspace_id,
-                profile: environment.workspace,
+                profile,
             }
         } else {
             let reference = admission
@@ -75,16 +110,21 @@ impl MongoSandboxStore {
             let row = database.collection::<Document>(crate::store::sandbox_mongo::WORKSPACE_PROFILE_REVISIONS)
                 .find_one(doc! {"profile_id": reference.id.as_str(), "revision": i64::from(reference.revision)})
                 .session(&mut *tx).await.map_err(AdmissionError::Driver)?.ok_or_else(missing)?;
-            let profile = crate::store::workspace_profiles::read_revision(&row)
-                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?
-                .content;
+            let revision = crate::store::workspace_profiles::read_revision(&row)
+                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
+            if revision.profile_id != reference.id || revision.revision != reference.revision {
+                return Err(domain(SandboxStoreError::Corrupt(
+                    "cold create Workspace profile revision changed".into(),
+                )));
+            }
             let key = ctx.keys().supervisor_operation_key("default-workspace");
             AdmittedColdWorkspace {
                 id: WorkspaceId(format!("wks_{key}")),
-                profile,
+                profile: WorkspaceProfileSnapshot::from(&revision),
             }
         };
         seed.profile
+            .content
             .validate()
             .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
         parent.insert(
@@ -106,10 +146,57 @@ impl MongoSandboxStore {
             .transpose()
     }
 
+    pub(crate) async fn read_rollback_create(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<(Sandbox, bool)>, SandboxStoreError> {
+        use crate::store::sandbox_admission::atomic_create::{cold_home_dispatch, HOME_DISPATCH};
+        if ctx.lease.phase != OpExecPhase::FencingRollback
+            || !matches!(
+                ctx.lease.op_kind,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            )
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let query = crate::store::work_schema::sandbox_phase_filter(
+            "provisioning",
+            ctx,
+            OpExecPhase::FencingRollback,
+            true,
+        )?;
+        let Some(row) = self
+            .sandboxes
+            .find_one(query)
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let sandbox = crate::store::sandboxes::read_sandbox(&row)?;
+        let dispatched = match row.get(HOME_DISPATCH) {
+            None => false,
+            Some(Bson::Document(marker)) => {
+                let home = sandbox
+                    .lifecycle
+                    .home
+                    .as_deref()
+                    .ok_or(SandboxStoreError::Conflict)?;
+                if marker != &cold_home_dispatch(ctx, &home.request)? {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                true
+            }
+            Some(_) => return Err(SandboxStoreError::Conflict),
+        };
+        Ok(Some((sandbox, dispatched)))
+    }
+
     pub(crate) async fn read_cold_create_workspace(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<(Sandbox, WorkspaceId, WorkspaceProfileContent)>, SandboxStoreError> {
+    ) -> Result<Option<(Sandbox, WorkspaceId, WorkspaceProfileSnapshot)>, SandboxStoreError> {
         if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
             return Err(SandboxStoreError::Conflict);
         }
@@ -117,11 +204,12 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         let parent = crate::store::sandboxes::read_sandbox(&row)?;
-        let seed: AdmittedColdWorkspace = row
+        let document = row
             .get_document(COLD_WORKSPACE)
-            .cloned()
-            .and_then(mongodb::bson::deserialize_from_document)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let seed: AdmittedColdWorkspace =
+            mongodb::bson::deserialize_from_document(document.clone())
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(Some((parent, seed.id, seed.profile)))
     }
 
@@ -402,4 +490,8 @@ async fn ready_candidate(
 
 fn domain(error: SandboxStoreError) -> AdmissionError {
     AdmissionError::Domain(error)
+}
+
+fn corrupt(error: impl std::fmt::Display) -> AdmissionError {
+    domain(SandboxStoreError::Corrupt(error.to_string()))
 }

@@ -14,12 +14,14 @@ use layer2_core::sandbox::store::InMemorySandboxStore;
 use layer2_core::sandbox::{
     AgentOperationService, DurableAgentUpdateRecorder, SandboxCredentialState, SandboxLimits,
     SandboxOrigin, SandboxPolicy, SandboxRuntimeImageOrigin, SandboxSignInState, SandboxWorkState,
+    SandboxWorkStep,
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
 use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, PublishedWorkspace};
 use layer3_adapter::{
     PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource,
+    RuntimeHandle,
 };
 
 use super::super::{
@@ -88,6 +90,24 @@ fn cold_bootstrap_passes_only_the_original_supplied_key() {
     mismatched.value = material_for(&same_scope_key).value;
     assert!(bootstrap_credential(&sandbox, mismatched).is_err());
     assert!(bootstrap_credential(&sandbox, material_for(&same_scope_key)).is_err());
+
+    sandbox.credential.source = SandboxCredentialSource::Binding {
+        binding_id: "original-binding".into(),
+        tool_endpoint: None,
+    };
+    let mut bound = material_for(&original);
+    bound.source = sandbox.credential.source.clone();
+    let plan = bootstrap_credential(&sandbox, bound.clone()).unwrap();
+    assert_eq!(plan.value.expose(), original.expose());
+    assert_eq!(plan.custody_generation, Some(1));
+    let mut wrong_value = bound.clone();
+    wrong_value.value = material_for(&same_scope_key).value;
+    assert!(bootstrap_credential(&sandbox, wrong_value).is_err());
+    bound.source = SandboxCredentialSource::Binding {
+        binding_id: "different-binding".into(),
+        tool_endpoint: None,
+    };
+    assert!(bootstrap_credential(&sandbox, bound).is_err());
 }
 
 #[test]
@@ -198,6 +218,29 @@ fn cold_bootstrap_preserves_admitted_operation_across_takeover() {
     let mut other_workspace = receipt.clone();
     other_workspace.receipt.default_workspace.workspace_id = "ws_other".into();
     assert!(require_cold_bootstrap_receipt(&second, &other_workspace).is_err());
+    let mut wrong_path = receipt.clone();
+    wrong_path.receipt.default_workspace.path = "/home/cma/other".into();
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_path).is_err());
+    let mut wrong_commit = receipt.clone();
+    wrong_commit.receipt.default_workspace.resolved_commit = "broken".into();
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_commit).is_err());
+    let mut wrong_digest = receipt.clone();
+    wrong_digest.receipt.install_commands[0].stdout_sha256 = "z".repeat(64);
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_digest).is_err());
+    wrong_digest.receipt.install_commands[0].stdout_sha256 = "c".repeat(64);
+    wrong_digest.receipt.install_commands[0].stderr_sha256 = "d".repeat(63);
+    assert!(require_cold_bootstrap_receipt(&second, &wrong_digest).is_err());
+    let pinned = "e".repeat(40);
+    let mut snapshot = second.clone();
+    snapshot.request.default_workspace.source = WorkspaceSource::RepositorySnapshot {
+        url: "https://github.com/fixture/repository".into(),
+        reference: Some(pinned.clone()),
+    };
+    let mut snapshot_receipt = receipt.clone();
+    snapshot_receipt.receipt.default_workspace.source_commit = Some("f".repeat(40));
+    assert!(require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt).is_err());
+    snapshot_receipt.receipt.default_workspace.source_commit = Some(pinned);
+    require_cold_bootstrap_receipt(&snapshot, &snapshot_receipt).unwrap();
     let mut incomplete = receipt;
     incomplete.receipt.install_commands[0].exit_code = 1;
     assert!(require_cold_bootstrap_receipt(&second, &incomplete).is_err());

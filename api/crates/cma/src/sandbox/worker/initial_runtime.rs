@@ -2,23 +2,16 @@
 use std::time::SystemTime;
 
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{
-    Sandbox, SandboxCredentialAuthority, SandboxStatus, SandboxStoreError, SandboxWorkStep,
-};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus, SandboxStoreError};
 use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeRequest, BootstrapRuntimeResponse, CommandPlan,
     CredentialPlan, MutationProvenance, RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{
-    AdapterError, RuntimeAdoptionRequest, RuntimeCredential, RuntimeHandle, RuntimeStatusRequest,
-};
+use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest, WorkspaceSource};
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
-use super::{support::adapter_failure, SandboxWorker};
-use crate::sandbox::{
-    credential::CredentialMaterial, runtime_attachment::validate_bound_inspection,
-    runtime_mapping::sandbox_spec,
-};
+use super::{native_create::provider_failure, SandboxWorker};
+use crate::sandbox::credential::CredentialMaterial;
 use crate::store::MongoSandboxStore;
 
 fn cold_bootstrap_request(
@@ -97,24 +90,31 @@ fn require_cold_bootstrap_receipt(
     request: &BootstrapRuntimeRequest,
     response: &BootstrapRuntimeResponse,
 ) -> layer3_adapter::Result<()> {
-    let receipt = &response.receipt;
-    let workspace = &request.request.default_workspace;
-    if response.authority_fence != request.authority_fence
-        || receipt.rt_op_id != request.request.rt_op_id
-        || receipt.default_workspace.workspace_id != workspace.workspace_id
-        || receipt.default_workspace.name != workspace.name
-        || receipt.install_commands.len() != request.request.install.commands.len()
-        || receipt
-            .install_commands
-            .iter()
-            .enumerate()
-            .any(|(index, command)| command.index as usize != index || command.exit_code != 0)
-    {
+    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt(request, response)?;
+    let plan = &request.request.default_workspace;
+    let workspace = &response.receipt.default_workspace;
+    let source_matches = match &plan.source {
+        WorkspaceSource::RepositorySnapshot { reference, .. } => {
+            workspace.source_commit.as_deref().is_some_and(|commit| {
+                reference
+                    .as_deref()
+                    .filter(|reference| valid_commit(reference))
+                    .is_none_or(|pinned| commit.eq_ignore_ascii_case(pinned))
+            })
+        }
+        WorkspaceSource::PublicRepositorySnapshot { .. } => true,
+        WorkspaceSource::Init | WorkspaceSource::Clone { .. } => workspace.source_commit.is_none(),
+    };
+    if workspace.path != format!("/home/cma/{}", plan.name) || !source_matches {
         return Err(AdapterError::Rejected(
             "Bootstrap receipt does not prove the admitted Sandbox startup".into(),
         ));
     }
     Ok(())
+}
+
+fn valid_commit(commit: &str) -> bool {
+    matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 pub(super) fn bootstrap_credential(
@@ -215,16 +215,7 @@ impl SandboxWorker {
         let response = self
             .bootstrap_initial_runtime(&current, ctx, workspace, material)
             .await
-            .map_err(|error| match error {
-                AdapterError::StaleFence { .. } => PhaseBError::CustodyLost,
-                error => {
-                    if adapter_failure(error).is_retryable() {
-                        retry()
-                    } else {
-                        PhaseBError::Fatal
-                    }
-                }
-            })?;
+            .map_err(|error| provider_failure(ctx, error))?;
         Ok((current, authority, response))
     }
 
@@ -239,15 +230,14 @@ impl SandboxWorker {
     ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
         let credential = bootstrap_credential(sandbox, material)?;
         let request = cold_bootstrap_request(sandbox, ctx, credential, workspace)?;
-        let binding = sandbox
-            .runtime
-            .as_ref()
-            .ok_or_else(|| AdapterError::Rejected("bootstrap runtime binding is absent".into()))?;
-        let response = self
-            .dependencies
-            .adapter
-            .bootstrap_runtime(&RuntimeHandle::new(&binding.runtime_id), &request)
-            .await?;
+        let adapter = self.dependencies.adapter.as_ref();
+        let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+            adapter,
+            sandbox,
+            &self.config.deployment_id,
+        )
+        .await?;
+        let response = adapter.bootstrap_runtime(&handle, &request).await?;
         require_cold_bootstrap_receipt(&request, &response)?;
         Ok(response)
     }
@@ -304,111 +294,6 @@ impl SandboxWorker {
             });
         }
         Ok((released, runtime_version))
-    }
-
-    /// None means publication/failure was handled. Some reserves a replacement
-    /// generation durably, preserving the ordinary lost-warm-runtime path.
-    pub(in crate::sandbox) async fn adopt_initial_runtime(
-        &self,
-        mut sandbox: Sandbox,
-        completed_digest: Option<&str>,
-        now: SystemTime,
-    ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        let binding = sandbox
-            .runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let adoption = RuntimeAdoptionRequest::new(
-            binding.provision_generation.unwrap_or(1),
-            RuntimeHandle::new(&binding.runtime_id),
-            sandbox_spec(&sandbox, &self.config.deployment_id)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-        )
-        .with_expected_image(&binding.runtime_version);
-        let transfer = completed_digest.is_some_and(|digest| {
-            sandbox.profile.content.software_install_commands.is_empty()
-                && sandbox.work.prepared_installation_digest.as_deref() == Some(digest)
-        });
-        let inspection_started = std::time::Instant::now();
-        let next = if transfer {
-            self.inspect_initial_installation(&sandbox, &adoption).await
-        } else {
-            self.dependencies
-                .adapter
-                .adopt_runtime(&adoption)
-                .await
-                .map(|runtime| runtime.map(|_| SandboxWorkStep::RunInstall))
-        };
-        tracing::info!(
-            sandbox_id = %sandbox.id,
-            step = ?SandboxWorkStep::ProvisionRuntime,
-            elapsed_ms = inspection_started.elapsed().as_millis() as u64,
-            succeeded = next.is_ok(),
-            installation_proof_matched = transfer,
-            "Sandbox runtime inspection completed"
-        );
-        match next {
-            Ok(Some(step)) => {
-                let binding = binding.clone();
-                self.publish_installing(sandbox, binding, step, now + inspection_started.elapsed())
-                    .await?;
-                Ok(None)
-            }
-            Ok(None) => {
-                // No owner credential has been delivered. Persist the next
-                // generation before replacing a lost, prebound runtime.
-                let expected = sandbox.revision;
-                sandbox.runtime = None;
-                sandbox.work.prepared_installation_digest = None;
-                sandbox.lifecycle.runtime_generation_high_water = sandbox
-                    .lifecycle
-                    .runtime_generation_high_water
-                    .checked_add(1)
-                    .ok_or(SandboxStoreError::Conflict)?;
-                sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-                self.dependencies
-                    .store
-                    .save_sandbox(expected, sandbox.clone())
-                    .await?;
-                Ok(Some(sandbox))
-            }
-            Err(error) => {
-                self.handle_failure(sandbox, adapter_failure(error), now)
-                    .await?;
-                Ok(None)
-            }
-        }
-    }
-
-    async fn inspect_initial_installation(
-        &self,
-        sandbox: &Sandbox,
-        request: &RuntimeAdoptionRequest,
-    ) -> layer3_adapter::Result<Option<SandboxWorkStep>> {
-        let Some(inspected) = self.dependencies.adapter.inspect_runtime(request).await? else {
-            return Ok(None);
-        };
-        validate_bound_inspection(sandbox, request.generation, &inspected)?;
-        let status = inspected.status.as_ref().ok_or_else(|| {
-            AdapterError::Rejected("completed installation requires process status".into())
-        })?;
-        if sandbox.runtime.as_ref().is_none_or(|binding| {
-            binding.boot_id.as_ref() != Some(&status.boot_id)
-                || binding.provision_generation != Some(status.generation)
-        }) || sandbox.lifecycle.home.is_none()
-            || !status.installation_ready
-            || status.restore_pending
-            || status.credential_ready
-            || sandbox.credential.key_generation != 0
-            || sandbox.credential.delivered
-            || sandbox.credential.current.is_some()
-            || sandbox.credential.pending.is_some()
-        {
-            return Err(AdapterError::Rejected(
-                "completed installation does not match the initial runtime state".into(),
-            ));
-        }
-        Ok(Some(SandboxWorkStep::MintInitialCredential))
     }
 }
 

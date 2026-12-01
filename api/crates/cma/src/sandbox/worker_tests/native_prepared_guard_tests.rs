@@ -48,13 +48,18 @@ fn guarded_errors() -> [AdapterError; 4] {
 
 #[tokio::test]
 async fn prepared_startup_preserves_the_original_conversation_across_takeover() {
-    use crate::sandbox::native_prepared::prepared_create_request;
+    use crate::sandbox::native_prepared::{
+        prepared_create_request, prepared_worktree_branch, verify_prepared_create_receipt,
+    };
     use crate::sandbox::worker::fenced_timeout::{
         OperationContext, OperationResource, QuiescenceTarget,
     };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::DeterministicKeyTree;
-    use layer3_adapter::wire::v4::CredentialPlan;
+    use layer3_adapter::wire::v4::{
+        CredentialPlan, PrepareAgentResourcesReceipt, PrepareAgentResourcesResponse,
+        PreparedAgentResources,
+    };
 
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let pools = pools(&harness, &[]);
@@ -106,6 +111,36 @@ async fn prepared_startup_preserves_the_original_conversation_across_takeover() 
     assert_eq!(original.authority_fence + 1, successor.authority_fence);
     assert_eq!(original.request, successor.request);
     assert_eq!(original.provenance, successor.provenance);
+
+    let branch = prepared_worktree_branch(parent.id.as_str());
+    let slot = &successor.request.resources.agent_id;
+    let resource_receipt = PreparedAgentResources {
+        agent_id: slot.clone(),
+        worktree_path: "/home/cma/workspace/.worktrees/wt-1".into(),
+        branch: branch.clone(),
+        base_commit: successor.request.resources.base.clone(),
+        home: format!("/home/cma/.cma/agents/{}/home", slot.as_str()),
+    };
+    let response = PrepareAgentResourcesResponse::new(
+        successor.authority_fence,
+        PrepareAgentResourcesReceipt {
+            rt_op_id: successor.request.rt_op_id.clone(),
+            resources: resource_receipt,
+            conversation_id: successor.request.conversation_id.clone(),
+            output_stream_id: uuid::Uuid::from_u128(1),
+        },
+    );
+    verify_prepared_create_receipt(&successor, &response, &branch).unwrap();
+    assert!(verify_prepared_create_receipt(&original, &response, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.resources.worktree_path.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.resources.branch.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response;
+    other.receipt.resources.home.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
 
     parent.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
     assert!(prepared_create_request(&parent, &prepared, &ctx, credential).is_err());

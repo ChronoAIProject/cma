@@ -75,7 +75,14 @@ async fn claim_cadence_delayed_assignment_measurement() {
         let (result, ()) = tokio::join!(worker.run_one(&created.id, start_time(&created)), assign);
         assert!(result.unwrap());
         let stored = h.stored(&created.id).await;
-        assert_eq!(stored.work.step, SandboxWorkStep::RunInstall);
+        assert!(matches!(
+            stored.status,
+            SandboxStatus::Provisioning | SandboxStatus::Active
+        ));
+        assert!(
+            stored.runtime.is_some(),
+            "assignment binds the original runtime"
+        );
         assert_eq!(stored.work.attempts, 0);
         let home = stored.lifecycle.home.unwrap();
         let claim = home.native_pool.as_ref().unwrap().claim.as_ref().unwrap();

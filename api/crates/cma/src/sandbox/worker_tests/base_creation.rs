@@ -8,6 +8,7 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         Duration::from_secs(60),
     )
     .await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     assert_eq!(created.status, SandboxStatus::Provisioning);
     let active = harness
@@ -25,11 +26,19 @@ async fn create_installs_before_credential_then_builds_workspaces_in_order() {
         .await
         .unwrap()
         .is_some());
-    let requests = harness.backend.requests().await;
-    assert!(matches!(&requests[0].1, RequestFrame::Install(request)
-        if request.commands == ["apt-get update", "apt-get install -y git"]));
-    assert!(matches!(&requests[1].1, RequestFrame::Credential(frame)
-        if frame.value.expose() == "one-time-secret-1"));
+    let bootstraps = harness.backend.bootstrap_requests();
+    let [(_, bootstrap)] = bootstraps.as_slice() else {
+        panic!("the runtime receives one Bootstrap");
+    };
+    assert_eq!(
+        bootstrap.request.install.commands,
+        ["apt-get update", "apt-get install -y git"]
+    );
+    assert_eq!(
+        bootstrap.request.credential.value.expose(),
+        "one-time-secret-1"
+    );
+    assert_eq!(bootstrap.request.credential.custody_generation, Some(1));
     assert_eq!(
         harness.actions.snapshot(),
         [
@@ -181,17 +190,12 @@ async fn worker_pauses_and_revives_a_sandbox_from_its_held_checkpoint() {
 #[tokio::test]
 async fn worker_rotates_an_image_through_checkpoint_restore_without_installing_again() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     let active = harness.drive_active(&created.id, now).await;
     let old_runtime = active.runtime.as_ref().unwrap().runtime_id.clone();
-    let before = harness
-        .backend
-        .requests()
-        .await
-        .iter()
-        .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-        .count();
+    let before = harness.backend.bootstrap_requests().len();
     let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let identity = SandboxRotationIdentity::capture(&active, &[]).unwrap();
     let expected_revision = active.revision;
@@ -221,13 +225,7 @@ async fn worker_rotates_an_image_through_checkpoint_restore_without_installing_a
     assert_ne!(rotated.runtime.as_ref().unwrap().runtime_id, old_runtime);
     assert_eq!(rotated.runtime.as_ref().unwrap().runtime_version, target);
     let requests = harness.backend.requests().await;
-    assert_eq!(
-        requests
-            .iter()
-            .filter(|(_, request)| matches!(request, RequestFrame::Install(_)))
-            .count(),
-        before
-    );
+    assert_eq!(harness.backend.bootstrap_requests().len(), before);
     assert!(requests
         .iter()
         .any(|(_, request)| matches!(request, RequestFrame::BootstrapRestore(_))));
@@ -277,6 +275,7 @@ async fn worker_rejects_unpinned_rotation_target_before_bootstrap_restore() {
 #[tokio::test]
 async fn restarted_worker_reattaches_before_install_with_a_fence_independent_identity() {
     let harness = Harness::new(vec!["touch installed".into()], 0, Duration::from_secs(60)).await;
+    harness.backend.record_credential_requests();
     let created = harness.create().await;
     let now = start_time(&created);
     harness.run(&created.id, now).await;
@@ -314,8 +313,14 @@ async fn restarted_worker_reattaches_before_install_with_a_fence_independent_ide
         installed.runtime.as_ref().unwrap().runtime_id,
         expected_runtime
     );
-    let requests = harness.backend.requests().await;
-    assert!(matches!(&requests[0].1, RequestFrame::Install(request)
-        if request.operation_id == format!("sandbox-install-v1:{}", created.id)
-            && request.commands == ["touch installed"]));
+    let requests = harness.backend.bootstrap_requests();
+    let [(runtime, request)] = requests.as_slice() else {
+        panic!("the replacement must send one Bootstrap to the original runtime");
+    };
+    assert_eq!(runtime.0, expected_runtime);
+    assert_eq!(request.request.install.commands, ["touch installed"]);
+    assert_eq!(
+        request.provenance.as_ref().unwrap().runtime.sandbox_id,
+        created.id.as_str()
+    );
 }

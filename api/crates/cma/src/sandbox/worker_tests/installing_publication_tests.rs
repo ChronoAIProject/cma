@@ -49,9 +49,6 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                     workspaces: Arc::new(WorkspaceRecorder {
                         actions: h.actions.clone(),
                     }),
-                    agents: Arc::new(AgentStopRecorder {
-                        actions: h.actions.clone(),
-                    }),
                     registry: h.registry.clone(),
                     updates: DurableAgentUpdateRecorder::new(store.clone()),
                     operations: AgentOperationService::new(store.clone(), h.registry.clone()),
@@ -217,4 +214,152 @@ async fn installing_publication_recovers_under_both_worker_modes() {
         }
         client.database(&database).drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn cold_workspace_publication_requires_the_pinned_profile_and_receipt() {
+    use crate::sandbox::worker::native_create::{ColdCreateReceipt, ColdWorkspaceSeed};
+    use layer2_core::profiles::{
+        content_digest, WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef,
+        WorkspaceProfileSnapshot,
+    };
+    use layer2_core::sandbox::{SandboxCredentialAuthority, WorkspaceOrigin, WorkspaceStatus};
+    use layer2_core::{WorkspaceId, WorkspaceProfileId};
+    use layer3_adapter::wire::v4::{
+        BootstrapRuntimeReceipt, BootstrapRuntimeResponse, PublishedWorkspace,
+    };
+
+    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let mut parent = harness.create().await;
+    let reference = WorkspaceProfileRef {
+        id: WorkspaceProfileId("wkp_workspace".into()),
+        revision: 2,
+    };
+    parent.profile.content.workspace_profiles = vec![reference.clone()];
+    parent.profile.digest = content_digest(&parent.profile.content).unwrap();
+    let content = WorkspaceProfileContent {
+        location: WorkspaceLocation::Directory {
+            name: "workspace".into(),
+        },
+        name: "workspace".into(),
+        setup_commands: Vec::new(),
+        agent_profiles: Vec::new(),
+    };
+    let profile = WorkspaceProfileSnapshot {
+        id: reference.id.clone(),
+        revision: reference.revision,
+        digest: content_digest(&content).unwrap(),
+        content: content.clone(),
+    };
+    let at = parent.created_at.clone();
+    let mut receipt = ColdCreateReceipt {
+        parent,
+        credential: SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: "fixture".into(),
+            provider_state_version: 1,
+            issued_at: at.clone(),
+            expires_at: String::new(),
+            grant_fingerprint: "a".repeat(64),
+        },
+        bootstrap: BootstrapRuntimeResponse::new(
+            1,
+            BootstrapRuntimeReceipt {
+                rt_op_id: "fixture-bootstrap".into(),
+                default_workspace: PublishedWorkspace {
+                    workspace_id: "wks_original".into(),
+                    name: "workspace".into(),
+                    path: "/home/cma/workspace".into(),
+                    resolved_commit: "b".repeat(40),
+                    source_commit: None,
+                },
+                install_commands: Vec::new(),
+            },
+        ),
+        workspace: ColdWorkspaceSeed {
+            id: WorkspaceId("wks_original".into()),
+            profile: profile.clone(),
+        },
+    };
+    let ready = receipt.ready_workspace(&at).unwrap();
+    assert_eq!(ready.id, receipt.workspace.id);
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert_eq!(ready.origin, WorkspaceOrigin::SandboxProfile { index: 0 });
+    assert_eq!(ready.profile, profile);
+    assert_eq!(ready.resolved_commit, Some("b".repeat(40)));
+
+    receipt.workspace.profile.revision += 1;
+    assert!(receipt.ready_workspace(&at).is_err());
+    receipt.workspace.profile = profile;
+    let published = receipt.bootstrap.receipt.default_workspace.clone();
+    for (field, value) in [
+        ("id", "wks_foreign"),
+        ("name", "foreign"),
+        ("path", "/home/cma/foreign"),
+        ("commit", "invalid"),
+        ("source", "unexpected"),
+    ] {
+        let mut changed = published.clone();
+        match field {
+            "id" => changed.workspace_id = value.into(),
+            "name" => changed.name = value.into(),
+            "path" => changed.path = value.into(),
+            "commit" => changed.resolved_commit = value.into(),
+            "source" => changed.source_commit = Some(value.into()),
+            _ => unreachable!(),
+        }
+        receipt.bootstrap.receipt.default_workspace = changed;
+        assert!(receipt.ready_workspace(&at).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn cold_workspace_seed_uses_the_reserved_binding_workspace() {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
+    use layer2_core::profiles::{
+        content_digest, WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use layer2_core::WorkspaceId;
+    use layer3_adapter::WorkspaceSource;
+    let workspace_id = WorkspaceId("wks_binding_reserved".into());
+    let repository = "https://github.com/fixture-owner/fixture-repository";
+    let reference = "a".repeat(40);
+    let content = WorkspaceProfileContent {
+        location: WorkspaceLocation::RepositorySnapshot {
+            url: repository.into(),
+            reference: Some(reference.clone()),
+            connection_id: Some("fixture-connection".into()),
+        },
+        name: "bound-workspace".into(),
+        setup_commands: vec![],
+        agent_profiles: vec![],
+    };
+    let seed = ColdWorkspaceSeed {
+        id: workspace_id.clone(),
+        profile: WorkspaceProfileSnapshot {
+            id: layer2_core::WorkspaceProfileId("wkp_fixture".into()),
+            revision: 1,
+            digest: content_digest(&content).unwrap(),
+            content,
+        },
+    };
+    let plan = seed.plan(12).unwrap();
+    assert_eq!(plan.workspace_id, workspace_id.as_str());
+    assert_eq!(plan.name, "bound-workspace");
+    assert_eq!(plan.clone_depth, 12);
+    assert_eq!(
+        plan.repository_connection_id.as_deref(),
+        Some("fixture-connection")
+    );
+    assert_eq!(
+        plan.source,
+        WorkspaceSource::RepositorySnapshot {
+            url: repository.into(),
+            reference: Some(reference),
+        }
+    );
+    let mut invalid = seed;
+    invalid.profile.content.name.clear();
+    assert!(matches!(invalid.plan(12), Err(PhaseBError::Fatal)));
 }
