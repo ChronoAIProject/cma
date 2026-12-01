@@ -314,7 +314,10 @@ pub(super) fn persistent_home() -> SandboxHome {
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
-                        (RUNTIME_CONTRACT_LABEL.into(), "3".into()),
+                        (
+                            RUNTIME_CONTRACT_LABEL.into(),
+                            layer3_adapter::RUNTIME_CONTRACT_VERSION.into(),
+                        ),
                         ("dev.chrono.cma.runtime-bootstrap".into(), "1".into()),
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
@@ -356,12 +359,12 @@ pub(super) fn persistent_home() -> SandboxHome {
         native_authority: Some(Box::new(NativePoolHomeOrigin {
             claim,
             sandbox_uid: "sandbox-uid".into(),
-            pvc_uid: "pvc-uid".into(),
+            pvc_uid: "storage-identity".into(),
         })),
         volume_id: home.request.volume_id.clone(),
         request_sha256: home.request.computed_sha256(),
         storage_reference: "home-member".into(),
-        storage_generation: "pvc-uid".into(),
+        storage_generation: "storage-identity".into(),
     })
     .unwrap();
     home
