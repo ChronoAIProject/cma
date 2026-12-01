@@ -1,205 +1,174 @@
-use super::*;
-use layer3_adapter::{
-    WorkspacePrepareRecoveryFrame, WorkspacePrepareRecoveryRequest, WorkspaceReceipt,
+use crate::workspace_source::{
+    staging,
+    tests::{stage_request, RecoveryFixture},
+    trash,
 };
+use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use std::time::Duration;
 
-async fn ready(fixture: &Fixture) -> std::sync::Arc<Supervisor> {
-    let supervisor = fixture.supervisor();
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::Install(InstallRequest::new(
-                "install-recovery",
-                vec![]
-            )))
-            .await,
-        ResponseFrame::Install(_)
-    ));
-    assert!(matches!(
-        supervisor.dispatch(credential()).await,
-        ResponseFrame::Credential(_)
-    ));
-    supervisor
-}
-
-fn ambiguous(fixture: &Fixture) -> WorkspacePrepareRecoveryRequest {
-    let request = WorkspaceRequest::new(
-        "workspace:wks_recovery:prepare:v1",
-        "wks_recovery",
-        "project",
-        WorkspaceSource::Init,
-    );
-    let crate::workspace_journal::Begin::New(ticket) =
-        crate::workspace_journal::begin::<WorkspaceReceipt, _>(
-            &fixture.config.state_root,
-            &fixture.config.home,
-            fixture.config.allow_local_git,
-            &fixture.config.sandbox_id,
-            &request.workspace_id,
-            "prepare",
-            &request.operation_id,
-            &request.request_sha256,
-            &request,
-        )
+async fn receipt(
+    fixture: &RecoveryFixture,
+    envelope: &serde_json::Value,
+) -> InitializeWorkspaceResponse {
+    fixture
+        .post(INITIALIZE_WORKSPACE_PATH, envelope)
+        .await
+        .error_for_status()
         .unwrap()
-    else {
-        panic!("expected original admission");
-    };
-    ticket
-        .indeterminate("original preparation never completed its identity marker")
-        .unwrap();
-    let staged = fixture.config.home.join(".cma/preparing/wks_recovery");
-    std::fs::create_dir_all(staged.join(".git/info")).unwrap();
-    std::fs::write(staged.join("original"), "preserve original").unwrap();
-    WorkspacePrepareRecoveryRequest::new("explicit-recovery", request, None)
+        .json()
+        .await
+        .unwrap()
 }
 
-async fn recovery_frame(
-    fixture: &Fixture,
-    supervisor: &Supervisor,
-    request: WorkspacePrepareRecoveryRequest,
-) -> RequestFrame {
-    RequestFrame::RecoverWorkspacePrepare(WorkspacePrepareRecoveryFrame {
-        runtime: status(supervisor.dispatch(fixture.status()).await),
-        request,
-    })
+async fn failed(fixture: &RecoveryFixture, envelope: &serde_json::Value, code: &str) {
+    let response = fixture.post(INITIALIZE_WORKSPACE_PATH, envelope).await;
+    assert!(!response.status().is_success(), "expected {code}");
+    assert_eq!(
+        response.json::<serde_json::Value>().await.unwrap()["code"],
+        code
+    );
 }
 
 #[tokio::test]
 async fn preserving_recovery_fences_old_boot_delayed_prepare_and_exclusive_writer() {
-    let fixture = Fixture::new();
-    let old = ready(&fixture).await;
-    let request = ambiguous(&fixture);
-    let old_frame = recovery_frame(&fixture, &old, request.clone()).await;
-    let current = ready(&fixture).await;
-    assert_eq!(
-        failure(current.dispatch(old_frame).await),
-        "workspace_recovery_authority"
-    );
-    assert_eq!(
-        failure(
-            old.dispatch(RequestFrame::PrepareWorkspace(request.original.clone()))
-                .await
-        ),
-        "workspace_removal_writer_stale"
-    );
-    let frame = recovery_frame(&fixture, &current, request).await;
-    let held = current.removal_writer_guard().unwrap();
-    assert_eq!(
-        failure(current.dispatch(frame.clone()).await),
-        "workspace_removal_writer_busy"
-    );
-    assert_eq!(
-        failure(
-            current
-                .dispatch(RequestFrame::PrepareWorkspace(WorkspaceRequest::new(
-                    "workspace:wks_delayed:prepare:v1",
-                    "wks_delayed",
-                    "delayed",
-                    WorkspaceSource::Init,
-                )))
-                .await
-        ),
-        "workspace_removal_writer_busy"
-    );
+    let mut fixture = RecoveryFixture::new().await;
+    fixture.bootstrap().await;
+    let request = stage_request();
+    let old_envelope = fixture.envelope(1, 1, &request);
+    fixture.restart().await;
+    failed(&fixture, &old_envelope, "runtime_mutation_identity").await;
+    fixture.restore_credentials().await;
+    let envelope = fixture.envelope(3, 1, &request);
+    let held = fixture.supervisor().removal_writer_guard().unwrap();
+    failed(&fixture, &envelope, "workspace_removal_writer_busy").await;
+    let mut delayed = request.clone();
+    delayed.rt_op_id = "d".repeat(64);
+    delayed.workspace.name = "delayed".into();
+    delayed.workspace.workspace_id = "delayed-workspace".into();
+    failed(
+        &fixture,
+        &fixture.envelope(3, 3, &delayed),
+        "workspace_removal_writer_busy",
+    )
+    .await;
     assert!(!fixture.config.home.join("delayed").exists());
+    assert!(!fixture.config.home.join(&request.workspace.name).exists());
     drop(held);
-    assert!(fixture
-        .config
-        .home
-        .join(".cma/preparing/wks_recovery/original")
-        .exists());
-    let response = current.dispatch(frame).await;
-    assert!(
-        matches!(response, ResponseFrame::RecoverWorkspacePrepare(_)),
-        "{response:?}"
+    let result = receipt(&fixture, &envelope).await;
+    assert_eq!(result.receipt.rt_op_id, request.rt_op_id);
+    assert_eq!(result.authority_fence, 3);
+    let stale = fixture
+        .post(INITIALIZE_WORKSPACE_PATH, &fixture.envelope(1, 1, &request))
+        .await;
+    assert_eq!(stale.status(), reqwest::StatusCode::CONFLICT);
+    assert_eq!(
+        stale.json::<serde_json::Value>().await.unwrap()["code"],
+        "stale_fence"
     );
+    assert_eq!(receipt(&fixture, &envelope).await, result);
 }
 
 #[tokio::test]
 async fn preserving_recovery_requires_live_credentials_and_correct_home_generation() {
-    let fixture = Fixture::new();
-    let supervisor = ready(&fixture).await;
-    let request = ambiguous(&fixture);
-    let frame = recovery_frame(&fixture, &supervisor, request.clone()).await;
-    for mutation in ["generation", "home", "boot", "credential"] {
-        let RequestFrame::RecoverWorkspacePrepare(mut changed) = frame.clone() else {
-            unreachable!();
-        };
-        match mutation {
-            "generation" => changed.runtime.generation += 1,
-            "home" => changed.runtime.home_identity = "b".repeat(43),
-            "boot" => changed.runtime.boot_id = uuid::Uuid::new_v4().to_string(),
-            "credential" => changed.runtime.credential_ready = false,
-            _ => unreachable!(),
-        }
-        assert!(matches!(
-            supervisor
-                .dispatch(RequestFrame::RecoverWorkspacePrepare(changed))
-                .await,
-            ResponseFrame::Failure(_)
-        ));
-        assert!(fixture
-            .config
-            .home
-            .join(".cma/preparing/wks_recovery/original")
-            .exists());
+    let fixture = RecoveryFixture::new().await;
+    let mut unauthorized = stage_request();
+    unauthorized.rt_op_id = "d".repeat(64);
+    unauthorized.workspace.workspace_id = "uncredentialed-workspace".into();
+    unauthorized.workspace.name = "uncredentialed".into();
+    failed(
+        &fixture,
+        &fixture.envelope(1, 1, &unauthorized),
+        "credential_not_installed",
+    )
+    .await;
+    assert!(!fixture.config.home.join("uncredentialed").exists());
+    fixture.bootstrap().await;
+    let request = stage_request();
+    let stage = staging::prepare(&fixture.config, &request).await.unwrap();
+    drop(stage);
+    let checkout = fixture
+        .config
+        .home
+        .join(".cma/staging")
+        .join(&request.rt_op_id)
+        .join("checkout")
+        .join(&request.workspace.name);
+    let envelope = fixture.envelope(2, 2, &request);
+    for (name, value) in [
+        (
+            "generation",
+            serde_json::json!(fixture.config.generation + 1),
+        ),
+        ("home_identity", serde_json::json!("d".repeat(43))),
+        ("boot_id", serde_json::json!("f".repeat(32))),
+    ] {
+        let mut changed = envelope.clone();
+        changed["provenance"]["runtime"][name] = value;
+        failed(&fixture, &changed, "runtime_mutation_identity").await;
+        assert_eq!(
+            std::fs::read(checkout.join("setup.log")).unwrap(),
+            b"setup\n"
+        );
+        assert!(!fixture.config.home.join(&request.workspace.name).exists());
     }
-    let response = supervisor.dispatch(frame).await;
-    assert!(
-        matches!(response, ResponseFrame::RecoverWorkspacePrepare(_)),
-        "{response:?}"
+    assert_eq!(
+        receipt(&fixture, &envelope).await.receipt.rt_op_id,
+        request.rt_op_id
     );
 }
 
 #[tokio::test]
 async fn preserving_recovery_survives_caller_disconnect_during_real_git_preparation() {
-    let fixture = Fixture::new();
-    let supervisor = ready(&fixture).await;
-    let request = ambiguous(&fixture);
-    let frame = recovery_frame(&fixture, &supervisor, request.clone()).await;
-    let task = {
-        let supervisor = std::sync::Arc::clone(&supervisor);
-        let frame = frame.clone();
-        tokio::spawn(async move { supervisor.dispatch(frame).await })
-    };
-    let attempts = fixture
-        .config
-        .state_root
-        .join("workspace-prepare-recovery/wks_recovery/attempts");
-    let mut started = false;
-    for _ in 0..200 {
-        if std::fs::read_dir(&attempts).is_ok_and(|mut entries| {
-            entries.any(|entry| entry.is_ok_and(|entry| entry.path().join("started.json").exists()))
-        }) {
-            started = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
-    assert!(started, "recovery never durably started");
-    assert!(
-        !task.is_finished(),
-        "caller must disconnect while real preparation is still running"
-    );
-    task.abort();
-    let response = supervisor.dispatch(frame).await;
-    assert!(
-        matches!(response, ResponseFrame::RecoverWorkspacePrepare(_)),
-        "{response:?}"
-    );
-    assert!(fixture
+    let fixture = RecoveryFixture::new().await;
+    fixture.bootstrap().await;
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf 'once\\n' >> setup.log; sleep 1".into()];
+    let envelope = fixture.envelope(2, 2, &request);
+    let checkout = fixture
         .config
         .home
-        .join("project/.git/info/cma-workspace-id")
-        .exists());
+        .join(".cma/staging")
+        .join(&request.rt_op_id)
+        .join("checkout")
+        .join(&request.workspace.name);
+    {
+        let response = fixture.post(INITIALIZE_WORKSPACE_PATH, &envelope);
+        tokio::pin!(response);
+        tokio::select! {
+            result = tokio::time::timeout(Duration::from_secs(5), async { while !checkout.join("setup.log").is_file() { tokio::time::sleep(Duration::from_millis(10)).await; } }) => result.unwrap(),
+            response = &mut response => panic!("request completed before disconnect: {}", response.status()),
+        }
+    }
+    let result = receipt(&fixture, &envelope).await;
+    assert_eq!(result.receipt.rt_op_id, request.rt_op_id);
+    let published = fixture.config.home.join(&request.workspace.name);
     assert_eq!(
-        std::fs::read_to_string(
-            fixture
-                .config
-                .home
-                .join(".cma/prepare-recovery/wks_recovery/original/original")
-        )
-        .unwrap(),
-        "preserve original"
+        std::fs::read(published.join("setup.log")).unwrap(),
+        b"once\n"
     );
+    assert!(published.join(".git/info/cma-workspace-id").exists());
+    assert!(!checkout.exists());
+    assert_eq!(receipt(&fixture, &envelope).await, result);
+}
+
+#[tokio::test]
+async fn v4_workspace_failed_initialize_cannot_certify_published_original() {
+    let home = std::env::temp_dir().join(format!(
+        "cma-v4-published-initialize-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir(&home).unwrap();
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let request = stage_request();
+    staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    let error = staging::discard(&config, &request).unwrap_err();
+    assert_eq!(error.code, "workspace_cleanup_unconfirmed");
+    assert!(error.retryable);
+    assert!(home.join("notes/.git").is_dir());
+    assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 0);
+    std::fs::remove_dir_all(home).unwrap();
 }

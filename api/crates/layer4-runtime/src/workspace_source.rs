@@ -370,4 +370,4 @@ fn io_error(operation: &'static str, error: std::io::Error) -> RuntimeError {
 
 #[cfg(test)]
 #[path = "workspace_source_tests.rs"]
-mod tests;
+pub(crate) mod tests;
