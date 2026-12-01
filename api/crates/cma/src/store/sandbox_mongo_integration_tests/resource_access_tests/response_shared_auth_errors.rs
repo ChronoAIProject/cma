@@ -2,6 +2,38 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires the disposable Mongo replica-set runner"]
+async fn shared_responses_observation_404_matches_the_public_contract() {
+    let (f, id) = retained(100).await;
+    let mut expected = None;
+    let client = client();
+    for enabled in [false, true] {
+        let replicas = servers_mode(&f, enabled).await;
+        let server = &replicas[0];
+        for suffix in ["", "/events", "/output"] {
+            let missing = format!("/api/v2/responses/resp_missing{suffix}");
+            let existing = format!("/api/v2/responses/{id}{suffix}");
+            let missing = request(&client, &f, server, &missing);
+            let foreign = client
+                .get(format!("{}{existing}", server.address))
+                .bearer_auth("observer:unrelated-subject");
+            for request in [missing, foreign] {
+                let response = request.send().await.unwrap();
+                assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+                assert_eq!(response.headers()["content-type"], "application/json");
+                if enabled {
+                    assert_eq!(response.headers()["cache-control"], "private, no-store");
+                }
+                let body: Value = response.json().await.unwrap();
+                assert_eq!(body["error"]["code"], "response_not_found");
+                assert_eq!(body, *expected.get_or_insert_with(|| body.clone()));
+            }
+        }
+    }
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
 async fn shared_responses_preserve_the_public_authentication_error() {
     let (f, id) = retained(100).await;
     let client = client();
