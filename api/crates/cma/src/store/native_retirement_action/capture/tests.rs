@@ -1,220 +1,239 @@
 use super::*;
-use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-use layer2_core::sandbox::SandboxHome;
-use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, RetirementPod, RuntimeHandle};
-use mongodb::bson::{doc, Bson};
+use crate::store::outbox_debts::DebtResource;
+use layer2_core::{SandboxId, SubjectId};
 
-const AT: &str = "2026-09-05T00:00:00Z";
+fn origin() -> Origin {
+    let sandbox_id = SandboxId("retirement-fixture".into());
+    Origin {
+        resource: DebtResource::Sandbox(sandbox_id.clone()),
+        sandbox_id,
+        owner_id: SubjectId("owner-fixture".into()),
+        op_id: "retire-fixture".into(),
+        op_fence: 5,
+        write_fence: 7,
+    }
+}
 
-fn fixture() -> (Sandbox, Agent) {
-    let mut parent = active_sandbox("sandbox-capture");
-    let runtime = parent.runtime.as_mut().unwrap();
-    runtime.runtime_id = "agent-sandbox:capture:original".into();
-    runtime.boot_id = Some("a".repeat(32));
-    let mut home = SandboxHome::reserve(
-        &parent.id,
-        HomeVolumePolicy {
-            mode: Default::default(),
-            storage_class: "fixture".into(),
-            capacity_gib: 4,
-            template_name: "empty".into(),
-            template_generation: "fixture".into(),
-        },
-    )
-    .unwrap();
-    home.bind(HomeVolumeReceipt {
-        native_authority: None,
-        volume_id: home.request.volume_id.clone(),
-        request_sha256: home.request.computed_sha256(),
-        storage_reference: "fixture-home".into(),
-        storage_generation: "original".into(),
-    })
-    .unwrap();
-    parent.lifecycle.home = Some(Box::new(home));
-    parent.begin_retirement(AT.into()).unwrap();
-    let child = ready_agent(&parent, "child");
-    (parent, child)
+fn plan(origin: &Origin) -> DebtPlan<'_> {
+    DebtPlan {
+        origin,
+        intents: Vec::new(),
+        no_effect: Vec::new(),
+    }
+}
+
+fn empty_inventory(plan: &mut DebtPlan<'_>) -> ExpectedDebtGroups {
+    ExpectedDebtGroups {
+        credential: plan.group(CompensationDebtKind::CredentialRevoke, None, Vec::new()),
+        channel: plan.group(CompensationDebtKind::ChannelUnbind, None, Vec::new()),
+        home: plan.group(CompensationDebtKind::HomeStorageRelease, None, Vec::new()),
+    }
 }
 
 #[test]
-fn retirement_capture_reoffers_exact_lineage_without_replacing_custody() {
-    let (parent, mut child) = fixture();
-    let offered = prepare_offer(&doc! {}, &parent, &child).unwrap();
-    let row = doc! {CAPTURE: offered.clone()};
-    child
-        .request_stop(AgentStopReason::SandboxRetired, AT.into())
-        .unwrap();
-    assert_eq!(prepare_offer(&row, &parent, &child), Ok(offered));
-    for field in [FIELD, LEDGER_MAINTENANCE_FIELD] {
-        let mut held = row.clone();
-        held.insert(field, Bson::Null);
-        assert_eq!(prepare_offer(&held, &parent, &child), Err(CONFLICT));
-    }
+fn retirement_empty_inventory_preserves_original_custody_across_takeover() {
+    let accepted = origin();
+    let mut owner = plan(&accepted);
+    let debts = empty_inventory(&mut owner);
+    assert!(validate_expected_debts(&accepted, &debts).is_ok());
+    let successor = Origin {
+        write_fence: accepted.write_fence + 1,
+        ..accepted.clone()
+    };
+    let mut resumed = plan(&successor);
+    assert_eq!(empty_inventory(&mut resumed), debts);
+    assert_eq!(owner.no_effect, resumed.no_effect);
+    assert_eq!(owner.no_effect.len(), 3);
+    assert!(owner.intents.is_empty());
+    assert!(owner.no_effect.iter().all(|proof| {
+        proof.owner_id == accepted.owner_id
+            && proof.sandbox_id == accepted.sandbox_id
+            && proof.op_id == accepted.op_id
+            && proof.origin_fence == accepted.op_fence
+    }));
+}
+
+#[test]
+fn retirement_inventory_rejects_superseded_operation_and_wrong_groups() {
+    let accepted = origin();
+    let mut original = plan(&accepted);
+    let expected = empty_inventory(&mut original);
     for changed in [
-        Agent {
-            worktree_id: WorktreeId("successor".into()),
-            ..child.clone()
+        Origin {
+            op_id: "successor".into(),
+            ..accepted.clone()
         },
-        Agent {
-            workspace_id: WorkspaceId("successor".into()),
-            ..child.clone()
+        Origin {
+            op_fence: accepted.op_fence + 1,
+            ..accepted.clone()
         },
-        Agent {
-            requested_stop_reason: Some(AgentStopReason::Owner),
-            ..child.clone()
-        },
-        Agent {
-            owner: SubjectId("other-owner".into()),
-            ..child.clone()
-        },
-        Agent {
-            sandbox_id: SandboxId("other-parent".into()),
-            ..child.clone()
-        },
-    ] {
-        assert_eq!(prepare_offer(&row, &parent, &changed), Err(CONFLICT));
-    }
-    child.conversation.runtime_generation = Some(2);
-    assert_eq!(prepare_offer(&row, &parent, &child), Err(CONFLICT));
-}
-
-#[test]
-fn retirement_capture_rejects_superseded_parent_identity() {
-    let (parent, child) = fixture();
-    let row = doc! {CAPTURE: prepare_offer(&doc! {}, &parent, &child).unwrap()};
-    for change in [
-        "handle",
-        "image",
-        "boot",
-        "generation",
-        "home",
-        "owner",
-        "step",
-    ] {
-        let mut next = parent.clone();
-        let runtime = next.runtime.as_mut().unwrap();
-        match change {
-            "handle" => runtime.runtime_id.push_str("-successor"),
-            "image" => runtime.runtime_version.push_str("-successor"),
-            "boot" => runtime.boot_id = Some("b".repeat(32)),
-            "generation" => runtime.provision_generation = Some(2),
-            "home" => {
-                let home = next.lifecycle.home.as_mut().unwrap();
-                home.receipt.as_mut().unwrap().storage_generation = "successor".into();
+        {
+            let sandbox_id = SandboxId("foreign".into());
+            Origin {
+                resource: DebtResource::Sandbox(sandbox_id.clone()),
+                sandbox_id,
+                ..accepted.clone()
             }
-            "owner" => next.owner = SubjectId("successor".into()),
-            "step" => next.work.step = SandboxWorkStep::WaitForPurge,
-            _ => unreachable!(),
-        }
-        let mut current_child = child.clone();
-        current_child.owner = next.owner.clone();
-        assert_eq!(
-            prepare_offer(&row, &next, &current_child),
-            Err(CONFLICT),
-            "{change}"
-        );
-    }
-}
-
-#[test]
-fn retirement_capture_bounds_record_count_and_bson_bytes() {
-    let (parent, mut child) = fixture();
-    let mut row = doc! {};
-    for index in 0..MAX_SANDBOX_LIFECYCLE_AGENTS {
-        child.id = AgentId(format!("child-{index}"));
-        row = doc! {CAPTURE: prepare_offer(&row, &parent, &child).unwrap()};
-    }
-    assert!(prepare_offer(&row, &parent, &child).is_ok());
-    child.id = AgentId("extra-child".into());
-    assert_eq!(prepare_offer(&row, &parent, &child), Err(CONFLICT));
-
-    let document = doc! {"padding": "x".repeat(MAX_BYTES - 19)};
-    assert_eq!(bson::serialize_to_vec(&document).unwrap().len(), MAX_BYTES);
-    assert!(size_allowed(&document).unwrap());
-    assert!(!size_allowed(&doc! {"padding": "x".repeat(MAX_BYTES - 18)}).unwrap());
-    child.worktree_id = WorktreeId("x".repeat(MAX_BYTES));
-    assert_eq!(prepare_offer(&doc! {}, &parent, &child), Err(CONFLICT));
-    assert!(matches!(
-        CaptureRecord::decode(&doc! {"padding": "x".repeat(MAX_BYTES)}),
-        Err(SandboxStoreError::Corrupt(_))
-    ));
-}
-
-#[test]
-fn retirement_capture_round_trips_bound_and_observed_slots_and_refuses_malformed_records() {
-    let (parent, mut child) = fixture();
-    let encoded = prepare_offer(&doc! {}, &parent, &child).unwrap();
-    let mut record = CaptureRecord::decode(&encoded).unwrap();
-    let attempt = BoundAttempt {
-        id: Uuid::new_v4(),
-        child_revision: 4,
-        claim: AgentWorkLease {
-            holder: "fixture-worker".into(),
-            fence: 3,
-            expires_at: AT.into(),
         },
-        owner: TransportOwner {
-            agent_id: child.id.to_string(),
-            instance_id: "fixture-manager".into(),
-            protocol: layer3_adapter::owner_protocol::OWNER_PROTOCOL_VERSION,
-            epoch: 2,
-        },
-    };
-    child.revision = attempt.child_revision;
-    child.work.lease = Some(attempt.claim.clone());
-    record.slots[0].state = CaptureState::Bound {
-        attempt: attempt.clone(),
-    };
-    assert_eq!(
-        CaptureRecord::decode(&record.encode().unwrap()),
-        Ok(record.clone())
-    );
-    record.slots[0].state = CaptureState::Observed {
-        receiver: RetirementReceiver {
-            runtime: RuntimeHandle::new(&record.parent.runtime.runtime_id),
-            pod: RetirementPod {
-                uid: "original-pod".into(),
-                container_id: Some("original".into()),
-                restart_count: Some(0),
-            },
-            owner: attempt.owner.clone(),
-        },
-        attempt,
-        refusal: ChallengeRefusal::ServerError,
-    };
-    let observed = record.encode().unwrap();
-    assert_eq!(CaptureRecord::decode(&observed), Ok(record.clone()));
-    let row = doc! {CAPTURE: observed.clone()};
-    assert_eq!(prepare_offer(&row, &parent, &child), Ok(observed));
-
-    child.revision += 1;
-    let replacement = prepare_offer(&row, &parent, &child).unwrap();
-    let replacement = CaptureRecord::decode(&replacement).unwrap();
-    assert_ne!(replacement.slots[0].offer_id, record.slots[0].offer_id);
-    assert_eq!(replacement.slots[0].state, CaptureState::Offered);
-    let mut duplicate = record.clone();
-    duplicate.slots.push(record.slots[0].clone());
-    let CaptureState::Observed { receiver, .. } = &mut record.slots[0].state else {
-        unreachable!()
-    };
-    receiver.owner.epoch += 1;
-    assert!(matches!(
-        duplicate.encode(),
-        Err(SandboxStoreError::Corrupt(_))
-    ));
-    assert!(matches!(
-        record.encode(),
-        Err(SandboxStoreError::Corrupt(_))
-    ));
-    for malformed in [
-        Bson::Null,
-        Bson::Document(doc! {"version": 2}),
-        Bson::Document(bson::serialize_to_document(&duplicate).unwrap()),
-        Bson::Document(bson::serialize_to_document(&record).unwrap()),
     ] {
-        assert!(matches!(
-            prepare_offer(&doc! {CAPTURE: malformed}, &parent, &child),
-            Err(SandboxStoreError::Corrupt(_))
-        ));
+        assert!(validate_expected_debts(&changed, &expected).is_err());
+    }
+
+    let mut swapped = expected.clone();
+    std::mem::swap(&mut swapped.credential, &mut swapped.home);
+    assert!(validate_expected_debts(&accepted, &swapped).is_err());
+}
+
+#[test]
+fn retirement_inventory_neither_duplicates_old_debt_nor_creates_a_no_effect_proof() {
+    let accepted = origin();
+    let debt_kind = CompensationDebtKind::HomeStorageRelease;
+    let inherited = DebtRef {
+        key: "b".repeat(64),
+        kind: debt_kind,
+        origin_fence: 3,
+    };
+    let mut original = plan(&accepted);
+    let mut debts = empty_inventory(&mut original);
+    let mut inherited_plan = plan(&accepted);
+    debts.home = inherited_plan.group(debt_kind, None, vec![inherited.clone(), inherited.clone()]);
+    assert_eq!(
+        debts.home,
+        ExpectedDebtGroup::Debts {
+            debts: vec![inherited.clone()]
+        }
+    );
+    assert!(validate_expected_debts(&accepted, &debts).is_ok());
+    assert!(inherited_plan.no_effect.is_empty());
+    assert!(inherited_plan.intents.is_empty());
+
+    debts.home = ExpectedDebtGroup::Debts {
+        debts: vec![inherited.clone(), inherited],
+    };
+    assert!(validate_expected_debts(&accepted, &debts).is_err());
+    debts.home = ExpectedDebtGroup::Debts { debts: Vec::new() };
+    assert!(validate_expected_debts(&accepted, &debts).is_err());
+}
+
+#[test]
+fn retirement_inventory_round_trips_exact_expected_groups_and_refuses_extra_fields() {
+    let accepted = origin();
+    let mut original = plan(&accepted);
+    let debts = empty_inventory(&mut original);
+    let mut document = bson::serialize_to_document(&debts).unwrap();
+    let read: ExpectedDebtGroups = bson::deserialize_from_document(document.clone()).unwrap();
+    assert_eq!(read, debts);
+    assert!(validate_expected_debts(&accepted, &read).is_ok());
+    document.insert("other_obligation", Bson::Null);
+    assert!(bson::deserialize_from_document::<ExpectedDebtGroups>(document).is_err());
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn assert_b5_startup_interrupted(
+        &self,
+        agent: &layer2_core::AgentId,
+        command: &layer2_core::ids::AgentCommandId,
+        before: Option<&layer2_core::sandbox::FirstMessageRecord>,
+    ) {
+        use layer2_core::sandbox::store::AgentStore as _;
+        use layer2_core::sandbox::FirstMessageDelivery;
+
+        let terminal = self.get_agent(agent).await.unwrap().unwrap();
+        let row = self
+            .agent_commands
+            .find_one(doc! { "_id": command.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "interrupted");
+        assert_eq!(
+            row.get_document("interruption")
+                .unwrap()
+                .get_i64("event_cursor")
+                .unwrap(),
+            i64::try_from(terminal.conversation.last_seq).unwrap(),
+        );
+        if let Some(before) = before {
+            let first = terminal.conversation.first_message.unwrap();
+            assert_eq!(first.state, FirstMessageDelivery::Failed);
+            assert!(!first.failure.as_ref().unwrap().retryable);
+            let mut prior_evidence = first;
+            prior_evidence.state = before.state;
+            prior_evidence.failed_at.clone_from(&before.failed_at);
+            prior_evidence.failure.clone_from(&before.failure);
+            assert_eq!(&prior_evidence, before);
+        }
+    }
+
+    pub(crate) async fn seed_b5_startup_command(
+        &self,
+        parent: &Sandbox,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> layer2_core::sandbox::agent_io::AdmittedAgentCommand {
+        use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
+            record, request,
+        };
+        use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+
+        let mut reservation = request(agent, parent, "retirement-startup");
+        let now = std::time::SystemTime::now();
+        reservation.admitted_at = layer2_core::rfc3339_at(now);
+        reservation.queue_deadline =
+            layer2_core::rfc3339_at(now + std::time::Duration::from_secs(60));
+        let command = record(self.reserve_command(reservation).await.unwrap());
+        let changed = self.agent_commands
+            .update_one(
+                doc! { "_id": command.receipt.envelope.command_id.as_str() },
+                doc! { "$set": { "status": "pending_startup", "record.status": "pending_startup" } },
+            )
+            .await.unwrap();
+        assert_eq!(changed.matched_count, 1);
+        command
+    }
+
+    pub(crate) async fn seed_b5_claimed_start(&self, agent: &layer2_core::sandbox::Agent) -> u64 {
+        use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+        let now = mongodb::bson::DateTime::now().timestamp_millis();
+        let lease = ActiveOpLease::successor(
+            None,
+            "test-old-start".into(),
+            MajorOpKind::StartAgent,
+            "previous-worker".into(),
+            now,
+        )
+        .unwrap();
+        let mut fields = crate::store::agents::agent_replacement_fields(agent).unwrap();
+        fields.insert("op_lease", bson::serialize_to_document(&lease).unwrap());
+        let changed = self
+            .agents
+            .update_one(doc! { "_id": agent.id.as_str() }, doc! { "$set": fields })
+            .await
+            .unwrap();
+        assert_eq!(changed.matched_count, 1);
+        lease.op_fence
+    }
+
+    pub(crate) async fn assert_b5_old_start_refused(
+        &self,
+        agent: &layer2_core::AgentId,
+        fence: u64,
+    ) {
+        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        let mut tx = self.client.start_session().await.unwrap();
+        crate::store::sandbox_mongo::start_transaction(&mut tx)
+            .await
+            .unwrap();
+        let result = cma_am_mongo_primitives::guarded_update!(
+            &self.agents,
+            &mut tx,
+            agent.as_str(),
+            fence,
+            "starting",
+            doc! { "$set": { "status": "ready" } },
+        )
+        .await
+        .unwrap();
+        tx.abort_transaction().await.unwrap();
+        assert_eq!(result, TransitionOutcome::StaleFence);
     }
 }

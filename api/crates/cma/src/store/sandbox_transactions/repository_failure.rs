@@ -11,6 +11,7 @@ use mongodb::{
 };
 
 use super::*;
+use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
 use crate::store::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
 
 pub(super) async fn settle(
@@ -92,24 +93,29 @@ pub(super) async fn settle(
         return Ok(());
     };
 
-    let mut retiring = sandbox.clone();
-    retiring
-        .begin_retirement(at.to_owned())
-        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let change = SandboxEventKind::StatusChanged {
-        from: sandbox.status,
-        to: SandboxStatus::Retiring,
-    };
-    sandbox_save::apply(
+    let now_ms = layer2_core::seconds_from_rfc3339(at)
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .and_then(|millis| i64::try_from(millis).ok())
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let retire_id = format!("repository-retire:{operation_id}");
+    let outcome = super::atomic_retire::seal_in_transaction(
         store,
         session,
-        (None, None),
-        sandbox.revision,
-        &retiring,
-        at,
-        &change,
+        &RetireRequest {
+            sandbox_id: &sandbox.id,
+            owner: &sandbox.owner,
+            op_id: &retire_id,
+            member: store
+                .agent_manager_instance
+                .as_deref()
+                .unwrap_or("repository-failure"),
+            now_ms,
+        },
     )
     .await?;
+    if !matches!(outcome, RetirementOutcome::Sealed(_)) {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
 
     // The operation and the teardown obligation commit together. A restart
     // cannot lose the original error or resume provisioning this operation.

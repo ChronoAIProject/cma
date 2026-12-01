@@ -69,172 +69,271 @@ pub(super) async fn failed_revive() -> (Fixture, Sandbox, layer2_core::sandbox::
     (fixture, failed, agent, now)
 }
 
-/// Retire a Sandbox whose native credential delivery failed, losing the first
-/// deletion reply, and return the original and final Agent.
-async fn retire_failed_credential_delivery(
-    admission: bool,
-) -> (
-    Fixture,
-    layer2_core::sandbox::Agent,
-    layer2_core::sandbox::Agent,
-) {
-    let (fixture, failed, agent, mut now) = failed_revive().await;
-    let fixture = if admission {
-        fixture
-    } else {
-        fixture.without_retirement_admission()
-    };
-    let requests_before = fixture.harness.backend.requests().await.len();
-    fixture.backend.lose_delete.store(true, Ordering::SeqCst);
-    let mut retiring = failed.clone();
-    retiring.begin_retirement(rfc3339_at(now)).unwrap();
-    fixture
-        .harness
-        .store
-        .save_sandbox(failed.revision, retiring)
-        .await
-        .unwrap();
-    let retired = fixture
-        .drive(
-            &failed.id,
-            &mut now,
-            SandboxStatus::Retired,
-            &runtime_image(),
-        )
-        .await;
-    assert!(retired.runtime.is_none());
-    assert!(retired.lifecycle.home.as_ref().unwrap().released);
-    assert!(fixture
-        .adapter(&runtime_image())
-        .runtime_inventory()
-        .await
-        .unwrap()
-        .is_empty());
-    let stopped = fixture
-        .harness
-        .store
-        .get_agent(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(stopped.status, AgentStatus::Stopped);
-    assert_eq!(
-        stopped.conversation.conversation_id,
-        agent.conversation.conversation_id
-    );
-    let requests = fixture.harness.backend.requests().await;
-    assert!(requests[requests_before..]
-        .iter()
-        .all(|(_, request)| !matches!(
-            request,
-            RequestFrame::Credential(_) | RequestFrame::CloseAgent(_) | RequestFrame::OpenAgent(_)
-        )));
-    assert_eq!(calls(&fixture, "create"), 1);
-    (fixture, agent, stopped)
-}
+#[cfg(test)]
+mod b5_mongo_contracts {
+    use super::*;
+    use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
+    use crate::store::MongoSandboxStore;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
+    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
+    use mongodb::bson::{doc, Document};
+    use mongodb::{Client, Database};
 
-fn calls(fixture: &Fixture, name: &str) -> usize {
-    fixture
-        .backend
-        .calls
-        .snapshot()
-        .iter()
-        .filter(|call| *call == name)
-        .count()
-}
+    const NOW: i64 = 1_800_000_000_000;
+    const MEMBER: &str = "test-manager";
 
-#[tokio::test]
-async fn failed_native_credential_delivery_retires_without_recredentialing_or_closing_old_agents() {
-    // The production default: finality admission off keeps the earlier path.
-    let (fixture, agent, stopped) = retire_failed_credential_delivery(false).await;
-    assert_eq!(stopped.work.receipts, agent.work.receipts);
-    assert_eq!(calls(&fixture, "delete-retained"), 2);
-}
-
-#[tokio::test]
-async fn admitted_finality_settles_a_lost_deletion_reply_without_deleting_again() {
-    let (fixture, agent, stopped) = retire_failed_credential_delivery(true).await;
-    // The lost deletion reply is settled through verified runtime loss. Obsolete
-    // process receipts are retired, without inventing a successful close receipt.
-    assert!(stopped.work.receipts.is_empty());
-    assert_eq!(
-        stopped.conversation.runtime_generation,
-        agent
-            .conversation
-            .runtime_generation
-            .map(|generation| generation + 1)
-    );
-    // Absence is reconciled by identity before any retry, so one deletion.
-    assert_eq!(calls(&fixture, "delete-retained"), 1);
-}
-
-#[tokio::test]
-async fn retiring_native_runtime_requires_exact_idle_uncredentialed_process_evidence() {
-    for changed in [
-        "credential",
-        "process",
-        "boot",
-        "generation",
-        "home",
-        "sandbox",
-    ] {
-        let (fixture, failed, _, now) = failed_revive().await;
-        let adapter = fixture.adapter(&runtime_image());
-        let handle = crate::sandbox::runtime_attachment::adopt_bound_runtime(
-            adapter.as_ref(),
-            &failed,
-            "test",
-        )
-        .await
-        .unwrap();
-        let mut status = adapter.runtime_status(&handle).await.unwrap();
-        assert!(!status.credential_ready);
-        assert_eq!(status.agent_processes, 0);
-        match changed {
-            "credential" => status.credential_ready = true,
-            "process" => status.agent_processes = 1,
-            "boot" => status.boot_id = "f".repeat(32),
-            "generation" => status.generation += 1,
-            "home" => status.home_identity = "x".repeat(43),
-            "sandbox" => status.sandbox_id = "another-sandbox".into(),
-            _ => unreachable!(),
-        }
-        *fixture.backend.status_override.lock().unwrap() = Some(status);
-        let mut retiring = failed.clone();
-        retiring.begin_retirement(rfc3339_at(now)).unwrap();
-        fixture
-            .harness
-            .store
-            .save_sandbox(failed.revision, retiring)
+    async fn mongo() -> (Database, MongoSandboxStore) {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("CHRONO_TEST_MONGODB_URI must point at a disposable replica set");
+        let client = Client::with_uri_str(uri).await.unwrap();
+        let database = client.database(&format!("cma_b5_{}", uuid::Uuid::new_v4().simple()));
+        let store = MongoSandboxStore::open(&client, database.name())
             .await
             .unwrap();
-        let worker = fixture
-            .harness
-            .worker_with_adapter("retirement-guard", adapter);
-        assert!(worker.run_one(&failed.id, now).await.unwrap());
-        let pending = fixture.harness.stored(&failed.id).await;
-        assert_eq!(pending.runtime, failed.runtime, "{changed}");
-        assert!(
-            !pending.lifecycle.home.as_ref().unwrap().released,
-            "{changed}"
+        (database, store)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retire_preempts_each_nonterminal_state_and_replay_keeps_three_keys() {
+        let (database, store) = mongo().await;
+        let fixture = Fixture::new().await;
+        let original = fixture.harness.create().await;
+        let parents = database.collection::<Document>("sandboxes");
+        let admissions = database.collection::<Document>("sandbox_admissions");
+        let owner = doc! { "_id": original.owner.as_str() };
+        for (index, status) in [
+            SandboxStatus::Provisioning,
+            SandboxStatus::Active,
+            SandboxStatus::Pausing,
+            SandboxStatus::Paused,
+            SandboxStatus::Reviving,
+            SandboxStatus::Rotating,
+            SandboxStatus::Failed,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut parent = original.clone();
+            parent.id = SandboxId(format!("sbx_retire_{}", status.as_str()));
+            parent.name = format!("retire-{}", status.as_str());
+            store.create_sandbox(parent.clone()).await.unwrap();
+            let predecessor = ActiveOpLease::successor(
+                None,
+                format!("predecessor-{}", status.as_str()),
+                match status {
+                    SandboxStatus::Pausing => MajorOpKind::PauseSandbox,
+                    SandboxStatus::Reviving => MajorOpKind::ReviveSandbox,
+                    SandboxStatus::Rotating => MajorOpKind::UpdateSandboxImage,
+                    _ => MajorOpKind::ProvisionSandbox,
+                },
+                MEMBER.into(),
+                NOW - 100,
+            )
+            .unwrap();
+            let filter = doc! { "_id": parent.id.as_str() };
+            parents
+                .update_one(
+                    filter.clone(),
+                    doc! { "$set": {
+                        "status": status.as_str(),
+                        "record.status": status.as_str(),
+                        "op_lease": mongodb::bson::serialize_to_document(&predecessor).unwrap(),
+                    }},
+                )
+                .await
+                .unwrap();
+            let request = RetireRequest {
+                sandbox_id: &parent.id,
+                owner: &parent.owner,
+                op_id: "test-owner-retire",
+                member: MEMBER,
+                now_ms: NOW,
+            };
+            let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap()
+            else {
+                panic!("expected fresh seal for {status:?}");
+            };
+            assert_eq!(receipt.op_fence, predecessor.op_fence + 1);
+            let sealed = parents.find_one(filter.clone()).await.unwrap().unwrap();
+            assert!(sealed.get_bool("owner_slot_released").unwrap());
+            assert!(!sealed.get_bool("work_pending").unwrap());
+            let quota_after = admissions.find_one(owner.clone()).await.unwrap().unwrap();
+            assert_eq!(
+                quota_after.get_i64("fence").unwrap(),
+                i64::try_from(index).unwrap() + 1
+            );
+            let keys =
+                DeterministicKeyTree::new(parent.id.as_str(), request.op_id, receipt.op_fence);
+            let proofs = sealed.get_array("retirement_no_effect_proofs").unwrap();
+            assert_eq!(proofs.len(), 3);
+            for kind in [
+                CompensationDebtKind::CredentialRevoke,
+                CompensationDebtKind::ChannelUnbind,
+                CompensationDebtKind::HomeStorageRelease,
+            ] {
+                let expected =
+                    keys.compensation_effect_key(kind, "no_effect", parent.owner.as_str());
+                assert!(proofs.iter().any(|proof| {
+                    let row = proof.as_document().unwrap();
+                    row.get_str("kind").ok() == Some(kind.as_str())
+                        && row.get_str("evidence_id").ok() == Some(expected.as_str())
+                        && row.get_str("owner_id").ok() == Some(parent.owner.as_str())
+                        && row.get_str("sandbox_id").ok() == Some(parent.id.as_str())
+                        && row.get_str("op_id").ok() == Some(request.op_id)
+                        && row.get_i64("origin_fence").ok()
+                            == Some(i64::try_from(receipt.op_fence).unwrap())
+                }));
+            }
+            assert_eq!(
+                store.seal_retirement(&request).await.unwrap(),
+                RetirementOutcome::Replayed(receipt)
+            );
+            assert_eq!(parents.find_one(filter).await.unwrap().unwrap(), sealed);
+            assert_eq!(
+                admissions.find_one(owner.clone()).await.unwrap().unwrap(),
+                quota_after
+            );
+        }
+        database.drop().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn retired_and_erasure_require_settled_debts_and_physical_finality() {
+        use crate::sandbox::native_retire::{RetireTarget, RetirementPublication};
+        let (database, store) = mongo().await;
+        let fixture = Fixture::new().await;
+        let parent = fixture.harness.create().await;
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let request = RetireRequest {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: "test-finality",
+            member: MEMBER,
+            now_ms: NOW,
+        };
+        let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap()
+        else {
+            panic!("expected fresh retirement");
+        };
+        let target = RetireTarget {
+            sandbox_id: &parent.id,
+            owner: &parent.owner,
+            op_id: &receipt.op_id,
+            write_fence: receipt.op_fence,
+        };
+        assert!(!store.check_retirement_removal(&target, None).await.unwrap());
+        let parents = database.collection::<Document>("sandboxes");
+        let filter = doc! { "_id": parent.id.as_str() };
+        let row = parents.find_one(filter.clone()).await.unwrap().unwrap();
+        let proofs = row
+            .get_array("retirement_no_effect_proofs")
+            .unwrap()
+            .clone();
+        let unrelated = proofs
+            .iter()
+            .filter(|proof| {
+                proof.as_document().unwrap().get_str("kind").unwrap() != "home_storage_release"
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": {
+                    "retirement_no_effect_proofs": unrelated
+                }},
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .publish_retirement(&target, NOW, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            RetirementPublication::Pending,
         );
-        assert!(
-            !fixture
-                .backend
-                .calls
-                .snapshot()
-                .contains(&"delete-retained".into()),
-            "{changed}"
+        let row = parents.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "retiring");
+        assert!(!store.check_retirement_removal(&target, None).await.unwrap());
+        assert!(row
+            .get("purge_after")
+            .is_none_or(|value| *value == mongodb::bson::Bson::Null));
+        let mut mismatched = proofs.clone();
+        let home_proof = mismatched
+            .iter_mut()
+            .find_map(|value| match value {
+                mongodb::bson::Bson::Document(proof)
+                    if proof.get_str("kind").unwrap() == "home_storage_release" =>
+                {
+                    Some(proof)
+                }
+                _ => None,
+            })
+            .unwrap();
+        home_proof.insert("origin_fence", i64::try_from(receipt.op_fence).unwrap() + 1);
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": { "retirement_no_effect_proofs": mismatched } },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .publish_retirement(&target, NOW, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            RetirementPublication::Pending,
+        );
+        parents
+            .update_one(
+                filter.clone(),
+                doc! { "$set": {
+                    "retirement_no_effect_proofs": proofs
+                }},
+            )
+            .await
+            .unwrap();
+        let accepted = store
+            .publish_retirement(&target, NOW, Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert!(matches!(accepted, RetirementPublication::Retired { .. }));
+        let row = parents.find_one(filter.clone()).await.unwrap().unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "retired");
+        assert!(store.check_retirement_removal(&target, None).await.unwrap());
+        assert!(!store
+            .check_retirement_removal(&target, Some("1970-01-01T00:00:00Z"))
+            .await
+            .unwrap());
+        assert!(store
+            .check_retirement_removal(&target, Some(row.get_str("purge_after").unwrap()))
+            .await
+            .unwrap());
+        assert_eq!(
+            store
+                .seal_retirement(&RetireRequest {
+                    now_ms: NOW + 50_000,
+                    ..request
+                })
+                .await
+                .unwrap(),
+            RetirementOutcome::Retired {
+                receipt,
+                purge_after: row.get_str("purge_after").unwrap().into(),
+            }
         );
         assert_eq!(
-            pending.work.step,
-            if changed == "credential" {
-                // The fixture stopper completes immediately on the graceful path.
-                SandboxWorkStep::RevokeRetirementCredentials
-            } else {
-                SandboxWorkStep::StopAgents
-            },
-            "{changed}"
+            store
+                .publish_retirement(&target, NOW + 50_000, Duration::from_secs(60))
+                .await
+                .unwrap(),
+            accepted
         );
+        assert_eq!(parents.find_one(filter).await.unwrap().unwrap(), row);
+        database.drop().await.unwrap();
     }
 }

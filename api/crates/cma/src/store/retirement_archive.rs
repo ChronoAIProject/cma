@@ -7,7 +7,10 @@ use super::{
 };
 use crate::retirement_archive::{Request, Result, REFUSED};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
+use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     retirement_archive::{RetirementArchiveReceipt, RetirementArchiveRequirement},
     Sandbox, SandboxStatus,
 };
@@ -254,6 +257,7 @@ impl ArchiveStore {
         if current.contains_key("usage_capture_fence_v1") {
             return Err(REFUSED);
         }
+        let fence = retirement_fence(current)?;
         let revision = next.revision;
         next.revision = revision.checked_add(1).ok_or(REFUSED)?;
         next.updated_at = layer2_core::now_rfc3339();
@@ -270,9 +274,19 @@ impl ArchiveStore {
             signed(next.revision, "archive revision").map_err(|_| REFUSED)?,
         );
         fields.insert("updated_at", &next.updated_at);
-        let changed=self.parents().update_one(doc!{"_id":next.id.as_str(),"revision":signed(revision,"archive revision").map_err(|_|REFUSED)?},doc!{"$set":fields,"$inc":{"runtime_writer_claim_fence":1_i64}})
-            .session(&mut *session).await.map_err(|_|REFUSED)?;
-        if changed.matched_count != 1 {
+        // The caller read the original archive and revision in this same
+        // transaction. A concurrent replacement also conflicts on this row.
+        let changed = guarded_update!(
+            &self.parents(),
+            session,
+            next.id.as_str(),
+            fence,
+            "retiring",
+            doc! { "$set": fields, "$inc": { "runtime_writer_claim_fence": 1_i64 } },
+        )
+        .await
+        .map_err(|_| REFUSED)?;
+        if changed != TransitionOutcome::Applied {
             return Err(REFUSED);
         }
         let sequence = u64::try_from(current.get_i64("last_seq").map_err(|_| REFUSED)?)
@@ -389,6 +403,20 @@ fn binary(bytes: &[u8]) -> Bson {
         subtype: mongodb::bson::spec::BinarySubtype::Generic,
         bytes: bytes.to_vec(),
     })
+}
+
+fn retirement_fence(row: &Document) -> Result<u64> {
+    let lease: ActiveOpLease =
+        mongodb::bson::deserialize_from_bson(row.get("op_lease").ok_or(REFUSED)?.clone())
+            .map_err(|_| REFUSED)?;
+    if lease.op_kind != MajorOpKind::RetireSandbox
+        || lease.phase != OpExecPhase::Executing
+        || lease.op_fence == 0
+        || row.get_bool("owner_slot_released").ok() != Some(true)
+    {
+        return Err(REFUSED);
+    }
+    Ok(lease.op_fence)
 }
 
 /// Old checkpoint tombstones retain only the content key. Resolve its existing
