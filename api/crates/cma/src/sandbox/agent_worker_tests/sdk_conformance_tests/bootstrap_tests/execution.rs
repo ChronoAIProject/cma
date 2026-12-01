@@ -33,6 +33,7 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
     );
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
+    assert!(ready.failure.is_none());
     let opens = h.backend.open_agent_complete_observations();
     assert_eq!(opens.len(), 1);
     assert_eq!(opens[0].request.request.rt_op_id, proof.effect_key);
@@ -51,7 +52,7 @@ async fn bootstrap_wait_observes_real_readiness_then_startup_effects_run_once() 
         .await
         .unwrap()
         .iter()
-        .any(|entry| matches!(entry.kind, AgentLogKind::WorkStepFailed { .. })));
+        .any(|entry| entry.kind.initial_preparation_failure().is_some()));
 }
 
 #[tokio::test(start_paused = true)]

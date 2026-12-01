@@ -41,7 +41,6 @@ struct Trace {
     expire_recovery_publication: Mutex<Option<SystemTime>>,
     repair_after_abort: Mutex<Option<AgentId>>,
     intervention: Mutex<Option<Intervention>>,
-    replace_before_failure: Mutex<Option<AgentId>>,
     open_fault: Arc<OpenFault>,
     pending_fault: Mutex<Option<(AgentId, Fault)>>,
     prepared: Mutex<Option<Agent>>,
@@ -92,33 +91,6 @@ impl Fixture {
                             .duration_since(SystemTime::now())
                             .expect("the recovery read must start with the original lease live");
                         std::thread::sleep(remaining + Duration::from_millis(100));
-                    }
-                }
-                if event.command.get_str("find").ok() == Some("worktrees") {
-                    let replacement = callback.replace_before_failure.lock().unwrap().clone();
-                    if let Some(agent) = replacement {
-                        tokio::task::block_in_place(|| {
-                            tokio::runtime::Handle::current().block_on(async {
-                                let sent = !callback.open_fault.sends(&agent).is_empty();
-                                if sent
-                                    && callback
-                                        .replace_before_failure
-                                        .lock()
-                                        .unwrap()
-                                        .take()
-                                        .is_some()
-                                {
-                                    intervene(
-                                        &observer,
-                                        Intervention {
-                                            agent,
-                                            write: InterveningWrite::Runtime,
-                                        },
-                                    )
-                                    .await;
-                                }
-                            });
-                        });
                     }
                 }
                 if event.command.get_bool("startTransaction").ok() == Some(true) {

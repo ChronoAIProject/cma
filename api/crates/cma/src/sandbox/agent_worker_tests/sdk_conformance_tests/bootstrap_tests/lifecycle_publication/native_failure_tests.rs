@@ -1,4 +1,7 @@
 use super::*;
+use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::hosted::{
     HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
     InMemoryHostedBackend,
@@ -11,6 +14,14 @@ use layer3_adapter::{AdapterError, RuntimeObservation};
 pub(super) struct OpenFault {
     next: Mutex<Option<(AgentId, bool)>>,
     requests: Mutex<Vec<(RuntimeHandle, AgentId)>>,
+    replace_runtime: Mutex<Option<RuntimeReplacement>>,
+    original_claim: Mutex<Option<ActiveOpLease>>,
+}
+
+struct RuntimeReplacement {
+    agent: AgentId,
+    database: mongodb::Database,
+    store: Arc<MongoSandboxStore>,
 }
 
 impl OpenFault {
@@ -79,6 +90,47 @@ impl HostedBackend for FaultBackend {
                 .lock()
                 .unwrap()
                 .take_if(|(target, _)| *target == agent);
+            let replacement = self
+                .1
+                .replace_runtime
+                .lock()
+                .unwrap()
+                .take_if(|replacement| replacement.agent == agent);
+            if let Some(replacement) = replacement {
+                let row = replacement
+                    .database
+                    .collection::<Document>("agents")
+                    .find_one(doc! {"_id": agent.as_str()})
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    row.get_document("startup_open_payload").unwrap(),
+                    &mongodb::bson::serialize_to_document(&open.request).unwrap()
+                );
+                let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+                    row.get_document("op_lease").unwrap().clone(),
+                )
+                .unwrap();
+                assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+                assert_eq!(lease.op_fence, open.authority_fence);
+                assert_eq!(
+                    open.request.rt_op_id,
+                    lease
+                        .effect_keys(agent.as_str())
+                        .supervisor_operation_key("open_agent_complete")
+                        .as_str()
+                );
+                *self.1.original_claim.lock().unwrap() = Some(lease);
+                intervene(
+                    &replacement.store,
+                    Intervention {
+                        agent: agent.clone(),
+                        write: InterveningWrite::Runtime,
+                    },
+                )
+                .await;
+            }
             match fault {
                 Some((_, true)) => self
                     .0
@@ -118,71 +170,72 @@ impl HostedBackend for FaultBackend {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
 async fn native_failure_refuses_replacement_before_first_publication() {
     for response_lost in [false, true] {
-        let mut fixture = Fixture::new().await;
-        fixture.install_open_fault();
-        let h = &fixture.bootstrap.harness;
-        let waiting = fixture.bootstrap.admit(None).await;
-        fixture.bootstrap.ready().await;
-        assert!(h
-            .worker
-            .run_one(&waiting.id, SystemTime::now())
-            .await
-            .unwrap());
-        let (claimed, now) = fixture.claim(&waiting.id).await;
-        assert_eq!(claimed.work.step, AgentWorkStep::AddWorktree);
+        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+            .expect("a disposable replica set is required");
+        let client = Client::with_uri_str(&uri).await.unwrap();
+        let trace = Arc::new(OpenFault::default());
+        let backend_trace = trace.clone();
+        let fixture = ScopedDeleteFixture::with_client(
+            client,
+            Some(Box::new(move |backend| {
+                Arc::new(FaultBackend(backend, backend_trace))
+            })),
+        )
+        .await;
+        let h = &fixture.harness;
+        let admitted = h.admit("startup-replacement", Vec::new()).await;
+        let candidate = fixture.candidate(&admitted.id).await;
         let original_runtime = h
             .store
-            .get_sandbox(&claimed.sandbox_id)
+            .get_sandbox(&admitted.sandbox_id)
             .await
             .unwrap()
             .unwrap()
             .runtime
             .unwrap();
-        fixture.trace.open_fault.inject(&claimed.id, response_lost);
-        *fixture.trace.replace_before_failure.lock().unwrap() = Some(claimed.id.clone());
-        *fixture.trace.pending_fault.lock().unwrap() =
-            Some((claimed.id.clone(), Fault::KnownAbort));
+        trace.inject(&admitted.id, response_lost);
+        *trace.replace_runtime.lock().unwrap() = Some(RuntimeReplacement {
+            agent: admitted.id.clone(),
+            database: fixture.database.clone(),
+            store: h.store.clone(),
+        });
 
-        let result = h
-            .worker
-            .execute_claimed_for_test(claimed.clone(), now)
-            .await;
-        fixture.disable().await;
-        let current = h.stored(&claimed.id).await;
-        let prepared = fixture.trace.prepared.lock().unwrap().take().unwrap();
+        let outcome = fixture.try_run(&candidate).await;
+        let current = h.stored(&admitted.id).await;
+        let row = fixture.row(&admitted.id).await;
+        let original_claim = trace.original_claim.lock().unwrap().take().unwrap();
+        let retained_claim = fixture.lease(&admitted.id).await;
         let replacement = h
             .store
-            .get_sandbox(&claimed.sandbox_id)
+            .get_sandbox(&admitted.sandbox_id)
             .await
             .unwrap()
             .unwrap()
             .runtime
             .unwrap();
-        let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-        let sends = fixture.trace.open_fault.sends(&claimed.id);
-        fixture.cleanup().await;
+        let logs = h.store.agent_log(&admitted.id, 0, 100).await.unwrap();
+        let sends = trace.sends(&admitted.id);
+        fixture.database.drop().await.unwrap();
 
-        assert!(fixture
-            .trace
-            .replace_before_failure
-            .lock()
-            .unwrap()
-            .is_none());
+        assert!(matches!(outcome, Ok(ScheduleOutcome::Idle)));
         assert_ne!(replacement, original_runtime);
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].as_str(), original_runtime.runtime_id);
-        assert_eq!(result, Err(SandboxStoreError::Conflict));
+        assert_eq!(retained_claim.op_id, original_claim.op_id);
+        assert_eq!(retained_claim.op_fence, original_claim.op_fence);
+        assert_eq!(current.status, AgentStatus::Starting);
+        assert!(current.failure.is_none());
+        assert!(row.get_document("startup_failure_receipt").is_err());
+        let open = row.get_document("startup_open_payload").unwrap();
         assert_eq!(
-            current, prepared,
-            "the original native intent must remain pending"
+            open.get_str("rt_op_id").unwrap(),
+            original_claim
+                .effect_keys(admitted.id.as_str())
+                .supervisor_operation_key("open_agent_complete")
+                .as_str()
         );
-        assert!(!logs.iter().any(|item| matches!(
-            item.kind,
-            AgentLogKind::WorkStepFailed {
-                step: AgentWorkStep::AddWorktree,
-                ..
-            }
-        )));
-        assert!(fixture.trace.bodies.load(Ordering::SeqCst) <= 1);
+        assert!(!logs
+            .iter()
+            .any(|item| item.kind.initial_preparation_failure().is_some()));
     }
 }

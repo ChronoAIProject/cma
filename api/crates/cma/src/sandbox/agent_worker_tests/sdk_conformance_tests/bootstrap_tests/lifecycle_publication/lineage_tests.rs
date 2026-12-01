@@ -102,9 +102,15 @@ async fn rejected_lineage_is_fenced_on_every_publication_attempt() {
             .unwrap()
             .unwrap();
         let logs = h.store.agent_log(&claimed.id, 0, 100).await.unwrap();
-        let failures = logs.iter().filter(|entry| matches!(&entry.kind,
-            AgentLogKind::WorkStepFailed { failure, .. } if failure.class == "agent_lineage_invalid"
-        )).count();
+        let failures = logs
+            .iter()
+            .filter(|entry| {
+                entry
+                    .kind
+                    .initial_preparation_failure()
+                    .is_some_and(|(_, failure)| failure.class == "agent_lineage_invalid")
+            })
+            .count();
         assert_eq!(h.backend.requests().await.len(), requests);
         fixture.cleanup().await;
 
