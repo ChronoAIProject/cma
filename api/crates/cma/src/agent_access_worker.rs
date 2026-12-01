@@ -96,9 +96,17 @@ impl AgentAccessWorker {
         if *shutdown.borrow() {
             return Ok(());
         }
-        let Some(mut record) = self.claim(shutdown).await? else {
+        let Some(record) = self.claim(shutdown).await? else {
             return Ok(());
         };
+        self.process_claim(record, shutdown).await
+    }
+
+    async fn process_claim_until(
+        &self,
+        mut record: AgentAccessRecord,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<(), AgentAccessError> {
         let lease = record.lease.clone().ok_or(AgentAccessError::Conflict)?;
         for _ in 0..12 {
             // Leave the durable phase and expiring token for the next worker.
@@ -208,6 +216,14 @@ impl AgentAccessWorker {
             self.store
                 .claim_access_request_until(&self.holder, Some(shutdown)),
         )
+    }
+
+    fn process_claim<'a>(
+        &'a self,
+        record: AgentAccessRecord,
+        shutdown: &'a watch::Receiver<bool>,
+    ) -> BoxFuture<'a, Result<(), AgentAccessError>> {
+        Box::pin(self.process_claim_until(record, shutdown))
     }
 
     fn phase<'a>(
