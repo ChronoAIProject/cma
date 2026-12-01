@@ -64,7 +64,7 @@ async fn retirement_seal_fences_both_children_and_wakes_only_after_commit() {
     let wakes = Arc::new(AtomicU64::new(0));
     let observed = wakes.clone();
     gate.arm();
-    let task = tokio::spawn(async move {
+    let seal = async move {
         let request = RetireRequest {
             sandbox_id: &id,
             owner: &owner,
@@ -79,17 +79,21 @@ async fn retirement_seal_fences_both_children_and_wakes_only_after_commit() {
                 observed.fetch_add(1, Ordering::SeqCst);
             })
             .await
-    });
+    };
+    let observe_before_commit = async {
+        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+            .await
+            .unwrap();
+        let premature = wakes.load(Ordering::SeqCst);
+        let parent_before_commit = store.get_sandbox(&saved.id).await.unwrap();
+        let children_before_commit = children(&store, &agents, &trees).await;
+        gate.release();
+        (premature, parent_before_commit, children_before_commit)
+    };
+    let (result, (premature, parent_before_commit, children_before_commit)) =
+        tokio::join!(seal, observe_before_commit);
 
-    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
-        .await
-        .unwrap();
-    let premature = wakes.load(Ordering::SeqCst);
-    let parent_before_commit = store.get_sandbox(&saved.id).await.unwrap();
-    let children_before_commit = children(&store, &agents, &trees).await;
-    gate.release();
-
-    let RetirementOutcome::Sealed(receipt) = task.await.unwrap().unwrap() else {
+    let RetirementOutcome::Sealed(receipt) = result.unwrap() else {
         panic!("expected one new retirement seal");
     };
     assert_eq!(premature, 0);
