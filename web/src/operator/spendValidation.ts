@@ -7,6 +7,37 @@ import {
 } from './spendBudget';
 
 export type SpendErrors = Record<string, string>;
+type SpendEdit = string | { list: 'owners' | 'request_models'; removedIndex: number };
+export type ChangeSpendBudget = (budget: SpendBudget, edit?: SpendEdit) => void;
+
+export function updateSpendErrors(
+  visible: SpendErrors,
+  before: SpendBudget | undefined,
+  after: SpendBudget,
+  edit?: SpendEdit,
+): SpendErrors {
+  const errors = validateSpendBudget(after);
+  const editedField = typeof edit === 'string' ? edit : undefined;
+  const previous = before && editedField ? validateSpendBudget(before) : undefined;
+  return Object.fromEntries(
+    Object.entries(errors).filter(([path, message]) => {
+      if (typeof edit === 'object') {
+        const [list, index, ...field] = path.split('.');
+        if (list === edit.list && index !== undefined && Number(index) >= edit.removedIndex) {
+          return Object.hasOwn(visible, [list, Number(index) + 1, ...field].join('.'));
+        }
+      }
+      // Keep untouched blank fields quiet until submission. An edit can also
+      // invalidate a related field, such as the end of the platform period.
+      return (
+        Object.hasOwn(visible, path) ||
+        path === editedField ||
+        (previous !== undefined && previous[path] !== message)
+      );
+    }),
+  );
+}
+
 const safe = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value);
 
