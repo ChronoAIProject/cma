@@ -288,7 +288,7 @@ impl SandboxWorker {
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
-        managed: &crate::sandbox::credential::ManagedSandboxCredentials,
+        managed: Option<&crate::sandbox::credential::ManagedSandboxCredentials>,
         custody: &std::sync::Arc<crate::store::MongoSandboxCredentialStore>,
     ) -> std::result::Result<RetainedReviveBatch, PhaseBError> {
         use std::time::{Duration, SystemTime};
@@ -330,6 +330,7 @@ impl SandboxWorker {
             .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
             .ok_or(PhaseBError::Fatal)?;
         let (material, renewed_credential) = if let Some(generation) = inputs.credential_renewal {
+            let managed = managed.ok_or(PhaseBError::Fatal)?;
             let material = managed
                 .issue_for_revive(store, custody, sandbox, ctx, generation, now)
                 .await
