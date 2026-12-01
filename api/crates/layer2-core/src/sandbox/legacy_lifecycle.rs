@@ -7,76 +7,16 @@ use sha2::{Digest, Sha256};
 
 use crate::seconds_from_rfc3339;
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     Sandbox, SandboxCheckpointCapture, SandboxCheckpointHistory, SandboxModelError,
-    SandboxReviveCause, SandboxRevivePhase, SandboxRotationAccounting, SandboxRotationIdentity,
+    SandboxReviveCause, SandboxRotationAccounting, SandboxRotationIdentity,
     SandboxRuntimeProvisionReservation, SandboxStatus,
 };
 
 const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
 const MAX_PAUSED_NOTICE_BYTES: usize = 512;
 const MAX_RUNTIME_VERSION_BYTES: usize = 512;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxPausePhase {
-    CaptureAndPublishCheckpoint,
-    PauseAgents,
-    TeardownRuntime,
-    PublishPaused,
-    ResumeWriters,
-}
-
-impl SandboxPausePhase {
-    pub const fn first() -> Self {
-        Self::CaptureAndPublishCheckpoint
-    }
-
-    pub const fn next(self) -> Option<Self> {
-        match self {
-            Self::CaptureAndPublishCheckpoint => Some(Self::PauseAgents),
-            Self::PauseAgents => Some(Self::TeardownRuntime),
-            Self::TeardownRuntime => Some(Self::PublishPaused),
-            Self::PublishPaused | Self::ResumeWriters => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxImageRotationPhase {
-    CaptureAndPublishCheckpoint,
-    PauseAgents,
-    TeardownRuntime,
-    CheckpointVerification,
-    RuntimeProvisioning,
-    CredentialDelivery,
-    HomeRestore,
-    ConversationReopen,
-    QueuedMessageDelivery,
-    PublishActive,
-}
-
-impl SandboxImageRotationPhase {
-    pub const fn first() -> Self {
-        Self::CaptureAndPublishCheckpoint
-    }
-
-    pub const fn next(self) -> Option<Self> {
-        match self {
-            Self::CaptureAndPublishCheckpoint => Some(Self::PauseAgents),
-            Self::PauseAgents => Some(Self::TeardownRuntime),
-            Self::TeardownRuntime => Some(Self::CheckpointVerification),
-            Self::CheckpointVerification => Some(Self::RuntimeProvisioning),
-            Self::RuntimeProvisioning => Some(Self::CredentialDelivery),
-            Self::CredentialDelivery => Some(Self::HomeRestore),
-            Self::HomeRestore => Some(Self::ConversationReopen),
-            Self::ConversationReopen => Some(Self::QueuedMessageDelivery),
-            Self::QueuedMessageDelivery => Some(Self::PublishActive),
-            Self::PublishActive => None,
-        }
-    }
-}
 
 /// Stable operation identity plus the token needed to release a held writer fence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,20 +50,17 @@ impl SandboxLifecycleAuthority {
 pub enum SandboxLifecycleOperation {
     Pause {
         authority: SandboxLifecycleAuthority,
-        phase: SandboxPausePhase,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint_epoch: Option<u64>,
     },
     Revive {
         authority: SandboxLifecycleAuthority,
-        phase: SandboxRevivePhase,
         cause: SandboxReviveCause,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint_epoch: Option<u64>,
     },
     ImageRotation {
         authority: SandboxLifecycleAuthority,
-        phase: SandboxImageRotationPhase,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         checkpoint_epoch: Option<u64>,
         target_runtime_version: String,
@@ -280,6 +217,20 @@ impl Default for SandboxLifecycleState {
 
 impl SandboxLifecycleState {
     pub fn validate(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
+        let numbered = sandbox.in_flight_operation().filter(|lease| {
+            matches!(
+                lease.op_kind,
+                MajorOpKind::PauseSandbox
+                    | MajorOpKind::ReviveSandbox
+                    | MajorOpKind::UpdateSandboxImage
+            )
+        });
+        if matches!(
+            sandbox.status,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
+        ) {
+            self.validate_numbered_operation(sandbox, numbered.ok_or_else(invalid_lifecycle)?)?;
+        }
         sandbox.validate_home_restore()?;
         sandbox.validate_retirement_archive()?;
         sandbox.validate_runtime_image_origin()?;
@@ -292,6 +243,7 @@ impl SandboxLifecycleState {
             recovery.validate_for(sandbox)?;
         }
         if self.unpublished_recovery_attempted
+            && !numbered.is_some_and(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
             && !matches!(
                 self.operation,
                 Some(SandboxLifecycleOperation::ImageRotation { .. })
@@ -322,10 +274,14 @@ impl SandboxLifecycleState {
                         | SandboxLifecycleOperation::Revive { .. }
                         | SandboxLifecycleOperation::ImageRotation { .. }
                 )
-            ) || (sandbox.status == SandboxStatus::Paused
-                && self.operation.is_none());
+            ) || numbered.is_some()
+                || (sandbox.status == SandboxStatus::Paused && self.operation.is_none());
+            let interrupted_pause = numbered.is_some_and(|lease| {
+                lease.op_kind == MajorOpKind::ReviveSandbox && self.interruption.is_some()
+            });
             if !operation_allows_home
                 || (recovery.resume_pause.is_some()
+                    && !interrupted_pause
                     && !matches!(
                         self.operation,
                         Some(
@@ -376,16 +332,8 @@ impl SandboxLifecycleState {
         {
             return Err(invalid_lifecycle());
         }
-        match &self.operation {
-            Some(operation) => self.validate_operation(sandbox, operation)?,
-            None if matches!(
-                sandbox.status,
-                SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
-            ) =>
-            {
-                return Err(invalid_lifecycle());
-            }
-            None => {}
+        if let Some(operation) = &self.operation {
+            self.validate_operation(sandbox, operation)?;
         }
         if sandbox.status == SandboxStatus::Paused
             && self.checkpoints.latest.is_none()
@@ -396,70 +344,29 @@ impl SandboxLifecycleState {
         Ok(())
     }
 
-    pub(crate) fn start_pause(
-        &mut self,
-        sandbox_id: &crate::SandboxId,
-        requested_at: String,
-        notice: Option<String>,
+    fn validate_numbered_operation(
+        &self,
+        sandbox: &Sandbox,
+        lease: &ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if paused_notice_is_invalid(notice.as_deref()) {
+        if lease.op_id.trim().is_empty()
+            || lease.op_id.len() > MAX_LIFECYCLE_OPERATION_ID_BYTES
+            || lease.op_id.chars().any(char::is_control)
+            || lease.owner_member.trim().is_empty()
+            || !(1..=lease.op_fence).contains(&lease.originating_fence())
+            || lease.deadline_at_ms <= 0
+            || lease.lease_until_ms <= 0
+            || self
+                .home
+                .as_ref()
+                .is_none_or(|home| home.released || home.attachment().is_none())
+            || (matches!(
+                sandbox.status,
+                SandboxStatus::Pausing | SandboxStatus::Reviving
+            ) && self.home_recovery.is_none())
+        {
             return Err(invalid_lifecycle());
         }
-        let authority = self.allocate_authority(sandbox_id, requested_at, true)?;
-        // The retained home remains authoritative across runtime suspension or replacement.
-        self.home_recovery = self.select_home_recovery()?;
-        self.operation = Some(SandboxLifecycleOperation::Pause {
-            authority,
-            phase: SandboxPausePhase::first(),
-            checkpoint_epoch: None,
-        });
-        self.paused_notice = notice;
-        Ok(())
-    }
-
-    pub(crate) fn start_revive(
-        &mut self,
-        sandbox_id: &crate::SandboxId,
-        requested_at: String,
-        cause: SandboxReviveCause,
-    ) -> Result<(), SandboxModelError> {
-        let home_recovery = self.select_home_recovery()?;
-        let checkpoint_epoch = self
-            .checkpoints
-            .latest
-            .as_ref()
-            .map(|checkpoint| checkpoint.epoch);
-        if home_recovery.is_none() && checkpoint_epoch.is_none() {
-            return Err(invalid_lifecycle());
-        }
-        let authority = self.allocate_authority(sandbox_id, requested_at, false)?;
-        self.home_recovery = home_recovery;
-        self.operation = Some(SandboxLifecycleOperation::Revive {
-            authority,
-            phase: SandboxRevivePhase::first(),
-            cause,
-            checkpoint_epoch,
-        });
-        Ok(())
-    }
-
-    pub(crate) fn start_image_rotation(
-        &mut self,
-        sandbox_id: &crate::SandboxId,
-        requested_at: String,
-        target_runtime_version: String,
-        identity: SandboxRotationIdentity,
-    ) -> Result<(), SandboxModelError> {
-        let home_recovery = self.select_home_recovery()?;
-        let authority = self.allocate_authority(sandbox_id, requested_at, true)?;
-        self.home_recovery = home_recovery;
-        self.operation = Some(SandboxLifecycleOperation::ImageRotation {
-            authority,
-            phase: SandboxImageRotationPhase::first(),
-            checkpoint_epoch: None,
-            target_runtime_version,
-            identity,
-        });
         Ok(())
     }
 

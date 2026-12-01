@@ -3,11 +3,11 @@ use queue_delivery::{latest_delivery_is_durable, validate_queue_prune};
 
 use std::collections::BTreeSet;
 
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::queued_message::queued_message_origin;
 use crate::sandbox::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord,
-    AgentStatus, QueuedMessageState, Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation,
-    SandboxPausePhase, SandboxRevivePhase, SandboxStatus,
+    AgentStatus, QueuedMessageState, Sandbox, SandboxStatus,
 };
 
 use super::lifecycle_event_validation::validate_lifecycle_events;
@@ -43,7 +43,7 @@ pub(super) fn validate_lifecycle_agent_phase(
             ));
         }
     }
-    let phase = agent_phase(current, &mutation.sandbox, mutation.agents.is_empty());
+    let phase = agent_phase(current, &mutation.sandbox);
     match phase {
         AgentPhase::Pause => {
             if mutation.agent_scope != SandboxLifecycleAgentScope::AllLive {
@@ -91,7 +91,7 @@ pub(super) fn validate_lifecycle_agent_phase(
             .ok_or(SandboxStoreError::NotFound)?;
         match phase {
             AgentPhase::Pause => validate_pause(stored, change)?,
-            AgentPhase::Reopen => validate_reopen(current, stored, change)?,
+            AgentPhase::Reopen => validate_reopen(&mutation.sandbox, stored, change)?,
             AgentPhase::QueueProgress => {
                 validate_queue_progress(stored, change, &mutation.appended_at)?
             }
@@ -105,65 +105,24 @@ pub(super) fn validate_lifecycle_agent_phase(
     validate_lifecycle_events(current, mutation, phase)
 }
 
-fn agent_phase(current: &Sandbox, next: &Sandbox, no_agents: bool) -> AgentPhase {
-    if no_agents
-        && (next.status == SandboxStatus::Failed
-            || next
-                .runtime_update_request()
-                .is_some_and(|request| request.failure.is_some())
-            || next.work.attempts == current.work.attempts.saturating_add(1))
-    {
-        return AgentPhase::SandboxOnly;
-    }
-    match current.lifecycle.operation.as_ref() {
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::PauseAgents,
-            ..
-        })
-        | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::PauseAgents,
-            ..
-        }) => AgentPhase::Pause,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::ConversationReopen,
-            ..
-        })
-        | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::ConversationReopen,
-            ..
-        }) => AgentPhase::Reopen,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::QueuedMessageDelivery,
-            ..
-        })
-        | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::QueuedMessageDelivery,
-            ..
-        }) if current.lifecycle.operation == next.lifecycle.operation
-            && next.work.attempts == current.work.attempts.saturating_add(1)
-            && !no_agents =>
+fn agent_phase(current: &Sandbox, next: &Sandbox) -> AgentPhase {
+    match (current.status, next.status, next.in_flight_operation()) {
+        (SandboxStatus::Active, SandboxStatus::Pausing, Some(lease))
+            if lease.op_kind == MajorOpKind::PauseSandbox
+                && lease.phase == OpExecPhase::Executing =>
         {
-            AgentPhase::QueueRecovery
+            return AgentPhase::Pause;
         }
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::QueuedMessageDelivery,
-            ..
-        })
-        | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::QueuedMessageDelivery,
-            ..
-        }) if current.lifecycle.operation == next.lifecycle.operation && !no_agents => {
-            AgentPhase::QueueProgress
-        }
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::QueuedMessageDelivery,
-            ..
-        })
-        | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::QueuedMessageDelivery,
-            ..
-        }) if current.lifecycle.operation != next.lifecycle.operation => {
-            AgentPhase::QueueCompletion
+        _ => {}
+    }
+    match (next.status, current.in_flight_operation()) {
+        (SandboxStatus::Active, Some(lease))
+            if matches!(
+                lease.op_kind,
+                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+            ) && lease.phase == OpExecPhase::Executing =>
+        {
+            AgentPhase::Reopen
         }
         _ => AgentPhase::SandboxOnly,
     }
@@ -401,13 +360,10 @@ fn validate_final_publication_agents(
     sandbox: &Sandbox,
     agents: &[(Agent, u64)],
 ) -> Result<(), SandboxStoreError> {
-    if matches!(
-        sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Pause {
-            phase: SandboxPausePhase::ResumeWriters,
-            ..
-        })
-    ) {
+    let Some(lease) = sandbox.in_flight_operation() else {
+        return Ok(());
+    };
+    if lease.op_kind == MajorOpKind::PauseSandbox && lease.phase == OpExecPhase::FencingRollback {
         if agents
             .iter()
             .any(|(agent, _)| sandbox.restores_agent(agent) && agent.status == AgentStatus::Paused)
@@ -418,17 +374,10 @@ fn validate_final_publication_agents(
         }
         return Ok(());
     }
-    let publishing_active = matches!(
-        sandbox.lifecycle.operation,
-        Some(SandboxLifecycleOperation::Revive {
-            phase: SandboxRevivePhase::PublishActive,
-            ..
-        }) | Some(SandboxLifecycleOperation::ImageRotation {
-            phase: SandboxImageRotationPhase::PublishActive,
-            ..
-        })
-    );
-    if !publishing_active {
+    if !matches!(
+        lease.op_kind,
+        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+    ) {
         return Ok(());
     }
     let settled = agents
