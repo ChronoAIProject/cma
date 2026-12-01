@@ -6,6 +6,7 @@ mod runtime_status;
 mod stale_turn;
 mod v4;
 use conversation::conversation;
+pub(crate) use v4::startup_access_tool;
 
 use std::sync::Arc;
 

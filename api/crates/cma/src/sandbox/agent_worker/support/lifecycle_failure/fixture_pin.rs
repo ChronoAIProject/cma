@@ -26,11 +26,11 @@ impl AgentStartupWrites {
         };
         let authority = execution_authority().ok_or(SandboxStoreError::Conflict)?;
         let current = || authority.is_current();
-        match self
-            .scope(claim, &current)
+        let scoped = self.scope(claim, &current);
+        let confirmed = scoped
             .pin_open_payload(context, payload, &provenance)
-            .await?
-        {
+            .await?;
+        match confirmed {
             Confirmed::Applied(()) | Confirmed::Replayed(()) => Ok(()),
             Confirmed::StaleFence | Confirmed::Superseded => Err(SandboxStoreError::Conflict),
         }

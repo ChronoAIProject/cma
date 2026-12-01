@@ -248,6 +248,33 @@ pub(super) async fn assert_startup_ready_refusals(
         .is_none());
     assert_eq!(startup_pause_rows(store, claim).await, before);
 
+    for (collection, id, changed_parent) in [
+        (
+            &store.sandboxes,
+            claim.sandbox.id.as_str(),
+            doc! {"record.lifecycle.home.receipt.storage_reference": "changed-fixture-storage"},
+        ),
+        (
+            &store.workspaces,
+            claim.workspace.id.as_str(),
+            doc! {"record.name": "changed-directory", "name": "changed-directory"},
+        ),
+    ] {
+        let key = doc! {"_id": id};
+        let original = collection.find_one(key.clone()).await.unwrap().unwrap();
+        collection
+            .update_one(key.clone(), doc! {"$set": changed_parent})
+            .await
+            .unwrap();
+        assert!(store.startup_custody(claim, None).await.unwrap().is_none());
+        assert_eq!(
+            store.publish_startup_ready(claim, proof, at).await.unwrap(),
+            Superseded
+        );
+        collection.replace_one(key, original).await.unwrap();
+    }
+    assert_eq!(startup_pause_rows(store, claim).await, before);
+
     let key = claim
         .first_command_hold
         .as_ref()
@@ -286,6 +313,45 @@ pub(super) async fn assert_startup_ready_refusals(
         .unwrap();
     assert!(renewed.lease_until_ms >= claim.lease.lease_until_ms);
     assert_eq!(renewed.originating_fence(), claim.lease.originating_fence());
+    assert_eq!(
+        store.startup_custody(claim, None).await.unwrap(),
+        Some(renewed.clone())
+    );
+    let renewed_again = store
+        .startup_custody(claim, Some(&renewed))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(renewed_again.lease_until_ms >= renewed.lease_until_ms);
+    assert_eq!(
+        store.startup_custody(claim, None).await.unwrap(),
+        Some(renewed_again.clone())
+    );
+
+    let mut elapsed = claim.clone();
+    elapsed.lease.deadline_at_ms = 1;
+    let key = doc! {"_id": claim.agent.id.as_str()};
+    store
+        .agents
+        .update_one(
+            key.clone(),
+            doc! {"$set": {"op_lease.deadline_at_ms": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .startup_custody(&elapsed, None)
+        .await
+        .unwrap()
+        .is_none());
+    store
+        .agents
+        .update_one(
+            key,
+            doc! {"$set": {"op_lease.deadline_at_ms": renewed_again.deadline_at_ms}},
+        )
+        .await
+        .unwrap();
 }
 
 pub(super) async fn assert_malformed_startup_release(

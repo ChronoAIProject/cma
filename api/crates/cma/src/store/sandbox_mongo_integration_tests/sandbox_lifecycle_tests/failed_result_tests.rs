@@ -1,4 +1,4 @@
-mod terminal_event_tests;
+pub(super) mod terminal_event_tests;
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ProviderObjectVersion, QuiescenceTarget, RollbackCause, TimeoutPersistence,

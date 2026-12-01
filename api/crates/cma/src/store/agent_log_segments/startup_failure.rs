@@ -26,11 +26,17 @@ use crate::store::sandbox_mongo::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::MongoSandboxStore;
 
+mod notice;
+pub(crate) use notice::startup_revision_filter;
+pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
 mod projection;
 mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 use projection::{unavailable, ApplyError, FailedProjection};
+#[cfg(test)]
+use reservation::binding;
+use reservation::matches_agent_record;
 
 const WITNESS: &str = "startup_failure_receipt";
 
@@ -58,12 +64,16 @@ struct Rollback<'a> {
 
 impl Rollback<'_> {
     fn matches_claim(&self) -> bool {
+        self.matches_claim_in_phase(OpExecPhase::FencingRollback)
+    }
+
+    fn matches_claim_in_phase(&self, phase: OpExecPhase) -> bool {
         let Self { claim, context, .. } = self;
         let Some(binding) = claim.sandbox.runtime.as_ref() else {
             return false;
         };
         let mut lease = claim.lease.clone();
-        lease.phase = OpExecPhase::FencingRollback;
+        lease.phase = phase;
         lease == context.lease
             && lease.op_kind == MajorOpKind::StartAgent
             && claim.agent.status == AgentStatus::Starting
@@ -86,6 +96,15 @@ impl Rollback<'_> {
     }
 
     fn live_filter(&self) -> Result<Document, ApplyError> {
+        let mut filter = self.lease_filter()?;
+        filter.insert(
+            "$and",
+            vec![doc! {"$or": startup_revision_filter(self.claim)?}],
+        );
+        Ok(filter)
+    }
+
+    fn lease_filter(&self) -> Result<Document, ApplyError> {
         let claim = self.claim;
         let lease = &self.context.lease;
         let mut stored = serialize_to_document(lease).map_err(invalid)?;
@@ -107,7 +126,6 @@ impl Rollback<'_> {
             "sandbox_id": claim.sandbox.id.as_str(),
             "workspace_id": claim.workspace.id.as_str(),
             "worktree_id": claim.worktree.id.as_str(),
-            "revision": signed(claim.agent.revision, "Agent revision").map_err(invalid)?,
             "op_lease.op_id": &lease.op_id,
             "op_lease.op_kind": "start_agent",
             "op_lease.op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
@@ -118,13 +136,6 @@ impl Rollback<'_> {
             "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
             "$expr": {"$and": clock},
         })
-    }
-
-    fn matches_agent_record(&self, current: &Agent) -> Result<bool, ApplyError> {
-        // The claim carries hydrated custody. The row's lease is checked
-        // separately, so compare the fields that belong to the Agent record.
-        Ok(record_bson(current).map_err(invalid)?
-            == record_bson(&self.claim.agent).map_err(invalid)?)
     }
 
     async fn pin_hierarchy(
@@ -240,11 +251,17 @@ impl Failure<'_> {
         }
         filter.insert("startup_purge_reservation", &reservation);
         let current = read_agent(&row)?;
-        if !self.rollback.matches_agent_record(&current)?
+        if !self
+            .rollback
+            .matches_claimed_agent(store, scope, &row, &current)
+            .await?
             || !self.rollback.pin_hierarchy(store, scope, &current).await?
         {
             return Ok(Confirmed::Superseded);
         }
+        self.rollback
+            .check_startup_command(store, scope, &row, &current)
+            .await?;
         let projection = FailedProjection::new(&current, &claim.worktree, self)?;
         let witness = projection.witness(self, &reservation)?;
 
