@@ -287,22 +287,8 @@ pub(crate) async fn inspect_prepared(
     }))
 }
 
-pub(crate) fn remove(home: &Path, workspace_id: &str, name: &str) -> Result<()> {
-    use crate::workspace_removal_paths::{inspect_location, Presence};
-    match inspect_location(home, workspace_id, name)? {
-        (Presence::Absent, _) => Ok(()),
-        (Presence::Successor, _) => Err(RuntimeError::rejected(
-            "workspace_incarnation_mismatch",
-            "workspace path belongs to a successor",
-        )),
-        (Presence::Original, Some(path)) => {
-            let target = verified_discard_checkout(home, &path, workspace_id, None)?;
-            trash::atomic_move_to_trash(home, &target, workspace_id).map(|_| ())
-        }
-        _ => Err(discard_unconfirmed(
-            "workspace removal has no verified path",
-        )),
-    }
+pub(crate) fn remove(home: &Path, request: &layer3_adapter::WorkspaceRemoveRequest) -> Result<()> {
+    crate::workspace_removal_paths::isolate_historical_workspace(home, request)
 }
 
 pub(crate) async fn resolve_commit(

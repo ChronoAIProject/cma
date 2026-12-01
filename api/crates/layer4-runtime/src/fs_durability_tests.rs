@@ -155,3 +155,67 @@ fn directory_chain_rejects_a_symlink_or_regular_file_at_the_leaf() {
     std::os::unix::fs::symlink(&fixture.0, &leaf).unwrap();
     assert!(sync_directory_chain(&leaf, &mut sync_directory).is_err());
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn workspace_sweep_rechecks_lineage_after_interrupted_release() {
+    use std::fs;
+
+    use crate::supervisor::Supervisor;
+    use crate::workspace_removal_paths::trash_destination;
+    use crate::workspace_source::trash;
+    for scenario in ["valid", "new-id", "new-inode"] {
+        let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let live = home.join("workspace");
+        let lineage = ".git/info/cma-workspace-id";
+        fs::create_dir_all(live.join(".git/info")).unwrap();
+        fs::write(live.join(lineage), "original").unwrap();
+        let target = trash::OwnedPath::capture(&home, &live).unwrap();
+        let operation = "fixture";
+        trash::hold_in_trash(&home, &target, operation, "original").unwrap();
+        let root = home.join(".trash");
+        let relative = Path::new("workspace");
+        let held =
+            trash_destination(&root, relative, target.identity(), operation, None, true).unwrap();
+        let ready = trash_destination(
+            &root,
+            relative,
+            target.identity(),
+            operation,
+            Some("original"),
+            false,
+        )
+        .unwrap();
+        let changed = held.clone();
+        let saved = home.join("original-checkout");
+        Supervisor::set_workspace_discard_hook(&held, move || {
+            if scenario == "new-inode" {
+                fs::rename(&changed, saved).unwrap();
+                fs::create_dir_all(changed.join(".git/info")).unwrap();
+            }
+            if scenario != "valid" {
+                let workspace_id = if scenario == "new-id" {
+                    "successor"
+                } else {
+                    "original"
+                };
+                fs::write(changed.join(lineage), workspace_id).unwrap();
+            }
+        });
+        fail_rename_sync_for_test(&held, std::io::ErrorKind::Other);
+        assert!(trash::release_held_trash(&home, &target, operation, "original").is_err());
+        assert!(ready.is_dir());
+        let released = trash::release_held_trash(&home, &target, operation, "original");
+        let swept = trash::SweepCursor::default().sweep(&home, 1).unwrap();
+        if scenario == "valid" {
+            released.unwrap();
+            assert_eq!(swept, 1);
+            trash::release_held_trash(&home, &target, operation, "original").unwrap();
+        } else {
+            assert!(released.is_err());
+            assert_eq!(swept, 0);
+            assert!(ready.is_dir());
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+}

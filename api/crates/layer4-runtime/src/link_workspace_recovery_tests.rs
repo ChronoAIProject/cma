@@ -110,10 +110,6 @@ async fn workspace_prepare_recovery_over_http_preserves_original_and_fences_stal
         request.workspace.workspace_id
     );
     assert!(!checkout.exists());
-    assert_eq!(
-        std::fs::read(directory.join("intent.json")).unwrap(),
-        intent
-    );
     let replay: InitializeWorkspaceResponse = fixture
         .post(INITIALIZE_WORKSPACE_PATH, &current_request)
         .await
@@ -210,7 +206,13 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
             }
             "held" | "wrong-held" | "file-held" => {
                 let name = isolated.file_name().unwrap().to_str().unwrap();
-                let held = trash.join(format!(".{name}"));
+                let suffix = name
+                    .strip_prefix("workspace-")
+                    .unwrap()
+                    .split_once('-')
+                    .unwrap()
+                    .1;
+                let held = trash.join(format!(".{suffix}"));
                 if window == "wrong-held" {
                     fs::rename(&isolated, &saved).unwrap();
                     fs::create_dir(&held).unwrap();
@@ -305,8 +307,6 @@ async fn workspace_discard_recovery_over_http_after_move_and_sweep() {
             fs::write(&marker, b"malformed").unwrap();
             assert_retryable_cleanup(&fixture, &current).await;
             fs::write(&marker, &discard).unwrap();
-        } else if window == "moved" {
-            fs::copy(directory.join("intent.json"), &marker).unwrap();
         }
         for _ in 0..2 {
             let response = fixture.post(INITIALIZE_WORKSPACE_PATH, &current).await;

@@ -10,8 +10,8 @@ use layer3_adapter::AgentSlot;
 
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_removal_paths::{
-    checked_directory, trash_destination, trash_identity_error as unsafe_path,
-    trash_io_error as io_error, trash_root, validate_tree,
+    checked_directory, sweep_workspace_identity, trash_destination,
+    trash_identity_error as unsafe_path, trash_io_error as io_error, trash_root, validate_tree,
 };
 use crate::{fs_durability, paths};
 
@@ -20,12 +20,6 @@ pub(crate) struct OwnedPath {
     relative: PathBuf,
     device: u64,
     inode: u64,
-}
-
-#[derive(Debug)]
-pub(crate) struct TrashMove {
-    pub(crate) path: PathBuf,
-    pub(crate) elapsed: Duration,
 }
 
 /// The admitted inventory is immutable. Every owned slot must produce its
@@ -135,7 +129,7 @@ pub(crate) fn remove_workspace(
     {
         return Err(unsafe_path());
     }
-    crate::workspace_removal_intent::isolate_removed_workspace(home, request)
+    crate::workspace_removal_paths::isolate_removed_workspace(home, request)
         .map_err(|error| super::discard_unconfirmed(error.detail))?;
     Ok(RemoveWorkspaceReceipt {
         rt_op_id: request.rt_op_id.clone(),
@@ -143,41 +137,34 @@ pub(crate) fn remove_workspace(
     })
 }
 
-pub(crate) fn atomic_move_to_trash(
-    home: &Path,
-    target: &OwnedPath,
-    operation_id: &str,
-) -> Result<TrashMove> {
-    move_to_trash(home, target, operation_id, None)
-}
-
-pub(crate) fn hold_in_trash(
+pub(crate) fn has_legacy_trash_entry(
     home: &Path,
     target: &OwnedPath,
     operation: &str,
-    workspace_id: &str,
-) -> Result<()> {
-    move_to_trash(home, target, operation, Some(workspace_id)).map(|_| ())
-}
-
-pub(crate) fn has_trash_entry(
-    home: &Path,
-    target: &OwnedPath,
-    operation: &str,
-    held: bool,
     workspace_id: &str,
 ) -> Result<bool> {
     let root = trash_root(home)?;
-    let path = trash_destination(&root, &target.relative, target.identity(), operation, held)?;
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if target.matches_workspace(&path, &metadata, workspace_id) => Ok(true),
+    let path = trash_destination(
+        &root,
+        &target.relative,
+        target.identity(),
+        operation,
+        None,
+        false,
+    )?;
+    verified_entry(&path, target, workspace_id)
+}
+
+fn verified_entry(path: &Path, target: &OwnedPath, workspace_id: &str) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if target.matches_workspace(path, &metadata, workspace_id) => Ok(true),
         Ok(_) => Err(unsafe_path()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(io_error(error)),
     }
 }
 
-/// The caller has already persisted completion and can tolerate a prior sweep.
+/// Publish a reclaimable destination only after durable isolation.
 pub(crate) fn release_held_trash(
     home: &Path,
     target: &OwnedPath,
@@ -185,23 +172,34 @@ pub(crate) fn release_held_trash(
     workspace_id: &str,
 ) -> Result<()> {
     let root = trash_root(home)?;
-    let held = trash_destination(&root, &target.relative, target.identity(), operation, true)?;
-    if has_trash_entry(home, target, operation, true, workspace_id)? {
-        let ready =
-            trash_destination(&root, &target.relative, target.identity(), operation, false)?;
-        fs_durability::rename_noreplace(&held, &ready).map_err(io_error)?;
+    let path = |identity, held| {
+        trash_destination(
+            &root,
+            &target.relative,
+            target.identity(),
+            operation,
+            identity,
+            held,
+        )
+    };
+    let ready = path(Some(workspace_id), false)?;
+    for source in [path(None, true)?, path(None, false)?] {
+        if verified_entry(&source, target, workspace_id)? {
+            #[cfg(all(test, target_os = "linux"))]
+            crate::supervisor::Supervisor::run_workspace_discard_hook(&source);
+            fs_durability::rename_noreplace(&source, &ready).map_err(io_error)?;
+        }
     }
-    has_trash_entry(home, target, operation, false, workspace_id)?;
+    verified_entry(&ready, target, workspace_id)?;
     fs_durability::sync_directory(&root).map_err(io_error)
 }
 
-fn move_to_trash(
+pub(crate) fn hold_in_trash(
     home: &Path,
     target: &OwnedPath,
     operation_id: &str,
-    workspace_id: Option<&str>,
-) -> Result<TrashMove> {
-    let held = workspace_id.is_some();
+    workspace_id: &str,
+) -> Result<()> {
     let start = Instant::now();
     let root = trash_root(home)?;
     let source = home.join(&target.relative);
@@ -210,15 +208,12 @@ fn move_to_trash(
         &target.relative,
         target.identity(),
         operation_id,
-        held,
+        None,
+        true,
     )?;
-    let matches_workspace = |path: &Path, metadata: &fs::Metadata| match workspace_id {
-        Some(id) => target.matches_workspace(path, metadata, id),
-        None => target.matches(metadata),
-    };
     match fs::symlink_metadata(&destination) {
         Ok(metadata) => {
-            if !matches_workspace(&destination, &metadata) {
+            if !target.matches_workspace(&destination, &metadata, workspace_id) {
                 return Err(unsafe_path());
             }
             if fs::symlink_metadata(&source).is_ok_and(|metadata| target.matches(&metadata)) {
@@ -229,14 +224,14 @@ fn move_to_trash(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let actual = checked_directory(home, &target.relative)?;
-            if !matches_workspace(&source, &actual) {
+            if !target.matches_workspace(&source, &actual, workspace_id) {
                 return Err(unsafe_path());
             }
             #[cfg(all(test, target_os = "linux"))]
             crate::supervisor::Supervisor::run_workspace_discard_hook(&source);
             fs_durability::rename_noreplace(&source, &destination).map_err(io_error)?;
             let isolated = fs::symlink_metadata(&destination).map_err(io_error)?;
-            if !matches_workspace(&destination, &isolated) {
+            if !target.matches_workspace(&destination, &isolated, workspace_id) {
                 if target.matches(&isolated) {
                     fs_durability::rename_noreplace(&destination, &source).map_err(io_error)?;
                 }
@@ -254,10 +249,7 @@ fn move_to_trash(
         elapsed_ms = elapsed.as_millis(),
         "owned directory isolated for reclamation"
     );
-    Ok(TrashMove {
-        path: destination,
-        elapsed,
-    })
+    Ok(())
 }
 
 /// Keep the cursor between bounded passes so later entries can be reclaimed.
@@ -302,7 +294,6 @@ fn reclaim_entry(root: &Path, entry: fs::DirEntry) -> Result<()> {
     let device = number(fields.next()).ok_or_else(unsafe_path)?;
     let digest = fields.next().ok_or_else(unsafe_path)?;
     let operation = fields.next().ok_or_else(unsafe_path)?;
-    paths::safe_component(operation, "trash operation ID")?;
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(unsafe_path());
     }
@@ -317,6 +308,11 @@ fn reclaim_entry(root: &Path, entry: fs::DirEntry) -> Result<()> {
         return Err(unsafe_path());
     }
     validate_tree(&path, device, mount)?;
+    let operation = sweep_workspace_identity(operation, &path)?;
+    let current = fs::symlink_metadata(&path).map_err(io_error)?;
+    if !current.is_dir() || current.dev() != device || current.ino() != inode {
+        return Err(unsafe_path());
+    }
     fs_durability::remove_dir_all(&path).map_err(io_error)?;
     tracing::debug!(
         event = "trash_transition",
@@ -378,6 +374,8 @@ pub(crate) async fn run_sweeper(home: PathBuf, mut shutdown: tokio::sync::watch:
 mod tests {
     use super::*;
 
+    use crate::workspace_removal_paths::isolate_fixture;
+
     #[tokio::test]
     async fn v4_workspace_old_trash_sweep_preserves_recreated_namesake() {
         let home = std::env::temp_dir().join(format!("cma-trash-{}", uuid::Uuid::new_v4()));
@@ -398,21 +396,23 @@ mod tests {
         let receipt = remove_workspace(&home, &request).unwrap();
         assert_eq!(receipt.rt_op_id, op);
         assert_eq!(receipt.workspace_id, "original");
-        let moved = atomic_move_to_trash(&home, &target, &op).unwrap();
+        let moved = fs::read_dir(home.join(".trash"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
         assert!(!live.exists());
-        assert!(moved.path.exists());
-        assert!(moved.elapsed < Duration::from_secs(5));
+        assert!(moved.exists());
         fs::create_dir(&live).unwrap();
         fs::create_dir_all(live.join(".git/info")).unwrap();
         fs::write(live.join(".git/info/cma-workspace-id"), "successor").unwrap();
         fs::write(live.join("new"), b"new").unwrap();
         assert_eq!(remove_workspace(&home, &request).unwrap(), receipt);
-        assert_eq!(
-            atomic_move_to_trash(&home, &target, &op).unwrap().path,
-            moved.path
-        );
+        release_held_trash(&home, &target, &op, "original").unwrap();
+        assert!(moved.exists());
         assert_eq!(sweep_once(home.clone(), 1).await.unwrap(), 1);
-        assert!(!moved.path.exists());
+        assert!(!moved.exists());
         assert_eq!(fs::read(live.join("new")).unwrap(), b"new");
         assert_eq!(remove_workspace(&home, &request).unwrap(), receipt);
         assert_eq!(
@@ -428,14 +428,16 @@ mod tests {
         fs::create_dir(&home).unwrap();
         let live = home.join("workspace");
         fs::create_dir(&live).unwrap();
+        fs::create_dir_all(live.join(".git/info")).unwrap();
+        fs::write(live.join(".git/info/cma-workspace-id"), "original").unwrap();
         fs::write(live.join("original"), b"preserved").unwrap();
         let original = OwnedPath::capture(&home, &live).unwrap();
         let mut target = original.clone();
         target.inode = target.inode.wrapping_add(1);
-        assert!(atomic_move_to_trash(&home, &target, "operation").is_err());
+        assert!(hold_in_trash(&home, &target, "operation", "original").is_err());
         target = original;
         target.device = target.device.wrapping_add(1);
-        assert!(atomic_move_to_trash(&home, &target, "operation").is_err());
+        assert!(hold_in_trash(&home, &target, "operation", "original").is_err());
         std::os::unix::fs::symlink(&live, home.join("alias")).unwrap();
         assert!(OwnedPath::capture(&home, &home.join("alias")).is_err());
         assert!(live.is_dir());
@@ -450,13 +452,13 @@ mod tests {
         let live = home.join("resource");
         fs::create_dir(&live).unwrap();
         let target = OwnedPath::capture(&home, &live).unwrap();
-        let moved = atomic_move_to_trash(&home, &target, &"b".repeat(64)).unwrap();
+        let moved = isolate_fixture(&home, &live, &target, &"b".repeat(64));
         fs::create_dir(&live).unwrap();
         fs::write(live.join("successor"), b"retained").unwrap();
         let (shutdown, receiver) = tokio::sync::watch::channel(false);
         let worker = tokio::spawn(run_sweeper(home.clone(), receiver));
         tokio::time::timeout(Duration::from_secs(5), async {
-            while moved.path.exists() {
+            while moved.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -479,11 +481,7 @@ mod tests {
             let path = home.join(format!("resource-{index}"));
             fs::create_dir(&path).unwrap();
             let owned = OwnedPath::capture(&home, &path).unwrap();
-            moved.push(
-                atomic_move_to_trash(&home, &owned, &"c".repeat(64))
-                    .unwrap()
-                    .path,
-            );
+            moved.push(isolate_fixture(&home, &path, &owned, &"c".repeat(64)));
         }
         let mut cursor = SweepCursor::default();
         let mut total = 0;

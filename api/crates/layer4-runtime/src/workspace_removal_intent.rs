@@ -5,7 +5,7 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use layer3_adapter::{
-    wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage, RemoveWorkspacePayload},
+    wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage},
     WorkspaceRemoveRequest,
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,6 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::paths::path_is_directory;
-use crate::workspace_removal_paths::{inspect_live, sync_move_parents, Presence};
 use crate::workspace_source::staging::{ensure_directory, exists, Checkpoint};
 use crate::workspace_source::{
     discard_unconfirmed, read_staging_json, require_unpublished_workspace, staging_digest, trash,
@@ -104,79 +103,10 @@ fn save_discard(path: &Path, intent: &StagingIntent, checkout: DiscardCheckout) 
     save_cleanup(path, &record)
 }
 
-fn save_cleanup(path: &Path, record: &impl Serialize) -> Result<()> {
+pub(crate) fn save_cleanup(path: &Path, record: &impl Serialize) -> Result<()> {
     let bytes =
         serde_json::to_vec(record).map_err(|error| discard_unconfirmed(error.to_string()))?;
     crate::fs_durability::write_atomic(path, &bytes)
-        .map_err(|error| discard_unconfirmed(error.to_string()))
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RemovalIsolation {
-    rt_op_id: String,
-    workspace_id: String,
-    name: String,
-    identity: (u64, u64),
-    isolated: bool,
-}
-
-pub(crate) fn isolate_removed_workspace(
-    home: &Path,
-    request: &RemoveWorkspacePayload,
-) -> Result<()> {
-    let presence = inspect_live(home, &request.workspace_id, &request.name)?;
-    let control = home.join(".cma");
-    let records = control.join("workspace-removals");
-    let marker = records.join(format!("{}.json", request.rt_op_id));
-    let source = home.join(&request.name);
-    if presence == Presence::Original || exists(&control)? {
-        ensure_directory(home, &control)?;
-    }
-    let saved = if presence == Presence::Original || exists(&records)? {
-        ensure_directory(home, &records)?;
-        read_cleanup::<RemovalIsolation>(&marker)?
-    } else {
-        None
-    };
-    let mut saved = match saved {
-        Some(saved)
-            if saved.rt_op_id == request.rt_op_id
-                && saved.workspace_id == request.workspace_id
-                && saved.name == request.name =>
-        {
-            saved
-        }
-        Some(_) => {
-            return Err(discard_unconfirmed(
-                "removal isolation belongs to another workspace",
-            ))
-        }
-        None if presence == Presence::Original => {
-            let target = verified_discard_checkout(home, &source, &request.workspace_id, None)?;
-            let saved = RemovalIsolation {
-                rt_op_id: request.rt_op_id.clone(),
-                workspace_id: request.workspace_id.clone(),
-                name: request.name.clone(),
-                identity: target.identity(),
-                isolated: false,
-            };
-            save_cleanup(&marker, &saved)?;
-            saved
-        }
-        None => return sync_move_parents(home, home),
-    };
-    let target = trash::OwnedPath::expected(home, &source, saved.identity)?;
-    if !saved.isolated {
-        trash::hold_in_trash(home, &target, &request.rt_op_id, &request.workspace_id)?;
-        saved.isolated = true;
-        save_cleanup(&marker, &saved)?;
-    }
-    if inspect_live(home, &request.workspace_id, &request.name)? == Presence::Original {
-        return Err(discard_unconfirmed("workspace reappeared during removal"));
-    }
-    trash::release_held_trash(home, &target, &request.rt_op_id, &request.workspace_id)?;
-    crate::fs_durability::remove_file(&marker)
         .map_err(|error| discard_unconfirmed(error.to_string()))
 }
 
@@ -217,10 +147,11 @@ pub(crate) fn settle_discard(
             .ok_or_else(|| discard_unconfirmed("legacy discard has no checkout identity"))?;
         if source.is_none() {
             let target = trash::OwnedPath::expected(home, checkout, identity)?;
-            if !trash::has_trash_entry(home, &target, operation, false, workspace_id)? {
+            if !trash::has_legacy_trash_entry(home, &target, operation, workspace_id)? {
                 return Err(discard_unconfirmed("legacy isolation cannot be verified"));
             }
-            return save_discard(marker, intent, DiscardCheckout::Isolated { identity });
+            save_discard(marker, intent, DiscardCheckout::Isolated { identity })?;
+            return trash::release_held_trash(home, &target, operation, workspace_id);
         }
     }
     let Some(target) = source else {
@@ -306,11 +237,10 @@ fn verify_discard_evidence(
         }
         if let Some(identity) = identity {
             let target = trash::OwnedPath::expected(&config.home, &checkout, identity)?;
-            return trash::has_trash_entry(
+            return trash::has_legacy_trash_entry(
                 &config.home,
                 &target,
                 &payload.rt_op_id,
-                false,
                 &payload.workspace.workspace_id,
             );
         }

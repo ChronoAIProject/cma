@@ -1,10 +1,17 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
+use layer3_adapter::wire::v4::RemoveWorkspacePayload;
+use layer3_adapter::WorkspaceRemoveRequest;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::fs_durability;
+use crate::workspace_removal_intent::{read_cleanup, save_cleanup};
+use crate::workspace_source::staging::{ensure_directory, exists};
+use crate::workspace_source::{discard_unconfirmed, trash, verified_discard_checkout};
 
 use crate::failure::{Result, RuntimeError};
 use crate::paths::{path_is_directory, safe_component};
@@ -30,10 +37,6 @@ pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Resul
         true => Ok(Presence::Original),
         false => Ok(Presence::Successor),
     }
-}
-
-pub(crate) fn inspect(home: &Path, workspace_id: &str, name: &str) -> Result<Presence> {
-    inspect_location(home, workspace_id, name).map(|(presence, _)| presence)
 }
 
 pub(crate) fn inspect_location(
@@ -87,11 +90,19 @@ fn workspace_identity(path: &Path) -> Result<String> {
         }
     }
     let marker = path.join(".git/info/cma-workspace-id");
-    let metadata = std::fs::symlink_metadata(&marker).map_err(|_| unsafe_path())?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(marker)
+        .map_err(|_| unsafe_path())?;
+    let metadata = file.metadata().map_err(|_| unsafe_path())?;
     if !metadata.is_file() || metadata.len() > 64 {
         return Err(unsafe_path());
     }
-    let identity = std::fs::read_to_string(marker).map_err(|_| unsafe_path())?;
+    let mut identity = String::new();
+    file.take(65)
+        .read_to_string(&mut identity)
+        .map_err(|_| unsafe_path())?;
     safe_component(&identity, "Workspace identity marker")?;
     Ok(identity)
 }
@@ -191,17 +202,290 @@ pub(crate) fn trash_destination(
     relative: &Path,
     (device, inode): (u64, u64),
     operation: &str,
+    workspace_id: Option<&str>,
     held: bool,
 ) -> Result<PathBuf> {
     safe_component(operation, "trash operation ID")?;
     let digest = Sha256::digest(relative.as_os_str().as_encoded_bytes());
-    let prefix = if held { "." } else { "" };
+    let prefix = match (held, workspace_id) {
+        (true, _) => ".".to_owned(),
+        (false, Some(id)) => format!("workspace-{:x}-", Sha256::digest(id.as_bytes())),
+        (false, None) => String::new(),
+    };
     Ok(root.join(format!(
         "{prefix}{operation}-{digest:x}-{device:x}-{inode:x}"
     )))
 }
 
+pub(crate) fn sweep_workspace_identity<'a>(name: &'a str, path: &Path) -> Result<&'a str> {
+    let (expected, operation) = name
+        .strip_prefix("workspace-")
+        .and_then(|name| name.split_once('-'))
+        .ok_or_else(trash_identity_error)?;
+    safe_component(operation, "trash operation ID")?;
+    let workspace_id = workspace_identity(path)?;
+    if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) != expected {
+        return Err(trash_identity_error());
+    }
+    Ok(operation)
+}
+
 pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
     fs_durability::sync_directory(source_parent).map_err(trash_io_error)?;
     fs_durability::sync_directory(&trash_root(home)?).map_err(trash_io_error)
+}
+
+struct RemovalScope<'a> {
+    operation: &'a str,
+    workspace_id: &'a str,
+    name: &'a str,
+    historical: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemovalIsolation {
+    operation: String,
+    workspace_id: String,
+    name: String,
+    source: PathBuf,
+    identity: (u64, u64),
+    isolated: bool,
+}
+
+pub(crate) fn isolate_removed_workspace(
+    home: &Path,
+    request: &RemoveWorkspacePayload,
+) -> Result<()> {
+    RemovalScope {
+        operation: &request.rt_op_id,
+        workspace_id: &request.workspace_id,
+        name: &request.name,
+        historical: false,
+    }
+    .isolate(home)
+}
+
+pub(crate) fn isolate_historical_workspace(
+    home: &Path,
+    request: &WorkspaceRemoveRequest,
+) -> Result<()> {
+    let operation = format!("{:x}", Sha256::digest(request.operation_id.as_bytes()));
+    RemovalScope {
+        operation: &operation,
+        workspace_id: &request.workspace_id,
+        name: &request.name,
+        historical: true,
+    }
+    .isolate(home)
+    .map_err(|error| {
+        if error.code == "workspace_incarnation_mismatch" {
+            error
+        } else {
+            discard_unconfirmed(error.detail)
+        }
+    })
+}
+
+impl RemovalScope<'_> {
+    fn inspect(&self, home: &Path) -> Result<(Presence, Option<PathBuf>)> {
+        if self.historical {
+            return inspect_location(home, self.workspace_id, self.name);
+        }
+        let presence = inspect_live(home, self.workspace_id, self.name)?;
+        Ok((
+            presence,
+            (presence == Presence::Original).then(|| home.join(self.name)),
+        ))
+    }
+
+    fn permits_source(&self, source: &Path) -> bool {
+        source == Path::new(self.name)
+            || (self.historical
+                && ["preparing", "removing"].iter().any(|location| {
+                    source == Path::new(".cma").join(location).join(self.workspace_id)
+                }))
+    }
+
+    fn isolate(&self, home: &Path) -> Result<()> {
+        let (presence, original) = self.inspect(home)?;
+        let control = home.join(".cma");
+        let records = control.join("workspace-removals");
+        let prefix = if self.historical { "historical-" } else { "" };
+        let marker = records.join(format!("{prefix}{}.json", self.operation));
+        if original.is_some() || exists(&control)? {
+            ensure_directory(home, &control)?;
+        }
+        let saved = if original.is_some() || exists(&records)? {
+            ensure_directory(home, &records)?;
+            read_cleanup::<RemovalIsolation>(&marker)?
+        } else {
+            None
+        };
+        let mut saved = match saved {
+            Some(saved)
+                if saved.operation == self.operation
+                    && saved.workspace_id == self.workspace_id
+                    && saved.name == self.name
+                    && self.permits_source(&saved.source) =>
+            {
+                saved
+            }
+            Some(_) => {
+                return Err(discard_unconfirmed(
+                    "removal isolation belongs to another workspace",
+                ))
+            }
+            None => {
+                let Some(source) = original else {
+                    if self.historical && presence == Presence::Successor {
+                        return Err(RuntimeError::rejected(
+                            "workspace_incarnation_mismatch",
+                            "workspace path belongs to a successor",
+                        ));
+                    }
+                    return sync_move_parents(home, home);
+                };
+                let target = verified_discard_checkout(home, &source, self.workspace_id, None)?;
+                let saved = RemovalIsolation {
+                    operation: self.operation.into(),
+                    workspace_id: self.workspace_id.into(),
+                    name: self.name.into(),
+                    source: source
+                        .strip_prefix(home)
+                        .map_err(|_| trash_identity_error())?
+                        .to_owned(),
+                    identity: target.identity(),
+                    isolated: false,
+                };
+                save_cleanup(&marker, &saved)?;
+                saved
+            }
+        };
+        let source = home.join(&saved.source);
+        let target = trash::OwnedPath::expected(home, &source, saved.identity)?;
+        if !saved.isolated {
+            trash::hold_in_trash(home, &target, self.operation, self.workspace_id)?;
+            saved.isolated = true;
+            save_cleanup(&marker, &saved)?;
+        }
+        if self.inspect(home)?.0 == Presence::Original {
+            return Err(discard_unconfirmed("workspace reappeared during removal"));
+        }
+        trash::release_held_trash(home, &target, self.operation, self.workspace_id)?;
+        fs_durability::remove_file(&marker).map_err(trash_io_error)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn isolate_fixture(
+    home: &Path,
+    path: &Path,
+    target: &trash::OwnedPath,
+    operation: &str,
+) -> PathBuf {
+    fs::create_dir_all(path.join(".git/info")).unwrap();
+    fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();
+    trash::hold_in_trash(home, target, operation, "original").unwrap();
+    trash::release_held_trash(home, target, operation, "original").unwrap();
+    trash_destination(
+        &home.join(".trash"),
+        path.strip_prefix(home).unwrap(),
+        target.identity(),
+        operation,
+        Some("original"),
+        false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn workspace_historical_removal_uses_the_inspected_location() {
+    use std::fs;
+
+    for relative in ["notes", ".cma/preparing/original", ".cma/removing/original"] {
+        let home =
+            std::env::temp_dir().join(format!("cma-workspace-history-{}", uuid::Uuid::new_v4()));
+        let path = home.join(relative);
+        fs::create_dir_all(path.join(".git/info")).unwrap();
+        fs::write(path.join(".git/info/cma-workspace-id"), "foreign").unwrap();
+        fs::write(path.join("retained"), b"exact checkout").unwrap();
+        let request =
+            layer3_adapter::WorkspaceRemoveRequest::new("remove-operation", "original", "notes");
+        assert!(crate::workspace_source::remove(&home, &request).is_err());
+        assert_eq!(fs::read(path.join("retained")).unwrap(), b"exact checkout");
+        fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();
+        crate::workspace_source::remove(&home, &request).unwrap();
+        assert!(!path.exists());
+        let isolated = fs::read_dir(home.join(".trash"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(
+            fs::read(isolated.join("retained")).unwrap(),
+            b"exact checkout"
+        );
+        fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn workspace_historical_restart_requires_the_recorded_isolation() {
+    for relative in ["notes", ".cma/preparing/original", ".cma/removing/original"] {
+        for scenario in ["held", "successor", "new-id", "new-inode"] {
+            let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            let source = home.join(relative);
+            let lineage = ".git/info/cma-workspace-id";
+            fs::create_dir_all(source.join(".git/info")).unwrap();
+            fs::write(source.join(lineage), "original").unwrap();
+            let original = source.metadata().unwrap().ino();
+            let request = WorkspaceRemoveRequest::new("historical:remove", "original", "notes");
+            fs_durability::fail_rename_sync_for_test(&source, std::io::ErrorKind::Interrupted);
+            assert!(
+                crate::workspace_source::remove(&home, &request)
+                    .unwrap_err()
+                    .retryable
+            );
+            let held = fs::read_dir(home.join(".trash"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_eq!(held.metadata().unwrap().ino(), original);
+            assert!(!source.exists());
+            if scenario == "successor" {
+                fs::create_dir_all(home.join("notes/.git/info")).unwrap();
+                fs::write(home.join("notes").join(lineage), "successor").unwrap();
+            } else if scenario == "new-id" {
+                fs::rename(&held, &source).unwrap();
+                fs::write(source.join(lineage), "successor").unwrap();
+            } else if scenario == "new-inode" {
+                fs::rename(&held, home.join("saved-checkout")).unwrap();
+                fs::create_dir_all(source.join(".git/info")).unwrap();
+                fs::write(source.join(lineage), "original").unwrap();
+            }
+            let result = crate::workspace_source::remove(&home, &request);
+            if matches!(scenario, "held" | "successor") {
+                result.unwrap();
+                assert!(!held.exists());
+                if scenario == "successor" {
+                    assert_eq!(
+                        fs::read(home.join("notes").join(lineage)).unwrap(),
+                        b"successor"
+                    );
+                }
+            } else {
+                assert!(result.unwrap_err().retryable);
+                assert_eq!(
+                    source.metadata().unwrap().ino() == original,
+                    scenario == "new-id"
+                );
+            }
+            fs::remove_dir_all(home).unwrap();
+        }
+    }
 }
