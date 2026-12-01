@@ -16,6 +16,7 @@ use crate::{
     RuntimeLifecycle, RuntimeObservation,
 };
 use serde::Serialize;
+use tokio::sync::oneshot;
 
 #[derive(Default)]
 pub(super) struct CredentialRequests {
@@ -72,6 +73,36 @@ impl LostLifecycleResponses {
     }
 }
 
+pub(super) struct OpenCompleteReplyPause {
+    committed: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
+}
+
+impl OpenCompleteReplyPause {
+    pub(super) async fn wait(self) {
+        let _ = self.committed.send(());
+        let _ = self.resume.await;
+    }
+}
+
+#[derive(Default)]
+pub(super) struct OpenCompleteReplyPauses(
+    Mutex<BTreeMap<(RuntimeHandle, String), OpenCompleteReplyPause>>,
+);
+
+impl OpenCompleteReplyPauses {
+    pub(super) fn take(
+        &self,
+        handle: &RuntimeHandle,
+        rt_op_id: &str,
+    ) -> Option<OpenCompleteReplyPause> {
+        self.0
+            .lock()
+            .unwrap()
+            .remove(&(handle.clone(), rt_op_id.to_owned()))
+    }
+}
+
 /// Observable in-memory state used by Layer 2 lifecycle tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InMemoryRuntimeSnapshot {
@@ -102,6 +133,28 @@ impl MemoryRuntime {
 }
 
 impl InMemoryHostedBackend {
+    /// Signal when the exact OpenAgentComplete effect is settled, and hold its
+    /// reply until the fixture sends or drops the resume sender.
+    #[doc(hidden)]
+    pub fn pause_open_agent_complete_reply(
+        &self,
+        handle: &RuntimeHandle,
+        rt_op_id: &str,
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (committed, arrival) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        self.open_complete_reply_pauses
+            .get_or_init(OpenCompleteReplyPauses::default)
+            .0
+            .lock()
+            .unwrap()
+            .insert(
+                (handle.clone(), rt_op_id.to_owned()),
+                OpenCompleteReplyPause { committed, resume },
+            );
+        (arrival, release)
+    }
+
     /// Record subsequent bootstrap and rotation requests for fixture assertions.
     /// Request values contain credentials and should only be recorded in tests.
     #[doc(hidden)]

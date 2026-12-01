@@ -48,9 +48,10 @@ async fn contract_label_is_exact_and_capabilities_do_not_follow_the_image_name()
 
     let mut good = CodexSandboxSpec::default();
     good.deployment.image.uri = "an-arbitrary-image-name".into();
-    assert!(good.deployment.capabilities().conversation);
-    assert!(good.deployment.capabilities().snapshot);
-    assert!(good.deployment.capabilities().per_agent_home);
+    let capabilities = good.deployment.capabilities();
+    assert!(capabilities.conversation);
+    assert!(!capabilities.snapshot);
+    assert!(capabilities.per_agent_home);
 }
 
 #[tokio::test]

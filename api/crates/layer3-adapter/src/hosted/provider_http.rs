@@ -139,6 +139,121 @@ pub(super) fn decode_workspace_discard(
 }
 
 #[cfg(test)]
+pub(in crate::hosted) fn fixture_ready_boundary(stream: uuid::Uuid) -> serde_json::Value {
+    serde_json::json!({
+        "boundary": {
+            "stream_id": stream,
+            "acknowledged_through": 0,
+            "first_retained": 1,
+            "observed_through": 0,
+        }
+    })
+}
+
+#[cfg(test)]
+pub(in crate::hosted) fn fixture_attachment_query(operation: &str) -> String {
+    format!(
+        "bootId={}&rtOpId={operation}&conversationId=conversation-1&outputAck=1",
+        "c".repeat(32)
+    )
+}
+
+#[cfg(test)]
+pub(in crate::hosted) async fn serve_retained_open(
+    listener: &tokio::net::TcpListener,
+    token: &str,
+    receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
+) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    use futures_util::{SinkExt as _, StreamExt as _};
+    use serde_json::json;
+    use tokio_tungstenite::tungstenite::{
+        handshake::server::{Request, Response},
+        Message,
+    };
+
+    let (stream, _) = listener.accept().await.unwrap();
+    #[allow(clippy::result_large_err)]
+    let mut socket =
+        tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+            assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
+            assert_eq!(
+                request.uri().query(),
+                Some(fixture_attachment_query(&receipt.rt_op_id).as_str())
+            );
+            assert_eq!(request.headers()["x-cma-runtime-token"], token);
+            Ok(response)
+        })
+        .await
+        .unwrap();
+    let stream_id = uuid::Uuid::from_u128(1);
+    socket
+        .send(Message::Text(
+            json!({
+                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
+                "outputAcknowledgement": { "version": 1, "streamId": stream_id },
+                "reattachedOutput": fixture_ready_boundary(stream_id),
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let frame = |cursor: u64, value: serde_json::Value| {
+        let mut bytes = vec![0x04];
+        bytes.extend_from_slice(stream_id.as_bytes());
+        bytes.extend_from_slice(&cursor.to_be_bytes());
+        bytes.extend(serde_json::to_vec(&value).unwrap());
+        Message::Binary(bytes)
+    };
+    for (cursor, method) in [(1, "initialize"), (2, "session/load")] {
+        let Message::Binary(bytes) = socket.next().await.unwrap().unwrap() else {
+            panic!("expected conversation RPC");
+        };
+        assert_eq!(bytes[0], crate::hosted::acp::LANE_CONVERSATION);
+        let call: serde_json::Value = serde_json::from_slice(&bytes[1..]).unwrap();
+        assert_eq!(call["method"], method);
+        if method == "session/load" {
+            assert_eq!(
+                call["params"]["sessionId"].as_str(),
+                Some(receipt.conversation_id.0.as_ref())
+            );
+            assert_eq!(call["params"]["cwd"], receipt.resources.worktree_path);
+        }
+        socket
+            .send(frame(
+                cursor,
+                json!({"jsonrpc": "2.0", "id": call["id"], "result": {}}),
+            ))
+            .await
+            .unwrap();
+    }
+    socket
+        .send(frame(
+            3,
+            json!({
+                "jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": receipt.conversation_id,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "retained" }
+                    }
+                }
+            }),
+        ))
+        .await
+        .unwrap();
+    for cursor in 1u64..=3 {
+        let Message::Binary(ack) = socket.next().await.unwrap().unwrap() else {
+            panic!("expected output acknowledgement");
+        };
+        assert_eq!(ack.len(), 25);
+        assert_eq!(ack[0], 0x05);
+        assert_eq!(&ack[1..17], stream_id.as_bytes());
+        assert_eq!(&ack[17..], &cursor.to_be_bytes());
+    }
+    socket
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -231,118 +346,4 @@ mod tests {
             );
         }
     }
-}
-
-#[cfg(test)]
-pub(in crate::hosted) fn fixture_ready_boundary(stream: uuid::Uuid) -> serde_json::Value {
-    serde_json::json!({
-        "boundary": {
-            "stream_id": stream,
-            "acknowledged_through": 0,
-            "first_retained": 1,
-            "observed_through": 0,
-        }
-    })
-}
-
-#[cfg(test)]
-pub(in crate::hosted) fn fixture_attachment_query(operation: &str) -> String {
-    format!(
-        "bootId={}&rtOpId={operation}&conversationId=conversation-1&outputAck=1",
-        "c".repeat(32)
-    )
-}
-
-#[cfg(test)]
-pub(in crate::hosted) async fn serve_retained_open(
-    listener: &tokio::net::TcpListener,
-    token: &str,
-    receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
-) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
-    use futures_util::{SinkExt as _, StreamExt as _};
-    use serde_json::json;
-    use tokio_tungstenite::tungstenite::{
-        handshake::server::{Request, Response},
-        Message,
-    };
-
-    let (stream, _) = listener.accept().await.unwrap();
-    let mut socket =
-        tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
-            assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
-            assert_eq!(
-                request.uri().query(),
-                Some(fixture_attachment_query(&receipt.rt_op_id).as_str())
-            );
-            assert_eq!(request.headers()["x-cma-runtime-token"], token);
-            Ok(response)
-        })
-        .await
-        .unwrap();
-    let stream_id = uuid::Uuid::from_u128(1);
-    socket
-        .send(Message::Text(
-            json!({
-                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
-                "outputAcknowledgement": { "version": 1, "streamId": stream_id },
-                "reattachedOutput": fixture_ready_boundary(stream_id),
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
-    let frame = |cursor: u64, value: serde_json::Value| {
-        let mut bytes = vec![0x04];
-        bytes.extend_from_slice(stream_id.as_bytes());
-        bytes.extend_from_slice(&cursor.to_be_bytes());
-        bytes.extend(serde_json::to_vec(&value).unwrap());
-        Message::Binary(bytes)
-    };
-    for (cursor, method) in [(1, "initialize"), (2, "session/load")] {
-        let Message::Binary(bytes) = socket.next().await.unwrap().unwrap() else {
-            panic!("expected conversation RPC");
-        };
-        assert_eq!(bytes[0], crate::hosted::acp::LANE_CONVERSATION);
-        let call: serde_json::Value = serde_json::from_slice(&bytes[1..]).unwrap();
-        assert_eq!(call["method"], method);
-        if method == "session/load" {
-            assert_eq!(
-                call["params"]["sessionId"].as_str(),
-                Some(receipt.conversation_id.0.as_ref())
-            );
-            assert_eq!(call["params"]["cwd"], receipt.resources.worktree_path);
-        }
-        socket
-            .send(frame(
-                cursor,
-                json!({"jsonrpc": "2.0", "id": call["id"], "result": {}}),
-            ))
-            .await
-            .unwrap();
-    }
-    socket
-        .send(frame(
-            3,
-            json!({
-                "jsonrpc": "2.0", "method": "session/update", "params": {
-                    "sessionId": receipt.conversation_id,
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": { "type": "text", "text": "retained" }
-                    }
-                }
-            }),
-        ))
-        .await
-        .unwrap();
-    for cursor in 1u64..=3 {
-        let Message::Binary(ack) = socket.next().await.unwrap().unwrap() else {
-            panic!("expected output acknowledgement");
-        };
-        assert_eq!(ack.len(), 25);
-        assert_eq!(ack[0], 0x05);
-        assert_eq!(&ack[1..17], stream_id.as_bytes());
-        assert_eq!(&ack[17..], &cursor.to_be_bytes());
-    }
-    socket
 }
