@@ -363,7 +363,7 @@ async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer
         .unwrap();
     let sibling = fixture.supervisor.bridge("agent-other").await.unwrap();
     let valid = binding.resources.clone().unwrap();
-    for changed in [
+    for (index, changed) in [
         layer3_adapter::wire::v4::PreparedAgentResources {
             agent_id: AgentSlot::new("agent-other"),
             ..valid.clone()
@@ -376,15 +376,19 @@ async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer
             worktree_path: valid.worktree_path.to_owned() + "-foreign",
             ..valid.clone()
         },
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut corrupt = binding.clone();
         corrupt.resources = Some(changed);
         corrupt.write(config).unwrap();
+        let fence = 3 + index as u64;
         let stop = ControlRequest::StopAgent(fixture.request(
-            3,
-            3,
+            fence,
+            fence,
             StopAgentPayload {
-                rt_op_id: "b".repeat(64),
+                rt_op_id: format!("{fence:064x}"),
                 slot: slot.clone(),
             },
         ));
@@ -398,10 +402,10 @@ async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer
         assert!(!sibling.is_ended());
     }
     binding.write(config).unwrap();
-    fixture.stop(4).await;
+    fixture.stop(6).await;
     let stop_sibling = ControlRequest::StopAgent(fixture.request(
-        5,
-        5,
+        7,
+        7,
         StopAgentPayload {
             rt_op_id: "c".repeat(64),
             slot: AgentSlot::new("agent-other"),

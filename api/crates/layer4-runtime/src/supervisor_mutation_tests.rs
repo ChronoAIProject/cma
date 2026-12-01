@@ -242,7 +242,7 @@ mod slots {
     }
     #[tokio::test]
     async fn v4_slot_adoption_resumes_after_home_exchange() {
-        for interruption in 0..3 {
+        for interruption in 0..4 {
             resume_historical_adoption(interruption).await;
         }
     }
@@ -298,8 +298,12 @@ mod slots {
             std::fs::rename(&stage, &home).unwrap();
             std::fs::rename(&temporary, &stage).unwrap();
         }
-        if interruption == 2 {
+        if interruption >= 2 {
             std::fs::rename(&stage, stage.with_extension("isolated")).unwrap();
+        }
+        if interruption == 3 {
+            std::fs::create_dir(&stage).unwrap();
+            std::fs::write(stage.join("owner"), b"foreign").unwrap();
         }
 
         let adoption = ControlRequest::PrepareAgentResources(Box::new(fixture.request(
@@ -317,14 +321,15 @@ mod slots {
                 launch: fixture.open(3, 'c', "1").request.launch,
             },
         )));
-        let response: ControlResponse = fixture
-            .post("/runtime/control", &adoption)
-            .await
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+        let response = fixture.post("/runtime/control", &adoption).await;
+        if interruption == 3 {
+            assert!(!response.status().is_success());
+            assert_eq!(std::fs::read(stage.join("owner")).unwrap(), b"foreign");
+            assert_eq!(std::fs::read(home.join("profile")).unwrap(), b"adopted");
+            assert!(fixture.supervisor.bridge(SLOT).await.is_none());
+            return;
+        }
+        let response: ControlResponse = response.error_for_status().unwrap().json().await.unwrap();
         let ControlResponse::PrepareAgentResources(receipt) = response else {
             panic!("expected prepared-adoption receipt");
         };
