@@ -8,8 +8,9 @@ use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus};
 
 use super::attempt::scoped_store_unavailable;
 use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
+use super::startup_support::live_target;
 #[cfg(test)]
-use super::startup_support::{live_target, registry_failure};
+use super::startup_support::registry_failure;
 use super::support::claimed_fence;
 #[cfg(test)]
 use super::support::{AgentContext, WorkerFailure};

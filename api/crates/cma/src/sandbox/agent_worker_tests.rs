@@ -76,6 +76,235 @@ mod lifecycle_mongo {
     use mongodb::bson::{doc, Document};
     use std::collections::BTreeSet;
 
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn c3_failed_startup_settles_exact_custody_atomically() {
+        exercise_failed_startup(false).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn c3_failed_startup_replays_only_after_confirmed_readback() {
+        exercise_failed_startup(true).await;
+    }
+
+    async fn exercise_failed_startup(lose_ack: bool) {
+        use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+        use crate::store::agent_log_segments::startup_failure::{
+            tests::{assert_publication, configure_funding},
+            MongoAgentStartupCustody,
+        };
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use layer2_core::sandbox::lifecycle::OpExecPhase;
+        use layer3_adapter::wire::v4::{
+            PurgeAgentSlotPayload, PurgeAgentSlotRequest, WorktreeTarget,
+        };
+
+        let uri = if lose_ack {
+            std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+                .expect("C3 MongoDB failpoint fixture is required")
+        } else {
+            std::env::var("CHRONO_TEST_MONGODB_URI")
+                .expect("C3 MongoDB replica set fixture is required")
+        };
+        let fixture =
+            StartupFixture::with_client(Arc::new(EmptyAgentSkillResolver), 8, &uri, None).await;
+        let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+        let database = fixture.database.name();
+        configure_funding(&fixture.database, &fixture.harness.workspace.owner).await;
+        let agent = fixture
+            .harness
+            .admit_with_first_message(
+                "rollback-original",
+                Vec::new(),
+                Some("original startup prompt"),
+            )
+            .await;
+        let app = format!("c3-w18-{}", uuid::Uuid::new_v4().simple());
+        let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(app.clone());
+        let transactions = Arc::new(AtomicUsize::new(0));
+        let traced = transactions.clone();
+        options.command_event_handler =
+            Some(mongodb::event::EventHandler::callback(move |event| {
+                if matches!(event, mongodb::event::command::CommandEvent::Started(event)
+                if event.command.get_bool("startTransaction").ok() == Some(true))
+                {
+                    traced.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        let writer_client = mongodb::Client::with_options(options).unwrap();
+        let store = Arc::new(
+            MongoSandboxStore::open(&writer_client, database)
+                .await
+                .unwrap()
+                .enable_agent_ownership(MEMBER.into())
+                .await
+                .unwrap(),
+        );
+        let custody = MongoAgentStartupCustody::new(store.clone());
+        let authority = fixture
+            .coordinator
+            .acquire(&agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+        let candidate = ScopedCandidate {
+            id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+            shard_id: shard,
+            placement_revision: 1,
+        };
+        let scope = WorkScope {
+            member_instance_id: MEMBER,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[shard],
+            placement_revision: 1,
+        };
+        let admin = client.database("admin");
+
+        authority
+            .run(async {
+                let mut claim = store
+                    .claim_in(&scope, &candidate, SystemTime::now(), None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(claim.first_command.is_some());
+                assert!(claim.first_command_hold.is_some());
+                let agents = fixture.database.collection::<Document>("agents");
+                let cause = RollbackCause::EffectRefused;
+                let mut session = client.start_session().await.unwrap();
+                crate::store::start_transaction(&mut session).await.unwrap();
+                assert_eq!(
+                    transition_with_fence_where(
+                        &agents,
+                        &mut session,
+                        claim.agent.id.as_str(),
+                        claim.lease.op_fence,
+                        "starting",
+                        doc! {"op_lease.phase": "executing"},
+                        doc! {"$set": {"op_lease.phase": "fencing_rollback",
+                        "op_rollback_cause": mongodb::bson::serialize_to_bson(&cause).unwrap()}},
+                    )
+                    .await
+                    .unwrap(),
+                    TransitionOutcome::Applied
+                );
+                session.commit_guarded().await.unwrap();
+                claim.lease.phase = OpExecPhase::FencingRollback;
+                let state = fixture
+                    .harness
+                    .adapter
+                    .runtime_status(&fixture.harness.runtime)
+                    .await
+                    .unwrap();
+                let context = OperationContext {
+                    sandbox_id: agent.sandbox_id.clone(),
+                    resource: OperationResource::Agent(agent.id.to_string()),
+                    lease: claim.lease.clone(),
+                    owner_epoch: claim.receiver_epoch.unwrap(),
+                    runtime_generation: state.generation,
+                    attempt: 0,
+                    quiescence_target: QuiescenceTarget::AgentSlot {
+                        runtime_id: fixture.harness.runtime.0.clone(),
+                        boot_id: state.boot_id.clone(),
+                        slot: agent.id.to_string(),
+                        authority_fence: claim.lease.op_fence,
+                    },
+                };
+                let current = || authority.is_current();
+                let reserved = custody
+                    .reserve_startup_purge(&claim, &context, &current)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let request = PurgeAgentSlotRequest::new_v4(
+                    reserved,
+                    PurgeAgentSlotPayload {
+                        rt_op_id: context.quiescence_key().to_string(),
+                        slot: AgentSlot::new(agent.id.as_str()),
+                        worktree: Some(WorktreeTarget {
+                            workspace: claim.workspace.name.clone(),
+                            name: claim.worktree.name.clone(),
+                        }),
+                    },
+                    MutationProvenance {
+                        originating_fence: claim.lease.originating_fence(),
+                        runtime: RuntimeIdentity {
+                            sandbox_id: state.sandbox_id,
+                            generation: state.generation,
+                            home_identity: state.home_identity,
+                            boot_id: state.boot_id,
+                        },
+                        workspace_id: Some(claim.workspace.id.to_string()),
+                    },
+                );
+                let receipt = fixture
+                    .harness
+                    .adapter
+                    .purge_agent_slot(&fixture.harness.runtime, &request)
+                    .await
+                    .unwrap();
+                let proof =
+                    AgentOperationClaim::verify_purge_reply(&context, reserved, receipt).unwrap();
+
+                if lose_ack {
+                    admin.run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": "alwaysOn",
+                    "data": {
+                        "failCommands": ["commitTransaction"], "appName": &app,
+                        "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                            "errmsg": "injected startup failure commit acknowledgement loss"},
+                    },
+                }).await.unwrap();
+                    let before = transactions.load(Ordering::Relaxed);
+                    let ambiguous = custody
+                        .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                        .await;
+                    admin
+                        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+                        .await
+                        .unwrap();
+                    assert!(
+                        matches!(ambiguous, Err(SandboxStoreError::Unavailable(_))),
+                        "{ambiguous:?}"
+                    );
+                    assert_eq!(transactions.load(Ordering::Relaxed) - before, 2);
+                    assert_publication(&client, database, &claim, true).await;
+                } else {
+                    let mut wrong_hold = claim.clone();
+                    wrong_hold.first_command_hold = Some("different-claim".into());
+                    assert_eq!(
+                        custody
+                            .publish_failed_startup(&wrong_hold, &context, &proof, cause, &current)
+                            .await,
+                        Err(SandboxStoreError::Conflict)
+                    );
+                    assert_publication(&client, database, &claim, false).await;
+                    assert_eq!(
+                        custody
+                            .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                            .await
+                            .unwrap(),
+                        Confirmed::Applied(())
+                    );
+                }
+                assert_eq!(
+                    custody
+                        .publish_failed_startup(&claim, &context, &proof, cause, &current)
+                        .await
+                        .unwrap(),
+                    Confirmed::Replayed(())
+                );
+                assert_publication(&client, database, &claim, true).await;
+            })
+            .await
+            .unwrap();
+        fixture.database.drop().await.unwrap();
+    }
+
     #[derive(Default)]
     struct StartupEffects {
         ready: Mutex<Vec<AgentStartupReady>>,
@@ -197,6 +426,15 @@ mod lifecycle_mongo {
         async fn with_capacity(skills: Arc<dyn AgentSkillResolver>, max_owned_agents: u32) -> Self {
             let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
                 .expect("C3 MongoDB replica set fixture is required");
+            Self::with_client(skills, max_owned_agents, &uri, None).await
+        }
+
+        async fn with_client(
+            skills: Arc<dyn AgentSkillResolver>,
+            max_owned_agents: u32,
+            uri: &str,
+            pin_client: Option<mongodb::Client>,
+        ) -> Self {
             let client = mongodb::Client::with_uri_str(uri).await.unwrap();
             let name = format!("c3_open_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
@@ -227,7 +465,17 @@ mod lifecycle_mongo {
                 Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
                     .await;
             harness.now = SystemTime::now();
-            let agents = database.collection::<Document>("agents");
+            let (pin_client, pin_ownership) = match pin_client {
+                Some(pin_client) => {
+                    let ownership =
+                        Arc::new(MongoAgentOwnership::open(&pin_client, &name).await.unwrap());
+                    (pin_client, ownership)
+                }
+                None => (client, ownership),
+            };
+            let agents = pin_client
+                .database(database.name())
+                .collection::<Document>("agents");
             let effects = Arc::new(StartupEffects::default());
             let worker = AgentWorker::new(
                 AgentWorkerDependencies {
@@ -247,7 +495,7 @@ mod lifecycle_mongo {
                         controls: effects.clone(),
                         connections: effects.clone(),
                     },
-                    AgentStartupWrites::new(client, agents, effects.clone(), ownership),
+                    AgentStartupWrites::new(pin_client, agents, effects.clone(), pin_ownership),
                     layer3_adapter::codex::CodexConfig::default(),
                 )
                 .unwrap();
@@ -276,6 +524,131 @@ mod lifecycle_mongo {
     }
 
     const MEMBER: &str = "fixture-member";
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn c3_existing_pin_requires_majority_confirmation_before_open() {
+        use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
+        use layer3_adapter::wire::v4::WorktreeTarget;
+        use layer3_adapter::AgentHomeRequest;
+        use mongodb::options::ClientOptions;
+
+        let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+            .expect("C3 MongoDB failpoint fixture is required");
+        let app = format!("c3-pin-{}", uuid::Uuid::new_v4().simple());
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        options.app_name = Some(app.clone());
+        let pin_client = mongodb::Client::with_options(options).unwrap();
+        let skills = Arc::new(HeldSkillResolution::default());
+        let fixture = StartupFixture::with_client(skills.clone(), 8, &uri, Some(pin_client)).await;
+        let harness = &fixture.harness;
+        let agent = harness.admit("unconfirmed-existing-pin", Vec::new()).await;
+        let lease = fixture.admitted_lease(&agent.id).await;
+        let key = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let sandbox = harness
+            .store
+            .get_sandbox(&agent.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let workspace = harness
+            .store
+            .get_workspace(&agent.workspace_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let worktree = harness
+            .store
+            .get_worktree(&agent.worktree_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let home = AgentHomeRequest::new(
+            key.as_str(),
+            crate::sandbox::runtime_mapping::runtime_options(&agent, &sandbox, &worktree),
+            &agent.profile.content.system_prompt,
+            Vec::new(),
+        );
+        let payload = render_open_agent_plan(
+            &home,
+            WorktreeTarget {
+                workspace: workspace.name,
+                name: worktree.name,
+            },
+            workspace.resolved_commit.unwrap(),
+            &CodexConfig::default(),
+        )
+        .unwrap();
+        let agents = fixture.database.collection::<Document>("agents");
+        let (mut received, _release) = harness
+            .backend
+            .pause_open_agent_complete_reply(&harness.runtime, key.as_str());
+        let routing = DispatchRouting::fixture();
+        let route = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let scope = route.work_scope().unwrap();
+        let now = SystemTime::now();
+        let candidates = fixture.worker.due_work_in(now, 1, &scope).await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].id, agent.id);
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&agent.id));
+        let admin = fixture.database.client().database("admin");
+        let run = fixture
+            .worker
+            .run_scheduled_outcome_in(&candidates[0], now, &attempt, &routing);
+        let inject = async {
+            skills.started.notified().await;
+            // Seed the identical material after the worker observes an empty
+            // slot, as though its guarded pin raced an earlier acknowledgement.
+            let seeded = agents.update_one(
+                doc! {"_id": agent.id.as_str(), "startup_open_payload": {"$exists": false}},
+                doc! {"$set": {"startup_open_payload": mongodb::bson::serialize_to_bson(&payload).unwrap()}},
+            ).await.unwrap();
+            assert_eq!(seeded.modified_count, 1);
+            let armed = admin
+                .run_command(doc! {
+                    "configureFailPoint": "failCommand", "mode": {"times": 20_i32},
+                    "data": {
+                        "failCommands": ["commitTransaction"], "appName": &app,
+                        "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                            "errmsg": "injected pin acknowledgement loss"},
+                    },
+                })
+                .await
+                .unwrap();
+            skills.release.notify_one();
+            armed
+        };
+        let result =
+            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, inject) })
+                .await;
+        let disarmed = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await
+            .unwrap();
+        let (outcome, armed) = result.expect("an uncertain pin must stop before Open");
+        let count = |response: &Document| {
+            response
+                .get_i64("count")
+                .or_else(|_| response.get_i32("count").map(i64::from))
+                .unwrap()
+        };
+        assert!(count(&disarmed) > count(&armed));
+        assert!(matches!(
+            outcome.unwrap_err().into_compatibility(),
+            SandboxStoreError::Unavailable(message) if message.contains("outcome is unconfirmed")
+        ));
+        assert!(matches!(
+            received.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        let stored = harness.stored(&agent.id).await;
+        assert_eq!(stored.status, AgentStatus::Starting);
+        assert_eq!(stored.work.attempts, agent.work.attempts);
+        assert!(fixture.effects.ready.lock().unwrap().is_empty());
+        fixture.database.drop().await.unwrap();
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

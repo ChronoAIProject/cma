@@ -8,6 +8,7 @@ use crate::sandbox::worker::fenced_timeout::{
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
 };
 use crate::store::agent_ownership::{FenceError, MongoAgentOwnership};
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
@@ -132,7 +133,7 @@ impl CommitOperation for StartupCommit<'_> {
     type Error = mongodb::error::Error;
 
     async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
-        self.0.commit_transaction().await.map_err(Into::into)
+        self.0.commit_guarded().await.map_err(Into::into)
     }
 }
 
@@ -337,10 +338,7 @@ impl ScopedTimeout<'_> {
         }
         .await;
         if matches!(&result, Ok(Confirmed::Replayed(()))) {
-            // Snapshot proof must be backed by the majority commit of the
-            // read-only transaction before a subsequent effect can use it.
-            let commit = commit_with(&mut StartupCommit(&mut session)).await;
-            return confirm_startup_readback(commit, (self.scope_is_current)());
+            return self.confirm_observation(&mut session, ()).await;
         }
         session
             .abort_transaction()
@@ -351,29 +349,23 @@ impl ScopedTimeout<'_> {
 
     pub(super) async fn open_material(
         &self,
-        context: &OperationContext,
     ) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
         let row = self
             .writes
             .agents
             .find_one(self.filter(StartupTiming::Executing)?)
-            .projection(doc! {"op_lease": 1, "startup_open_payload": 1})
+            .projection(doc! {"startup_open_payload": 1})
             .await
             .map_err(write_unavailable)?;
         let Some(row) = row else {
             return Ok(None);
         };
-        let lease = row
-            .get_document("op_lease")
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let originating_fence = match lease.get("admitted_fence") {
-            Some(mongodb::bson::Bson::Int64(value)) => u64::try_from(*value).ok(),
-            Some(mongodb::bson::Bson::Int32(value)) => u64::try_from(*value).ok(),
-            None => Some(context.lease.op_fence),
-            Some(_) => None,
+        let originating_fence = self.claim.lease.originating_fence();
+        if originating_fence == 0 || originating_fence > self.claim.lease.op_fence {
+            return Err(SandboxStoreError::Corrupt(
+                "Invalid originating Agent fence".into(),
+            ));
         }
-        .filter(|fence| *fence > 0 && *fence <= context.lease.op_fence)
-        .ok_or_else(|| SandboxStoreError::Corrupt("Invalid originating Agent fence".into()))?;
         let payload = row
             .get("startup_open_payload")
             .cloned()
@@ -394,6 +386,7 @@ impl ScopedTimeout<'_> {
         let mut session = self.writes.begin().await?;
         let checked = self.check(context, &mut session).await?;
         if checked != Confirmed::Applied(()) {
+            session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(checked);
         }
         let encoded = serialize_to_bson(payload)
@@ -408,14 +401,15 @@ impl ScopedTimeout<'_> {
             .await
             .map_err(write_unavailable)?
         else {
+            session.abort_guarded().await.map_err(write_unavailable)?;
             return Ok(Confirmed::Superseded);
         };
         if let Some(existing) = row.get("startup_open_payload") {
-            return if existing == &encoded {
-                Ok(Confirmed::Replayed(()))
-            } else {
-                Err(SandboxStoreError::Conflict)
-            };
+            if existing == &encoded {
+                return self.confirm_observation(&mut session, ()).await;
+            }
+            session.abort_guarded().await.map_err(write_unavailable)?;
+            return Err(SandboxStoreError::Conflict);
         }
         predicate.insert("startup_open_payload", doc! {"$exists": false});
         self.update(
@@ -426,6 +420,17 @@ impl ScopedTimeout<'_> {
             doc! {"op_lease.phase": "executing", "startup_open_payload": encoded},
         )
         .await
+    }
+
+    async fn confirm_observation<T>(
+        &self,
+        session: &mut ClientSession,
+        value: T,
+    ) -> Result<Confirmed<T>, SandboxStoreError> {
+        // An observed value confers authority only after the snapshot is
+        // committed with majority acknowledgement.
+        let commit = commit_with(&mut StartupCommit(session)).await;
+        confirm_startup_readback(commit, (self.scope_is_current)(), value)
     }
 
     pub(super) async fn publish_failed(
@@ -463,12 +468,13 @@ fn unconfirmed_startup_write() -> SandboxStoreError {
     SandboxStoreError::Unavailable("Agent startup write outcome is unconfirmed".into())
 }
 
-pub(in crate::sandbox) fn confirm_startup_readback(
+pub(in crate::sandbox) fn confirm_startup_readback<T>(
     commit: CommitResolution<mongodb::error::Error>,
     scope_is_current: bool,
-) -> Result<Confirmed<()>, SandboxStoreError> {
+    value: T,
+) -> Result<Confirmed<T>, SandboxStoreError> {
     match commit {
-        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(())),
+        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(value)),
         CommitResolution::Committed => Ok(Confirmed::Superseded),
         // A failed readback cannot prove that the original write aborted,
         // even when the readback itself is safe to retry.
@@ -504,9 +510,9 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             let previous = row.get("op_rollback_cause").cloned().ok_or_else(|| {
                 SandboxStoreError::Corrupt("Agent rollback cause is absent".into())
             })?;
-            return mongodb::bson::deserialize_from_bson(previous)
-                .map(Confirmed::Replayed)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()));
+            let previous = mongodb::bson::deserialize_from_bson(previous)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            return self.confirm_observation(&mut session, previous).await;
         }
         let Some(cause) = cause else {
             return Ok(Confirmed::Superseded);
@@ -557,11 +563,9 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         }
         let mut filter = self.filter(StartupTiming::Executing)?;
         filter.insert("record.work.attempts", i64::from(context.attempt));
-        let ready_at = chrono::DateTime::from_timestamp_millis(ready_at_ms)
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "Invalid Agent retry date",
-            ))?
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let ready_at = mongodb::bson::DateTime::from_millis(ready_at_ms)
+            .try_to_rfc3339_string()
+            .map_err(|_| SandboxStoreError::InvalidTransaction("Invalid Agent retry date"))?;
         // The effect attempt has ended. Let the next claim advance the fence
         // at the persisted retry time without extending the incumbent lease.
         self.update(
@@ -638,7 +642,10 @@ impl AgentWorker {
         parents: Option<PublicationParents>,
     ) -> impl std::future::Future<Output = Result<(), SandboxStoreError>> + Send + '_ {
         Box::pin(async move {
-            if failure.class == super::super::inspection_park::INSPECTION_HANDOFF {
+            if matches!(
+                failure.class,
+                "stale_fence" | super::super::inspection_park::INSPECTION_HANDOFF
+            ) {
                 return Err(SandboxStoreError::Conflict);
             }
             super::super::ledger_telemetry::observe(&failure);
@@ -685,6 +692,9 @@ impl AgentWorker {
         rebuild: bool,
         parents: Option<PublicationParents>,
     ) -> Result<(), SandboxStoreError> {
+        if failure.class == "stale_fence" {
+            return Err(SandboxStoreError::Conflict);
+        }
         let telemetry = self.config.work_retry_policy_enabled.then(|| {
             crate::sandbox::work_retry::RetryTelemetry::agent(
                 &agent,
@@ -1046,5 +1056,64 @@ pub(in crate::sandbox) fn purge_refusal(error: AdapterError) -> Option<Confirmed
         AdapterError::StaleFence { .. } => Some(Confirmed::StaleFence),
         AdapterError::AccessRevoked => Some(Confirmed::Superseded),
         _ => None,
+    }
+}
+#[async_trait::async_trait]
+impl AgentStartupWriteCustody
+    for crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody
+{
+    async fn reserve_startup_purge(
+        &self,
+        claim: &AgentStartupClaim,
+        rollback: &OperationContext,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<AgentPurgePlan>, SandboxStoreError> {
+        use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
+
+        let QuiescenceTarget::AgentSlot { boot_id, .. } = &rollback.quiescence_target else {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent rollback requires a slot target",
+            ));
+        };
+        let home_identity = claim
+            .sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "Agent rollback requires its original home",
+            ))?
+            .identity()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+
+        let fence = self
+            .reserve_startup_purge(claim, rollback, scope_is_current)
+            .await?;
+        Ok(fence.map(|authority_fence| AgentPurgePlan {
+            authority_fence,
+            provenance: MutationProvenance {
+                originating_fence: claim.lease.originating_fence(),
+                runtime: RuntimeIdentity {
+                    sandbox_id: rollback.sandbox_id.to_string(),
+                    generation: rollback.runtime_generation,
+                    home_identity,
+                    boot_id: boot_id.clone(),
+                },
+                workspace_id: Some(claim.workspace.id.to_string()),
+            },
+        }))
+    }
+
+    async fn publish_failed_startup(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        proof: &QuiescenceProof,
+        cause: RollbackCause,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        self.publish_failed_startup(claim, context, proof, cause, scope_is_current)
+            .await
     }
 }

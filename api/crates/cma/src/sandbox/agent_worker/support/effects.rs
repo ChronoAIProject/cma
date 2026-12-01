@@ -1,13 +1,12 @@
 use std::{
     collections::BTreeSet,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
-    },
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
 
-use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::agent_ownership::{
+    LifecycleLeaseClaim, LifecycleResource, ScopedCandidate, TrackedLifecycleLease, WorkScope,
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
@@ -285,8 +284,32 @@ impl AgentOperationClaim {
         if clock() >= incumbent.lease_until_ms {
             return Ok(Outcome::StaleFence);
         }
+        let coordinator = worker.config.ownership.as_ref().ok_or_else(|| {
+            SandboxStoreError::Unavailable("Agent lifecycle ownership is unavailable".into())
+        })?;
+        let track = |lease| {
+            coordinator.track_lifecycle_lease(LifecycleLeaseClaim {
+                resource: LifecycleResource::Agent,
+                resource_id: context.resource_id().to_owned(),
+                status: AgentStatus::Starting.as_str().to_owned(),
+                lease,
+            })
+        };
+        let Ok(executing_watch) = track(incumbent) else {
+            return Ok(Outcome::StaleFence);
+        };
+        let rollback_watch = OnceLock::new();
         let stopped = OnceLock::new();
-        let may_act = || scope_is_current() && stopped.get().is_none();
+        let may_act = || {
+            let tracked = rollback_watch.get().unwrap_or(&executing_watch);
+            scope_is_current()
+                && stopped.get().is_none()
+                && tracked
+                    .subscribe()
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|claim| claim.lease.lease_until_ms > clock())
+        };
         let persistence = ScopedTimeout {
             writes: &registered.startup_writes,
             claim: startup,
@@ -294,18 +317,21 @@ impl AgentOperationClaim {
         };
         let timeout = FencedTimeoutGuard::new(&persistence, &clock);
         let published = OnceLock::new();
-        let rolling_back = AtomicBool::new(context.lease.phase == OpExecPhase::FencingRollback);
-        let run = timeout.run(
+        let outcome = timeout.run(
             context,
             async {
                 let stop = |result| {
                     let _ = stopped.set(result);
                     Err(PhaseBError::RetryAfter(Duration::ZERO))
                 };
-                match self
-                    .open(worker, &registered.codex_config, &persistence, &may_act)
-                    .await
-                {
+                let opened = tokio::select! {
+                    biased;
+                    () = wait_for_startup_custody_loss(&executing_watch, &clock) => {
+                        return stop(Ok(Outcome::StaleFence));
+                    }
+                    opened = self.open(worker, &registered.codex_config, &persistence, &may_act) => opened,
+                };
+                match opened {
                     Ok(receipt) => Ok(receipt),
                     Err(AgentOpenError::Effect(error)) => Err(error),
                     Err(AgentOpenError::StaleFence) => stop(Ok(Outcome::StaleFence)),
@@ -314,8 +340,35 @@ impl AgentOperationClaim {
                 }
             },
             async |rollback| {
-                rolling_back.store(true, Ordering::Release);
-                match self.purge(worker, &persistence, rollback).await? {
+                if context.lease.phase == OpExecPhase::Executing {
+                    let mut rollback_claim = startup.clone();
+                    rollback_claim.lease.phase = OpExecPhase::FencingRollback;
+                    let lease = tokio::time::timeout(
+                        ActiveOpLease::LEASE_DURATION / 2,
+                        store.startup_custody(&rollback_claim, None),
+                    )
+                    .await
+                    .map_err(|_| SandboxStoreError::Unavailable("Agent rollback custody read expired".into()))??;
+                    let Some(lease) = lease else {
+                        let _ = stopped.set(Ok(Outcome::StaleFence));
+                        return Ok(None);
+                    };
+                    let Ok(tracked) = track(lease) else {
+                        let _ = stopped.set(Ok(Outcome::StaleFence));
+                        return Ok(None);
+                    };
+                    let _ = rollback_watch.set(tracked);
+                }
+                let tracked = rollback_watch.get().unwrap_or(&executing_watch);
+                let purged = tokio::select! {
+                    biased;
+                    () = wait_for_startup_custody_loss(tracked, &clock) => {
+                        let _ = stopped.set(Ok(Outcome::StaleFence));
+                        return Ok(None);
+                    }
+                    purged = self.purge(worker, &persistence, rollback) => purged?,
+                };
+                match purged {
                     None => Ok(None),
                     Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => Ok(Some(proof)),
                     Some(Confirmed::StaleFence) => {
@@ -329,7 +382,7 @@ impl AgentOperationClaim {
                 }
             },
             async |receipt: VerifiedAgentOpen| {
-                if !scope_is_current() {
+                if !may_act() {
                     return Ok(Confirmed::Superseded);
                 }
                 tracing::debug!(
@@ -365,52 +418,8 @@ impl AgentOperationClaim {
                 rollback.lease.phase = OpExecPhase::FencingRollback;
                 persistence.publish_failed(&rollback, proof, cause).await
             },
-        );
-        let renew = async {
-            let mut incumbent = incumbent;
-            let mut renewal_claim = startup.clone();
-            loop {
-                let remaining_ms = incumbent.lease_until_ms.saturating_sub(clock());
-                if remaining_ms <= 0 {
-                    return Ok(Outcome::StaleFence);
-                }
-                let remaining = Duration::from_millis(remaining_ms as u64);
-                let now = tokio::time::Instant::now();
-                let expires = now
-                    .checked_add(remaining)
-                    .ok_or(ExecError::InvalidDeadline)?;
-                let delay = remaining.saturating_sub(ActiveOpLease::LEASE_DURATION / 2);
-                tokio::time::sleep_until(now + delay).await;
-                if !may_act() {
-                    return Ok(Outcome::Superseded);
-                }
-                if rolling_back.load(Ordering::Acquire) {
-                    renewal_claim.lease.phase = OpExecPhase::FencingRollback;
-                    incumbent.phase = OpExecPhase::FencingRollback;
-                }
-                let renewed = tokio::time::timeout_at(
-                    expires,
-                    store.startup_custody(&renewal_claim, Some(&incumbent)),
-                )
-                .await;
-                incumbent = match renewed {
-                    Ok(Ok(Some(lease))) => lease,
-                    Ok(Ok(None))
-                        if incumbent.phase == OpExecPhase::Executing
-                            && rolling_back.load(Ordering::Acquire) =>
-                    {
-                        continue;
-                    }
-                    Ok(Ok(None)) | Err(_) => return Ok(Outcome::StaleFence),
-                    Ok(Err(error)) => return Err(ExecError::from(error)),
-                };
-            }
-        };
-        let outcome = tokio::select! {
-            biased;
-            result = run => result?,
-            result = renew => result?,
-        };
+        )
+        .await?;
         if let Some(result) = stopped.into_inner() {
             return result.map_err(ExecError::from);
         }
@@ -442,7 +451,7 @@ impl AgentOperationClaim {
         else {
             return Err(PhaseBError::Fatal.into());
         };
-        let Some(material) = persistence.open_material(&self.context).await? else {
+        let Some(material) = persistence.open_material().await? else {
             return Err(AgentOpenError::StaleFence);
         };
         if !scope_is_current() {
@@ -511,25 +520,12 @@ impl AgentOperationClaim {
                     &startup.agent.profile.content.system_prompt,
                     skills,
                 );
-                let payload = render_open_agent_plan(
+                render_open_agent_plan(
                     &home,
                     self.worktree.clone(),
                     expected.base_commit.clone(),
                     config,
-                )?;
-                match persistence
-                    .pin_open_payload(&self.context, &payload)
-                    .await
-                    .map_err(|error| match error {
-                        SandboxStoreError::Conflict => error.into(),
-                        // Unknown publication requires a fresh durable read
-                        // before this claim may retry or start rollback.
-                        error => AgentOpenError::Write(error),
-                    })? {
-                    Confirmed::Applied(()) | Confirmed::Replayed(()) => payload,
-                    Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
-                    Confirmed::Superseded => return Err(AgentOpenError::Superseded),
-                }
+                )?
             }
         };
         if payload.rt_op_id != key.as_str()
@@ -538,6 +534,19 @@ impl AgentOperationClaim {
             || payload.resources.base != expected.base_commit
         {
             return Err(PhaseBError::Fatal.into());
+        }
+        match persistence
+            .pin_open_payload(&self.context, &payload)
+            .await
+            .map_err(|error| match error {
+                SandboxStoreError::Conflict => error.into(),
+                // Unknown publication requires durable readback before this
+                // claim may retry or start rollback.
+                error => AgentOpenError::Write(error),
+            })? {
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
+            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
         }
         let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let runtime = self.inspect_claimed_runtime(worker).await?;
@@ -674,6 +683,34 @@ impl AgentOperationClaim {
                 &context.quiescence_target,
                 QuiescenceTarget::AgentSlot { slot, .. } if slot == candidate.id.as_str()
             )
+    }
+}
+
+async fn wait_for_startup_custody_loss(
+    tracked: &TrackedLifecycleLease,
+    clock: &(dyn Fn() -> i64 + Sync),
+) {
+    let mut watch = tracked.subscribe();
+    loop {
+        let Some(expires_at) = watch
+            .borrow_and_update()
+            .as_ref()
+            .map(|claim| claim.lease.lease_until_ms)
+        else {
+            return;
+        };
+        let remaining = expires_at.saturating_sub(clock());
+        if remaining <= 0 {
+            return;
+        }
+        tokio::select! {
+            changed = watch.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            () = tokio::time::sleep(Duration::from_millis(remaining as u64)) => {}
+        }
     }
 }
 

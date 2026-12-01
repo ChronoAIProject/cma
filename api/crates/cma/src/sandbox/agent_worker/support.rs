@@ -32,7 +32,9 @@ mod repeated_failure;
 mod retry_delay;
 #[cfg(test)]
 mod startup_hold_tests;
-pub(super) use crate::sandbox::runtime_mapping::{runtime_capabilities, runtime_options};
+#[cfg(test)]
+pub(super) use crate::sandbox::runtime_mapping::runtime_capabilities;
+pub(super) use crate::sandbox::runtime_mapping::runtime_options;
 pub(super) use effects::{settle_cleanup_debt, settle_compensated_cleanup_debt};
 pub(super) use mapping::{validate_runtime_skills, validate_skills};
 
