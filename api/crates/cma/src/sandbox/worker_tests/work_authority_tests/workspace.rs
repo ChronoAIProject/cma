@@ -1,28 +1,40 @@
+use std::sync::Mutex;
+
 use super::*;
 use crate::sandbox::workspace_worker::{WorkspaceWorker, WorkspaceWorkerDependencies};
 use layer2_core::sandbox::store::{SandboxEventStore, WorkspaceStore, WorkspaceWorkerStore};
-use layer2_core::sandbox::{
-    CreateWorkspace, SandboxEventKind, WorkspaceService, WorkspaceStatus, WorkspaceWorkStep,
-};
-use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
+use layer2_core::sandbox::{CreateWorkspace, SandboxEventKind, WorkspaceService, WorkspaceStatus};
+use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
-use layer3_adapter::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, ResponseFrame};
-use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeObservation};
+use layer3_adapter::wire::v4::InitializeWorkspaceRequest;
+use layer3_adapter::wire::ResponseFrame;
+use layer3_adapter::RuntimeObservation;
 
-struct PendingPreparation {
+#[derive(Clone, Copy)]
+enum PausePoint {
+    BeforeDispatch,
+    BeforeReply,
+}
+
+#[derive(Default)]
+struct PreparationProbe {
     backend: InMemoryHostedBackend,
+    requests: Arc<Mutex<Vec<InitializeWorkspaceRequest>>>,
+    blocked_dispatch: Mutex<Option<(RuntimeHandle, InitializeWorkspaceRequest)>>,
+    pause: Option<PausePoint>,
     entered: Notify,
     release: Notify,
 }
 
-struct BlockingPreparation {
-    backend: InMemoryHostedBackend,
-    entered: Notify,
-    release: Notify,
+impl PreparationProbe {
+    async fn wait_for_release(&self) {
+        self.entered.notify_one();
+        self.release.notified().await;
+    }
 }
 
 #[async_trait::async_trait]
-impl HostedBackend for BlockingPreparation {
+impl HostedBackend for PreparationProbe {
     async fn provision(
         &self,
         request: ProviderSandboxRequest,
@@ -41,68 +53,26 @@ impl HostedBackend for BlockingPreparation {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        if matches!(request, RequestFrame::PrepareWorkspace(_)) {
-            self.entered.notify_one();
-            self.release.notified().await;
-        }
         self.backend.exchange(handle, request).await
     }
-    async fn open_agent(
+    async fn exchange_mutation(
         &self,
         handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
-    }
-    async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
-        self.backend.teardown(handle).await
-    }
-}
-
-#[async_trait::async_trait]
-impl HostedBackend for PendingPreparation {
-    async fn provision(
-        &self,
-        request: ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<RuntimeHandle> {
-        self.backend.provision(request).await
-    }
-    async fn adopt(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
-        self.backend.adopt(handle, request).await
-    }
-    async fn exchange(
-        &self,
-        handle: &RuntimeHandle,
-        request: RequestFrame,
-    ) -> layer3_adapter::Result<ResponseFrame> {
-        let prepare = matches!(request, RequestFrame::PrepareWorkspace(_));
-        let result = self.backend.exchange(handle, request).await;
-        if prepare {
-            self.entered.notify_one();
-            self.release.notified().await;
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        let HostedMutation::InitializeWorkspace(initialize) = request else {
+            return self.backend.exchange_mutation(handle, request).await;
+        };
+        if matches!(self.pause, Some(PausePoint::BeforeDispatch)) {
+            *self.blocked_dispatch.lock().unwrap() = Some((handle.clone(), initialize.clone()));
+            self.wait_for_release().await;
+        }
+        self.requests.lock().unwrap().push(initialize.clone());
+        let result = self.backend.exchange_mutation(handle, request).await;
+        if matches!(self.pause, Some(PausePoint::BeforeReply)) {
+            self.wait_for_release().await;
         }
         result
-    }
-    async fn open_agent(
-        &self,
-        handle: &RuntimeHandle,
-        launch: FencedRequest<AgentLaunch>,
-        resume: Option<String>,
-        settings: HostedAgentOpenSettings,
-        updates: tokio::sync::mpsc::Sender<ConversationUpdate>,
-    ) -> layer3_adapter::Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        self.backend
-            .open_agent(handle, launch, resume, settings, updates)
-            .await
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.backend.teardown(handle).await
@@ -136,10 +106,10 @@ async fn composed_workspace_renews_while_preparation_response_is_pending() {
         .save_workspace(revision, workspace.clone())
         .await
         .unwrap();
-    let probe = Arc::new(PendingPreparation {
+    let probe = Arc::new(PreparationProbe {
         backend: h.backend.clone(),
-        entered: Notify::new(),
-        release: Notify::new(),
+        pause: Some(PausePoint::BeforeReply),
+        ..PreparationProbe::default()
     });
     let worker = WorkspaceWorker::new(
         WorkspaceWorkerDependencies {
@@ -155,7 +125,9 @@ async fn composed_workspace_renews_while_preparation_response_is_pending() {
     );
     let id = workspace.id.clone();
     let running = tokio::spawn(async move { worker.run_one(&id, now).await });
-    probe.entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(5), probe.entered.notified())
+        .await
+        .expect("workspace initializer did not reach the reply boundary");
     let initial = h
         .store
         .get_workspace(&workspace.id)
@@ -197,16 +169,13 @@ async fn composed_workspace_renews_while_preparation_response_is_pending() {
     probe.release.notify_one();
     assert_eq!(running.await.unwrap(), Ok(true));
     let finished = h.store.get_workspace(&workspace.id).await.unwrap().unwrap();
-    assert_eq!(finished.work.step, WorkspaceWorkStep::Setup);
+    assert_eq!(finished.status, WorkspaceStatus::Ready);
     assert!(finished.work.lease.is_none());
+    let requests = probe.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
     assert_eq!(
-        h.backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, frame)| matches!(frame, RequestFrame::PrepareWorkspace(_)))
-            .count(),
-        1
+        requests[0].request.workspace.workspace_id,
+        workspace.id.as_str()
     );
 }
 
@@ -214,10 +183,10 @@ async fn composed_workspace_renews_while_preparation_response_is_pending() {
 async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_once() {
     let h = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let (workspace, now) = prepare_workspace(&h).await;
-    let probe = Arc::new(BlockingPreparation {
+    let probe = Arc::new(PreparationProbe {
         backend: h.backend.clone(),
-        entered: Notify::new(),
-        release: Notify::new(),
+        pause: Some(PausePoint::BeforeDispatch),
+        ..PreparationProbe::default()
     });
     let owner = workspace_worker(
         &h,
@@ -231,13 +200,20 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         &h,
         "owner-b",
         Arc::new(CodexAdapter::new(
-            Arc::new(h.backend.clone()),
+            Arc::new(PreparationProbe {
+                backend: h.backend.clone(),
+                requests: probe.requests.clone(),
+                ..PreparationProbe::default()
+            }),
             CodexSandboxSpec::default(),
         )),
     );
     let id = workspace.id.clone();
     let owner_task = tokio::spawn(async move { owner.run_one(&id, now).await });
-    probe.entered.notified().await;
+    tokio::time::timeout(Duration::from_secs(5), probe.entered.notified())
+        .await
+        .expect("workspace initializer did not reach the dispatch boundary");
+    let (handle, original) = probe.blocked_dispatch.lock().unwrap().take().unwrap();
     let fault_at = tokio::time::Instant::now();
     owner_task.abort();
     assert!(owner_task.await.unwrap_err().is_cancelled());
@@ -261,14 +237,25 @@ async fn two_instance_workspace_owner_abort_is_taken_over_after_fifteen_seconds_
         .run_one(&workspace.id, now + Duration::from_secs(WORK_LEASE_SECONDS))
         .await
         .unwrap());
+    let successor_fence = {
+        let requests = probe.requests.lock().unwrap();
+        let [initialized] = requests.as_slice() else {
+            panic!("expected exactly one Workspace initialization");
+        };
+        assert_eq!(
+            initialized.request.workspace.workspace_id,
+            workspace.id.as_str()
+        );
+        assert_eq!(initialized.request, original.request);
+        assert_eq!(initialized.provenance, original.provenance);
+        assert!(initialized.authority_fence > original.authority_fence);
+        initialized.authority_fence
+    };
     assert_eq!(
-        h.backend
-            .requests()
-            .await
-            .iter()
-            .filter(|(_, frame)| matches!(frame, RequestFrame::PrepareWorkspace(_)))
-            .count(),
-        1
+        h.backend.initialize_workspace(&handle, &original).await,
+        Err(AdapterError::StaleFence {
+            current_fence: successor_fence,
+        })
     );
     let events = h
         .store
