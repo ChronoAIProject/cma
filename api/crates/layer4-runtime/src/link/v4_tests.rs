@@ -1,20 +1,19 @@
 use std::{net::SocketAddr, path::PathBuf};
 
 use axum::http::StatusCode;
+#[cfg(target_os = "linux")]
+use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
 use layer3_adapter::{
-    owner_protocol::*,
-    runtime_bootstrap::{validate_bootstrap_receipt, validate_reopen_batch_receipt},
-    wire::v4::*,
+    owner_protocol::*, runtime_bootstrap::validate_bootstrap_receipt, wire::v4::*,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
 use crate::{config::RuntimeConfig, supervisor::Supervisor, writer_fence::SupervisorBoundary};
 
-use super::{
-    conversation::tests::ready,
-    ownership::tests::{assert_receipt_bound_attachment, connect},
-};
+use super::ownership::tests::assert_receipt_bound_attachment;
+#[cfg(target_os = "linux")]
+use super::{conversation::tests::ready, ownership::tests::connect};
 
 const SLOT: &str = "agent-1";
 const WORKSPACE: &str = "workspace-1";
@@ -252,9 +251,7 @@ async fn failure(response: reqwest::Response, status: StatusCode, code: &str) {
     assert_eq!(response.json::<Value>().await.unwrap()["code"], code);
 }
 
-#[tokio::test]
-async fn v4_contract_routes_round_trip() {
-    let mut fixture = Fixture::new().await;
+async fn bootstrap_open_and_attach(fixture: &Fixture, launch: &Value) -> OpenAgentCompleteResponse {
     let reply = fixture.bootstrap().await;
     assert_eq!(reply.authority_fence, 1);
     assert_eq!(reply.receipt.rt_op_id, id(10));
@@ -273,22 +270,6 @@ async fn v4_contract_routes_round_trip() {
         .await;
     assert_eq!(initialized.receipt.workspace.workspace_id, WORKSPACE);
 
-    let launch = json!({
-        "program": "/bin/sh", "args": ["-c", r#"
-while IFS= read -r request; do
-    case "$request" in
-        *session/new*) result='{"sessionId":"test-conversation"}' ;;
-        *session/load*) result='{}' ;;
-        *session/prompt*)
-            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-conversation"}}'
-            result='{"stopReason":"end_turn"}' ;;
-        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
-    esac
-    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
-    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
-done
-"#]
-    });
     let open = fixture.envelope(
         1,
         1,
@@ -309,7 +290,43 @@ done
         opened.receipt.conversation_id.0.as_ref() as &str,
         "test-conversation"
     );
-    assert_receipt_bound_attachment(&fixture, &opened.receipt).await;
+    assert_receipt_bound_attachment(fixture, &opened.receipt).await;
+    opened
+}
+
+fn agent_launch() -> Value {
+    json!({
+        "program": "/bin/sh", "args": ["-c", r#"
+while IFS= read -r request; do
+    case "$request" in
+        *session/new*) result='{"sessionId":"test-conversation"}' ;;
+        *session/load*) result='{}' ;;
+        *session/prompt*)
+            printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-conversation"}}'
+            result='{"stopReason":"end_turn"}' ;;
+        *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
+    esac
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
+    printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done
+"#]
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tokio::test]
+async fn v4_bootstrap_initialize_open_and_attachment_round_trip() {
+    let fixture = Fixture::new().await;
+    bootstrap_open_and_attach(&fixture, &agent_launch()).await;
+}
+
+// Strict Stop must prove process finality before the boot and batch transition.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn v4_contract_routes_round_trip() {
+    let mut fixture = Fixture::new().await;
+    let launch = agent_launch();
+    let opened = bootstrap_open_and_attach(&fixture, &launch).await;
 
     let confirmed = owner(2);
     let stop = json!({"t": "stop_agent", "d": fixture.envelope(2, 2, true, json!({
