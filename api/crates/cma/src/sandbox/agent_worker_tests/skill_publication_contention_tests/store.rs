@@ -1,8 +1,10 @@
 //! Inject only at the durable publication boundary; all successful writes still
 //! pass the real in-memory store's lifecycle, lease and log validation.
 use super::*;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::sandbox::store::*;
 use layer2_core::sandbox::{AgentLogEntry, Worktree};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Change {
@@ -51,6 +53,42 @@ mod change;
 
 #[async_trait::async_trait]
 impl AgentWorkerStore for PublicationStore {
+    async fn claim_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        retry_revision: Option<u64>,
+    ) -> Result<Option<AgentStartupClaim>, AgentWorkClaimError> {
+        self.inner
+            .claim_in(scope, candidate, now, retry_revision)
+            .await
+    }
+
+    async fn due_skills_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        limit: u16,
+        receiver_holds: &BTreeSet<AgentId>,
+    ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+        self.inner
+            .due_skills_in(scope, now, limit, receiver_holds)
+            .await
+    }
+
+    async fn claim_skill_in(
+        &self,
+        scope: &WorkScope<'_>,
+        candidate: &ScopedCandidate<AgentId>,
+        now: SystemTime,
+        lease_duration: Duration,
+    ) -> Result<Option<Agent>, SandboxStoreError> {
+        self.inner
+            .claim_skill_in(scope, candidate, now, lease_duration)
+            .await
+    }
+
     async fn due_agent_work_filtered(
         &self,
         now: &str,

@@ -159,6 +159,64 @@ pub(super) fn attach_mutation_faults<S: FixtureStore>(
     faults
 }
 
+fn scoped_skill_worker(
+    harness: &Harness,
+    skills: Arc<dyn AgentSkillResolver>,
+    owner: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+    store: Arc<dyn layer2_core::sandbox::store::AgentLifecycleStore>,
+    registry: Arc<LiveAgentRegistry>,
+) -> Arc<AgentWorker> {
+    let mut config = AgentWorkerConfig::new(owner.instance_id.clone(), DEPLOYMENT_ID)
+        .with_ownership(Some(owner));
+    config.lease_duration = Duration::from_secs(30);
+    config.retry_delay = Duration::from_secs(1);
+    config.open_timeout = Duration::from_secs(2);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store,
+            adapter: harness.adapter.clone(),
+            skills,
+            registry: registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), registry),
+        },
+        config,
+    );
+    super::startup_scheduling_tests::install_memory_startup(&worker, harness.store.clone());
+    worker
+}
+
+pub(super) fn install_scoped_skill_worker(
+    harness: &mut Harness,
+    skills: Arc<dyn AgentSkillResolver>,
+    owner: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+    store: Arc<dyn layer2_core::sandbox::store::AgentLifecycleStore>,
+) {
+    harness.worker = scoped_skill_worker(harness, skills, owner, store, harness.registry.clone());
+}
+
+fn restart_scoped_skill_worker(
+    harness: &Harness,
+    skills: Arc<dyn AgentSkillResolver>,
+    owner: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+) -> Arc<AgentWorker> {
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    scoped_skill_worker(harness, skills, owner, harness.store.clone(), registry)
+}
+
+pub(super) fn attach_scoped_mutation_faults(
+    harness: &mut Harness,
+    skills: Arc<dyn AgentSkillResolver>,
+    owner: Arc<layer2_core::agent_ownership::OwnershipCoordinator>,
+) -> Arc<MutationFaults> {
+    let faults = MutationFaults::new(harness.adapter.clone());
+    harness.adapter = faults.clone();
+    let store = harness.store.clone();
+    install_scoped_skill_worker(harness, skills, owner, store);
+    faults
+}
+
 fn restarted(harness: &Harness, skills: Arc<dyn AgentSkillResolver>) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
     let dependencies = AgentWorkerDependencies {
@@ -190,8 +248,10 @@ pub(super) fn runtime_skill(version: &str, hash: char, locator: &str) -> AgentSk
 async fn selected_material_survives_failure_stop_and_delete_without_resolution() {
     for rejected in [false, true] {
         let skills = ScriptedSkills::new([Ok(vec![runtime_skill("7.0", 'a', "archive")])]);
-        let mut harness = Harness::with_upgrade_support(skills.clone()).await;
-        let faults = attach_mutation_faults(&mut harness, skills.clone());
+        let (mut harness, placement, coordinator) =
+            Harness::with_scoped_startup(skills.clone()).await;
+        let faults =
+            attach_scoped_mutation_faults(&mut harness, skills.clone(), coordinator.clone());
         let agent = harness
             .admit(
                 "material-cleanup",
@@ -202,8 +262,8 @@ async fn selected_material_survives_failure_stop_and_delete_without_resolution()
                 }],
             )
             .await;
+        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
         let terminal = if rejected {
-            harness.run(&agent.id, harness.now).await;
             faults.refuse_open(AdapterError::Rejected("home was not created".into()));
             harness.run(&agent.id, harness.now).await;
             let failed = harness.stored(&agent.id).await;
@@ -266,7 +326,11 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
         let original = ScriptedSkills::new([Ok(vec![first.clone()])]);
         let mut harness = Harness::with_upgrade_support(original.clone()).await;
         harness.backend.record_receiver_observations();
-        let faults = attach_mutation_faults(&mut harness, original.clone());
+        let (placement, coordinator) = super::lifecycle_failure_tests::owner().await;
+        harness.registry.install_ownership(coordinator.clone());
+        harness.now = SystemTime::now();
+        let faults =
+            attach_scoped_mutation_faults(&mut harness, original.clone(), coordinator.clone());
         let agent = harness
             .admit(
                 "restart-material",
@@ -277,7 +341,7 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
                 }],
             )
             .await;
-        harness.run(&agent.id, harness.now).await;
+        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
         faults.lose_open_receipt();
         harness.run(&agent.id, harness.now).await;
         let retrying = harness.stored(&agent.id).await;
@@ -304,13 +368,10 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
         let replacement = ScriptedSkills::new([result]);
         *replacement.locators.lock().unwrap() =
             VecDeque::from([vec!["https://new-platform.example/current-download".into()]]);
-        let worker = restarted(&harness, replacement.clone());
-        for _ in 0..4 {
-            assert!(worker
-                .run_one(&agent.id, harness.now + Duration::from_secs(2))
-                .await
-                .unwrap());
-        }
+        let worker = restart_scoped_skill_worker(&harness, replacement.clone(), coordinator);
+        let retry_at = harness.now + Duration::from_secs(2);
+        assert!(worker.run_one(&agent.id, retry_at).await.unwrap());
+        assert!(!worker.run_one(&agent.id, retry_at).await.unwrap());
         let ready = harness.stored(&agent.id).await;
         assert_eq!(ready.status, AgentStatus::Ready);
         assert_eq!(ready.work.resolved_skills, retrying.work.resolved_skills);
@@ -351,11 +412,12 @@ async fn restarted_home_reuses_material_when_alias_changes_or_metadata_disappear
 #[tokio::test]
 async fn empty_skill_selection_is_committed_once_across_a_lost_reply_and_restart() {
     let original = ScriptedSkills::new([Ok(vec![])]);
-    let mut harness = Harness::with_upgrade_support(original.clone()).await;
-    let faults = attach_mutation_faults(&mut harness, original.clone());
+    let (mut harness, placement, coordinator) =
+        Harness::with_scoped_startup(original.clone()).await;
+    let faults = attach_scoped_mutation_faults(&mut harness, original.clone(), coordinator.clone());
     let agent = harness.admit("restart-empty", vec![]).await;
+    placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
     assert_eq!(agent.work.resolved_skills, None);
-    harness.run(&agent.id, harness.now).await;
     faults.lose_open_receipt();
     harness.run(&agent.id, harness.now).await;
     assert_eq!(
@@ -366,13 +428,10 @@ async fn empty_skill_selection_is_committed_once_across_a_lost_reply_and_restart
         "must not resolve".into(),
     ))]);
     replacement.locators.lock().unwrap().push_back(vec![]);
-    let worker = restarted(&harness, replacement.clone());
-    for _ in 0..4 {
-        assert!(worker
-            .run_one(&agent.id, harness.now + Duration::from_secs(2))
-            .await
-            .unwrap());
-    }
+    let worker = restart_scoped_skill_worker(&harness, replacement.clone(), coordinator);
+    let retry_at = harness.now + Duration::from_secs(2);
+    assert!(worker.run_one(&agent.id, retry_at).await.unwrap());
+    assert!(!worker.run_one(&agent.id, retry_at).await.unwrap());
     let ready = harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(ready.work.resolved_skills, Some(vec![]));
@@ -384,9 +443,9 @@ async fn empty_skill_selection_is_committed_once_across_a_lost_reply_and_restart
 async fn legacy_home_evidence_without_material_fails_closed_before_resolution_or_effects() {
     for completed in [false, true] {
         let skills = ScriptedSkills::new([]);
-        let harness = Harness::new(skills.clone()).await;
+        let (harness, placement, _) = Harness::with_scoped_startup(skills.clone()).await;
         let agent = harness.admit("legacy-home", vec![]).await;
-        harness.run(&agent.id, harness.now).await;
+        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
         let mut legacy = harness.stored(&agent.id).await;
         let revision = legacy.revision;
         // Historical storage format for a split home effect with no skill material.
@@ -446,7 +505,7 @@ async fn invalid_resolved_material_and_runtime_locators_never_create_home_intent
             _ => material.source_url = "https://user@platform.example/archive".into(),
         }
         let skills = ScriptedSkills::new([Ok(vec![material])]);
-        let harness = Harness::new(skills.clone()).await;
+        let (harness, placement, _) = Harness::with_scoped_startup(skills.clone()).await;
         let agent = harness
             .admit(
                 "invalid-material",
@@ -457,7 +516,7 @@ async fn invalid_resolved_material_and_runtime_locators_never_create_home_intent
                 }],
             )
             .await;
-        harness.run(&agent.id, harness.now).await;
+        placement.set_parent(agent.id.clone(), agent.sandbox_id.clone());
         harness.run(&agent.id, harness.now).await;
         let failed = harness.stored(&agent.id).await;
         assert_eq!(failed.status, AgentStatus::Failed);
@@ -658,8 +717,9 @@ async fn live_skill_resolution_failure_does_not_fail_the_agent_or_publish_instal
             "not owner accessible".into(),
         )),
     ]);
-    let harness = Harness::new(skills).await;
+    let (harness, ownership, _) = Harness::with_scoped_startup(skills).await;
     let admitted = harness.admit("live-skill-denied", Vec::new()).await;
+    ownership.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let ready = harness.drive_ready(&admitted.id).await;
     let caller = Caller::new(
         ready.owner.clone(),

@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::{agent_live_skills::effective, AgentSkillInstallStatus};
 use layer2_core::{Authorization, Caller, Capability};
 
@@ -82,7 +83,8 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
             )]);
         }
         let versions = Versions::new(materials);
-        let harness = Harness::with_upgrade_support(versions.clone()).await;
+        let (harness, placement, coordinator) =
+            Harness::with_scoped_startup(versions.clone()).await;
         let admitted = harness
             .admit(
                 "ten-upgrades",
@@ -93,6 +95,7 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
                 },
             )
             .await;
+        placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
         let ready = harness.drive_ready(&admitted.id).await;
         let caller = Caller::new(
             ready.owner.clone(),
@@ -138,7 +141,8 @@ async fn ten_idle_upgrades_of_profile_and_live_skills_preserve_conversation_and_
                 effective(&previous.work, &reference("").id)
             );
             let no_catalog = Versions::new(vec![]);
-            let worker = restarted(&harness, no_catalog.clone());
+            let worker =
+                restart_scoped_skill_worker(&harness, no_catalog.clone(), coordinator.clone());
             assert!(worker
                 .run_one(&ready.id, SystemTime::now() + Duration::from_secs(2))
                 .await
@@ -183,11 +187,13 @@ async fn rejected_upgrade_retains_effective_previous_and_all_failure_evidence() 
         vec![runtime_skill("1.1", 'b', "new")],
         vec![runtime_skill("1.2", 'c', "newer")],
     ]);
-    let mut harness = Harness::with_upgrade_support(versions.clone()).await;
-    let faults = super::attach_mutation_faults(&mut harness, versions);
+    let (mut harness, placement, coordinator) =
+        Harness::with_scoped_startup(versions.clone()).await;
+    let faults = super::attach_scoped_mutation_faults(&mut harness, versions, coordinator);
     let admitted = harness
         .admit("failed-upgrade", vec![reference("1.0")])
         .await;
+    placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let ready = harness.drive_ready(&admitted.id).await;
     let caller = Caller::new(
         ready.owner.clone(),
@@ -228,10 +234,11 @@ async fn rejected_upgrade_retains_effective_previous_and_all_failure_evidence() 
 #[tokio::test]
 async fn worker_restart_after_material_pin_before_runtime_mutation_uses_no_catalog_lookup() {
     let versions = Versions::new(vec![vec![runtime_skill("1.0", 'a', "original")]]);
-    let harness = Harness::with_upgrade_support(versions).await;
+    let (harness, placement, coordinator) = Harness::with_scoped_startup(versions).await;
     let admitted = harness
         .admit("pinned-upgrade", vec![reference("1.0")])
         .await;
+    placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
     let ready = harness.drive_ready(&admitted.id).await;
     let caller = Caller::new(
         ready.owner.clone(),
@@ -244,14 +251,22 @@ async fn worker_restart_after_material_pin_before_runtime_mutation_uses_no_catal
         .unwrap();
     let now = SystemTime::now();
     let stamp = rfc3339_at(now);
+    let shard_id = layer2_core::sandbox_shard_id(ready.sandbox_id.as_str());
+    let scope = WorkScope {
+        member_instance_id: "crashed-worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: std::slice::from_ref(&shard_id),
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: ready.id.clone(),
+        sandbox_id: ready.sandbox_id.clone(),
+        shard_id,
+        placement_revision: scope.placement_revision,
+    };
     let claimed = harness
         .store
-        .claim_agent_work(
-            &ready.id,
-            "crashed-worker",
-            stamp.clone(),
-            rfc3339_at(now + Duration::from_secs(1)),
-        )
+        .claim_skill_in(&scope, &candidate, now, Duration::from_secs(1))
         .await
         .unwrap()
         .unwrap();
@@ -287,10 +302,12 @@ async fn worker_restart_after_material_pin_before_runtime_mutation_uses_no_catal
         Some("1.0")
     );
     let no_catalog = Versions::new(vec![]);
-    assert!(restarted(&harness, no_catalog.clone())
-        .run_one(&ready.id, now + Duration::from_secs(2))
-        .await
-        .unwrap());
+    assert!(
+        restart_scoped_skill_worker(&harness, no_catalog.clone(), coordinator.clone())
+            .run_one(&ready.id, now + Duration::from_secs(2))
+            .await
+            .unwrap()
+    );
     let installed = harness.stored(&ready.id).await;
     assert_eq!(
         effective(&installed.work, &reference("").id)
@@ -318,9 +335,11 @@ async fn terminal_upgrade_reasons_reach_the_owner_and_keep_the_confirmed_version
             vec![runtime_skill("1.0", 'a', "original")],
             vec![runtime_skill("1.1", 'b', "next")],
         ]);
-        let mut harness = Harness::with_upgrade_support(versions.clone()).await;
-        let faults = super::attach_mutation_faults(&mut harness, versions);
+        let (mut harness, placement, coordinator) =
+            Harness::with_scoped_startup(versions.clone()).await;
+        let faults = super::attach_scoped_mutation_faults(&mut harness, versions, coordinator);
         let admitted = harness.admit("named-upgrade", vec![reference("1.0")]).await;
+        placement.set_parent(admitted.id.clone(), admitted.sandbox_id.clone());
         let ready = harness.drive_ready(&admitted.id).await;
         let caller = Caller::new(
             ready.owner.clone(),
