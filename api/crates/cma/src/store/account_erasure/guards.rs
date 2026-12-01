@@ -2,7 +2,6 @@
 use super::{context::Context, *};
 use crate::sandbox::native_retire::RetireTarget;
 use crate::store::{
-    account_deletions::fence_subject_in_session,
     durability::majority_collection,
     outbox_debts::{DebtWriter, OutboxDebtStore, WriterError},
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
@@ -70,6 +69,7 @@ pub(super) async fn preflight(
             .iter()
             .find(|target| target.subject.as_str() == context.subject)
             .ok_or(Error::InvalidRecord("erasure cohort"))?;
+        super::sandbox_claims::acknowledge_owner_release(db, target.subject).await?;
         let ids = context.ids(catalog::InventorySet::Sandboxes);
         if !billing_checked && !ids.is_empty() {
             let billing = majority_collection::<Document>(db, "sandbox_billing_state")
@@ -118,7 +118,10 @@ pub(super) async fn preflight(
             if sandbox.status != SandboxStatus::Retired || !lease_expired(&sandbox, now) {
                 batch.waiting = true;
             }
-            if retirement_lease(row)?.is_some() {
+            if retirement_lease(row)
+                .map_err(|error| error.attribute(target.subject.as_str()))?
+                .is_some()
+            {
                 continue;
             }
             let keys: BTreeSet<_> = sandbox
@@ -197,32 +200,13 @@ async fn check_owner_in_session(
         return Ok(false);
     }
     for row in &context.sandboxes {
-        if let Some(lease) = retirement_lease(row)? {
+        if let Some(lease) =
+            retirement_lease(row).map_err(|error| error.attribute(owner.as_str()))?
+        {
             if !settled_retirement(db, session, owner, row, &lease).await? {
                 return Ok(false);
             }
         }
-    }
-    let pending_offset = majority_collection::<Document>(db, "sandboxes")
-        .find_one(doc! {
-            "owner": owner.as_str(), "owner_slot_released": true,
-            "quota_release_acknowledgement": {"$exists": false},
-        })
-        .projection(doc! {"_id": 1})
-        .session(&mut *session)
-        .await?
-        .is_some();
-    if pending_offset {
-        if !fence_subject_in_session(db, owner, session).await? {
-            return Err(Error::blocked(
-                owner.as_str(),
-                ErasureBlock::OwnerAuthorityUnavailable,
-            ));
-        }
-        debts
-            .offset_quota_release(session, owner)
-            .await
-            .map_err(debt_error)?;
     }
     Ok(true)
 }

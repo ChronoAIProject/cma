@@ -7,7 +7,7 @@ use mongodb::{
 };
 use std::sync::{Arc, Mutex};
 
-async fn once(
+pub(super) async fn once(
     db: &Database,
     subject: &SubjectId,
     inventory: &ErasureInventory,
@@ -41,6 +41,44 @@ pub(super) async fn count(db: &Database, collection: &str) -> u64 {
         .await
         .unwrap()
 }
+
+pub(super) async fn migrate_outbox_fixture(db: &Database) {
+    use cma_service_migrations::{lifecycle_v2, Release};
+    use futures_util::TryStreamExt;
+
+    let runner = lifecycle_v2::runner(db).await.unwrap();
+    runner.activate("Drained fixture writers").await.unwrap();
+    let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
+    let digest = "b".repeat(64);
+    let image = format!("ghcr.io/fixture/cma-agent-manager@sha256:{digest}");
+    let release = Release {
+        source: &"a".repeat(40),
+        image: &image,
+    };
+    lifecycle_v2::apply(&runner, &manifest.checksum(), release)
+        .await
+        .unwrap();
+    let debts = db.collection::<Document>(lifecycle_v2::OUTBOX_DEBTS);
+    let mut indexes = debts.list_indexes().await.unwrap();
+    while let Some(index) = indexes.try_next().await.unwrap() {
+        if index
+            .keys
+            .keys()
+            .map(String::as_str)
+            .eq(["owner_id", "_id"])
+            && index.keys == doc! {"owner_id": 1, "_id": 1}
+            && !index.options.as_ref().is_some_and(|options| {
+                options.sparse == Some(true)
+                    || options.hidden == Some(true)
+                    || options.partial_filter_expression.is_some()
+            })
+        {
+            return;
+        }
+    }
+    panic!("the migration must install the full owner index before account erasure runs");
+}
+
 pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id);
     sandbox.owner = SubjectId::new(owner);
@@ -125,6 +163,33 @@ async fn d5_erasure_refuses_partial_native_retirement_on_historical_path() {
         .await
         .unwrap();
     assert!(!batch.waiting);
+    parents
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "owner_slot_released": true,
+                "record.work.next_fence": 8_i64,
+                "owner_slot_release_origin": {"op_id": null, "op_fence": 8_i64},
+                "quota_release_acknowledgement": {"op_id": null, "origin_fence": 8_i64},
+            }},
+        )
+        .await
+        .unwrap();
+    assert!(!matches!(
+        super::sandbox_claims::erase_sandbox_page(&db, filter.clone()).await,
+        Ok(1)
+    ));
+    assert!(parents.find_one(filter.clone()).await.unwrap().is_some());
+    parents
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "owner_slot_release_origin.op_fence": 7_i64,
+                "quota_release_acknowledgement.origin_fence": 7_i64,
+            }},
+        )
+        .await
+        .unwrap();
     assert_eq!(
         super::sandbox_claims::erase_sandbox_page(&db, filter)
             .await
@@ -185,130 +250,6 @@ pub(super) async fn publish_fixture_workspace_ready(
         .unwrap();
     assert!(published);
     store.get_workspace(id).await.unwrap().unwrap()
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn d5_outbox_erasure_preserves_a_parent_with_missing_expected_settlement() {
-    use crate::store::account_deletions::MongoAccountDeletionStore;
-    use crate::store::outbox_debts::{
-        DebtRef, DebtResource, ExpectedDebtGroup, ExpectedDebtGroups, Origin,
-        RetirementNoEffectProof,
-    };
-    use layer2_core::{
-        account_deletion::AccountDeletionStore,
-        sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-        CompensationDebtKind, SandboxId,
-    };
-
-    let db = database().await;
-    let subject = SubjectId::new("acct:missing-evidence");
-    let id = SandboxId::new("sbx_missing_evidence");
-    sandbox(&db, subject.as_str(), id.as_str()).await;
-    let mut lease = ActiveOpLease::successor(
-        None,
-        "retire-test".into(),
-        MajorOpKind::RetireSandbox,
-        "member-test".into(),
-        0,
-    )
-    .unwrap();
-    lease.phase = OpExecPhase::Executing;
-    let origin = Origin {
-        resource: DebtResource::Sandbox(id.clone()),
-        sandbox_id: id.clone(),
-        owner_id: subject.clone(),
-        op_id: lease.op_id.clone(),
-        op_fence: lease.op_fence,
-        write_fence: lease.op_fence,
-    };
-    let missing = |kind| ExpectedDebtGroup::Debts {
-        debts: vec![DebtRef {
-            key: origin.debt_key(kind),
-            kind,
-            origin_fence: origin.op_fence,
-        }],
-    };
-    let groups = ExpectedDebtGroups {
-        credential: missing(CompensationDebtKind::CredentialRevoke),
-        channel: missing(CompensationDebtKind::ChannelUnbind),
-        home: missing(CompensationDebtKind::HomeStorageRelease),
-    };
-    let fence = i64::try_from(origin.op_fence).unwrap();
-    db.collection::<Document>("sandboxes").update_one(doc! {"_id": id.as_str()}, doc! {"$set": {
-        "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
-        "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(&groups).unwrap(),
-        "retirement_seal": {"receipt": {"sandbox_id": id.as_str(), "owner": subject.as_str(),
-            "op_id": &origin.op_id, "op_fence": fence, "accepted_at_ms": 0_i64}},
-        "owner_slot_released": true,
-        "owner_slot_release_origin": {"op_id": &origin.op_id, "op_fence": fence},
-        "shard_id": i32::from(origin.shard_id()),
-    }}).await.unwrap();
-    let batch = super::erase_records(
-        &db,
-        &[Target {
-            subject: &subject,
-            inventory: &ErasureInventory::default(),
-        }],
-        &mut Cursor::default(),
-        NOW,
-    )
-    .await
-    .unwrap();
-    assert!(batch.has_more && batch.waiting);
-    assert!(batch.deleted.is_empty());
-    assert_eq!(count(&db, "sandboxes").await, 1);
-
-    let kinds = [
-        CompensationDebtKind::CredentialRevoke,
-        CompensationDebtKind::ChannelUnbind,
-        CompensationDebtKind::HomeStorageRelease,
-    ];
-    let proofs = kinds.map(|kind| RetirementNoEffectProof {
-        kind,
-        evidence_id: origin
-            .key_tree()
-            .compensation_effect_key(kind, "no_effect", subject.as_str())
-            .to_string(),
-        owner_id: subject.clone(),
-        sandbox_id: id.clone(),
-        op_id: origin.op_id.clone(),
-        origin_fence: origin.op_fence,
-    });
-    let [credential, channel, home] = proofs.each_ref().map(|proof| ExpectedDebtGroup::NoEffect {
-        evidence_id: proof.evidence_id.clone(),
-    });
-    let groups = ExpectedDebtGroups {
-        credential,
-        channel,
-        home,
-    };
-    let parents = db.collection::<Document>("sandboxes");
-    parents.update_one(doc! {"_id": id.as_str()}, doc! {"$set": {
-        "retirement_expected_debt_groups": mongodb::bson::serialize_to_document(&groups).unwrap(),
-        "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&proofs).unwrap(),
-    }}).await.unwrap();
-    let deletions = MongoAccountDeletionStore::open(&db).await.unwrap();
-    deletions
-        .request(&subject, "fixture-account-erasure", NOW)
-        .await
-        .unwrap();
-    once(&db, &subject, &ErasureInventory::default(), NOW)
-        .await
-        .unwrap();
-    let row = parents
-        .find_one(doc! {"_id": id.as_str()})
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        row.get_document("quota_release_acknowledgement").unwrap(),
-        &doc! {"op_id": &origin.op_id, "origin_fence": fence}
-    );
-    let counts = drain(&db, subject.as_str(), &mut ErasureInventory::default()).await;
-    assert_eq!(counts.get("sandboxes"), Some(&1));
-    assert_eq!(count(&db, "account_deletions").await, 1);
-    db.drop().await.unwrap();
 }
 
 pub(in crate::store) async fn drain(

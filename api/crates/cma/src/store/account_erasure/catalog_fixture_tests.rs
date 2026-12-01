@@ -365,7 +365,7 @@ async fn usage_projection_erasure_discovers_mixed_report_after_source_rows_are_g
     db.drop().await.unwrap();
 }
 
-fn orphan_debt(owner: &str, sandbox: &str, status: &str) -> Document {
+pub(super) fn orphan_debt(owner: &str, sandbox: &str, status: &str) -> Document {
     use crate::store::outbox_debts::{DebtResource, Origin};
     use layer2_core::{CompensationDebtKind, SandboxId};
 
@@ -447,6 +447,7 @@ async fn d5_outbox_erasure_removes_only_settled_exact_owner_rows() {
     use cma_service_migrations::lifecycle_v2::{LEDGER, OUTBOX_DEBTS};
 
     let db = database().await;
+    super::tests::migrate_outbox_fixture(&db).await;
     let owner = "acct:target";
     let other = orphan_debt("acct:other", "sbx_other_missing", "pending");
     let target = orphan_debt(owner, "sbx_target_missing", "settled");
