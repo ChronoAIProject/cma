@@ -23,7 +23,7 @@ mod work_retry_policy_tests;
 pub(super) struct Claim {
     pub(super) agent: Agent,
     pub(super) lease: ActiveOpLease,
-    authority: Arc<Authority>,
+    pub(super) authority: Arc<Authority>,
     pub(super) tail: AgentLogEntry,
 }
 
@@ -139,6 +139,16 @@ impl Fixture {
         store: &MongoSandboxStore,
         claim: &Claim,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
+        self.retry_after(store, claim, Duration::from_secs(30))
+            .await
+    }
+
+    async fn retry_after(
+        &self,
+        store: &MongoSandboxStore,
+        claim: &Claim,
+        delay: Duration,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
         claim
             .authority
             .run(store.retry_scoped_agent_control(
@@ -146,7 +156,7 @@ impl Fixture {
                 &claim.lease,
                 Some(&claim.tail),
                 "agent_cleanup_receiver_unavailable",
-                Duration::from_secs(30),
+                delay,
             ))
             .await
             .unwrap()
@@ -188,14 +198,15 @@ pub(super) async fn pending_stop(scope: &ScopedDeleteFixture, key: &str) -> Agen
 // Move the fixture clock past the due time and custody expiry without sleeping.
 pub(super) async fn make_retry_due(scope: &ScopedDeleteFixture, id: &AgentId) {
     let row = scope.row(id).await;
+    let now = layer2_core::now_rfc3339();
     assert_eq!(
         scope
             .database
             .collection::<Document>("agents")
             .update_one(
                 doc! {"_id": id.as_str(), "revision": row.get_i64("revision").unwrap()},
-                doc! {"$set": {"work_ready_at": "1970-01-01T00:00:00Z",
-                "record.work.ready_at": "1970-01-01T00:00:00Z", "op_lease.lease_until_ms": 0_i64}},
+                doc! {"$set": {"work_ready_at": &now,
+                "record.work.ready_at": &now, "op_lease.lease_until_ms": 1_i64}},
             )
             .await
             .unwrap()

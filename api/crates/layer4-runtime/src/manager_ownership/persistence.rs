@@ -1,7 +1,7 @@
 use super::*;
 use std::path::Path;
 
-pub(super) fn load(path: &Path, agent: &str) -> Result<Record> {
+pub(super) fn load(path: &Path, scope: Scope<'_>) -> Result<Record> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -21,7 +21,7 @@ pub(super) fn load(path: &Path, agent: &str) -> Result<Record> {
         || record
             .owner
             .as_ref()
-            .is_none_or(|owner| owner.agent_id != agent || owner.validate().is_err())
+            .is_none_or(|owner| !scope.includes(owner))
     {
         return Err(corrupt());
     }

@@ -3,6 +3,151 @@ use super::*;
 pub(super) mod operation_completion;
 pub(in crate::store) use operation_completion::settled_revive_mint;
 
+pub(super) mod launch_grant_repair {
+    use super::*;
+    use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStatus};
+    use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
+    use mongodb::bson::{self, Bson, Document};
+
+    fn conflict() -> SandboxStoreError {
+        SandboxStoreError::Conflict
+    }
+
+    fn routed_member(
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+    ) -> Result<String, SandboxStoreError> {
+        let bucket = sandbox_shard_id(sandbox.id.as_str());
+        store
+            .sandbox_admission_routing()
+            .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
+            .and_then(|view| {
+                view.owner_of(bucket)
+                    .map(|member| member.instance_id.clone())
+            })
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("Sandbox repair placement is unavailable".into())
+            })
+    }
+
+    fn repair_operation_id(sandbox: &Sandbox, launch_id: &str) -> String {
+        let client_key = match sandbox.operation_lease() {
+            Some(lease) => format!(
+                "{}:{launch_id}:{}:{}",
+                launch_id.len(),
+                lease.op_fence,
+                lease.op_id,
+            ),
+            None => format!("{}:{launch_id}", launch_id.len()),
+        };
+        DeterministicKeyTree::ingress_scope_key(
+            sandbox.owner.as_str(),
+            "sandbox-launch-service-grant-repair",
+            &client_key,
+        )
+    }
+
+    pub(super) async fn propose(
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+        launch_id: &str,
+    ) -> Result<ActiveOpLease, SandboxStoreError> {
+        let now = store.sandbox_phases("failed").server_time_ms().await?;
+        ActiveOpLease::successor(
+            sandbox.operation_lease(),
+            repair_operation_id(sandbox, launch_id),
+            MajorOpKind::ProvisionSandbox,
+            routed_member(store, sandbox)?,
+            now,
+        )
+        .ok_or_else(conflict)
+    }
+
+    // Reapply the aggregate transition to the transaction's predecessor. The
+    // proposed lease has no authority until this guarded write and event commit.
+    pub(in crate::store::sandbox_transactions) fn guard(
+        store: &MongoSandboxStore,
+        row: &Document,
+        current: &Sandbox,
+        next: &Sandbox,
+        event: (&str, &SandboxEventKind),
+        fields: &mut Document,
+        predicate: Document,
+    ) -> Result<Option<Document>, SandboxStoreError> {
+        if current.status != SandboxStatus::Failed || next.status != SandboxStatus::Provisioning {
+            return Ok(None);
+        }
+        let SandboxOrigin::Trigger { launch_id } = &current.origin else {
+            return Ok(None);
+        };
+        let lease = next.operation_lease().ok_or_else(conflict)?;
+        if !matches!(
+            event.1,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Failed,
+                to: SandboxStatus::Provisioning
+            }
+        ) || lease.owner_member != routed_member(store, current)?
+            || lease.op_id != repair_operation_id(current, launch_id)
+        {
+            return Err(conflict());
+        }
+        let mut expected = current.clone();
+        expected
+            .repair_service_grant_failure(launch_id, event.0.to_owned(), lease.clone())
+            .map_err(|_| conflict())?;
+        if &expected != next {
+            return Err(conflict());
+        }
+        let epoch = super::super::readback::launch_repair_epoch(
+            row.get("owner_epoch"),
+            current.operation_lease().is_some(),
+        )?;
+        let generation = signed(
+            current.lifecycle.runtime_generation_high_water,
+            "runtime_generation",
+        )
+        .map_err(SandboxStoreError::Corrupt)?;
+        let target = super::super::readback::launch_repair_target(row, current)?;
+        let serialize = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+        fields.insert(
+            "op_lease",
+            bson::serialize_to_document(lease).map_err(serialize)?,
+        );
+        fields.insert("shard_id", i32::from(sandbox_shard_id(next.id.as_str())));
+        fields.insert("owner_epoch", epoch);
+        fields.insert("runtime_generation", generation);
+        fields.insert(
+            "op_quiescence_target",
+            bson::serialize_to_document(&target).map_err(serialize)?,
+        );
+        fields.insert("op_attempt", 0_i64);
+        let predecessor = current.operation_lease().map(|lease| lease.op_fence);
+        let admission_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+            .expect("the fixed lease duration fits in i64");
+        let filter = lifecycle_admission_filter(
+            next.id.as_str(),
+            predecessor,
+            "failed",
+            doc! { "$and": [
+                predicate,
+                doc! {
+                    "op_lease": row.get("op_lease").cloned().unwrap_or(Bson::Null),
+                    "owner_epoch": row.get("owner_epoch").cloned().unwrap_or(Bson::Null),
+                    "$expr": { "$and": [
+                        { "$lt": [{ "$toLong": "$$NOW" }, lease.lease_until_ms] },
+                        { "$lte": [lease.lease_until_ms, { "$add": [{ "$toLong": "$$NOW" }, admission_ms] }] },
+                    ] },
+                },
+            ] },
+        )
+        .map_err(super::super::sandbox_save::operation_phase::guarded_error)?;
+        Ok(Some(filter))
+    }
+}
+
 mod operation_claims {
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
@@ -165,6 +310,15 @@ use layer2_core::sandbox::store::{SandboxTransactionError, SandboxTransactionOut
 
 #[async_trait::async_trait]
 impl SandboxTransactionStore for MongoSandboxStore {
+    async fn launch_grant_repair_lease(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        launch_id: &str,
+        _requested_at: &str,
+    ) -> Result<layer2_core::sandbox::lifecycle::ActiveOpLease, SandboxStoreError> {
+        launch_grant_repair::propose(self, sandbox, launch_id).await
+    }
+
     async fn retire_owned_sandbox(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,

@@ -133,7 +133,7 @@ async fn exercise_publication(admin: &Client, uri: &str, prepared: bool, race: P
     let (pools, parent, mut workspace, completed, _) = owned(&harness).await;
     let now = SystemTime::now();
     let at = rfc3339_at(now);
-    assert_eq!(parent.status, SandboxStatus::Installing);
+    assert_eq!(parent.status, SandboxStatus::Provisioning);
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.work.ready_at = at.clone();
     if !prepared {

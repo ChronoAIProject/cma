@@ -6,9 +6,7 @@ use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFi
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentControlStore as _, AgentConversationMutation, AgentConversationStore as _,
-    AgentDeleteRequest, AgentLogStore as _, AgentStopRequest, SandboxMutationGuard,
-    SandboxStore as _, WorkspaceStore as _, WorktreeStore as _,
+    AgentConversationMutation, AgentDeleteRequest, AgentStopRequest, SandboxMutationGuard,
 };
 use layer2_core::sandbox::AgentLogProjectionState;
 use std::collections::VecDeque;
@@ -22,14 +20,22 @@ struct SettlementFixture {
 
 impl SettlementFixture {
     async fn working_agent() -> Self {
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+        Self::with_client(mongodb::Client::with_uri_str(uri).await.unwrap()).await
+    }
+
+    async fn with_client(client: mongodb::Client) -> Self {
         let faults = Arc::new(Mutex::new(VecDeque::new()));
         let backend_faults = faults.clone();
-        let scoped = ScopedDeleteFixture::with_runtime(Some(Box::new(move |backend| {
-            Arc::new(ProofTestBackend {
-                backend,
-                faults: backend_faults,
-            })
-        })))
+        let scoped = ScopedDeleteFixture::with_client(
+            client,
+            Some(Box::new(move |backend| {
+                Arc::new(ProofTestBackend {
+                    backend,
+                    faults: backend_faults,
+                })
+            })),
+        )
         .await;
         let harness = &scoped.harness;
         let admitted = harness.admit("working-removal", Vec::new()).await;
@@ -324,10 +330,49 @@ async fn stop_keeps_custody_when_parent_changes_after_provider_acknowledgement()
         .unwrap()
         .push_back(StopFault::WorkspaceRevisionChanged {
             store: harness.store.clone(),
-            workspace,
+            workspace: Box::new(workspace),
         });
     let candidate = fixture.scoped.candidate(&fixture.agent.id).await;
     assert_eq!(fixture.scoped.run(&candidate).await, ScheduleOutcome::Idle);
+    assert!(fixture.faults.lock().unwrap().is_empty());
+    fixture.assert_pending(&admitted).await;
+    fixture.finish_stop(&admitted).await;
+    fixture.scoped.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn stop_replays_exact_result_after_publication_aborts() {
+    use mongodb::{bson::doc, options::ClientOptions, Client};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let app_name = format!("cma_stop_publish_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.app_name = Some(app_name.clone());
+    let client = Client::with_options(options).unwrap();
+    let fixture = SettlementFixture::with_client(client.clone()).await;
+    let admitted = fixture.begin_stop().await;
+    let candidate = fixture.scoped.candidate(&fixture.agent.id).await;
+    fixture
+        .faults
+        .lock()
+        .unwrap()
+        .push_back(StopFault::PublicationAborted {
+            client: client.clone(),
+            app_name,
+        });
+    let result = fixture.scoped.try_run(&candidate).await;
+    client
+        .database("admin")
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": "off",
+        })
+        .await
+        .unwrap();
+    assert!(
+        result.is_err(),
+        "the publication attempt must report the aborted write"
+    );
     assert!(fixture.faults.lock().unwrap().is_empty());
     fixture.assert_pending(&admitted).await;
     fixture.finish_stop(&admitted).await;

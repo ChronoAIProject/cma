@@ -30,11 +30,11 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         Self::new_with_supervisor().await.0
     }
 
-    async fn new_with_supervisor() -> (Self, Arc<Supervisor>) {
+    pub(super) async fn new_with_supervisor() -> (Self, Arc<Supervisor>) {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -99,7 +99,7 @@ impl Fixture {
         supervisor
     }
 
-    async fn restart(&mut self) {
+    pub(super) async fn restart(&mut self) {
         let task = self.task.take().unwrap();
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
@@ -107,7 +107,7 @@ impl Fixture {
         self.start().await;
     }
 
-    fn envelope(&self, fence: u64, origin: u64, slot: bool, request: Value) -> Value {
+    pub(super) fn envelope(&self, fence: u64, origin: u64, slot: bool, request: Value) -> Value {
         json!({
             "authority_fence": fence,
             "request": request,
@@ -119,7 +119,7 @@ impl Fixture {
         })
     }
 
-    async fn post(
+    pub(super) async fn post(
         &self,
         path: &str,
         body: &impl Serialize,

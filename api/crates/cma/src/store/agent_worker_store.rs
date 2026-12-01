@@ -396,18 +396,20 @@ impl AgentWorkerStore for MongoSandboxStore {
         &self,
         owner: &layer2_core::agent_ownership::OwnershipToken,
         claimed: &Agent,
+        lease: &ActiveOpLease,
         binding: &layer2_core::sandbox::RuntimeBinding,
         failure: layer2_core::agent_ownership::OwnershipFailure,
     ) -> Result<bool, SandboxStoreError> {
-        super::agent_inspection_park::park(self, owner, claimed, binding, failure).await
+        super::agent_inspection_park::park(self, owner, claimed, lease, binding, failure).await
     }
 
     async fn confirm_agent_inspection(
         &self,
         claimed: &Agent,
+        lease: &ActiveOpLease,
         binding: &layer2_core::sandbox::RuntimeBinding,
     ) -> Result<(), SandboxStoreError> {
-        super::agent_inspection_park::confirm(self, claimed, binding).await
+        super::agent_inspection_park::confirm(self, claimed, lease, binding).await
     }
 
     async fn claim_agent_work_observed(

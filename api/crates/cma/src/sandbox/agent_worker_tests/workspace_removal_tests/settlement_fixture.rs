@@ -1,7 +1,4 @@
 use super::*;
-use layer2_core::sandbox::store::{
-    AgentStore as _, SandboxStore as _, WorkspaceStore as _, WorktreeStore as _,
-};
 use layer3_adapter::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
 use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
@@ -150,7 +147,11 @@ pub(super) enum StopFault {
     StaleAcknowledgement,
     WorkspaceRevisionChanged {
         store: Arc<crate::store::MongoSandboxStore>,
-        workspace: Workspace,
+        workspace: Box<Workspace>,
+    },
+    PublicationAborted {
+        client: mongodb::Client,
+        app_name: String,
     },
 }
 
@@ -215,7 +216,24 @@ impl HostedBackend for ProofTestBackend {
             }) => {
                 let revision = workspace.revision;
                 workspace.revision += 1;
-                store.save_workspace(revision, workspace).await.unwrap();
+                store.save_workspace(revision, *workspace).await.unwrap();
+            }
+            Some(StopFault::PublicationAborted { client, app_name }) => {
+                use mongodb::bson::doc;
+                client
+                    .database("admin")
+                    .run_command(doc! {
+                        "configureFailPoint": "failCommand",
+                        "mode": {"times": 1},
+                        "data": {
+                            "appName": app_name,
+                            "failCommands": ["commitTransaction"],
+                            "errorCode": 112_i32,
+                            "errorLabels": ["TransientTransactionError"],
+                        },
+                    })
+                    .await
+                    .unwrap();
             }
             None | Some(StopFault::ProviderUnavailable) => {}
         }

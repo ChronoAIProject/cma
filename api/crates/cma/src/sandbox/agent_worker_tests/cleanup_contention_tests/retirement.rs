@@ -1,10 +1,17 @@
 use super::*;
+use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::admit_stopped;
+use crate::sandbox::native_retire::{
+    RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication, RetirementReceipt,
+};
+use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
 use crate::store::{MongoOperationStore, MongoSandboxStore};
 use axum::{body::Body, http::Request, http::StatusCode, Router};
-use layer2_core::sandbox::{SandboxEventKind, SandboxWorkStep};
-use layer2_core::{Authorization, Capability};
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use layer2_core::agent_ownership::{Authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::SandboxEventKind;
+use layer2_core::{sandbox_shard_id, Authorization, Capability, OutboxStatus};
 use mongodb::{
-    bson::Document,
+    bson::{DateTime, Document},
     event::{command::CommandEvent, EventHandler},
     Database,
 };
@@ -13,7 +20,9 @@ use tower::ServiceExt;
 mod outcomes;
 mod retry_guards;
 
-const LEASE: Duration = Duration::from_secs(18 * 60);
+const RETIRE_ID: &str = "fixture-retirement";
+const MEMBER: &str = "fixture-member";
+const RETENTION: Duration = Duration::from_secs(60);
 
 type PublicationBarrier = (
     tokio::sync::oneshot::Sender<()>,
@@ -21,7 +30,7 @@ type PublicationBarrier = (
 );
 
 struct Fixture {
-    h: Harness<MongoSandboxStore>,
+    scoped: ScopedDeleteFixture,
     admin: Database,
     app_name: String,
     routes: Router,
@@ -33,10 +42,8 @@ struct Fixture {
 impl Fixture {
     async fn new(segmented: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
-        let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let name = format!("cma_cleanup_retired_{suffix}");
-        let app_name = format!("cleanup-retired-{suffix}");
-        let admin = Client::with_uri_str(&uri).await.unwrap().database(&name);
+        let app_name = format!("cleanup-retired-{}", uuid::Uuid::new_v4().simple());
+        let admin_client = Client::with_uri_str(&uri).await.unwrap();
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         assert!(options.hosts.iter().all(|address| matches!(address,
             mongodb::options::ServerAddress::Tcp { host, .. }
@@ -66,44 +73,27 @@ impl Fixture {
             }
         }));
         let client = Client::with_options(options).unwrap();
-        let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-        let h = Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
-        let admitted = h.admit("retirement-cleanup", vec![]).await;
-        let ready = h.drive_ready(&admitted.id).await;
-        store
-            .schedule_agent_stop(AgentStopRequest {
-                target: AgentControlTarget::from(&ready),
-                reason: AgentStopReason::Owner,
-                requested_at: rfc3339_at(SystemTime::now()),
-            })
-            .await
-            .unwrap();
-        for _ in 0..3 {
-            assert!(h
-                .worker
-                .run_one(&ready.id, SystemTime::now())
-                .await
-                .unwrap());
-        }
-        let agent = h.stored(&ready.id).await;
-        assert_eq!(agent.status, AgentStatus::Stopped);
+        let scoped = ScopedDeleteFixture::with_client(client, None).await;
+        let admin = admin_client.database(scoped.database.name());
+        let agent = admit_stopped(&scoped, "retirement-cleanup").await;
+        let store = scoped.harness.store.clone();
         if segmented {
             store.install_segmented_control_fixture(&agent).await;
         }
-        let operations = MongoOperationStore::open_for_test(admin.client(), &name)
+        let operations = MongoOperationStore::open_for_test(admin.client(), admin.name())
             .await
             .unwrap();
         let routes = crate::projections::AgentProjectionServices::new(
             layer1_public::agent_page::AgentPageOrigin::new("https://cma.example").unwrap(),
             store,
             Arc::new(layer2_core::profiles::store::InMemoryProfileStore::default()),
-            h.registry.clone(),
+            scoped.harness.registry.clone(),
             Arc::new(crate::projections::UnavailableSandboxResources),
             RuntimeCapabilities::new([RuntimeCapability::Conversation]),
         )
         .router(Arc::new(operations));
         Self {
-            h,
+            scoped,
             admin,
             app_name,
             routes,
@@ -113,7 +103,11 @@ impl Fixture {
         }
     }
 
-    async fn delete(&self, key: &str) {
+    fn store(&self) -> &MongoSandboxStore {
+        &self.scoped.harness.store
+    }
+
+    async fn delete(&self, key: &str) -> StatusCode {
         let mut request = Request::delete(format!("/api/v1/agents/{}", self.agent.id))
             .header("Idempotency-Key", key)
             .body(Body::empty())
@@ -126,57 +120,129 @@ impl Fixture {
         request
             .extensions_mut()
             .insert(Authorization::new([Capability::UseOwnSandboxes]));
-        assert_eq!(
-            self.routes.clone().oneshot(request).await.unwrap().status(),
-            StatusCode::ACCEPTED
-        );
+        self.routes.clone().oneshot(request).await.unwrap().status()
     }
 
-    async fn claim(&self, store: &MongoSandboxStore, holder: &str, now: SystemTime) -> Agent {
-        store
-            .claim_agent_work(
-                &self.agent.id,
-                holder,
-                rfc3339_at(now),
-                rfc3339_at(now + LEASE),
+    async fn owner(&self) -> Arc<Authority> {
+        self.scoped
+            .coordinator
+            .acquire(&self.agent.id)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn claim(&self, store: &MongoSandboxStore, owner: &Arc<Authority>) -> Agent {
+        let bucket = sandbox_shard_id(self.agent.sandbox_id.as_str());
+        let scope = WorkScope {
+            member_instance_id: &owner.token.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &[bucket],
+            placement_revision: 1,
+        };
+        let candidate = ScopedCandidate {
+            id: self.agent.id.clone(),
+            sandbox_id: self.agent.sandbox_id.clone(),
+            shard_id: bucket,
+            placement_revision: scope.placement_revision,
+        };
+        let (mut claimed, _, _, _, lease, _, _) = owner
+            .run(store.claim_scoped_agent_control(&scope, &candidate, SystemTime::now()))
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("due Delete");
+        claimed.hydrate_operation_lease(Some(lease));
+        assert_delete_custody(&claimed);
+        claimed
+    }
+
+    async fn retry(
+        &self,
+        store: &MongoSandboxStore,
+        owner: &Arc<Authority>,
+        claim: &Agent,
+    ) -> Result<TransitionOutcome, SandboxStoreError> {
+        let tail = store
+            .agent_log_entry(&claim.id, claim.conversation.last_seq)
+            .await?;
+        owner
+            .run(store.retry_scoped_agent_control(
+                claim,
+                claim.operation_lease().unwrap(),
+                tail.as_ref(),
+                "agent_cleanup_receiver_unavailable",
+                Duration::from_secs(1),
+            ))
+            .await
+            .map_err(|_| SandboxStoreError::Conflict)?
+    }
+
+    async fn seal(&self) -> Result<RetirementOutcome, SandboxStoreError> {
+        self.store()
+            .seal_retirement_with_wake(
+                &RetireRequest {
+                    sandbox_id: &self.agent.sandbox_id,
+                    owner: &self.agent.owner,
+                    op_id: RETIRE_ID,
+                    member: MEMBER,
+                    now_ms: DateTime::now().timestamp_millis(),
+                },
+                |_, _| {},
+            )
+            .await
+    }
+
+    async fn publish(&self, receipt: &RetirementReceipt) -> RetirementPublication {
+        self.store()
+            .publish_retirement(
+                &RetireTarget {
+                    sandbox_id: &receipt.sandbox_id,
+                    owner: &receipt.owner,
+                    op_id: &receipt.op_id,
+                    write_fence: receipt.op_fence,
+                },
+                DateTime::now().timestamp_millis(),
+                RETENTION,
             )
             .await
             .unwrap()
-            .unwrap()
     }
 
-    async fn begin_retirement(&self, now: SystemTime) -> Sandbox {
-        let mut parent = self
-            .h
-            .store
-            .get_sandbox(&self.agent.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let revision = parent.revision;
-        parent.begin_retirement(rfc3339_at(now)).unwrap();
-        self.h
-            .store
-            .save_sandbox(revision, parent.clone())
+    async fn close_debts(&self) {
+        let now_ms = DateTime::now().timestamp_millis();
+        let writer = self.store().outbox_debts();
+        let candidates = writer
+            .due_in(
+                &[sandbox_shard_id(self.agent.sandbox_id.as_str())],
+                now_ms,
+                10,
+            )
             .await
             .unwrap();
-        parent
-    }
-
-    async fn retire(&self, mut parent: Sandbox, now: SystemTime, remove_runtime: bool) {
-        if remove_runtime {
-            self.h.adapter.teardown(&self.h.runtime).await.unwrap();
+        assert!(!candidates.is_empty());
+        for debt in candidates {
+            let ClaimOutcome::Claimed(claim) = writer
+                .claim_in(&debt, MEMBER, now_ms, now_ms + 60_000)
+                .await
+                .unwrap()
+            else {
+                panic!("expected pending retirement debt");
+            };
+            assert_eq!(
+                writer
+                    .finish_claim(
+                        &claim,
+                        AttemptResult::Settled {
+                            evidence_id: "fixture-confirmed-effect".into(),
+                        },
+                        now_ms,
+                    )
+                    .await
+                    .unwrap(),
+                WriteDisposition::Applied(OutboxStatus::Settled),
+            );
         }
-        let revision = parent.revision;
-        parent.runtime = None;
-        parent.credential.current = None;
-        parent.credential.delivered = false;
-        let at = rfc3339_at(now);
-        parent
-            .transition(SandboxStatus::Retired, at.clone(), None)
-            .unwrap();
-        parent.work.schedule(SandboxWorkStep::WaitForPurge, at);
-        self.h.store.save_sandbox(revision, parent).await.unwrap();
     }
 
     async fn fail(&self, times: i32, mut data: Document) {
@@ -184,9 +250,9 @@ impl Fixture {
         self.admin
             .client()
             .database("admin")
-            .run_command(
-                doc! {"configureFailPoint":"failCommand","mode":{"times":times},"data":data},
-            )
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": times}, "data": data,
+            })
             .await
             .unwrap();
     }
@@ -195,40 +261,39 @@ impl Fixture {
         self.admin
             .client()
             .database("admin")
-            .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
             .await
             .unwrap();
     }
 
     async fn stored(&self) -> Agent {
-        self.h.stored(&self.agent.id).await
+        self.scoped.harness.stored(&self.agent.id).await
     }
 
     async fn logs(&self) -> Vec<layer2_core::sandbox::AgentLogEntry> {
-        self.h
-            .store
+        self.store()
             .agent_log(&self.agent.id, 0, 100)
             .await
             .unwrap()
     }
 
-    async fn assert_terminal(&self, worker: &AgentWorker, now: SystemTime) {
-        assert!(!worker.run_one(&self.agent.id, now).await.unwrap());
+    async fn assert_terminal(&self, original: &Agent) {
         let deleted = self.stored().await;
         assert_eq!(deleted.status, AgentStatus::Deleted);
-        assert_eq!(deleted.work.receipts, self.agent.work.receipts);
-        assert_eq!(deleted.worktree_id, self.agent.worktree_id);
-        let worktree = self
-            .h
-            .store
-            .get_worktree(&deleted.worktree_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(worktree.status, WorktreeStatus::Removed);
+        assert!(deleted.work.is_settled());
+        assert_eq!(deleted.work.original_open, original.work.original_open);
+        assert_eq!(deleted.worktree_id, original.worktree_id);
+        assert_eq!(
+            self.store()
+                .get_worktree(&deleted.worktree_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorktreeStatus::Removed,
+        );
         let events = self
-            .h
-            .store
+            .store()
             .sandbox_events(&deleted.sandbox_id, 0, 100)
             .await
             .unwrap();
@@ -236,47 +301,30 @@ impl Fixture {
             events
                 .iter()
                 .filter(|event| matches!(
-                    &event.kind,
-                    SandboxEventKind::WorktreeRemoved { worktree_id, .. }
-                        if worktree_id.as_str() == deleted.worktree_id.as_str()
+                    &event.kind, SandboxEventKind::WorktreeRemoved { worktree_id, .. }
+                        if worktree_id == &deleted.worktree_id
                 ))
                 .count(),
-            1
+            1,
         );
         assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(
-                    &event.kind,
-                    SandboxEventKind::AgentDeleted { agent_id }
-                        if agent_id.as_str() == deleted.id.as_str()
-                ))
-                .count(),
-            1
+            events.iter().filter(|event| matches!(
+                &event.kind, SandboxEventKind::AgentDeleted { agent_id } if agent_id == &deleted.id
+            )).count(),
+            1,
         );
-        let tail = self
-            .h
-            .store
-            .agent_log_entry(&deleted.id, deleted.conversation.last_seq)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(tail.kind, AgentLogKind::Deleted));
+        assert!(matches!(
+            self.logs().await.last().unwrap().kind,
+            AgentLogKind::Deleted
+        ));
     }
+}
 
-    async fn converge(&self, worker: &AgentWorker, now: SystemTime) {
-        for _ in 0..4 {
-            let current = self.stored().await;
-            if current.status == AgentStatus::Deleted {
-                break;
-            }
-            assert!(worker
-                .run_one(&self.agent.id, now.max(ledger_hold_tests::due(&current)))
-                .await
-                .unwrap());
-        }
-        self.assert_terminal(worker, now).await;
-    }
+fn assert_delete_custody(agent: &Agent) {
+    assert_eq!(agent.status, AgentStatus::Deleting);
+    let lease = agent.operation_lease().expect("active Delete custody");
+    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
 }
 
 #[tokio::test]
@@ -285,86 +333,75 @@ async fn retired_cleanup_requeues_a_known_read_failure_under_both_log_formats() 
     for segmented in [false, true] {
         let fixture = Fixture::new(segmented).await;
         let prefix = fixture.logs().await;
-        fixture.delete("original-delete").await;
-        let now = SystemTime::now().max(ledger_hold_tests::due(&fixture.stored().await));
-        let claim = fixture.claim(&fixture.h.store, "agent-worker", now).await;
-        assert_eq!(claim.work.step, AgentWorkStep::EnsureProcessClosed);
-        fixture.delete("duplicate-before-retirement").await;
-        assert_eq!(fixture.stored().await, claim);
-        let parent = fixture.begin_retirement(now).await;
-        fixture.retire(parent, now, false).await;
-        fixture.delete("duplicate-after-retirement").await;
-        assert_eq!(fixture.stored().await, claim);
-        assert!(!fixture
-            .h
-            .worker
-            .due_work(now, 100)
-            .await
-            .unwrap()
-            .contains(&claim.id));
-
-        let requests = fixture.h.backend.requests().await;
-        // The first command of executing this already-claimed step reads the
-        // parent. Mongo's nonretryable read error occurs before any effect.
-        fixture
-            .fail(1, doc! {"failCommands":["find"],"errorCode":2_i32})
-            .await;
-        let result = fixture
-            .h
-            .worker
-            .execute_claimed_for_test(claim.clone(), now)
-            .await;
-        fixture.clear_fault().await;
-        result.unwrap();
-        let retry = fixture.stored().await;
-        ledger_hold_tests::preserved(&claim, &retry);
-        let due = ledger_hold_tests::due(&retry);
-        assert!(due < now + LEASE);
-        assert!(fixture
-            .h
-            .worker
-            .due_work(due, 100)
-            .await
-            .unwrap()
-            .contains(&claim.id));
-        assert!(matches!(&fixture.logs().await[prefix.len()].kind,
-            AgentLogKind::WorkStepFailed { failure, .. }
-                if failure.class == "agent_cleanup_preflight_unavailable"
-        ));
-        assert_eq!(fixture.h.backend.requests().await, requests);
-
-        // The original runtime still exists. A fresh inventory must refuse
-        // cleanup even though the Sandbox's durable binding has been cleared.
-        assert!(fixture.h.worker.run_one(&claim.id, due).await.unwrap());
-        let held = fixture.stored().await;
-        assert_eq!(held.work.step, AgentWorkStep::EnsureProcessClosed);
-        assert!(matches!(&fixture.logs().await.last().unwrap().kind,
-            AgentLogKind::WorkStepFailed { failure, .. } if failure.class == "retired_runtime_present"
-        ));
-        fixture
-            .h
-            .adapter
-            .teardown(&fixture.h.runtime)
-            .await
-            .unwrap();
-        fixture.h.backend.set_inventory_unavailable(true);
-        assert!(fixture
-            .h
-            .worker
-            .run_one(&claim.id, ledger_hold_tests::due(&held))
-            .await
-            .unwrap());
         assert_eq!(
-            fixture.stored().await.work.step,
-            AgentWorkStep::EnsureProcessClosed
+            fixture.delete("original-delete").await,
+            StatusCode::ACCEPTED
         );
-        assert!(matches!(&fixture.logs().await.last().unwrap().kind,
-            AgentLogKind::WorkStepFailed { failure, .. } if failure.class == "agent_cleanup_unavailable"
+        let owner = fixture.owner().await;
+        let claim = fixture.claim(fixture.store(), &owner).await;
+        assert_eq!(
+            fixture.delete("duplicate-before-retirement").await,
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(fixture.stored().await, claim);
+        let requests = fixture.scoped.harness.backend.requests().await;
+        fixture
+            .fail(1, doc! {"failCommands": ["find"], "errorCode": 2_i32})
+            .await;
+        let failed = fixture.seal().await;
+        fixture.clear_fault().await;
+        assert!(failed.is_err());
+        assert_eq!(fixture.stored().await, claim);
+        assert_eq!(fixture.logs().await, prefix);
+        assert_eq!(
+            fixture.retry(fixture.store(), &owner, &claim).await,
+            Ok(TransitionOutcome::Applied)
+        );
+        let retry = fixture.stored().await;
+        assert_eq!(retry.operation_lease(), claim.operation_lease());
+        assert_eq!(retry.work.attempts, claim.work.attempts + 1);
+        assert!(retry.work.ready_at > claim.work.ready_at);
+        assert_eq!(fixture.logs().await, prefix);
+
+        let outcome = fixture.seal().await.unwrap();
+        assert_eq!(
+            fixture.delete("duplicate-after-retirement").await,
+            StatusCode::GONE
+        );
+        fixture.assert_terminal(&claim).await;
+        assert_eq!(
+            fixture.publish(outcome.receipt()).await,
+            RetirementPublication::Pending
+        );
+        let harness = &fixture.scoped.harness;
+        assert!(harness
+            .adapter
+            .runtime_inventory()
+            .await
+            .unwrap()
+            .iter()
+            .any(|runtime| runtime.sandbox_id == fixture.agent.sandbox_id.as_str()));
+        harness.adapter.teardown(&harness.runtime).await.unwrap();
+        harness.backend.set_inventory_unavailable(true);
+        assert!(harness.adapter.runtime_inventory().await.is_err());
+        assert_eq!(
+            fixture.publish(outcome.receipt()).await,
+            RetirementPublication::Pending
+        );
+        harness.backend.set_inventory_unavailable(false);
+        assert!(harness
+            .adapter
+            .runtime_inventory()
+            .await
+            .unwrap()
+            .iter()
+            .all(|runtime| runtime.sandbox_id != fixture.agent.sandbox_id.as_str()));
+        fixture.close_debts().await;
+        assert!(matches!(
+            fixture.publish(outcome.receipt()).await,
+            RetirementPublication::Retired { .. }
         ));
-        fixture.h.backend.set_inventory_unavailable(false);
-        let requests = fixture.h.backend.requests().await;
-        fixture.converge(&fixture.h.worker, due).await;
-        assert_eq!(fixture.h.backend.requests().await, requests);
+        assert_eq!(fixture.scoped.harness.backend.requests().await, requests);
         assert!(fixture.logs().await.starts_with(&prefix));
         fixture.admin.drop().await.unwrap();
     }
@@ -372,25 +409,31 @@ async fn retired_cleanup_requeues_a_known_read_failure_under_both_log_formats() 
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable loopback replica set"]
-async fn cleanup_claim_requeues_without_advancing_until_archive_clearance() {
+async fn retirement_publication_waits_for_archive_clearance() {
     use layer2_core::sandbox::retirement_archive::{
         RetirementArchiveReceipt, RetirementArchiveRequirement,
     };
 
     let fixture = Fixture::new(false).await;
-    fixture.delete("original-delete").await;
-    let now = SystemTime::now().max(ledger_hold_tests::due(&fixture.stored().await));
-    let claim = fixture.claim(&fixture.h.store, "agent-worker", now).await;
-    let mut parent = fixture.begin_retirement(now).await;
+    assert_eq!(
+        fixture.delete("original-delete").await,
+        StatusCode::ACCEPTED
+    );
+    let retirement = fixture.seal().await.unwrap();
+    let receipt = retirement.receipt();
+    let harness = &fixture.scoped.harness;
+    harness.adapter.teardown(&harness.runtime).await.unwrap();
+    fixture.close_debts().await;
     let mut gate = RetirementArchiveRequirement {
         format: 1,
-        operation_id: uuid::Uuid::new_v4().to_string(),
+        operation_id: receipt.op_id.clone(),
         plan_sha256: "a".repeat(64),
         source_sha256: "b".repeat(64),
         exclusion_sha256: "c".repeat(64),
         verified: None,
     };
-    // Model the two archive coordinator writes without performing export.
+    let requests = harness.backend.requests().await;
+    let child = fixture.stored().await;
     for cleared in [false, true] {
         if cleared {
             gate.verified = Some(RetirementArchiveReceipt {
@@ -399,47 +442,28 @@ async fn cleanup_claim_requeues_without_advancing_until_archive_clearance() {
                 verification_sha256: "f".repeat(64),
             });
         }
-        let previous = parent.revision as i64;
-        parent.lifecycle.retirement_archive = Some(gate.clone());
-        parent.revision += 1;
-        parent.validate().unwrap();
         let result = fixture
             .admin
             .collection::<Document>("sandboxes")
             .update_one(
-                doc! {"_id":parent.id.as_str(),"revision":previous},
-                doc! {
-                    "$set":{"record.lifecycle.retirement_archive":
-                        mongodb::bson::serialize_to_document(&gate).unwrap()},
-                    "$inc":{"revision":1_i64,"record.revision":1_i64},
-                },
+                doc! {"_id": receipt.sandbox_id.as_str(), "owner": receipt.owner.as_str(),
+                "status": "retiring", "op_lease.op_fence": receipt.op_fence as i64},
+                doc! {"$set": {"record.lifecycle.retirement_archive":
+                mongodb::bson::serialize_to_document(&gate).unwrap()},
+                "$inc": {"revision": 1_i64, "record.revision": 1_i64}},
             )
             .await
             .unwrap();
         assert_eq!(result.modified_count, 1);
-        if !cleared {
-            let requests = fixture.h.backend.requests().await;
-            fixture
-                .h
-                .worker
-                .execute_claimed_for_test(claim.clone(), now)
-                .await
-                .unwrap();
-            let deferred = fixture.stored().await;
-            ledger_hold_tests::preserved(&claim, &deferred);
-            assert!(matches!(&fixture.logs().await.last().unwrap().kind,
-                AgentLogKind::WorkStepFailed { failure, .. } if failure.class == "agent_cleanup_archive_pending"
-            ));
-            assert!(!fixture
-                .h
-                .worker
-                .run_one(&claim.id, ledger_hold_tests::due(&deferred))
-                .await
-                .unwrap());
-            assert_eq!(fixture.h.backend.requests().await, requests);
+        let published = fixture.publish(receipt).await;
+        if cleared {
+            assert!(matches!(published, RetirementPublication::Retired { .. }));
+        } else {
+            assert_eq!(published, RetirementPublication::Pending);
         }
+        assert_eq!(fixture.stored().await, child);
+        assert_eq!(harness.backend.requests().await, requests);
     }
-    fixture.retire(parent, now, true).await;
-    fixture.converge(&fixture.h.worker, now).await;
+    fixture.assert_terminal(&fixture.agent).await;
     fixture.admin.drop().await.unwrap();
 }
