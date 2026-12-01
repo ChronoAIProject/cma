@@ -113,26 +113,32 @@ impl WorkspaceWorker {
             rfc3339_at(now),
             rfc3339_at(now + self.config.lease_duration),
         );
-        let granted = if self.config.renewable_work {
+        let Some(workspace) = self.await_claim(claiming_work).await? else {
+            return Ok(false);
+        };
+        if self.config.renewable_work || workspace.work.authority_protocol.is_some() {
+            return self.run_renewable(workspace, now, claiming, &|| true).await;
+        }
+        self.execute(workspace, now).await?;
+        Ok(true)
+    }
+
+    async fn await_claim(
+        &self,
+        claim: impl Future<Output = Result<Option<Workspace>, SandboxStoreError>>,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        if self.config.renewable_work {
             tokio::time::timeout(
                 Duration::from_secs(layer2_core::sandbox::store::WORK_RENEW_SECONDS),
-                claiming_work,
+                claim,
             )
             .await
             .map_err(|_| {
                 SandboxStoreError::Unavailable("work acquisition acknowledgement timed out".into())
-            })??
+            })?
         } else {
-            claiming_work.await?
-        };
-        let Some(workspace) = granted else {
-            return Ok(false);
-        };
-        if self.config.renewable_work || workspace.work.authority_protocol.is_some() {
-            return self.run_renewable(workspace, now, claiming).await;
+            claim.await
         }
-        self.execute(workspace, now).await?;
-        Ok(true)
     }
 
     async fn prepare(

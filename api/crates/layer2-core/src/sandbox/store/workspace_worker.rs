@@ -1,8 +1,12 @@
 use async_trait::async_trait;
 
+use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
+use crate::sandbox::lifecycle::ActiveOpLease;
 
 use super::{Sandbox, SandboxStoreError, Workspace};
+
+pub type WorkspaceDueKey = (String, WorkspaceId);
 
 /// Exact receipts for a Workspace whose preparation completed before admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +18,45 @@ pub struct WorkspacePreparationCompletion {
 /// Durable workspace lifecycle discovery and lease fencing.
 #[async_trait]
 pub trait WorkspaceWorkerStore: Send + Sync {
+    /// Publish a verified initialization and its event under the same operation.
+    async fn publish_workspace_initialization(
+        &self,
+        _claimed: &Workspace,
+        _parent: &Sandbox,
+        _lease: &ActiveOpLease,
+        _initialized: Workspace,
+        _at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "fenced Workspace initialization publication is unavailable",
+        ))
+    }
+
+    /// Carry the due record through claim so stale selections cannot claim a successor.
+    async fn due_workspace_work_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _now: &str,
+        _after: Option<&ScopedCursor<WorkspaceDueKey>>,
+        _limit: u16,
+    ) -> Result<DuePage<Workspace, WorkspaceDueKey>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped Workspace discovery is unavailable",
+        ))
+    }
+
+    async fn claim_workspace_work_in(
+        &self,
+        _scope: &WorkScope<'_>,
+        _candidate: &ScopedCandidate<Workspace>,
+        _now: String,
+        _lease_expires_at: String,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "scoped Workspace claims are unavailable",
+        ))
+    }
+
     /// Carry the persistence adapter's publication context into dependent stores.
     /// The captured claim and monotonic validity remain in WorkAuthority.
     async fn scope_workspace_publication<'a>(

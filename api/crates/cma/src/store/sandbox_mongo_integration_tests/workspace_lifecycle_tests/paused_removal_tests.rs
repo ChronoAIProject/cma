@@ -28,6 +28,188 @@ fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
     .unwrap()
 }
 
+fn retain_test_home(parent: &mut Sandbox) {
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    let mut home = SandboxHome::reserve(
+        &parent.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-storage-reference".into(),
+        storage_generation: "fixture-storage-generation".into(),
+    })
+    .unwrap();
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.home = Some(Box::new(home));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn c2_workspace_initialize_reply_loss() {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer3_adapter::wire::v4::{InitializeWorkspaceReceipt, PublishedWorkspace};
+    use layer3_adapter::wire::FencedReceipt;
+
+    let (client, name) = database("workspace_initialize_reply_loss").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut parent = sandbox("sbx_initialize_replay");
+    retain_test_home(&mut parent);
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: Some("fixture-boot".into()),
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    });
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let bucket = layer2_core::sandbox_shard_id(parent.id.as_str());
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"shard_id": i32::from(bucket)}},
+        )
+        .await
+        .unwrap();
+    let mut proposed = workspace(&parent, "wks_initialize_replay", "project");
+    proposed.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(proposed.clone());
+    let now = rfc3339_at(SystemTime::now());
+    admission.event_at.clone_from(&now);
+    store.admit_workspace(admission).await.unwrap();
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let claim = |member: &'static str| {
+        let store = &store;
+        async move {
+            let scope = WorkScope {
+                member_instance_id: member,
+                buckets: &[bucket],
+                protocol: PROTOCOL_VERSION,
+                placement_revision: 1,
+            };
+            let now = SystemTime::now();
+            let at = rfc3339_at(now);
+            let until = rfc3339_at(now + Duration::from_secs(15));
+            let page = store
+                .due_workspace_work_in(&scope, &at, None, 1)
+                .await
+                .unwrap();
+            let claimed = store
+                .claim_workspace_work_in(&scope, &page.candidates[0], at, until)
+                .await
+                .unwrap()
+                .unwrap();
+            let row = store
+                .workspaces
+                .find_one(doc! {"_id": claimed.id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            let lease =
+                mongodb::bson::deserialize_from_bson::<ActiveOpLease>(row["op_lease"].clone())
+                    .unwrap();
+            (claimed, lease)
+        }
+    };
+    let (original, original_lease) = claim("fixture-first").await;
+    let first = WorkspaceWorker::initialize_request(&original, &parent, &original_lease).unwrap();
+    let cached = InitializeWorkspaceReceipt {
+        rt_op_id: first.request.rt_op_id.clone(),
+        workspace: PublishedWorkspace {
+            workspace_id: original.id.to_string(),
+            name: original.name.clone(),
+            path: original.path.clone(),
+            resolved_commit: "c".repeat(40),
+            source_commit: None,
+        },
+        setup_commands: vec![],
+    };
+    assert_eq!(
+        store
+            .get_workspace(&proposed.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorkspaceStatus::Preparing
+    );
+
+    // Simulate the original worker disappearing after the runtime cached the
+    // receipt. Advance both persisted lease clocks without sleeping.
+    store
+        .workspaces
+        .update_one(
+            doc! {"_id": original.id.as_str()},
+            doc! {"$set": {
+                "op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": NOW,
+                "record.work.lease.expires_at": NOW,
+            }},
+        )
+        .await
+        .unwrap();
+    let (successor, successor_lease) = claim("fixture-second").await;
+    let retry = WorkspaceWorker::initialize_request(&successor, &parent, &successor_lease).unwrap();
+    assert_eq!(retry.request, first.request);
+    assert_eq!(retry.provenance, first.provenance);
+    assert!(retry.authority_fence > first.authority_fence);
+    assert_eq!(
+        successor_lease.deadline_at_ms,
+        original_lease.deadline_at_ms
+    );
+
+    let stale = WorkspaceWorker::initialized_workspace(
+        original.clone(),
+        &first,
+        FencedReceipt::new(first.authority_fence, cached.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        store
+            .publish_workspace_initialization(
+                &original,
+                &parent,
+                &original_lease,
+                stale,
+                &rfc3339_at(SystemTime::now())
+            )
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let initialized = WorkspaceWorker::initialized_workspace(
+        successor.clone(),
+        &retry,
+        FencedReceipt::new(retry.authority_fence, cached),
+    )
+    .unwrap();
+    let ready = store
+        .publish_workspace_initialization(
+            &successor,
+            &parent,
+            &successor_lease,
+            initialized,
+            &rfc3339_at(SystemTime::now()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert_eq!(ready.resolved_commit, Some("c".repeat(40)));
+    assert_eq!(store.get_workspace(&ready.id).await.unwrap(), Some(ready));
+    client.database(&name).drop().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_parent_or_siblings() {
