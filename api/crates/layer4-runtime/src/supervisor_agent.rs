@@ -418,6 +418,7 @@ fn bounded_registration_record(
 ) -> Result<Option<String>> {
     use receipts::slot_record_io;
     use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt as _;
 
     let file = match crate::agent_attachment::open_at(
         directory,
