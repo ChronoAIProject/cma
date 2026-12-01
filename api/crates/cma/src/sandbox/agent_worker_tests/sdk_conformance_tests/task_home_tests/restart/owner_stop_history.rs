@@ -90,6 +90,7 @@ pub(super) async fn exercise_receipt_transactions() {
 }
 
 async fn exercise_receipt_transaction(segmented: bool) {
+    use super::super::RuntimeBoundary;
     use crate::sandbox::agent_process_proof::RestartObservation;
     use crate::sandbox::agent_worker::ScheduleOutcome;
     use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
@@ -106,9 +107,29 @@ async fn exercise_receipt_transaction(segmented: bool) {
     };
     use layer2_core::{Authorization, Caller, Capability, OperationClaim};
     use sha2::{Digest, Sha256};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, OnceLock};
     use std::time::{Duration, SystemTime};
 
-    let fixture = ScopedDeleteFixture::new().await;
+    let receiver = Arc::new(OnceLock::new());
+    let capture = receiver.clone();
+    let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new(move |backend| {
+        let boundary = Arc::new(RuntimeBoundary {
+            backend,
+            prompts: Arc::default(),
+            lose_prompt_response: false,
+            stop_receipts: Arc::default(),
+            restart_attempts: Default::default(),
+            restart_supported: Arc::new(AtomicBool::new(true)),
+            replay_restart_history: false,
+            touch_sandbox_on_restart: None,
+            restarted_sessions: Arc::default(),
+        });
+        assert!(capture.set(boundary.clone()).is_ok());
+        boundary
+    })))
+    .await;
+    let receiver = receiver.get().expect("fixture installs the typed receiver");
     let harness = &fixture.harness;
     let store = harness.store.clone();
     let agent = harness.admit("historical-stop-turn", Vec::new()).await;
@@ -193,7 +214,6 @@ async fn exercise_receipt_transaction(segmented: bool) {
         .get_document_mut("stop")
         .unwrap()
         .insert("operation_id", "unrelated-stop");
-    let requests_before = harness.backend.requests().await.len();
     for (change, expected, transaction_error) in [
         (
             doc! {"$unset": {"owner_stop_acknowledgement": ""}},
@@ -226,7 +246,7 @@ async fn exercise_receipt_transaction(segmented: bool) {
             Err(expected)
         );
         assert_eq!(fixture.row(&agent.id).await, before);
-        assert_eq!(harness.backend.requests().await.len(), requests_before);
+        receiver.assert_restart_not_dispatched();
         budget.assert_held(&store).await;
     }
     assert_eq!(
@@ -255,10 +275,13 @@ async fn exercise_receipt_transaction(segmented: bool) {
         accepted
     );
     assert_eq!(harness.stored(&agent.id).await, restarting);
-    assert_eq!(harness.backend.requests().await.len(), requests_before);
+    receiver.assert_restart_not_dispatched();
     budget.assert_settled_once(&store).await;
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     assert_eq!(harness.stored(&agent.id).await.status, AgentStatus::Ready);
+    assert_eq!(receiver.restart_attempts.load(Ordering::SeqCst), 1);
+    receiver.assert_stopped(&harness.runtime, &parent, &stopped);
+    receiver.assert_restarted(&harness.runtime, &parent, &stopped, &worktree.path);
     let entries = store
         .agent_log(&agent.id, historical.conversation.last_seq, 10)
         .await
