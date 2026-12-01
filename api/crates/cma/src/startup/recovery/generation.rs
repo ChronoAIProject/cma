@@ -188,11 +188,10 @@ pub(super) async fn serve(
                     let failed = generation_failed(probe, &dependency, manager.as_deref(), &workers);
                     tokio::pin!(failed);
                     let result = {
-                        let pools_ready = finish_startup(
-                            gate,
-                            Some(&admission),
-                            start_pool_recovery(pointer, pools, &admission, &mut shutdown),
-                        );
+                        // Keep the pool future off the startup polling stack.
+                        let recover_pools =
+                            Box::pin(start_pool_recovery(pointer, pools, &admission, &mut shutdown));
+                        let pools_ready = finish_startup(gate, Some(&admission), recover_pools);
                         tokio::pin!(pools_ready);
                         tokio::select! {
                             biased;
