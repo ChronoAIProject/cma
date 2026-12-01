@@ -4,7 +4,6 @@ mod maintenance;
 
 use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
-use crate::store::MongoSandboxStore;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use mongodb::bson::{doc, Document};
 
@@ -84,7 +83,7 @@ async fn persisted_connection_retry_waits_for_revive_or_rotation_publication() {
         let fixture = RetainedConnectionFixture::from_scope(scope);
         let ready = fixture.ready("retained-connection-publication").await;
         let harness = &fixture.scope.harness;
-        let target = Harness::<MongoSandboxStore>::target(&ready);
+        let target = Harness::target(&ready);
         let fence = fixture.settled_fence(&ready.id).await;
         let operation =
             retain_transition(&fixture, &ready, status, kind, OpExecPhase::Executing).await;
@@ -114,7 +113,7 @@ async fn reconciliation_does_not_publish_during_either_restore_execution_phase()
             let fixture = RetainedConnectionFixture::from_scope(scope);
             let ready = fixture.ready("restore-phase-recovery").await;
             let harness = &fixture.scope.harness;
-            let target = Harness::<MongoSandboxStore>::target(&ready);
+            let target = Harness::target(&ready);
             let lease = retain_transition(&fixture, &ready, status, kind, phase).await;
             assert_eq!(fixture.reconcile().await.unwrap(), 0);
             assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
@@ -144,7 +143,7 @@ async fn restored_connection_does_not_admit_unrestored_or_foreign_identity() {
         let fixture = RetainedConnectionFixture::from_scope(scope);
         let ready = fixture.ready("invalid-retained-connection").await;
         let harness = &fixture.scope.harness;
-        let target = Harness::<MongoSandboxStore>::target(&ready);
+        let target = Harness::target(&ready);
         let original_fence = fixture.settled_fence(&ready.id).await;
         // Establish the exact candidate, then vary one identity or admission boundary.
         let (collection, id, changes) = match invalid {
@@ -212,7 +211,6 @@ async fn restored_connection_does_not_admit_unrestored_or_foreign_identity() {
 async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     use super::connection_recovery_cases::RetainedConnectionFixture;
     use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
-    use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::store::{
         SandboxLifecycleCommand, SandboxLifecycleCommandResult, SandboxLifecycleCommandStore as _,
@@ -222,7 +220,7 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let harness = &fixture.scope.harness;
     let ready = fixture.ready("connection-during-retained-pause").await;
-    let target = Harness::<MongoSandboxStore>::target(&ready);
+    let target = Harness::target(&ready);
     let settled_fence = fixture.settled_fence(&ready.id).await;
     let command = harness
         .store

@@ -55,12 +55,13 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
         )
         .unwrap();
         let mut ordinary = retry.clone();
-        ordinary.agent_logs = vec![AgentLogKind::WorkStepFailed {
-            step: current.work.step,
-            failure: TypedFailure {
-                class: "runtime_unavailable".into(),
-                detail: "retry".into(),
-            },
+        ordinary.agent_logs = vec![AgentLogKind::Historical {
+            payload: serde_json::json!({
+                "type": "work_step_failed",
+                "step": current.work.step.operation_name(),
+                "failure": {"class": "runtime_unavailable", "detail": "retry"},
+            }),
+            preparation_failure: None,
         }];
         assert_eq!(
             store.commit_agent_work(ordinary).await,
