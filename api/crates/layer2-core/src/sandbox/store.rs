@@ -119,10 +119,10 @@ mod agent_sign_in;
 pub use agent_lifecycle::{
     apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
     AgentConnectionRecoveryCandidate, AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome,
-    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation,
-    AgentWorkDiscovery, AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
-    AgentWorkPublicationParents, AgentWorkerStore, PendingAgentWork, StartupWorkFilter,
-    VersionedWorktree,
+    AgentConnectionRecoveryRequest, AgentCreateAdmission, AgentRetryObservation, AgentStartupClaim,
+    AgentStartupPublication, AgentStartupReady, AgentWorkDiscovery, AgentWorkMutation,
+    AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+    AgentWorkerStore, PendingAgentWork, StartupWorkFilter, VersionedWorktree,
 };
 pub use agent_sign_in::apply_agent_sign_in;
 mod agent_work_claim;
@@ -398,6 +398,33 @@ pub struct InMemorySandboxStore {
     profiles: crate::profiles::InMemoryProfileStore,
 }
 
+#[derive(Clone)]
+#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
+struct WorkspaceEffectState {
+    lease: super::lifecycle::ActiveOpLease,
+    originating_fence: u64,
+    target: Option<WorkspaceEffectTarget>,
+    agents: Vec<AgentId>,
+    worktrees: Vec<WorktreeId>,
+    directory_removal: Option<WorkspaceDirectoryRemoval>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
+struct WorkspaceEffectTarget {
+    runtime: String,
+    generation: u64,
+    boot: String,
+    home: String,
+}
+
+#[derive(Clone)]
+#[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
+struct WorkspaceDirectoryRemoval {
+    home_identity: String,
+    paths: Vec<(String, String)>,
+}
+
 #[derive(Clone, Default)]
 struct State {
     admission_control: crate::admission::AdmissionControl,
@@ -439,6 +466,8 @@ struct State {
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
+    #[allow(dead_code, reason = "used by the in-memory Workspace lifecycle worker")]
+    workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
     agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
