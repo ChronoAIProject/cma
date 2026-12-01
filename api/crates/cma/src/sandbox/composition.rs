@@ -17,6 +17,7 @@ use super::{
     },
     credential::{ManagedSandboxCredentials, SandboxCredentialController},
     funding::{FundingRenewalWorker, SandboxFundingAdapter},
+    native_image_update::NativeImageUpdate,
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
     scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
@@ -298,6 +299,14 @@ impl SandboxLifecycleComposition {
                 .map_err(|error| error.to_string())?;
         }
         let funding_renewal = FundingRenewalWorker::new(Arc::clone(&dependencies.funding));
+        let image_update = NativeImageUpdate::new(
+            dependencies.store.clone(),
+            dependencies.adapter.clone(),
+            dependencies.funding.clone(),
+            dependencies.credentials.clone(),
+            dependencies.credential_store.clone(),
+            config.deployment_id.clone(),
+        );
         let mut sandbox_config = SandboxWorkerConfig::with_policy_source(
             config.holder,
             config.deployment_id,
@@ -343,17 +352,16 @@ impl SandboxLifecycleComposition {
                 )
                 .map_err(|error| error.to_string())?;
         }
-        let receiver = SandboxReceiver(Some(dependencies.sandbox_receiver));
         sandbox_worker
             .install_scoped_operations(
                 dependencies.store.clone(),
-                receiver.clone(),
+                SandboxReceiver(dependencies.sandbox_receiver),
                 RetainedSandboxEffects {
                     worker: Arc::downgrade(&sandbox_worker),
                     store: dependencies.store.clone(),
                     managed_credentials: dependencies.managed_credentials,
                     credential_store: dependencies.credential_store,
-                    receiver,
+                    image_update,
                 },
             )
             .map_err(|error| error.to_string())?;
