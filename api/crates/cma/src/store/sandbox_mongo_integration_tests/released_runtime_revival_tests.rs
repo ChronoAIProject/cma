@@ -205,6 +205,7 @@ impl MongoSandboxStore {
     pub(crate) async fn admit_retained_reopen_slots(
         &self,
         at: &str,
+        followup_image: &str,
     ) -> (
         layer2_core::sandbox::Sandbox,
         [layer2_core::sandbox::Agent; 3],
@@ -236,7 +237,7 @@ impl MongoSandboxStore {
                     owner_epoch: 1,
                     cause: SandboxReviveCause::ExplicitRequest,
                     at,
-                    pending_followup_update: None,
+                    pending_followup_update: Some(followup_image),
                 },
             )
             .await

@@ -866,7 +866,14 @@ mod b3_mongo_contracts {
         let reader = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let peer = MongoSandboxStore::open(&reader, &database).await.unwrap();
         let at = layer2_core::now_rfc3339();
-        let (reviving, agents) = store.admit_retained_reopen_slots(&at).await;
+        let followup_image = format!("ghcr.io/fixture/runtime@sha256:{}", "c".repeat(64));
+        let (reviving, agents) = store
+            .admit_retained_reopen_slots(&at, &followup_image)
+            .await;
+        assert_eq!(
+            reviving.pending_followup_update(),
+            Some(followup_image.as_str())
+        );
         let bad = &agents[1].id;
         let mut original_logs = Vec::with_capacity(agents.len());
         for agent in &agents {
@@ -965,6 +972,11 @@ mod b3_mongo_contracts {
         assert_eq!(result, Confirmed::Applied(()));
         let active = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
         assert_eq!(active.status, SandboxStatus::Active);
+        assert_eq!(
+            active.pending_followup_update(),
+            Some(followup_image.as_str())
+        );
+        assert!(active.runtime_update_request().is_none());
         let runtime = active.runtime.as_ref().unwrap();
         assert_eq!(runtime.runtime_version, source.runtime_version);
         assert_eq!(runtime.provision_generation, Some(ctx.runtime_generation));
