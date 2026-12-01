@@ -108,8 +108,10 @@ pub(crate) struct Bridge {
     output_mode: AtomicU8,
     reader: tokio::task::AbortHandle,
     reaped: tokio::sync::watch::Receiver<Option<Result<(), String>>>,
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(test)]
     writer_session_root: Option<i32>,
+    #[cfg(target_os = "linux")]
+    writer_session_identity: Option<(i32, u64)>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
     startup: Arc<observation::Startup>,
     launch_operation_id: String,
@@ -147,12 +149,16 @@ impl Bridge {
         let spawn = crate::writer_fence::ManagedSpawnPermit::begin();
         let spawn_started = Instant::now();
         let mut child = observation::spawn_process(launch, environment, cgroup_procs)?;
+        #[cfg(any(test, target_os = "linux"))]
+        let writer_session_root = child.id().and_then(|pid| i32::try_from(pid).ok());
+        // Capture the session before the reaper can release the child's PID.
+        #[cfg(target_os = "linux")]
+        let writer_session_identity = writer_session_root
+            .and_then(crate::writer_process::slot_process_group::capture_slot_leader);
         let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
         let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));
         open_diagnostics.process_spawned(spawn_elapsed);
-        #[cfg(any(test, target_os = "linux"))]
-        let writer_session_root = child.id().and_then(|pid| i32::try_from(pid).ok());
         let stdin = child
             .stdin
             .take()
@@ -206,8 +212,10 @@ impl Bridge {
             output_mode: AtomicU8::new(OUTPUT_UNSELECTED),
             reader,
             reaped,
-            #[cfg(any(test, target_os = "linux"))]
+            #[cfg(test)]
             writer_session_root,
+            #[cfg(target_os = "linux")]
+            writer_session_identity,
             observation,
             startup,
             launch_operation_id: launch.operation_id.clone(),
@@ -303,9 +311,14 @@ impl Bridge {
         self.reaped.borrow().is_some() || self.reaped.has_changed().is_err()
     }
 
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(crate) fn writer_session_root(&self) -> Option<i32> {
         self.writer_session_root
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn writer_session_identity(&self) -> Option<(i32, u64)> {
+        self.writer_session_identity
     }
 
     pub(crate) async fn ended(&self) {

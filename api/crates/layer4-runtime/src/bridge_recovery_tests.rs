@@ -3,6 +3,19 @@ use serde_json::json;
 #[cfg(unix)]
 use sha2::{Digest, Sha256};
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bridge_retains_the_spawn_time_session_identity_after_reaping() {
+    use crate::writer_process::slot_process_group::capture_slot_leader;
+
+    let bridge = Bridge::start(&launch(), &BTreeMap::new()).unwrap();
+    let identity = bridge.writer_session_identity().unwrap();
+    assert_eq!(bridge.writer_session_root(), Some(identity.0));
+    assert_eq!(capture_slot_leader(identity.0), Some(identity));
+    finish_shell_fixture(&bridge).await;
+    assert_eq!(bridge.writer_session_identity(), Some(identity));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn v4_reattachment_keeps_stream_cursor_and_acknowledged_digest() {
