@@ -171,6 +171,7 @@ pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+#[cfg(test)]
 pub(super) fn persist_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = prepare_parent(path)?;
     let mut file = match OpenOptions::new().create_new(true).write(true).open(path) {

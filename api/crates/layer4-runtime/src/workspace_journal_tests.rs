@@ -27,8 +27,11 @@ fn request() -> WorkspaceRequest {
     )
 }
 
-fn begin_ticket(config: &RuntimeConfig, request: &WorkspaceRequest) -> Ticket {
-    match begin::<WorkspaceReceipt, _>(
+fn begin_prepare(
+    config: &RuntimeConfig,
+    request: &WorkspaceRequest,
+) -> Result<Begin<WorkspaceReceipt>> {
+    begin(
         &config.state_root,
         &config.home,
         config.allow_local_git,
@@ -39,8 +42,10 @@ fn begin_ticket(config: &RuntimeConfig, request: &WorkspaceRequest) -> Ticket {
         &request.request_sha256,
         request,
     )
-    .unwrap()
-    {
+}
+
+fn begin_ticket(config: &RuntimeConfig, request: &WorkspaceRequest) -> Ticket {
+    match begin_prepare(config, request).unwrap() {
         Begin::New(ticket) => ticket,
         _ => panic!("new operation did not create a journal ticket"),
     }
@@ -88,6 +93,10 @@ fn every_durable_removal_state_blocks_new_and_recovering_preparations() {
         let prepare = request();
         let prepare_ticket = begin_ticket(&config, &prepare);
         let prepare_path = prepare_ticket.path.clone();
+        let Begin::Started(replayed) = begin_prepare(&config, &prepare).unwrap() else {
+            panic!("existing preparation did not replay its started ticket");
+        };
+        assert_eq!(replayed.record, prepare_ticket.record);
         let remove = WorkspaceRemoveRequest::new(
             "workspace:wks_journal:remove:v1",
             "wks_journal",
@@ -135,17 +144,7 @@ fn every_durable_removal_state_blocks_new_and_recovering_preparations() {
         let stored = io::read_record(&prepare_path).unwrap().unwrap();
         assert_eq!(stored.status, Status::Failed);
         assert_eq!(stored.failure.unwrap().code, "workspace_removed");
-        let blocked = begin::<WorkspaceReceipt, _>(
-            &config.state_root,
-            &config.home,
-            config.allow_local_git,
-            &config.sandbox_id,
-            &prepare.workspace_id,
-            "prepare",
-            &prepare.operation_id,
-            &prepare.request_sha256,
-            &prepare,
-        );
+        let blocked = begin_prepare(&config, &prepare);
         assert!(
             matches!(blocked, Err(error) if error.code == "workspace_removed" && !error.retryable)
         );

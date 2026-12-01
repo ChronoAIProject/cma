@@ -53,6 +53,7 @@ pub(super) struct Record {
     failure: Option<StoredFailure>,
 }
 
+#[cfg(test)]
 pub(crate) enum Begin<T> {
     New(Ticket),
     Started(Ticket),
@@ -73,6 +74,7 @@ pub(crate) struct Pending {
     pub ticket: Ticket,
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn begin<T: DeserializeOwned, R: Serialize>(
     state_root: &Path,
@@ -123,6 +125,7 @@ pub(crate) fn begin<T: DeserializeOwned, R: Serialize>(
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn create_started<T: DeserializeOwned>(
     state_root: &Path,
@@ -294,6 +297,7 @@ impl Ticket {
         Ok(error)
     }
 
+    #[cfg(test)]
     fn persist_new(&self) -> Result<()> {
         io::persist_new(&self.path, &encode_record(&self.record)?)
     }
@@ -303,6 +307,7 @@ impl Ticket {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn resolve_existing<T: DeserializeOwned>(
     path: PathBuf,
@@ -458,6 +463,7 @@ fn failure(error: &RuntimeError) -> StoredFailure {
     }
 }
 
+#[cfg(test)]
 fn stored_error(record: &Record) -> Result<RuntimeError> {
     record
         .failure
