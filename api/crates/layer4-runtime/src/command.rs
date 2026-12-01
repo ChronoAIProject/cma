@@ -12,6 +12,7 @@ use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use tokio::io::AsyncReadExt as _;
 
 use crate::failure::{Result, RuntimeError};
+#[cfg(test)]
 pub(crate) use crate::install::{join_workspace_setup, run_workspace_setup};
 use crate::writer_fence::ManagedSpawnPermit;
 

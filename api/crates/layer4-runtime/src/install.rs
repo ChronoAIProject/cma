@@ -198,7 +198,7 @@ fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompl
 // Workspace setup has its own durable stage and the same bounded shell runner.
 mod workspace_setup {
     use std::collections::HashMap;
-    use std::future::{ready, Future};
+    use std::future::Future;
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -231,13 +231,21 @@ mod workspace_setup {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn run_workspace_setup(
         config: &RuntimeConfig,
         operation: &str,
         cwd: &Path,
         plan: &CommandPlan,
     ) -> Result<Vec<CommandReceipt>> {
-        run_workspace_setup_with_writers(config, operation, cwd, plan, ready(Vec::new())).await
+        run_workspace_setup_with_writers(
+            config,
+            operation,
+            cwd,
+            plan,
+            std::future::ready(Vec::new()),
+        )
+        .await
     }
 
     pub(crate) async fn run_workspace_setup_with_writers(
@@ -308,12 +316,14 @@ mod workspace_setup {
         result
     }
 
+    #[cfg(test)]
     pub(crate) async fn join_workspace_setup(
         config: &RuntimeConfig,
         operation: &str,
         cwd: &Path,
     ) -> Result<()> {
-        join_workspace_setup_with_writers(config, operation, cwd, ready(Vec::new())).await
+        join_workspace_setup_with_writers(config, operation, cwd, std::future::ready(Vec::new()))
+            .await
     }
 
     pub(crate) async fn join_workspace_setup_with_writers(
@@ -393,6 +403,7 @@ mod workspace_setup {
     }
 }
 
+#[cfg(test)]
 pub(crate) use workspace_setup::{join_workspace_setup, run_workspace_setup};
 pub(crate) use workspace_setup::{
     join_workspace_setup_with_writers, run_workspace_setup_with_writers,
