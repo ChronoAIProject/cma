@@ -209,7 +209,7 @@ impl RetainedRecoverySnapshot {
             if workspace.status == super::WorkspaceStatus::Failed {
                 return Err(D::TerminalFailure);
             }
-            if workspace.work.lease.is_some() || workspace.work.step.is_pending() {
+            if !workspace.work.is_settled() {
                 return Err(D::ChildActivity);
             }
         }
