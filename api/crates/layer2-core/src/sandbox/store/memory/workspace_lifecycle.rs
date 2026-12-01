@@ -1,6 +1,12 @@
+use super::super::workspace_worker::{WorkspaceDueKey, WorkspaceDuePage};
+use super::super::{WorkspaceDirectoryRemoval, WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
-use crate::sandbox::{SandboxReviveCause, WorkspaceOrigin, WorkspaceStatus, WorkspaceWorkStep};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::{
+    AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus,
+    WorkspaceWorkStep, WorktreeStatus,
+};
 
 #[async_trait]
 impl WorkspaceAdmissionStore for InMemorySandboxStore {
@@ -50,7 +56,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if state.workspaces.values().any(|stored| {
             stored.sandbox_id == workspace.sandbox_id
                 && stored.name == workspace.name
-                && stored.removed_at.is_none()
+                && reserves_workspace_name(stored)
         }) {
             return Err(SandboxStoreError::WorkspaceNameConflict);
         }
@@ -58,7 +64,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             .workspaces
             .values()
             .filter(|stored| {
-                stored.sandbox_id == workspace.sandbox_id && stored.removed_at.is_none()
+                stored.sandbox_id == workspace.sandbox_id && reserves_workspace_name(stored)
             })
             .count();
         if live >= usize::from(sandbox.limits.max_workspaces) {
@@ -92,7 +98,14 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         }
         let id = workspace.id.clone();
         let sandbox_id = workspace.sandbox_id.clone();
+        let effect = WorkspaceEffectState::admitted(
+            None,
+            &workspace,
+            MajorOpKind::CreateWorkspace,
+            workspace_timestamp_ms(&admission.event_at)?,
+        )?;
         create_record!(candidate, workspaces, id.clone(), workspace.clone())?;
+        candidate.workspace_effects.insert(id.clone(), effect);
         append_sandbox_event(
             &mut candidate,
             &sandbox_id,
@@ -148,10 +161,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             .filter(|workspace| &workspace.owner == owner)
             .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
-        if matches!(
-            current.status,
-            WorkspaceStatus::Removing | WorkspaceStatus::Removed
-        ) {
+        if current.status == WorkspaceStatus::Removed {
             return Ok(current);
         }
         let parent = state
@@ -161,10 +171,14 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if parent.owner != *owner {
             return Err(SandboxStoreError::SandboxNotReady);
         }
-        if matches!(
+        let offline = matches!(
             parent.status,
-            SandboxStatus::Paused | SandboxStatus::Pausing
-        ) {
+            SandboxStatus::Paused | SandboxStatus::Retired
+        );
+        if current.status == WorkspaceStatus::Removing && !offline {
+            return Ok(current);
+        }
+        if parent.status == SandboxStatus::Pausing {
             return Err(SandboxStoreError::WorkspaceRemovalSandboxPaused);
         }
         if parent.lifecycle.checkpoint_capture.is_some() || parent.status == SandboxStatus::Rotating
@@ -182,17 +196,229 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                 "workspace child lineage is inconsistent".into(),
             ));
         }
+        if current.status == WorkspaceStatus::Removing {
+            return settle_offline_memory(&mut state, &current, &now);
+        }
         let mut next = current;
         next.transition(WorkspaceStatus::Removing, now.clone(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        next.work.schedule(WorkspaceWorkStep::Remove, now);
-        state.workspaces.insert(id.clone(), next.clone());
+        next.work.schedule(WorkspaceWorkStep::Remove, now.clone());
+        let mut effect = WorkspaceEffectState::admitted(
+            state.workspace_effects.get(id),
+            &next,
+            MajorOpKind::RemoveWorkspace,
+            workspace_timestamp_ms(&now)?,
+        )?;
+        (effect.agents, effect.worktrees) = workspace_victims(&state, &next);
+        if offline && (!offline_parent(parent) || !victims_are_terminal(&state, &next, &effect)) {
+            return Err(SandboxStoreError::SandboxNotReady);
+        }
+        let mut candidate = state.clone();
+        candidate.workspace_effects.insert(id.clone(), effect);
+        candidate.workspaces.insert(id.clone(), next.clone());
+        if offline {
+            next = settle_offline_memory(&mut candidate, &next, &now)?;
+        }
+        *state = candidate;
         Ok(next)
     }
 }
 
 #[async_trait]
 impl WorkspaceWorkerStore for InMemorySandboxStore {
+    async fn workspace_operation(
+        &self,
+        claimed: &Workspace,
+    ) -> Result<(ActiveOpLease, u64), SandboxStoreError> {
+        let state = self.lock();
+        let now = workspace_clock_ms()?;
+        let effect = check_memory_claim(&state, claimed, now)?;
+        Ok((effect.lease.clone(), effect.originating_fence))
+    }
+
+    async fn workspace_removal_agents(
+        &self,
+        claimed: &Workspace,
+    ) -> Result<Vec<Agent>, SandboxStoreError> {
+        let state = self.lock();
+        let effect = check_memory_claim(&state, claimed, workspace_clock_ms()?)?;
+        let (agents, worktrees) = workspace_victims(&state, claimed);
+        if effect.lease.op_kind != MajorOpKind::RemoveWorkspace
+            || agents != effect.agents
+            || worktrees != effect.worktrees
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        Ok(effect
+            .agents
+            .iter()
+            .map(|id| state.agents[id].clone())
+            .collect())
+    }
+
+    async fn settle_offline_workspace_work(
+        &self,
+        claimed: &Workspace,
+        at: String,
+    ) -> Result<bool, SandboxStoreError> {
+        let mut state = self.lock();
+        check_memory_claim(&state, claimed, workspace_clock_ms()?)?;
+        match settle_offline_memory(&mut state, claimed, &at) {
+            Ok(workspace) => Ok(workspace.status == WorkspaceStatus::Removed),
+            Err(SandboxStoreError::SandboxNotReady) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn fence_expired_workspace_effect(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+    ) -> Result<(), SandboxStoreError> {
+        let mut state = self.lock();
+        let now = workspace_clock_ms()?;
+        check_memory_operation(&state, claimed, lease, now)?;
+        if lease.phase != OpExecPhase::Executing || now < lease.deadline_at_ms {
+            return Err(SandboxStoreError::Conflict);
+        }
+        state
+            .workspace_effects
+            .get_mut(&claimed.id)
+            .ok_or(SandboxStoreError::Conflict)?
+            .lease
+            .phase = OpExecPhase::FencingRollback;
+        Ok(())
+    }
+
+    async fn pin_workspace_effect_target(
+        &self,
+        claimed: &Workspace,
+        lease: &ActiveOpLease,
+        parent: &Sandbox,
+        removal_agents: &[Agent],
+    ) -> Result<(), SandboxStoreError> {
+        let mut state = self.lock();
+        let now = workspace_clock_ms()?;
+        let effect = check_memory_operation(&state, claimed, lease, now)?;
+        let target = memory_target(&state, claimed, parent)?;
+        match &effect.target {
+            Some(pinned) if pinned == &target => {}
+            None if lease.phase == OpExecPhase::Executing && now < lease.deadline_at_ms => {}
+            _ => return Err(SandboxStoreError::Conflict),
+        }
+        if lease.op_kind == MajorOpKind::RemoveWorkspace {
+            let mut ids: Vec<_> = removal_agents
+                .iter()
+                .map(|agent| agent.id.clone())
+                .collect();
+            ids.sort_unstable();
+            if ids != effect.agents || !victims_are_terminal(&state, claimed, effect) {
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        state
+            .workspace_effects
+            .get_mut(&claimed.id)
+            .ok_or(SandboxStoreError::Conflict)?
+            .target = Some(target);
+        Ok(())
+    }
+
+    async fn publish_workspace_initialization(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        initialized: Workspace,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        let mut state = self.lock();
+        let now = workspace_clock_ms()?;
+        authorize_memory_publication(&state, claimed, parent, lease, now)?;
+        if lease.op_kind != MajorOpKind::CreateWorkspace
+            || lease.phase != OpExecPhase::Executing
+            || now >= lease.deadline_at_ms
+            || initialized.id != claimed.id
+            || initialized.owner != claimed.owner
+            || initialized.sandbox_id != claimed.sandbox_id
+            || initialized.name != claimed.name
+            || initialized.path != claimed.path
+            || initialized.revision != claimed.revision
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let mut next = claimed.clone();
+        next.source = initialized.source;
+        let resolved_commit = initialized
+            .resolved_commit
+            .ok_or(SandboxStoreError::Conflict)?;
+        next.record_resolved_commit(resolved_commit)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let resolved_commit = next
+            .resolved_commit
+            .clone()
+            .ok_or(SandboxStoreError::Conflict)?;
+        finish_memory_effect(
+            &mut state,
+            next,
+            WorkspaceStatus::Ready,
+            None,
+            at,
+            SandboxEventKind::WorkspaceReady {
+                workspace_id: claimed.id.clone(),
+                resolved_commit,
+            },
+        )
+    }
+
+    async fn publish_workspace_initialization_discard(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        let mut state = self.lock();
+        authorize_memory_publication(&state, claimed, parent, lease, workspace_clock_ms()?)?;
+        if lease.op_kind != MajorOpKind::CreateWorkspace {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let failure = TypedFailure {
+            class: "workspace_initialize_discarded".into(),
+            detail: "runtime confirmed Workspace initialization was discarded".into(),
+        };
+        finish_memory_effect(
+            &mut state,
+            claimed.clone(),
+            WorkspaceStatus::Failed,
+            Some(failure.clone()),
+            at,
+            SandboxEventKind::WorkspaceFailed {
+                workspace_id: claimed.id.clone(),
+                failure,
+            },
+        )
+    }
+
+    async fn publish_workspace_removal(
+        &self,
+        claimed: &Workspace,
+        parent: &Sandbox,
+        lease: &ActiveOpLease,
+        at: &str,
+    ) -> Result<Workspace, SandboxStoreError> {
+        let mut state = self.lock();
+        let now = workspace_clock_ms()?;
+        let effect = authorize_memory_publication(&state, claimed, parent, lease, now)?;
+        if lease.op_kind != MajorOpKind::RemoveWorkspace
+            || (lease.phase == OpExecPhase::Executing && now >= lease.deadline_at_ms)
+            || !victims_are_terminal(&state, claimed, effect)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        finish_memory_removal(&mut state, claimed, at)
+    }
+
     async fn due_workspace_work_in(
         &self,
         scope: &WorkScope<'_>,
@@ -286,6 +512,36 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         Ok(ids)
     }
 
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        after: Option<&WorkspaceDueKey>,
+        limit: u16,
+    ) -> Result<WorkspaceDuePage, SandboxStoreError> {
+        if limit == 0 || limit > MAX_PAGE_SIZE {
+            return Err(SandboxStoreError::InvalidPage);
+        }
+        let mut keys = self
+            .lock()
+            .workspaces
+            .values()
+            .filter(|workspace| {
+                workspace.work.is_due(now)
+                    && after.is_none_or(|key| {
+                        (&workspace.work.ready_at, &workspace.id) > (&key.0, &key.1)
+                    })
+            })
+            .map(|workspace| (workspace.work.ready_at.clone(), workspace.id.clone()))
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        keys.truncate(usize::from(limit));
+        let next = keys
+            .last()
+            .filter(|_| keys.len() == usize::from(limit))
+            .cloned();
+        Ok((keys.into_iter().map(|(_, id)| id).collect(), next))
+    }
+
     async fn renew_workspace_authority(
         &self,
         claimed: &Workspace,
@@ -325,24 +581,40 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         {
             return Ok(None);
         }
-        let Some(current) = state.workspaces.get_mut(&claimed.id) else {
-            return Ok(None);
-        };
         if current.work.step != claimed.work.step
             || current.owner != claimed.owner
             || current.sandbox_id != claimed.sandbox_id
         {
             return Ok(None);
         }
-        let Some(lease) = current.work.lease.as_mut().filter(|lease| {
+        let Some(lease) = current.work.lease.as_ref().filter(|lease| {
             lease.holder == original.holder
                 && lease.fence == original.fence
                 && lease.expires_at.as_str() > now
         }) else {
             return Ok(None);
         };
-        lease.expires_at = lease.expires_at.clone().max(until);
-        Ok(Some(lease.expires_at.clone()))
+        let expires_at = lease.expires_at.clone().max(until);
+        let now = workspace_timestamp_ms(now)?;
+        if let Some(effect) = state.workspace_effects.get_mut(&claimed.id) {
+            if effect.lease.owner_member != original.holder || effect.lease.lease_until_ms <= now {
+                return Ok(None);
+            }
+            if let Some(renewed) = effect.lease.renew(now) {
+                effect.lease = renewed;
+            }
+        }
+        let current = state
+            .workspaces
+            .get_mut(&claimed.id)
+            .ok_or(SandboxStoreError::Conflict)?;
+        current
+            .work
+            .lease
+            .as_mut()
+            .ok_or(SandboxStoreError::Conflict)?
+            .expires_at = expires_at.clone();
+        Ok(Some(expires_at))
     }
 
     async fn claim_workspace_work(
@@ -357,6 +629,40 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
 }
 
 impl InMemorySandboxStore {
+    /// Read incarnation-bound removals for the Sandbox's current retained home.
+    pub fn pending_workspace_removal_paths(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Vec<(String, String)>, SandboxStoreError> {
+        let state = self.lock();
+        let current = state
+            .sandboxes
+            .get(&sandbox.id)
+            .filter(|current| {
+                current.owner == sandbox.owner
+                    && current.revision == sandbox.revision
+                    && current.status == sandbox.status
+                    && current.lifecycle.home == sandbox.lifecycle.home
+                    && current.status != SandboxStatus::Retired
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let home_identity = retained_home_identity(current)?;
+        let mut paths = Vec::new();
+        for (id, effect) in &state.workspace_effects {
+            if let Some(removal) = effect.directory_removal.as_ref().filter(|removal| {
+                removal.home_identity == home_identity
+                    && state.workspaces.get(id).is_some_and(|workspace| {
+                        workspace.sandbox_id == current.id && workspace.owner == current.owner
+                    })
+            }) {
+                paths.extend(removal.paths.iter().cloned());
+            }
+        }
+        paths.sort_unstable();
+        paths.dedup();
+        Ok(paths)
+    }
+
     fn claim_workspace(
         &self,
         id: &WorkspaceId,
@@ -385,6 +691,37 @@ impl InMemorySandboxStore {
             return Ok(None);
         }
         let mut claimed = current.clone();
+        let now_ms = workspace_timestamp_ms(now)?;
+        let Some(kind) = workspace_effect_kind(current) else {
+            return Ok(None);
+        };
+        let mut effect = match state.workspace_effects.get(id) {
+            Some(effect) if effect.lease.op_kind == kind => effect.clone(),
+            None if kind == MajorOpKind::CreateWorkspace
+                && current.work.step == WorkspaceWorkStep::Prepare
+                && current.work.next_fence == 1
+                && current.work.attempts == 0
+                && current.work.prepare_recovery.is_none()
+                && current.resolved_commit.is_none() =>
+            {
+                let mut effect = WorkspaceEffectState::admitted(None, current, kind, now_ms)?;
+                effect.lease =
+                    ActiveOpLease::successor(None, effect.lease.op_id, kind, holder.into(), now_ms)
+                        .ok_or(SandboxStoreError::Conflict)?;
+                effect
+            }
+            _ => return Ok(None),
+        };
+        if effect.lease.lease_until_ms <= now_ms {
+            effect.lease = if effect.lease.owner_member == holder {
+                effect.lease.reacquire_expired(now_ms)
+            } else {
+                effect.lease.take_over(holder.into(), now_ms)
+            }
+            .ok_or(SandboxStoreError::Conflict)?;
+        } else if effect.lease.owner_member != holder {
+            return Ok(None);
+        }
         claimed
             .work
             .claim(holder.to_string(), now, lease_expires_at)
@@ -394,6 +731,7 @@ impl InMemorySandboxStore {
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         state.workspaces.insert(id.clone(), claimed.clone());
+        state.workspace_effects.insert(id.clone(), effect);
         Ok(Some(claimed))
     }
 }
@@ -439,4 +777,265 @@ fn same_profile_origin(existing: &Workspace, candidate: &Workspace) -> bool {
         && existing.profile.id == candidate.profile.id
         && existing.profile.revision == candidate.profile.revision
         && existing.profile.digest == candidate.profile.digest
+}
+
+fn workspace_timestamp_ms(at: &str) -> Result<i64, SandboxStoreError> {
+    crate::seconds_from_rfc3339(at)
+        .and_then(|seconds| i64::try_from(seconds).ok())
+        .and_then(|seconds| seconds.checked_mul(1_000))
+        .ok_or(SandboxStoreError::Conflict)
+}
+
+fn workspace_clock_ms() -> Result<i64, SandboxStoreError> {
+    let elapsed = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| SandboxStoreError::Conflict)
+}
+
+fn reserves_workspace_name(workspace: &Workspace) -> bool {
+    workspace.removed_at.is_none()
+        && !workspace.failed.as_ref().is_some_and(|failure| {
+            workspace.status == WorkspaceStatus::Failed
+                && failure.class == "workspace_initialize_discarded"
+        })
+}
+
+fn workspace_effect_kind(workspace: &Workspace) -> Option<MajorOpKind> {
+    match workspace.status {
+        WorkspaceStatus::Preparing => Some(MajorOpKind::CreateWorkspace),
+        WorkspaceStatus::Removing => Some(MajorOpKind::RemoveWorkspace),
+        _ => None,
+    }
+}
+
+fn check_memory_claim<'a>(
+    state: &'a State,
+    claimed: &Workspace,
+    now: i64,
+) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
+    let effect = state
+        .workspace_effects
+        .get(&claimed.id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let current = state
+        .workspaces
+        .get(&claimed.id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    let work = current
+        .work
+        .lease
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    if !super::super::workspace_content_matches(Some(current), claimed)
+        || workspace_timestamp_ms(&work.expires_at)? <= now
+        || effect.lease.owner_member != work.holder
+        || effect.lease.lease_until_ms <= now
+        || Some(effect.lease.op_kind) != workspace_effect_kind(current)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(effect)
+}
+
+fn check_memory_operation<'a>(
+    state: &'a State,
+    claimed: &Workspace,
+    lease: &ActiveOpLease,
+    now: i64,
+) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
+    let effect = check_memory_claim(state, claimed, now)?;
+    let current = &effect.lease;
+    if current.op_id != lease.op_id
+        || current.op_fence != lease.op_fence
+        || current.owner_member != lease.owner_member
+        || current.op_kind != lease.op_kind
+        || current.phase != lease.phase
+        || current.deadline_at_ms != lease.deadline_at_ms
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(effect)
+}
+
+fn memory_target(
+    state: &State,
+    workspace: &Workspace,
+    parent: &Sandbox,
+) -> Result<WorkspaceEffectTarget, SandboxStoreError> {
+    let actual = state
+        .sandboxes
+        .get(&workspace.sandbox_id)
+        .ok_or(SandboxStoreError::NotFound)?;
+    let target = WorkspaceEffectTarget::from_parent(workspace, actual)?;
+    if actual.revision != parent.revision
+        || WorkspaceEffectTarget::from_parent(workspace, parent)? != target
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(target)
+}
+
+fn authorize_memory_publication<'a>(
+    state: &'a State,
+    workspace: &Workspace,
+    parent: &Sandbox,
+    lease: &ActiveOpLease,
+    now: i64,
+) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
+    let effect = check_memory_operation(state, workspace, lease, now)?;
+    if effect.target.as_ref() != Some(&memory_target(state, workspace, parent)?) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(effect)
+}
+
+fn workspace_victims(state: &State, workspace: &Workspace) -> (Vec<AgentId>, Vec<WorktreeId>) {
+    let mut agents = state
+        .agents
+        .values()
+        .filter(|agent| agent.workspace_id == workspace.id)
+        .map(|agent| agent.id.clone())
+        .collect::<Vec<_>>();
+    let mut worktrees = state
+        .worktrees
+        .values()
+        .filter(|worktree| worktree.workspace_id == workspace.id)
+        .map(|worktree| worktree.id.clone())
+        .collect::<Vec<_>>();
+    agents.sort_unstable();
+    worktrees.sort_unstable();
+    (agents, worktrees)
+}
+
+fn victims_are_terminal(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> bool {
+    let (agents, worktrees) = workspace_victims(state, workspace);
+    agents == effect.agents
+        && worktrees == effect.worktrees
+        && agents.iter().all(|id| {
+            state.agents.get(id).is_some_and(|agent| {
+                agent.sandbox_id == workspace.sandbox_id
+                    && agent.owner == workspace.owner
+                    && agent.status == AgentStatus::Deleted
+            })
+        })
+        && worktrees.iter().all(|id| {
+            state.worktrees.get(id).is_some_and(|worktree| {
+                worktree.sandbox_id == workspace.sandbox_id
+                    && worktree.owner == workspace.owner
+                    && worktree.status == WorktreeStatus::Removed
+            })
+        })
+}
+
+fn offline_parent(parent: &Sandbox) -> bool {
+    if parent.runtime.is_some()
+        || parent.lifecycle.operation.is_some()
+        || parent.lifecycle.runtime_provision.is_some()
+        || parent.lifecycle.checkpoint_capture.is_some()
+        || parent.retirement_archive_pending()
+    {
+        return false;
+    }
+    match parent.status {
+        SandboxStatus::Paused => parent
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.attachment().is_some()),
+        SandboxStatus::Retired => parent.retired_at.is_some() && parent.validate().is_ok(),
+        _ => false,
+    }
+}
+
+fn settle_offline_memory(
+    state: &mut State,
+    workspace: &Workspace,
+    at: &str,
+) -> Result<Workspace, SandboxStoreError> {
+    let parent = state
+        .sandboxes
+        .get(&workspace.sandbox_id)
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    if parent.owner != workspace.owner || !offline_parent(parent) {
+        return Err(SandboxStoreError::SandboxNotReady);
+    }
+    let effect = state
+        .workspace_effects
+        .get(&workspace.id)
+        .ok_or(SandboxStoreError::Conflict)?;
+    if workspace.status != WorkspaceStatus::Removing
+        || effect.lease.op_kind != MajorOpKind::RemoveWorkspace
+        || !victims_are_terminal(state, workspace, effect)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if parent.status == SandboxStatus::Retired {
+        return finish_memory_removal(state, workspace, at);
+    }
+    let directory_removal = WorkspaceDirectoryRemoval {
+        home_identity: retained_home_identity(parent)?,
+        paths: workspace.removal_directory_paths(
+            effect.agents.iter().map(|id| &state.agents[id]),
+            effect.worktrees.iter().map(|id| &state.worktrees[id]),
+        )?,
+    };
+    let mut effect = effect.clone();
+    effect.directory_removal = Some(directory_removal);
+    let removed = finish_memory_removal(state, workspace, at)?;
+    state.workspace_effects.insert(removed.id.clone(), effect);
+    Ok(removed)
+}
+
+fn retained_home_identity(parent: &Sandbox) -> Result<String, SandboxStoreError> {
+    parent
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .ok_or(SandboxStoreError::SandboxNotReady)?
+        .identity()
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+fn finish_memory_removal(
+    state: &mut State,
+    workspace: &Workspace,
+    at: &str,
+) -> Result<Workspace, SandboxStoreError> {
+    finish_memory_effect(
+        state,
+        workspace.clone(),
+        WorkspaceStatus::Removed,
+        None,
+        at,
+        SandboxEventKind::WorkspaceRemoved {
+            workspace_id: workspace.id.clone(),
+        },
+    )
+}
+
+fn finish_memory_effect(
+    state: &mut State,
+    mut workspace: Workspace,
+    status: WorkspaceStatus,
+    failure: Option<TypedFailure>,
+    at: &str,
+    event: SandboxEventKind,
+) -> Result<Workspace, SandboxStoreError> {
+    workspace
+        .work
+        .schedule(WorkspaceWorkStep::None, at.to_owned());
+    workspace
+        .transition(status, at.to_owned(), failure)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    append_sandbox_event(state, &workspace.sandbox_id, at.to_owned(), event)?;
+    state
+        .workspaces
+        .insert(workspace.id.clone(), workspace.clone());
+    Ok(workspace)
 }

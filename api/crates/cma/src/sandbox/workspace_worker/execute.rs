@@ -9,20 +9,25 @@ impl WorkspaceWorker {
         routing: &DispatchRouting,
     ) -> Result<usize, SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        let Some(view) = routing.snapshot(started) else {
-            return Ok(0);
+        let candidates = {
+            let mut after = self.scoped_due_after.lock().await;
+            let view = routing.snapshot(tokio::time::Instant::now());
+            let Some(scope) = view.as_ref().and_then(|view| view.work_scope()) else {
+                *after = None;
+                return Ok(0);
+            };
+            let cursor = after.as_ref().filter(|cursor| scope.accepts_cursor(cursor));
+            let page = self
+                .dependencies
+                .store
+                .due_workspace_work_in(&scope, &rfc3339_at(now), cursor, WORK_BATCH_SIZE)
+                .await?;
+            *after = page.next;
+            page.candidates
         };
-        let Some(scope) = view.work_scope() else {
-            return Ok(0);
-        };
-        let page = self
-            .dependencies
-            .store
-            .due_workspace_work_in(&scope, &rfc3339_at(now), None, WORK_BATCH_SIZE)
-            .await?;
         let mut completed = 0;
         let mut first_error = None;
-        for candidate in page.candidates {
+        for candidate in candidates {
             match Box::pin(self.run_one_in(&candidate, now + started.elapsed(), routing)).await {
                 Ok(true) => completed += 1,
                 Ok(false) => {}

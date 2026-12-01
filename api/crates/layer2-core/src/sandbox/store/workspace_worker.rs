@@ -2,14 +2,142 @@ use async_trait::async_trait;
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
-use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus};
+use crate::profiles::validate_workspace_name;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::sandbox::workspace::SANDBOX_HOME;
+use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
 
-use super::{Agent, Sandbox, SandboxStoreError, Workspace};
+use super::{
+    Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
+};
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
+pub type WorkspaceDuePage = (Vec<WorkspaceId>, Option<WorkspaceDueKey>);
+
+impl WorkspaceEffectState {
+    pub(super) fn admitted(
+        previous: Option<&Self>,
+        workspace: &Workspace,
+        kind: MajorOpKind,
+        at: i64,
+    ) -> Result<Self, SandboxStoreError> {
+        let operation = match kind {
+            MajorOpKind::CreateWorkspace => format!("workspace:{}:create", workspace.id),
+            MajorOpKind::RemoveWorkspace => {
+                format!("workspace:{}:remove:{}", workspace.id, workspace.revision)
+            }
+            _ => return Err(SandboxStoreError::Conflict),
+        };
+        let mut lease = ActiveOpLease::successor(
+            previous.map(|state| &state.lease),
+            operation,
+            kind,
+            "workspace-admission".into(),
+            at,
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
+        lease.lease_until_ms = at;
+        Ok(Self {
+            originating_fence: lease.op_fence,
+            lease,
+            target: None,
+            agents: Vec::new(),
+            worktrees: Vec::new(),
+            directory_removal: None,
+        })
+    }
+}
+
+impl WorkspaceEffectTarget {
+    pub(super) fn from_parent(
+        workspace: &Workspace,
+        parent: &Sandbox,
+    ) -> Result<Self, SandboxStoreError> {
+        if workspace.sandbox_id != parent.id
+            || workspace.owner != parent.owner
+            || !parent.credential.delivered
+            || parent.lifecycle.checkpoint_capture.is_some()
+            || parent.retirement_archive_pending()
+            || (parent.status != SandboxStatus::Active
+                && !workspace.profile_bootstrap_is_ready(parent))
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| {
+                *generation > 0 && *generation == parent.lifecycle.runtime_generation_high_water
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let boot = runtime
+            .boot_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let home = parent
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment())
+            .ok_or(SandboxStoreError::Conflict)?
+            .identity()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        Ok(Self {
+            runtime: runtime.runtime_id.clone(),
+            generation,
+            boot: boot.clone(),
+            home,
+        })
+    }
+}
 
 impl Workspace {
+    /// Identify the root checkout and any Agent directories outside it.
+    pub fn removal_directory_paths<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a Agent>,
+        worktrees: impl IntoIterator<Item = &'a Worktree>,
+    ) -> Result<Vec<(String, String)>, SandboxStoreError> {
+        let invalid = || {
+            SandboxStoreError::Corrupt(
+                "Workspace child directory differs from its admitted identity".into(),
+            )
+        };
+        let valid_segment = |value: &str| {
+            !matches!(value, "" | "." | "..")
+                && !value.contains('/')
+                && !value.chars().any(char::is_control)
+        };
+        if !valid_segment(self.id.as_str())
+            || validate_workspace_name(&self.name).is_err()
+            || self.path != format!("{SANDBOX_HOME}{}", self.name)
+        {
+            return Err(invalid());
+        }
+        for tree in worktrees {
+            if tree
+                .name
+                .strip_prefix("wt-")
+                .and_then(|number| number.parse::<u64>().ok())
+                .is_none_or(|number| number == 0)
+                || tree.path != format!("{}/.worktrees/{}", self.path, tree.name)
+            {
+                return Err(invalid());
+            }
+        }
+        // The root tombstone covers the validated checkout descendants.
+        let mut paths = vec![(self.id.to_string(), self.path.clone())];
+        for agent in agents {
+            let slot = agent.id.as_str();
+            if !valid_segment(slot) {
+                return Err(invalid());
+            }
+            paths.push((slot.to_owned(), format!("{SANDBOX_HOME}.cma/agents/{slot}")));
+        }
+        Ok(paths)
+    }
+
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
     pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {
@@ -197,6 +325,15 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         now: &str,
         limit: u16,
     ) -> Result<Vec<WorkspaceId>, SandboxStoreError>;
+    /// Discover the next page in ascending due time and Workspace identity.
+    async fn due_workspace_work_after(
+        &self,
+        now: &str,
+        _after: Option<&WorkspaceDueKey>,
+        limit: u16,
+    ) -> Result<WorkspaceDuePage, SandboxStoreError> {
+        Ok((self.due_workspace_work(now, limit).await?, None))
+    }
     async fn claim_workspace_work(
         &self,
         id: &WorkspaceId,
