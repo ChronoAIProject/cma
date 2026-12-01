@@ -1,14 +1,84 @@
 use super::*;
+use crate::sandbox::binding_lifecycle_test_support::{
+    AgentWorker, AgentWorkerConfig, AgentWorkerDependencies, EmptyAgentSkillResolver,
+};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, Outcome};
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
+use layer3_adapter as adapter;
+use layer3_adapter::wire::v4::{
+    MutationProvenance, PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest,
+    PurgeAgentSlotResponse, RuntimeIdentity, WorktreeTarget,
+};
+
+struct PurgeReceiver {
+    inspection: adapter::RuntimeInspection,
+    sent: Mutex<Vec<PurgeAgentSlotRequest>>,
+}
+
+#[async_trait::async_trait]
+impl adapter::SandboxAdapter for PurgeReceiver {
+    fn capabilities(&self) -> adapter::AdapterCapabilities {
+        adapter::RuntimeContract::V4.capabilities()
+    }
+
+    async fn inspect_runtime(
+        &self,
+        request: &adapter::RuntimeAdoptionRequest,
+    ) -> adapter::Result<Option<adapter::RuntimeInspection>> {
+        let observed = &self.inspection.observation;
+        assert_eq!(request.handle, observed.handle);
+        assert_eq!(request.spec.sandbox_id, observed.sandbox_id);
+        assert_eq!(request.generation, observed.generation);
+        Ok(Some(self.inspection.clone()))
+    }
+
+    async fn purge_agent_slot(
+        &self,
+        handle: &adapter::RuntimeHandle,
+        request: &PurgeAgentSlotRequest,
+    ) -> adapter::Result<PurgeAgentSlotResponse> {
+        assert_eq!(*handle, self.inspection.observation.handle);
+        self.sent.lock().unwrap().push(request.clone());
+        Ok(PurgeAgentSlotResponse::new(
+            request.authority_fence,
+            PurgeAgentSlotReceipt {
+                rt_op_id: request.request.rt_op_id.clone(),
+                slot: request.request.slot.clone(),
+            },
+        ))
+    }
+
+    async fn provision(&self, _: &adapter::SandboxSpec) -> adapter::Result<adapter::RuntimeHandle> {
+        panic!("Agent cleanup must use the existing runtime");
+    }
+
+    async fn reconnect_agent(
+        &self,
+        _: &adapter::RuntimeHandle,
+        _: u64,
+        _: &adapter::AgentOpenRequest,
+        _: &str,
+        _: tokio::sync::mpsc::Sender<adapter::ConversationUpdate>,
+    ) -> adapter::Result<adapter::ConversationChannel> {
+        panic!("Delete must not reconnect an Agent");
+    }
+
+    async fn resources(
+        &self,
+        _: &adapter::RuntimeHandle,
+    ) -> adapter::Result<adapter::ResourceReading> {
+        panic!("Delete must not read runtime usage");
+    }
+
+    async fn teardown(&self, _: &adapter::RuntimeHandle) -> adapter::Result<()> {
+        panic!("Delete must not tear down the retained Sandbox");
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn scoped_delete_commits_only_the_exact_atomic_purge_receipt() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
-    use layer3_adapter::wire::v4::{
-        MutationProvenance, PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest,
-        PurgeAgentSlotResponse, RuntimeIdentity, WorktreeTarget,
-    };
-
     let mut f = Fixture::new(100).await;
     position(&mut f, MajorOpKind::DeleteAgent, AgentEffect::CloseProcess).await;
     let agent = &f.agent;
@@ -45,6 +115,12 @@ async fn scoped_delete_commits_only_the_exact_atomic_purge_receipt() {
         .supervisor_operation_key("purge_agent_slot")
         .to_string();
     let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+    let runtime_identity = RuntimeIdentity {
+        sandbox_id: sandbox.id.to_string(),
+        generation: runtime.provision_generation.unwrap(),
+        home_identity: home.identity().unwrap(),
+        boot_id: runtime.boot_id.clone().unwrap(),
+    };
     let request = PurgeAgentSlotRequest::new_v4(
         lease.op_fence,
         PurgeAgentSlotPayload {
@@ -57,12 +133,7 @@ async fn scoped_delete_commits_only_the_exact_atomic_purge_receipt() {
         },
         MutationProvenance {
             originating_fence: lease.originating_fence(),
-            runtime: RuntimeIdentity {
-                sandbox_id: sandbox.id.to_string(),
-                generation: runtime.provision_generation.unwrap(),
-                home_identity: home.identity().unwrap(),
-                boot_id: runtime.boot_id.clone().unwrap(),
-            },
+            runtime: runtime_identity.clone(),
             workspace_id: Some(workspace.id.to_string()),
         },
     );
@@ -106,18 +177,90 @@ async fn scoped_delete_commits_only_the_exact_atomic_purge_receipt() {
         events
     );
 
-    let exact = receipt(lease.op_fence);
+    let receiver = Arc::new(PurgeReceiver {
+        inspection: adapter::RuntimeInspection {
+            observation: adapter::RuntimeObservation {
+                sandbox_id: runtime_identity.sandbox_id.clone(),
+                generation: runtime_identity.generation,
+                handle: adapter::RuntimeHandle::new(&runtime.runtime_id),
+                image_sha256: "fixture-image".into(),
+                spec_fingerprint: "fixture-spec".into(),
+                runtime_contract: adapter::RUNTIME_CONTRACT_VERSION.into(),
+                lifecycle: adapter::RuntimeLifecycle {
+                    state: "running".into(),
+                    reason: None,
+                },
+            },
+            status: Some(adapter::RuntimeStatus {
+                agent_browser: false,
+                agent_filesystem: false,
+                agent_attachment_upload: false,
+                agent_skill_install: false,
+                agent_skill_upgrade: false,
+                agent_model_catalog: false,
+                exact_github_credential_route: false,
+                github_repository_scope: false,
+                sandbox_id: runtime_identity.sandbox_id,
+                generation: runtime_identity.generation,
+                home_identity: runtime_identity.home_identity,
+                boot_id: runtime_identity.boot_id,
+                installation_ready: true,
+                credential_ready: true,
+                restore_pending: false,
+                agent_processes: 0,
+            }),
+        },
+        sent: Mutex::new(Vec::new()),
+    });
+    let store = Arc::new(f.scoped.clone());
+    let registry = Arc::new(crate::sandbox::LiveAgentRegistry::default());
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: receiver.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            registry,
+        },
+        AgentWorkerConfig::new("worker", "bounded-close-retry")
+            .with_ownership(Some(f.coordinator.clone())),
+    );
+    let controls = worker.mongo_controls(store);
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "worker",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let now = std::time::SystemTime::now();
+    let candidates = controls
+        .due_control_in(&scope, now, 2, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].id, agent.id);
     assert_eq!(
         authority
-            .run(
-                f.scoped
-                    .finish_active_agent_delete(agent, lease, &request, &exact, &at)
-            )
+            .run(async {
+                let claim = controls
+                    .claim_control_in(&scope, &candidates[0], now, None)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    controls.confirm_claim(&claim).await.unwrap(),
+                    Confirmed::Applied(())
+                );
+                controls.run_control(&claim).await
+            })
             .await
             .unwrap()
             .unwrap(),
-        TransitionOutcome::Applied,
+        Outcome::Published,
     );
+    assert_eq!(receiver.sent.lock().unwrap().as_slice(), &[request]);
     let saved = f.readback.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(saved.status, AgentStatus::Deleted);
     assert!(saved.operation_lease().is_none());
@@ -134,7 +277,7 @@ async fn scoped_delete_commits_only_the_exact_atomic_purge_receipt() {
     let stored = row.get_document("agent_delete_finality").unwrap();
     assert_eq!(
         mongodb::bson::deserialize_from_document::<PurgeAgentSlotResponse>(stored.clone()).unwrap(),
-        exact,
+        receipt(lease.op_fence),
     );
     let saved_events = f
         .readback
