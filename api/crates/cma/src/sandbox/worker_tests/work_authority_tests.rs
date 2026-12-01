@@ -15,6 +15,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn active_credential_publication_preserves_runtime_and_retires_old_custody() {
+        use crate::agent_manager::shard_router::DispatchRouting;
         use crate::sandbox::worker::credential_rotation::CredentialMaintenanceGrant;
         use layer2_core::sandbox::store::SandboxStore as _;
         use layer2_core::sandbox::{
@@ -29,6 +30,9 @@ mod b1_mongo_contracts {
         let boot_id = "b".repeat(32);
         let database = fixture.client.database(&fixture.rows.namespace().db);
         let custody = database.collection::<bson::Document>("sandbox_credentials");
+        let routing = DispatchRouting::fixture();
+        let placement = routing.snapshot(tokio::time::Instant::now()).unwrap();
+        let work_scope = placement.work_scope().unwrap();
         for managed in [false, true] {
             let mut sandbox = harness.create().await;
             sandbox.status = SandboxStatus::Active;
@@ -85,11 +89,20 @@ mod b1_mongo_contracts {
                     doc! { "$set": {
                         "op_lease": bson::serialize_to_document(&lease).unwrap(),
                         "owner_epoch": 2_i64,
+                        "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
                     }},
                 )
                 .await
                 .unwrap();
             sandbox.hydrate_operation_lease(Some(lease.clone()));
+            let due = fixture
+                .store
+                .due_credential_deliveries(&work_scope, None, 50)
+                .await
+                .unwrap();
+            assert!(due.iter().any(|(candidate, epoch)| {
+                candidate.id == sandbox.id && *epoch == 2 && candidate.runtime == sandbox.runtime
+            }));
             let previous_filter = doc! {
                 "sandbox_id": sandbox.id.as_str(),
                 "owner": sandbox.owner.as_str(),
@@ -99,7 +112,7 @@ mod b1_mongo_contracts {
 
             let phases = fixture.store.sandbox_phases("active");
             let grant = CredentialMaintenanceGrant {
-                member: "fixture-owner-a".into(),
+                member: work_scope.member_instance_id.to_owned(),
                 owner_epoch: 2,
                 generation: 3,
                 boot_id: boot_id.clone(),

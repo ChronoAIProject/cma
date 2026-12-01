@@ -231,9 +231,13 @@ impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperati
                     return Ok(false);
                 }
                 worker
-                    .maintain_active_credential(&self.store, &sandbox, proof, &|| {
-                        placement_accepts(routing, &candidate)
-                    })
+                    .maintain_active_credential(
+                        &self.store,
+                        &sandbox,
+                        proof,
+                        scope.member_instance_id,
+                        &|| placement_accepts(routing, &candidate),
+                    )
                     .await
             }
             .await;

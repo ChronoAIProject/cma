@@ -81,6 +81,7 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
         confirmed: CredentialReceiverProof,
+        member: &str,
         placement_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
         let (Some(binding), Some(lease)) = (sandbox.runtime.as_ref(), sandbox.operation_lease())
@@ -109,7 +110,7 @@ impl SandboxWorker {
             return Ok(false);
         }
         let grant = CredentialMaintenanceGrant {
-            member: self.config.holder.clone(),
+            member: member.to_owned(),
             generation: i64::try_from(runtime.generation).map_err(unavailable)?,
             owner_epoch: i64::try_from(confirmed.owner_epoch).map_err(unavailable)?,
             boot_id: runtime.boot_id.clone(),
