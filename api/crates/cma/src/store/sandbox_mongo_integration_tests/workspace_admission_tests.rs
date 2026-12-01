@@ -15,7 +15,10 @@ fn provisioning_admission(mut row: Sandbox) -> SandboxAdmission {
     SandboxAdmission::new(row, name, 2, NOW.into()).unwrap()
 }
 
-async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: Sandbox) -> Sandbox {
+pub(super) async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: Sandbox) -> Sandbox {
+    if store.sandbox_admission_routing().is_none() {
+        store.install_sandbox_admission_routing_fixture().unwrap();
+    }
     let request = provisioning_admission(row);
     let SandboxAdmissionResult::Created(parent) = store.admit_sandbox(request).await.unwrap()
     else {
@@ -23,6 +26,25 @@ async fn admit_provisioning_sandbox(store: &MongoSandboxStore, row: Sandbox) -> 
     };
     assert_eq!(parent.status, SandboxStatus::Provisioning);
     parent
+}
+
+pub(super) async fn publish_fixture_workspace_profile(
+    client: &Client,
+    database: &str,
+    snapshot: &mut WorkspaceProfileSnapshot,
+) {
+    let store = MongoProfileStore::open(client, database).await.unwrap();
+    let mut profile = workspace_service_profile(snapshot.id.as_str(), &snapshot.content.name);
+    profile.draft = snapshot.content.clone();
+    store
+        .create_workspace_profile(profile.clone())
+        .await
+        .unwrap();
+    let revision = store
+        .publish_workspace_profile(&profile.id, 1, NOW.into())
+        .await
+        .unwrap();
+    *snapshot = WorkspaceProfileSnapshot::from(&revision);
 }
 
 #[tokio::test]
@@ -33,6 +55,7 @@ async fn sandbox_profile_workspace_origin_replays_the_existing_admission() {
     let mut parent = profile_bootstrap_parent("sbx_workspace_origin");
     let mut first = workspace(&parent, "wks_origin_first", "profile-project");
     first.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    publish_fixture_workspace_profile(&client, &name, &mut first.profile).await;
     parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
         first.profile.id.clone(),
         first.profile.revision,
@@ -74,6 +97,7 @@ async fn concurrent_sandbox_profile_workspace_replays_create_one_aggregate() {
     let mut parent = profile_bootstrap_parent("sbx_workspace_origin_concurrent");
     let mut template = workspace(&parent, "wks_origin_concurrent_0", "concurrent-project");
     template.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    publish_fixture_workspace_profile(&client, &name, &mut template.profile).await;
     parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
         template.profile.id.clone(),
         template.profile.revision,
@@ -252,10 +276,11 @@ async fn sandbox_profile_workspace_rejects_a_forged_durable_slot_reference() {
     let (client, name) = database("workspace_origin_forged").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut parent = profile_bootstrap_parent("sbx_workspace_origin_forged");
-    parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
-        WorkspaceProfileId("wkp_expected".into()),
-        7,
-    )];
+    let mut expected = workspace(&parent, "wks_origin_expected", "expected-project").profile;
+    expected.id = WorkspaceProfileId("wkp_expected".into());
+    publish_fixture_workspace_profile(&client, &name, &mut expected).await;
+    parent.profile.content.workspace_profiles =
+        vec![WorkspaceProfileRef::new(expected.id, expected.revision)];
     let parent = admit_provisioning_sandbox(&store, parent).await;
 
     let mut forged = workspace(&parent, "wks_origin_forged", "forged-project");
@@ -292,6 +317,7 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
     let mut stale_parent = profile_bootstrap_parent("sbx_workspace_origin_changed");
     let mut first = workspace(&stale_parent, "wks_origin_obsolete", "obsolete-project");
     first.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
+    publish_fixture_workspace_profile(&client, &name, &mut first.profile).await;
     stale_parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
         first.profile.id.clone(),
         first.profile.revision,
@@ -311,9 +337,13 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
     ));
 
     let mut durable_parent = stale_parent.clone();
+    let mut replacement_profile =
+        workspace(&durable_parent, "wks_replacement", "replacement-project").profile;
+    replacement_profile.id = WorkspaceProfileId("wkp_replacement".into());
+    publish_fixture_workspace_profile(&client, &name, &mut replacement_profile).await;
     durable_parent.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
-        WorkspaceProfileId("wkp_replacement".into()),
-        2,
+        replacement_profile.id,
+        replacement_profile.revision,
     )];
     let replacement = provisioning_admission(durable_parent);
     let mut durable_parent = replacement.sandbox;
