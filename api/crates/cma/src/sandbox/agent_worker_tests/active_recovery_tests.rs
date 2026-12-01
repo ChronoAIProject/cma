@@ -161,7 +161,7 @@ async fn fixture_with_settings(
         .published_target_is_attached(&Harness::target(&agent)));
     let (backend, journal, server) =
         transport::start(&h, agent.clone(), chunks, bounded, policy, hold_handshake).await;
-    install_worker(&mut h, backend.clone());
+    h.adapter = super::ledger_hold_tests::receiver_adapter(&h, backend.clone()).await;
     (h, agent, backend, journal, server)
 }
 
@@ -229,10 +229,6 @@ async fn admit_retained_first_message(h: &Harness, mut agent: Agent) {
         })
         .await
         .unwrap();
-}
-
-fn install_worker(h: &mut Harness, backend: Arc<transport::Backend>) {
-    h.adapter = Arc::new(CodexAdapter::new(backend, CodexSandboxSpec::default()));
 }
 
 async fn attachment_request(
