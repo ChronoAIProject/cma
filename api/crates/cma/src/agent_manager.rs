@@ -15,6 +15,7 @@ pub(crate) mod relay;
 mod renewal;
 mod retirement;
 pub(crate) mod shard_router;
+pub(crate) mod takeover;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
 #[cfg(test)]
 use layer2_core::AgentId;

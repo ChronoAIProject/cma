@@ -1,6 +1,55 @@
 use crate::config::Config;
 use crate::store::native_pool_admission::MongoNativePoolAdmission;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer3_adapter::owner_protocol::{
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner,
+};
+use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 use std::sync::Arc;
+
+pub(super) fn sandbox_receiver(
+    stores: &crate::store::MongoStores,
+    routing: &crate::agent_manager::shard_router::DispatchRouting,
+    adapter: &Arc<dyn SandboxAdapter>,
+) -> Arc<dyn crate::sandbox::worker::SandboxReceiverCustody> {
+    use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
+
+    Arc::new(DurableSandboxReceiverCustody::new(
+        Arc::new(MongoOperationGrant {
+            store: stores.sandbox_model.clone(),
+            routing: routing.clone(),
+        }),
+        Arc::new(SandboxEpochTransport(adapter.clone())),
+    ))
+}
+
+struct SandboxEpochTransport(Arc<dyn SandboxAdapter>);
+
+#[async_trait::async_trait]
+impl crate::agent_manager::takeover::SandboxEpochReceiver for SandboxEpochTransport {
+    async fn challenge(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
+        self.0
+            .challenge_sandbox_owner(handle, owner)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+    }
+
+    async fn confirm(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError> {
+        self.0
+            .confirm_sandbox_owner(handle, confirmation)
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+    }
+}
 
 pub(super) struct ProductionAdapters {
     pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
