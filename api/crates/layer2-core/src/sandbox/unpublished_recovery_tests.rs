@@ -3,8 +3,8 @@ use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
-    AgentOperationIntent, AgentOperationRecord, AgentWorkReceipt, AgentWorkStep,
-    SandboxRotationIdentity, SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
+    AgentOperationIntent, AgentOperationRecord, SandboxRotationIdentity,
+    SandboxUnpublishedRecoveryQuiescence, SandboxWorkState, TypedFailure,
 };
 
 #[path = "unpublished_recovery_lifecycle_tests.rs"]
@@ -43,12 +43,11 @@ fn snapshot(parked_update: bool) -> SandboxUnpublishedRecoverySnapshot {
     let mut held = agent("agt_recovery", "native-original", 0);
     held.status = AgentStatus::Paused;
     held.conversation.runtime_generation = Some(1);
-    held.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", held.id),
-        request_sha256: "d".repeat(64),
-        completed_at: NOW.into(),
-    });
+    held.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", held.id),
+        "d".repeat(64),
+        NOW.into(),
+    ));
     if parked_update {
         sandbox
             .request_runtime_update("image-v2".into(), false, NOW.into())

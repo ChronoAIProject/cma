@@ -2,10 +2,10 @@ use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, log, NOW};
 use crate::sandbox::runtime_update_test_support::native;
 use crate::sandbox::{
-    AgentStatus, AgentWorkReceipt, AgentWorkStep, QueuedAgentMessage,
-    SandboxRecoveryConversationProof, SandboxRuntimeUpdateService, SandboxUnpublishedRecoveryProof,
-    SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoverySnapshot,
-    SandboxUnpublishedRecoveryVerifier, SandboxWorkStep, TypedFailure,
+    AgentStatus, QueuedAgentMessage, SandboxRecoveryConversationProof, SandboxRuntimeUpdateService,
+    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryRequest,
+    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryVerifier, SandboxWorkState,
+    SandboxWorkStep, TypedFailure,
 };
 use std::sync::Arc;
 
@@ -22,16 +22,15 @@ fn fixture() -> (InMemorySandboxStore, SandboxId) {
     });
     sandbox.lifecycle.runtime_generation_high_water = 2;
     sandbox.runtime.as_mut().unwrap().provision_generation = Some(2);
-    sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
+    sandbox.work = SandboxWorkState::settled(NOW.into());
     let mut agent = agent("agt_recovery", "native-original", 1);
     agent.status = AgentStatus::Paused;
     agent.conversation.runtime_generation = Some(1);
-    agent.work.receipts.push(AgentWorkReceipt {
-        step: AgentWorkStep::OpenConversation,
-        operation_id: format!("agent:{}:open:v1", agent.id),
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    });
+    agent.work.original_open = Some(crate::sandbox::agent_work::OriginalOpenReceipt::new(
+        format!("agent:{}:open:v1", agent.id),
+        "a".repeat(64),
+        NOW.into(),
+    ));
     let id = sandbox.id.clone();
     {
         let mut state = store.lock();
@@ -119,6 +118,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
         sandbox.validate().unwrap();
         let agent = state.agents.values_mut().next().unwrap();
         agent.conversation.runtime_generation = Some(15);
+        agent.work.original_open = None;
         agent.work.receipts.clear();
         agent
             .conversation
@@ -357,6 +357,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                 {
                     let mut state = store.lock();
                     let agent = state.agents.values_mut().next().unwrap();
+                    agent.work.original_open = None;
                     agent.work.receipts.clear();
                     agent.conversation.last_seq = 2;
                     if deleted {
