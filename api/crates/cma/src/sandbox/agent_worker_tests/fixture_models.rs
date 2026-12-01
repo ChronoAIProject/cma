@@ -8,6 +8,7 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use cma_am_mongo_primitives::transactions::CommitResolution;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteReceipt, OpenAgentCompleteResponse,
     PreparedAgentResources, PurgeAgentSlotReceipt, PurgeAgentSlotResponse, RuntimeIdentity,
