@@ -140,7 +140,7 @@ impl Workspace {
             (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
                 parent.accepts_lifecycle_bootstrap(operation_id)
             }
-            (SandboxStatus::Installing, _) => true,
+            (SandboxStatus::Provisioning, _) => true,
             _ => false,
         };
         bootstrapping
@@ -450,6 +450,11 @@ pub(crate) mod tests {
         binding.provision_generation = Some(1);
         binding.boot_id = Some("b".repeat(32));
         assert!(workspace.profile_bootstrap_is_ready(&parent));
+        let mut ordinary = parent.clone();
+        ordinary.origin = SandboxOrigin::Manual;
+        assert!(workspace.profile_bootstrap_is_ready(&ordinary));
+        ordinary.credential.delivered = false;
+        assert!(!workspace.profile_bootstrap_is_ready(&ordinary));
         parent.credential.delivered = false;
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
         parent.credential.delivered = true;
