@@ -122,6 +122,18 @@ impl Supervisor {
                     )?);
                     expected_home
                 } else {
+                    if observed_home.is_none() && binding.home_identity.is_some() {
+                        let staging = crate::agent_home::staging_path(
+                            &config,
+                            binding.slot.as_str(),
+                            &binding.operation,
+                        );
+                        owned.extend(owned_if_present(
+                            &config.home,
+                            &staging,
+                            binding.home_identity,
+                        )?);
+                    }
                     binding.home_identity
                 };
                 owned.extend(owned_if_present(&config.home, &home, home_identity)?);
