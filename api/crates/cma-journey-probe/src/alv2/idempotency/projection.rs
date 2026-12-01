@@ -5,7 +5,7 @@ use super::{
 use crate::alv2::{
     evidence::{artifact_path, decode, digest},
     types::{
-        Artifact, CaseClass, Execution, OperationResult, Source as SchemaSource,
+        Artifact, CaseClass, Execution, FactValue, OperationResult, Source as SchemaSource,
         Witness as SchemaWitness,
     },
 };
@@ -91,10 +91,55 @@ pub(crate) fn project_operation_replay<'a>(
     )?;
     verify_case_references(result, &value)?;
     verify_history_facts(result, &replay, "receipt")?;
+    if sample
+        .variant
+        .as_str()
+        .strip_prefix("operation_replay_")
+        .is_some_and(super::replay::offline_deletion)
+    {
+        verify_offline_deletion(result, &replay)?;
+    }
     if let Some(followup) = &replay.followup {
         verify_history_facts(result, &followup.replay, "followup_receipt")?;
     }
     Ok(replay)
+}
+
+fn verify_offline_deletion(result: &OperationResult, replay: &OperationReplay<'_>) -> Verdict<()> {
+    let facts = &result.sample.facts;
+    let tombstone = facts
+        .get("offline_tombstone_effect")
+        .ok_or(Issue::Missing("offline_tombstone_effect"))?;
+    let value = serde_json::to_value(&tombstone.value)
+        .map_err(|_| Issue::Contradiction("offline_tombstone_effect"))?;
+    let [effect_id] = replay.effects.value.effect_ids.as_slice() else {
+        return Err(Issue::Contradiction("offline_tombstone_effect"));
+    };
+    check(
+        matches_reference(replay.effects.evidence, &tombstone.witness)
+            && value
+                == serde_json::json!([
+                    replay.settled.value.resource,
+                    replay.effects.value.operation,
+                    effect_id,
+                ]),
+        "offline_tombstone_effect",
+    )?;
+    for (key, expected) in [
+        (
+            "offline_runtime_rpc_count",
+            replay.reconciliation.runtime.settled,
+        ),
+        ("offline_revive_count", replay.reconciliation.mongo.settled),
+    ] {
+        let fact = facts.get(key).ok_or(Issue::Missing(key))?;
+        check(
+            matches_reference(expected, &fact.witness)
+                && matches!(fact.value, FactValue::Int(count) if count.get() == 0),
+            key,
+        )?;
+    }
+    Ok(())
 }
 
 fn authenticated_projection(

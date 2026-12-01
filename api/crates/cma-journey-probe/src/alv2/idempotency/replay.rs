@@ -467,8 +467,24 @@ impl OperationReplay<'_> {
         let regressions =
             receipt_regressions(scope, original, terminal, self.successor, &self.history)?;
         check(regressions == 0, "receipt_state_regressions")?;
-        let effects = self.effects.require(scope, Source::Runtime)?;
-        independent(self.settled.evidence, self.effects.evidence)?;
+        let effects = if offline_deletion(expected.suffix) {
+            let effects = self.effects.require(scope, Source::Mongo)?;
+            check(
+                (
+                    self.settled.evidence.artifact,
+                    self.settled.evidence.locator,
+                ) != (
+                    self.effects.evidence.artifact,
+                    self.effects.evidence.locator,
+                ),
+                "independent_tombstone_evidence",
+            )?;
+            effects
+        } else {
+            let effects = self.effects.require(scope, Source::Runtime)?;
+            independent(self.settled.evidence, self.effects.evidence)?;
+            effects
+        };
         let distinct = effects.effect_ids.iter().copied().collect::<BTreeSet<_>>();
         check(
             effects.operation == terminal.operation
@@ -489,11 +505,15 @@ impl OperationReplay<'_> {
     }
 }
 
+pub(super) fn offline_deletion(suffix: &str) -> bool {
+    matches!(suffix, "workspace_delete_paused" | "agent_delete_paused")
+}
+
 fn replay_kind(suffix: &str) -> Option<(Row, &'static str)> {
     Some(match suffix {
         "warm_create" => (Row::Row811A, "claim_prepared_sandbox"),
         "cold_create" => (Row::Row811B, "provision_sandbox"),
-        "workspace_create" => (Row::Row812, "add_workspace"),
+        "workspace_create" => (Row::Row812, "create_workspace"),
         "workspace_delete_active" | "workspace_delete_paused" => (Row::Row812, "remove_workspace"),
         "agent_create" => (Row::Row813, "start_agent"),
         "turn_admit" => (Row::Row814, "turn_admit"),
