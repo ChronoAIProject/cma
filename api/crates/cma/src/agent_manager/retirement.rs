@@ -8,8 +8,7 @@ pub(super) fn has_retirement_work(agent: &Agent) -> bool {
     agent.status == AgentStatus::Starting
         || agent.conversation.active_turn.is_some()
         || agent.requested_stop_reason.is_some()
-        || agent.work.step.is_pending()
-        || agent.work.lease.is_some()
+        || agent.operation_lease().is_some()
         || !agent.work.cleanup_debt.is_empty()
 }
 

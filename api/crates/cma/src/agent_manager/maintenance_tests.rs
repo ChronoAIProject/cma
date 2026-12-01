@@ -6,8 +6,12 @@ use layer2_core::{
         RetirementIntent, DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
     },
     sandbox::{
-        store::{AgentStore, InMemorySandboxStore},
-        AgentStatus, AgentWorkStep,
+        lifecycle::MajorOpKind,
+        store::{
+            AgentControlStore, AgentControlTarget, AgentDeleteRequest, AgentStore,
+            InMemorySandboxStore,
+        },
+        AgentStatus,
     },
 };
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
@@ -98,7 +102,7 @@ async fn legacy_manager(
 
 async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentId) {
     let worktree = format!("wkt-{}", id.as_str());
-    let mut agent = resources::agent(
+    let agent = resources::agent(
         id.as_str(),
         &worktree,
         "wsp-1",
@@ -106,8 +110,20 @@ async fn insert_stopped_deleting_agent(store: &InMemorySandboxStore, id: &AgentI
         "owner-1",
         AgentStatus::Stopped,
     );
-    agent.work.step = AgentWorkStep::EnsureProcessClosed;
-    store.create_agent(agent).await.unwrap();
+    store.create_agent(agent.clone()).await.unwrap();
+    store
+        .schedule_agent_delete(AgentDeleteRequest {
+            target: AgentControlTarget::from(&agent),
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    let deleting = store.get_agent(id).await.unwrap().unwrap();
+    assert_eq!(deleting.status, AgentStatus::Deleting);
+    assert_eq!(
+        deleting.operation_lease().unwrap().op_kind,
+        MajorOpKind::DeleteAgent
+    );
 }
 
 #[tokio::test(start_paused = true)]
