@@ -307,3 +307,129 @@ async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
     assert!(completed.work.lease.is_none());
     assert_eq!(wake_rx.try_recv().unwrap(), claimed.id);
 }
+
+pub(super) async fn ready_commit_reply_loss() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use mongodb::bson::{doc, Document};
+    use mongodb::{
+        event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client,
+    };
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("disposable replica set");
+    let app = format!("cma-startup-commit-reply-{}", uuid::Uuid::new_v4().simple());
+    let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
+    let commits = Arc::new(Mutex::new(Vec::new()));
+    let trace = commits.clone();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(started) = event {
+            if started.command_name == "commitTransaction" {
+                trace.lock().unwrap().push((
+                    started.command.get_document("lsid").unwrap().clone(),
+                    started.command.get_i64("txnNumber").unwrap(),
+                ));
+            }
+        }
+    }));
+    let mut fixture = Fixture::new(Client::with_options(options).unwrap()).await;
+    let agent = fixture
+        .harness
+        .admit_with_first_message("ready-replay", Vec::new(), Some("Run once"))
+        .await;
+    let original = fixture.command(&agent).await.unwrap();
+    let lease = fixture.admitted_lease(&agent.id).await;
+    let key = lease
+        .effect_keys(agent.id.as_str())
+        .supervisor_operation_key("open_agent_complete");
+    let (settled, release) = fixture
+        .harness
+        .backend
+        .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
+    let commands = fixture.database.collection::<Document>("agent_commands");
+    let armed = tokio::time::timeout(Duration::from_secs(10), async {
+        let attempt = fixture.run_startup(&agent.id);
+        tokio::pin!(attempt);
+        tokio::select! {
+            settled = settled => settled.expect("runtime has committed the original Open"),
+            finished = &mut attempt => panic!("worker reached {finished:?} before reply release"),
+        }
+        assert_eq!(
+            fixture.harness.stored(&agent.id).await.status,
+            AgentStatus::Starting
+        );
+        assert_eq!(fixture.command(&agent).await.as_ref(), Some(&original));
+        assert!(fixture.wake.is_empty());
+        commits.lock().unwrap().clear();
+        let armed = admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": {"times": 10_i32},
+                "data": {"failCommands": ["commitTransaction"], "appName": &app,
+                    "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                        "errmsg": "injected startup publication acknowledgement loss"}},
+            })
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+        let outcome = attempt.await;
+        (armed, outcome)
+    })
+    .await;
+    let disarmed = admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    let (armed, outcome) = armed.expect("bounded scoped startup reply recovery");
+    assert!(matches!(
+        outcome,
+        crate::sandbox::agent_worker::ScheduleOutcome::Completed
+    ));
+    let count = |row: &Document| {
+        row.get_i64("count")
+            .or_else(|_| row.get_i32("count").map(i64::from))
+            .unwrap()
+    };
+    let commits = std::mem::take(&mut *commits.lock().unwrap());
+    let faulted = usize::try_from(count(&disarmed) - count(&armed)).unwrap();
+    assert!((2..=commits.len()).contains(&faulted));
+    assert!(commits[..faulted]
+        .iter()
+        .all(|commit| commit == &commits[0]));
+
+    let ready = fixture.harness.stored(&agent.id).await;
+    assert_eq!(ready.status, AgentStatus::Ready);
+    let retained = fixture.command(&agent).await.unwrap();
+    assert_eq!(
+        origin_and_release(&retained),
+        (original.get("_id").unwrap(), lease.op_fence as i64)
+    );
+    assert_eq!(retained.get_str("status").unwrap(), "queued");
+    assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+    assert!(matches!(
+        fixture.wake.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    let snapshot = fixture
+        .harness
+        .backend
+        .snapshot(&fixture.harness.runtime)
+        .await
+        .unwrap();
+    assert_eq!(snapshot.agents.len(), 1);
+    assert_eq!(snapshot.worktrees.len(), 1);
+    assert_eq!(
+        commands
+            .count_documents(doc! {"agent_id": agent.id.as_str()})
+            .await
+            .unwrap(),
+        1
+    );
+    fixture.database.drop().await.unwrap();
+}
+
+fn origin_and_release(row: &mongodb::bson::Document) -> (&mongodb::bson::Bson, i64) {
+    (
+        row.get("_id").unwrap(),
+        row.get_i64("startup_release_fence").unwrap(),
+    )
+}

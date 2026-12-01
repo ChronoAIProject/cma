@@ -145,3 +145,302 @@ async fn first_message_write_conflicts_retry_without_retaining_eighteen_minute_l
         client.database(&database).drop().await.unwrap();
     }
 }
+
+pub(super) mod scoped_startup {
+    use super::*;
+    use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
+    use crate::sandbox::agent_worker::support::effects::{
+        AgentOperationClaim, AgentPurgePlan, ScopedAgentControls, ScopedAgentOperations,
+    };
+    use crate::sandbox::agent_worker::support::lifecycle_failure::{
+        AgentStartupWriteCustody, AgentStartupWrites,
+    };
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, ExecError, OperationContext, Outcome, QuiescenceProof, RollbackCause,
+    };
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use layer2_core::agent_ownership::{
+        Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
+    };
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
+    use mongodb::bson::Document;
+    use std::collections::BTreeSet;
+
+    const MEMBER: &str = "startup-qualification-worker";
+
+    struct StartupOnly;
+
+    #[async_trait::async_trait]
+    impl ScopedAgentControls for StartupOnly {
+        async fn due_control_in(
+            &self,
+            _: &WorkScope<'_>,
+            _: SystemTime,
+            _: u16,
+            _: &BTreeSet<AgentId>,
+        ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
+            Ok(Vec::new())
+        }
+
+        async fn claim_control_in(
+            &self,
+            _: &WorkScope<'_>,
+            _: &ScopedCandidate<AgentId>,
+            _: SystemTime,
+            _: Option<u64>,
+        ) -> Result<Option<AgentOperationClaim>, SandboxStoreError> {
+            panic!("startup qualification must not execute a control claim")
+        }
+
+        async fn confirm_claim(
+            &self,
+            _: &AgentOperationClaim,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            panic!("startup qualification has no control operation")
+        }
+
+        async fn run_control(&self, _: &AgentOperationClaim) -> Result<Outcome, ExecError> {
+            panic!("startup qualification has no control operation")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentStartupWriteCustody for StartupOnly {
+        async fn reserve_startup_purge(
+            &self,
+            _: &AgentStartupClaim,
+            _: &OperationContext,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Option<AgentPurgePlan>, SandboxStoreError> {
+            panic!("startup qualification must preserve the original runtime session")
+        }
+
+        async fn publish_failed_startup(
+            &self,
+            _: &AgentStartupClaim,
+            _: &OperationContext,
+            _: &QuiescenceProof,
+            _: RollbackCause,
+            _: &(dyn Fn() -> bool + Sync),
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            panic!("startup qualification must preserve the original startup")
+        }
+    }
+
+    pub(in crate::sandbox::agent_worker_tests) struct Fixture {
+        pub harness: Harness<MongoSandboxStore>,
+        pub database: mongodb::Database,
+        pub wake: tokio::sync::broadcast::Receiver<AgentId>,
+        routing: DispatchRouting,
+    }
+
+    impl Fixture {
+        pub async fn new(client: Client) -> Self {
+            let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
+            let database = client.database(&name);
+            let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
+            let coordinator = OwnershipCoordinator::register(
+                ownership.clone(),
+                Member {
+                    instance_id: MEMBER.into(),
+                    protocol: PROTOCOL_VERSION,
+                    relay_address: "http://startup-qualification.invalid".into(),
+                    expires_at_ms: 0,
+                    draining: false,
+                    owned_agents: 0,
+                    max_owned_agents: 8,
+                },
+            )
+            .await
+            .unwrap();
+            let store = Arc::new(
+                MongoSandboxStore::open(&client, &name)
+                    .await
+                    .unwrap()
+                    .enable_agent_ownership(MEMBER.into())
+                    .await
+                    .unwrap(),
+            );
+            let skills: Arc<dyn AgentSkillResolver> = Arc::new(EmptyAgentSkillResolver);
+            let mut harness =
+                Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
+                    .await;
+            harness.now = SystemTime::now();
+            let (notify, wake) = tokio::sync::broadcast::channel(8);
+            harness.worker = AgentWorker::new(
+                AgentWorkerDependencies {
+                    store: store.clone(),
+                    adapter: harness.adapter.clone(),
+                    skills,
+                    registry: harness.registry.clone(),
+                    updates: harness.updates.clone(),
+                    operations: AgentOperationService::new(store, harness.registry.clone()),
+                },
+                AgentWorkerConfig::new(MEMBER, DEPLOYMENT_ID)
+                    .with_ownership(Some(coordinator))
+                    .with_command_wake(notify),
+            );
+            harness
+                .worker
+                .install_scoped_operations(
+                    ScopedAgentOperations {
+                        controls: Arc::new(StartupOnly),
+                        connections: harness.worker.scoped_connections(),
+                    },
+                    AgentStartupWrites::new(
+                        client,
+                        database.collection("agents"),
+                        Arc::new(StartupOnly),
+                        ownership,
+                    ),
+                    layer3_adapter::codex::CodexConfig::default(),
+                )
+                .unwrap();
+            Self {
+                harness,
+                database,
+                wake,
+                routing: DispatchRouting::fixture(),
+            }
+        }
+
+        pub async fn admitted_lease(&self, id: &AgentId) -> ActiveOpLease {
+            let row = self
+                .database
+                .collection::<Document>("agents")
+                .find_one(doc! {"_id": id.as_str()})
+                .await
+                .unwrap()
+                .unwrap();
+            mongodb::bson::deserialize_from_document(row.get_document("op_lease").unwrap().clone())
+                .unwrap()
+        }
+
+        pub async fn run_startup(&self, id: &AgentId) -> ScheduleOutcome {
+            let now = SystemTime::now();
+            let placement = self.routing.snapshot(tokio::time::Instant::now()).unwrap();
+            let scope = placement.work_scope().unwrap();
+            let due = self
+                .harness
+                .worker
+                .due_work_in(now, 8, &scope)
+                .await
+                .unwrap();
+            let candidate = due.iter().find(|candidate| &candidate.id == id).unwrap();
+            self.harness
+                .worker
+                .run_scheduled_outcome_in(
+                    candidate,
+                    now,
+                    &LifecycleAttempt::new(Phase::Execution, Some(id)),
+                    &self.routing,
+                )
+                .await
+                .unwrap()
+        }
+
+        pub async fn command(&self, agent: &Agent) -> Option<Document> {
+            let commands = self.database.collection::<Document>("agent_commands");
+            let filter = doc! {"agent_id": agent.id.as_str()};
+            assert!(commands.count_documents(filter.clone()).await.unwrap() <= 1);
+            commands.find_one(filter).await.unwrap()
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn c3_first_prompt_commits_with_ready() {
+    use layer2_core::sandbox::agent_io::{AgentCommandWorkerStore, CommandClaimRequest};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    for first in [Some("Original startup prompt"), None] {
+        let mut fixture =
+            scoped_startup::Fixture::new(Client::with_uri_str(&uri).await.unwrap()).await;
+        let agent = fixture
+            .harness
+            .admit_with_first_message("atomic-ready", Vec::new(), first)
+            .await;
+        let lease = fixture.admitted_lease(&agent.id).await;
+        let key = lease
+            .effect_keys(agent.id.as_str())
+            .supervisor_operation_key("open_agent_complete");
+        let (settled, release) = fixture
+            .harness
+            .backend
+            .pause_open_agent_complete_reply(&fixture.harness.runtime, key.as_str());
+        let before = fixture.command(&agent).await;
+        assert_eq!(
+            before
+                .as_ref()
+                .map(|command| command.get_str("status").unwrap()),
+            first.map(|_| "pending_startup")
+        );
+        let attempt = fixture.run_startup(&agent.id);
+        let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::pin!(attempt);
+            tokio::select! {
+                settled = settled => settled.expect("receiver must settle Open first"),
+                finished = &mut attempt => panic!("startup completed before Open reply release: {finished:?}"),
+            }
+            let starting = fixture.harness.stored(&agent.id).await;
+            assert_eq!(starting.status, AgentStatus::Starting);
+            assert!(starting.conversation.conversation_id.is_none());
+            let now = SystemTime::now();
+            assert!(fixture.harness.store.claim_next_command(CommandClaimRequest {
+                agent_id: agent.id.clone(),
+                holder: "held-command-worker".into(),
+                now: rfc3339_at(now),
+                expires_at: rfc3339_at(now + Duration::from_secs(5)),
+            }).await.unwrap().is_none());
+            release.send(()).unwrap();
+            attempt.await
+        }).await.expect("bounded Open publication");
+        assert!(matches!(
+            outcome,
+            super::super::agent_worker::ScheduleOutcome::Completed
+        ));
+        let ready = fixture.harness.stored(&agent.id).await;
+        assert_eq!(ready.status, AgentStatus::Ready);
+        let snapshot = fixture
+            .harness
+            .backend
+            .snapshot(&fixture.harness.runtime)
+            .await
+            .unwrap();
+        let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+        assert_eq!(snapshot.agents.len(), 1);
+        let conversation = snapshot.agents[&slot].to_string();
+        assert_eq!(
+            ready.conversation.conversation_id.as_deref(),
+            Some(conversation.as_str())
+        );
+        let after = fixture.command(&agent).await;
+        if let Some(before) = before {
+            let after = after.expect("original command survives Ready publication");
+            assert_eq!(after.get("_id"), before.get("_id"));
+            assert_eq!(after.get_str("status").unwrap(), "queued");
+            assert_eq!(
+                after.get_i64("startup_release_fence").unwrap(),
+                lease.op_fence as i64
+            );
+            assert_eq!(fixture.wake.try_recv().unwrap(), agent.id);
+        } else {
+            assert!(after.is_none());
+        }
+        assert!(matches!(
+            fixture.wake.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        fixture.database.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn c3f_ready_commit_loss_does_not_resend_first_command() {
+    super::first_message_publication_tests::ready_commit_reply_loss().await;
+}
