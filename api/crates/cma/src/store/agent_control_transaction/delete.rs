@@ -25,7 +25,7 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus, WorktreeStatus,
 };
 use layer3_adapter::wire::v4::{PurgeAgentSlotRequest, PurgeAgentSlotResponse};
-use mongodb::ClientSession;
+use mongodb::{bson::Bson, ClientSession};
 
 #[path = "delete_companions.rs"]
 mod companions;
@@ -65,8 +65,12 @@ pub(in crate::store) async fn paused_finality<'a>(
         .ok_or(SandboxStoreError::Conflict)?;
     let sandbox_fence = sandbox
         .get_document("op_lease")
-        .and_then(|lease| lease.get_i64("op_fence"))
         .ok()
+        .and_then(|lease| match lease.get("op_fence") {
+            Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
+            Some(Bson::Int64(fence)) => Some(*fence),
+            _ => None,
+        })
         .and_then(|fence| u64::try_from(fence).ok())
         .filter(|fence| *fence > 0)
         .ok_or(SandboxStoreError::Conflict)?;
