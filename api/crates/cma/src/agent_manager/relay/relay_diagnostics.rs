@@ -128,6 +128,10 @@ pub(super) fn peer_live_request_id(headers: &HeaderMap) -> Option<uuid::Uuid> {
         .filter(|id| id.get_version_num() == 4)
 }
 
+pub(super) fn peer_live_request_hash(request_id: uuid::Uuid) -> String {
+    format!("{:x}", Sha256::digest(request_id.to_string()))
+}
+
 pub(super) fn record_peer_live_response(
     request_id: uuid::Uuid,
     side: &'static str,
@@ -143,7 +147,7 @@ pub(super) fn record_peer_live_response(
     tracing::info!(
         target: "cma::agent_manager::peer_live_admission",
         parent: None,
-        request_sha256 = %format!("{:x}", Sha256::digest(request_id.to_string())),
+        request_sha256 = %peer_live_request_hash(request_id),
         side,
         http_status = status.as_u16(),
         reason = reason.as_str(),
@@ -157,12 +161,8 @@ pub(super) fn peer_live_refusal(
     reason: Refusal,
     response: Response,
 ) -> Response {
-    if let Some(RelayDiagnostic {
-        surface: Surface::PeerLive(id),
-        ..
-    }) = diagnostic
-    {
-        record_peer_live_response(*id, "owner", response.status(), reason);
+    if let Some(id) = diagnostic.and_then(RelayDiagnostic::peer_live_id) {
+        record_peer_live_response(id, "owner", response.status(), reason);
     }
     response
 }
@@ -215,6 +215,13 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
 }
 
 impl RelayDiagnostic {
+    pub(super) fn peer_live_id(&self) -> Option<uuid::Uuid> {
+        match self.surface {
+            Surface::PeerLive(id) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(super) fn from_request(request: &Request) -> Option<Self> {
         let (method, path) = (request.method(), request.uri().path());
         let surface =

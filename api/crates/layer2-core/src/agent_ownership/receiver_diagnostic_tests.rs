@@ -1,6 +1,95 @@
 use super::*;
 
 #[tokio::test]
+async fn challenge_apply_and_peer_refusal_share_redacted_owner_lineage() {
+    use std::io::Write;
+    use std::sync::Mutex;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+    impl Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new(true).await;
+    let authority = fixture.cancelled.as_ref();
+    let token = &authority.token;
+    let request_sha256 = "a".repeat(64);
+    let output = Output::default();
+    let sink = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(move || sink.clone())
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let caller = tracing::info_span!("caller", secret = "private-ancestor-marker");
+    let _entered = caller.enter();
+
+    fixture.store.inner.enable_receiver_diagnostics(false);
+    authority.renew_for_challenge().await.unwrap();
+    assert!(output.0.lock().unwrap().is_empty());
+    fixture.store.inner.enable_receiver_diagnostics(true);
+    authority.renew_for_challenge().await.unwrap();
+    fixture.store.pause_next.store(true, Ordering::SeqCst);
+    let (renewed, ()) = tokio::join!(authority.renew_for_challenge(), async {
+        fixture.store.entered.notified().await;
+        authority.cancel_receiver();
+        fixture.store.resume.notify_one();
+    });
+    assert!(renewed.is_err());
+
+    let _cleanup = authority.cleanup.lock().await;
+    assert!(fixture
+        .manager
+        .acquire_observed_owner(&token.agent_id, token, &request_sha256)
+        .await
+        .unwrap()
+        .is_none());
+    fixture.store.inner.enable_receiver_diagnostics(false);
+    assert!(fixture
+        .manager
+        .acquire_observed_owner(&token.agent_id, token, &request_sha256)
+        .await
+        .unwrap()
+        .is_none());
+
+    let text = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    let events: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["fields"].clone())
+        .filter(|event| {
+            matches!(
+                event["stage"].as_str(),
+                Some("challenge_lease_local_apply" | "peer_live_local_acquire")
+            )
+        })
+        .collect();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["outcome"], "applied");
+    assert_eq!(events[1]["outcome"], "rejected");
+    assert_eq!(events[2]["reason"], "receiver_cleanup_busy");
+    assert_eq!(events[2]["request_sha256"], request_sha256);
+    for event in &events {
+        for key in ["agent_sha256", "instance_sha256"] {
+            assert_eq!(event[key], events[0][key]);
+            assert_eq!(event[key].as_str().unwrap().len(), 64);
+        }
+        assert_eq!(event["epoch"], token.epoch);
+        assert_eq!(event["protocol"], token.protocol);
+    }
+    assert!(!text.contains("private-ancestor-marker"));
+    assert!(!text.contains(&format!("{:?}", token.agent_id.as_str())));
+    assert!(!text.contains(&token.instance_id));
+}
+
+#[tokio::test]
 async fn first_failure_log_is_safe_correlated_and_emitted_before_revocation() {
     use std::io::Write;
     use std::sync::Mutex;

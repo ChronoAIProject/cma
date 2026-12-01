@@ -1,7 +1,12 @@
 //! Bring outstanding child stop work forward atomically with operator resume.
 use super::{classify_write, read_agent, signed, ApplyError, MongoSandboxStore, SandboxStoreError};
-use layer2_core::sandbox::store::{missing_runtime_stop_is_eligible, MAX_SANDBOX_LIFECYCLE_AGENTS};
-use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep};
+use layer2_core::sandbox::store::{
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
+    MAX_SANDBOX_LIFECYCLE_AGENTS,
+};
+use layer2_core::sandbox::{
+    AgentWorkStep, Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep,
+};
 use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
 
@@ -33,12 +38,26 @@ pub(super) async fn after_resume(
     let filter = doc! {
         "sandbox_id": next.id.as_str(),
         "owner": next.owner.as_str(),
-        "status": { "$in": ["ready", "working", "waiting_approval"] },
         "work_pending": true,
-        "record.work.step": "close_process",
-        "$or": [
-            { "work_ready_at": { "$gt": at } },
-            { "work_lease_expires_at": { "$type": "string" } },
+        "$and": [
+            {
+                "$or": [
+                    {
+                        "status": { "$in": ["ready", "working", "waiting_approval"] },
+                        "record.work.step": "close_process",
+                    },
+                    {
+                        "status": "starting",
+                        "record.work.step": "restart_teardown",
+                    },
+                ],
+            },
+            {
+                "$or": [
+                    { "work_ready_at": { "$gt": at } },
+                    { "work_lease_expires_at": { "$type": "string" } },
+                ],
+            },
         ],
         "channel_reuse_cleanup_execution": { "$exists": false },
         "channel_history_seal": { "$exists": false },
@@ -58,7 +77,21 @@ pub(super) async fn after_resume(
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
         let agent = read_agent(&row).map_err(ApplyError::Domain)?;
-        if !missing_runtime_stop_is_eligible(&agent, next) {
+        let eligible = match agent.work.step {
+            AgentWorkStep::CloseProcess => missing_runtime_stop_is_eligible(&agent, next),
+            AgentWorkStep::RestartTeardown => {
+                let (teardown, _) =
+                    crate::store::agent_control_transaction::restart_teardown::read(&row, &agent)
+                        .map_err(ApplyError::Domain)?;
+                missing_runtime_restart_teardown_is_eligible(
+                    &agent,
+                    next,
+                    &teardown.acceptance.source.runtime,
+                )
+            }
+            _ => false,
+        };
+        if !eligible {
             continue;
         }
         let mut exact = filter.clone();
@@ -68,9 +101,9 @@ pub(super) async fn after_resume(
             .revision
             .checked_add(1)
             .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        // The original binding is gone. Fence the previous CloseProcess
-        // claim so its proof or retry cannot publish across this resume.
-        // The next claim still receives a strictly higher work fence.
+        // The original binding is gone. Fence the previous CloseProcess or
+        // RestartTeardown claim so its proof or retry cannot publish across
+        // this resume. The next claim still receives a strictly higher fence.
         let update = doc! { "$set": {
             "revision": revision(wake_revision)?,
             "record.revision": revision(wake_revision)?,

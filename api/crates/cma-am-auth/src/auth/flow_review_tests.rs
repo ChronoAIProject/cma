@@ -209,6 +209,55 @@ async fn hint_respects_preference_order_without_a_round_trip() {
 }
 
 #[tokio::test]
+async fn runtime_policy_flips_silent_sign_in_without_overriding_suppression() {
+    use cma_runtime_policy::{
+        RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
+        ValidatedSnapshot,
+    };
+    let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    let auth = AuthState::in_memory(
+        AuthMode::Provider {
+            base_url: "http://unused.invalid".into(),
+            client_id: "test".into(),
+            client_secret: "fixture".into(),
+            public_url: "https://cma.example".into(),
+        },
+        None,
+    )
+    .with_silent_sign_in(true)
+    .with_runtime_policy(policy.clone());
+    let app = router(auth);
+    let epoch = uuid::Uuid::new_v4();
+    for (revision, enabled) in [(1, false), (2, true), (3, false)] {
+        let mut values = RegistryV1::defaults(Scope::AgentManager);
+        values.insert(RuntimeSwitchKey::SilentSignIn, enabled);
+        policy
+            .install(
+                ValidatedSnapshot::from_effective(
+                    SnapshotVersion::v1(epoch, Revision::new(revision).unwrap()),
+                    Scope::AgentManager,
+                    values,
+                )
+                .unwrap(),
+                std::time::Instant::now(),
+                Duration::ZERO,
+            )
+            .unwrap();
+        for (cookie, expected) in [("", enabled), ("cma_signed_out=1", false)] {
+            let response = call(&app, "/auth/session", cookie).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            let body: serde_json::Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            assert_eq!(
+                body,
+                json!({"authenticated": false, "silent_sign_in": expected})
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn complete_encoded_login_url_obeys_the_shared_hop_budget() {
     let spec: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

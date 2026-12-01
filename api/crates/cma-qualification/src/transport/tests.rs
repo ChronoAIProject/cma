@@ -37,6 +37,20 @@ fn plan() -> Value {
 }
 
 #[test]
+fn revoke_plan_requires_two_distinct_predeclared_agents() {
+    let mut value = plan();
+    value["mode"] = json!("receiver_revoke");
+    let parse = |value: &Value| Plan::parse(&serde_json::to_vec(value).unwrap(), BUILD);
+    assert!(parse(&value).is_err());
+    value["invalid_agent_digest"] = json!(vec![2; 32]);
+    assert!(parse(&value).is_err());
+    value["invalid_agent_digest"] = json!(vec![3; 32]);
+    assert!(parse(&value).is_ok());
+    value["mode"] = json!("renewal");
+    assert!(parse(&value).is_err());
+}
+
+#[test]
 fn plans_reject_unknown_fields_duplicate_fields_wrong_build_and_public_permissions() {
     let fixture = Fixture::new();
     let path = fixture.0.join("plan.json");

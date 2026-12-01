@@ -6,7 +6,12 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
+cma-effective-config = { workspace = true }
+cma-runtime-policy = { workspace = true }
 cma-service-migrations = { path = "../cma-service-migrations" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 aes = "0.8"
@@ -41,7 +46,7 @@ metrics-exporter-prometheus = { workspace = true }
 reqwest = { workspace = true, features = ["multipart"] }
 ring = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 serde_path_to_error = "0.1"
 sha2 = { workspace = true }
 subtle = { workspace = true }

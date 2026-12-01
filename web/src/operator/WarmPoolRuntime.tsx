@@ -6,6 +6,7 @@ import type { OperatorClient } from './client';
 import { isDrainedHistoricalPool } from './WarmPoolDiagnostics';
 import { WarmPoolImage } from './WarmPoolImage';
 import { WarmPoolRow, warmPoolColumns } from './WarmPoolRow';
+import { warmPoolDisambiguators } from './warmPoolLabels';
 
 export { isDrainedHistoricalPool } from './WarmPoolDiagnostics';
 
@@ -56,11 +57,12 @@ export function WarmPoolRuntime({
   const retainedLabel = `${title} retained previous templates`;
   const versionFor = (image: string) =>
     versions?.find((release) => release.image === image)?.version;
+  const disambiguators = warmPoolDisambiguators(pools, versionFor);
   return (
     <section className="warm-pool-runtime warm-pool-list" aria-label={title}>
       <h3>{title}</h3>
       {image ? (
-        <WarmPoolImage image={image} version={versionFor(image)} />
+        <WarmPoolImage image={image} version={versionFor(image)} context={title} />
       ) : (
         <p className="operator-notice">No runtime image configured.</p>
       )}
@@ -96,6 +98,8 @@ export function WarmPoolRuntime({
                 pool.current_runtime === true &&
                 pool.config_sha256 !== configSha
               }
+              runtimeVersion={versionFor(pool.image)}
+              disambiguator={disambiguators.get(pool.id)}
               onChanged={onChanged}
             />
           ))}
@@ -109,7 +113,9 @@ export function WarmPoolRuntime({
       ) : null}
       {actionablePrevious.length > 0 ? (
         <details className="warm-pool-create" open={previousNeedsAttention}>
-          <summary>Previous runtime pools ({actionablePrevious.length})</summary>
+          <summary aria-label={`Previous runtime pools (${actionablePrevious.length}) — ${title}`}>
+            Previous runtime pools ({actionablePrevious.length})
+          </summary>
           <div className="warm-pool-list">
             <Table
               label={previousLabel}
@@ -124,6 +130,7 @@ export function WarmPoolRuntime({
                   pool={pool}
                   previousRuntime
                   runtimeVersion={versionFor(pool.image)}
+                  disambiguator={disambiguators.get(pool.id)}
                   onChanged={onChanged}
                 />
               ))}
@@ -133,7 +140,11 @@ export function WarmPoolRuntime({
       ) : null}
       {drainedPrevious.length > 0 ? (
         <details className="warm-pool-create">
-          <summary>Retained previous templates ({drainedPrevious.length})</summary>
+          <summary
+            aria-label={`Retained previous templates (${drainedPrevious.length}) — ${title}`}
+          >
+            Retained previous templates ({drainedPrevious.length})
+          </summary>
           <div className="warm-pool-list">
             <p className="operator-notice">
               Spare capacity is at 0. These templates remain retained while older Sandboxes still
@@ -152,6 +163,7 @@ export function WarmPoolRuntime({
                   pool={pool}
                   previousRuntime
                   runtimeVersion={versionFor(pool.image)}
+                  disambiguator={disambiguators.get(pool.id)}
                   onChanged={onChanged}
                 />
               ))}

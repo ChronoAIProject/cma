@@ -13,11 +13,15 @@ import { queueObservationRevision } from './queueObservationRevision';
 import { ReadinessWake } from './readinessWait';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
-import { agentReadRetryAt, errorMessage, retainHistoryOnFailure } from './controllerError';
+import {
+  agentReadFailure,
+  agentReadRetryAt,
+  errorMessage,
+  retainHistoryOnFailure,
+} from './controllerError';
 import { loadAgent, transientReadFailure, type AgentLoadLineage } from './loadAgent';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
-import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import type { AgentLiveEvent } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
 import { ConversationHydration } from './transport/hydration';
@@ -227,14 +231,7 @@ export function useAgentController(
               actionAbortRef.current?.abort();
               replayAbortRef.current?.abort();
               hydration.current.reset();
-              setState({
-                status: 'error',
-                message: errorMessage(error),
-                ...(error instanceof WorkspaceReadUnavailable
-                  ? { workspaceUnavailable: true }
-                  : {}),
-                ...(schedule ? { retryAt: Date.now() + schedule.next } : {}),
-              });
+              setState(agentReadFailure(error, schedule ? Date.now() + schedule.next : undefined));
               return schedule;
             }
           });

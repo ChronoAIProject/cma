@@ -136,6 +136,11 @@ returns 409, including changing an omitted default into an explicit reference.
 | `PUT /api/v1/admin/admission/ceilings` | ReplaceCeilingsRequest | - | 200 CeilingsStateView |
 | `POST /api/v1/admin/admission/pending-homes/reconcile` | ReconcilePendingHomesRequest | - | 200 PendingHomesReconciliationView |
 | `POST /api/v1/admin/admission/resume` | AdmissionChangeRequest | - | 200 AdmissionView |
+| `GET /api/v1/admin/settings/runtime-switches` | - | ConfigurePlatform | Current runtime switch values, version and freshness |
+| `PATCH /api/v1/admin/settings/runtime-switches` | ChangeRequest | ConfigurePlatform | Apply a revision-checked change and return its durable receipt |
+| `GET /api/v1/admin/settings/runtime-switches/changes` | - | ConfigurePlatform and ReadActivityLog | Page changes after a revision |
+| `GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}` | - | ConfigurePlatform | Read a confirmed operation receipt |
+| `GET /api/v1/cmaeg/platform-runtime-switches` | - | Bound Gateway service bearer | Read the complete Gateway projection and authority age |
 | `GET /api/v1/admin/settings` | - | - | 200 SettingsView |
 | `GET /api/v1/admin/spend` | ConfigurePlatform; no write gate | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 503 platform_spend_unavailable. An absent service precedes the capability check. |
 | `POST /api/v1/admin/spend/observations` | ConfigurePlatform; CHRONO_MODEL_BUDGET_WRITES_ENABLED and CHRONO_PLATFORM_SPEND_WRITES_ENABLED; ObservationRequest | - | 200 SpendView; 401 not_authenticated; 403 forbidden (not-an-operator); 422 invalid_request; 503 model_budget_writes_unavailable or platform_spend_unavailable. Identical observations at the same instant are idempotent; conflicting units return 422. |
@@ -149,6 +154,7 @@ returns 409, including changing an omitted default into an explicit reference.
 | `GET /api/v1/admin/warm-pools` | - | - | 200 WarmPoolList |
 | `POST /api/v1/admin/warm-pools` | ConfigureWarmPoolBody; key | - | 202 WarmPoolView |
 | `PUT /api/v1/admin/warm-pools/{id}` | ResizeWarmPoolBody | - | 202 WarmPoolView |
+| `POST /api/v1/admin/warm-pools/{id}/reconcile` | ReconcileWarmPoolBody | - | 202 WarmPoolView |
 
 All admission endpoints require `ConfigurePlatform`. `AdmissionView` is
 `{revision, operator_stop, last_change, writes_available}`; GET returns
@@ -290,6 +296,7 @@ Directory creation uses `directory: true`. File operations do not require an
 | `GET /api/v1/agents/{id}/files/download` | - | path* | 200 application/octet-stream |
 | `POST /api/v1/agents/{id}/files` | WriteFileRequest | - | 200 FileMutationView |
 | `DELETE /api/v1/agents/{id}/files` | - | path*, recursive | 200 FileMutationView |
+| `POST /api/v1/agents/{id}/files/rename` | RenameFileRequest | - | 200 FileRenameView |
 
 `GET /api/v1/agents/{id}/environment` returns a read-only capability observation
 under current `view_details` authority. It contains `agent_id`, `policy_revision`,
@@ -558,6 +565,7 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls` | V2ResponseControlRequest / required Idempotency-Key | - | 202 V2ResponseControl |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup` | V2ResponseControlRequest (cancel only) / required original Idempotency-Key | - | 200 V2ControlReceiptObservation (admitted or unknown) |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt` | V2InterruptRequest / required Idempotency-Key | - | 202 V2Interruption; atomic cancellation and distinct replacement response |
+| `GET /api/v2/agents/{agent_id}/command-reviews` | - | after, limit | 200 V2CommandReviewPage |
 | `GET /api/v2/agents/{agent_id}/queued-inputs` | - | after, limit (1–4; default 4) | 200 V2QueuedInputPage |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-input` | V2QueuedInputRequest / required Idempotency-Key | - | 200 V2QueuedInput |
 | `GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation` | - | - | 200 V2QueuedCancellationObservation |

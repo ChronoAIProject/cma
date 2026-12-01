@@ -27,6 +27,113 @@ fn retirement_requires_native_finality_for_pending_restart_custody() {
     }
 }
 
+#[test]
+fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_runtime() {
+    let mut parent = sandbox();
+    let mut home = SandboxHome::reserve(
+        &parent.id,
+        layer3_adapter::HomeVolumePolicy {
+            mode: layer3_adapter::HomeVolumeMode::LegacySnapshot,
+            storage_class: "fixture".into(),
+            capacity_gib: 8,
+            template_name: "seed".into(),
+            template_generation: "gen".into(),
+        },
+    )
+    .unwrap();
+    home.bind(layer3_adapter::HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "legacy-home".into(),
+        storage_generation: "legacy-gen".into(),
+    })
+    .unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    parent.runtime.as_mut().unwrap().provision_generation = Some(1);
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.begin_retirement(NOW.into()).unwrap();
+    let request = loss_request(&parent);
+
+    for step in [
+        AgentWorkStep::RestartConversation,
+        AgentWorkStep::RestartTeardown,
+    ] {
+        let mut pending = agent("agt_restart", "conversation", 1);
+        pending.status = AgentStatus::Starting;
+        pending.work.step = step;
+        pending.work.cleanup_debt.push(AgentCleanupDebt {
+            step: AgentWorkStep::OpenConversation,
+            operation_id: "open-2".into(),
+            request_sha256: "b".repeat(64),
+        });
+        assert_eq!(
+            precheck_agent_recovery(&parent, &pending, &request).unwrap(),
+            None,
+            "{step:?}"
+        );
+        let evidence = [(pending.clone(), pending.conversation.last_seq)];
+        assert!(
+            matches!(
+                apply_sandbox_runtime_loss(&parent, &evidence, &request).unwrap(),
+                SandboxRuntimeLossApplication::Persist(_)
+            ),
+            "{step:?}"
+        );
+
+        let mut external_debt = pending.clone();
+        external_debt.work.cleanup_debt.push(AgentCleanupDebt {
+            step: AgentWorkStep::DispatchFirstMessage,
+            operation_id: "first-msg".into(),
+            request_sha256: "c".repeat(64),
+        });
+        assert_eq!(
+            precheck_agent_recovery(&parent, &external_debt, &request).unwrap(),
+            Some(SandboxRuntimeLossOutcome::NotEligible),
+            "external debt refused for {step:?}"
+        );
+
+        let mut native_parent = parent.clone();
+        native_parent.runtime.as_mut().unwrap().runtime_id =
+            "agent-sandbox:native:original-uid".into();
+        let native_request = loss_request(&native_parent);
+        assert_eq!(
+            precheck_agent_recovery(&native_parent, &pending, &native_request).unwrap(),
+            Some(SandboxRuntimeLossOutcome::NotEligible),
+            "native runtime must keep finality mandatory for {step:?}"
+        );
+
+        let mut vct_parent = parent.clone();
+        let home = SandboxHome::reserve(
+            &vct_parent.id,
+            layer3_adapter::HomeVolumePolicy {
+                mode: layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2,
+                storage_class: "standard-rwo".into(),
+                capacity_gib: 8,
+                template_name: String::new(),
+                template_generation: String::new(),
+            },
+        )
+        .unwrap();
+        vct_parent.lifecycle.home = Some(Box::new(home));
+        let vct_request = loss_request(&vct_parent);
+        assert_eq!(
+            precheck_agent_recovery(&vct_parent, &pending, &vct_request).unwrap(),
+            Some(SandboxRuntimeLossOutcome::NotEligible),
+            "native VCT home must keep finality mandatory for {step:?}"
+        );
+
+        let mut retain_request = request.clone();
+        retain_request.retain_runtime = true;
+        assert_eq!(
+            precheck_agent_recovery(&parent, &pending, &retain_request).unwrap(),
+            Some(SandboxRuntimeLossOutcome::NotEligible),
+            "retain_runtime refused for {step:?}"
+        );
+    }
+}
+
 fn loss_request(value: &Sandbox) -> SandboxRuntimeLossRequest {
     SandboxRuntimeLossRequest {
         sandbox_id: value.id.clone(),
