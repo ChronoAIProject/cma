@@ -29,7 +29,8 @@ impl SandboxWorker {
         now: SystemTime,
         event: SandboxEventKind,
     ) -> Result<(), SandboxStoreError> {
-        self.advance_at(sandbox, next, now, now, event).await
+        self.advance_at(sandbox, next, now, now, event).await?;
+        Ok(())
     }
 
     pub(super) async fn advance_at(
@@ -39,7 +40,7 @@ impl SandboxWorker {
         now: SystemTime,
         ready_at: SystemTime,
         event: SandboxEventKind,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<(), SandboxTransactionError> {
         let expected_revision = sandbox.revision;
         let fence = self.claimed_fence(&sandbox)?;
         sandbox
@@ -60,63 +61,6 @@ impl SandboxWorker {
         )
         .await?;
         Ok(())
-    }
-
-    pub(super) async fn advance_status(
-        &self,
-        sandbox: Sandbox,
-        status: SandboxStatus,
-        next: SandboxWorkStep,
-        now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        self.advance_status_at(sandbox, status, next, now, now)
-            .await
-    }
-
-    pub(super) async fn advance_status_at(
-        &self,
-        sandbox: Sandbox,
-        status: SandboxStatus,
-        next: SandboxWorkStep,
-        now: SystemTime,
-        ready_at: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
-        Ok(self
-            .advance_status_with_outcome(sandbox, status, next, now, ready_at)
-            .await?)
-    }
-
-    pub(super) async fn advance_status_with_outcome(
-        &self,
-        mut sandbox: Sandbox,
-        status: SandboxStatus,
-        next: SandboxWorkStep,
-        now: SystemTime,
-        ready_at: SystemTime,
-    ) -> Result<(), SandboxTransactionError> {
-        let expected_revision = sandbox.revision;
-        let previous = sandbox.status;
-        let fence = self.claimed_fence(&sandbox)?;
-        sandbox
-            .work
-            .advance(&self.config.holder, fence, next, rfc3339_at(ready_at))
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let event_at = rfc3339_at(now);
-        sandbox
-            .transition(status, event_at.clone(), None)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        commit_advance(
-            &self.dependencies.store,
-            expected_revision,
-            sandbox,
-            event_at,
-            SandboxEventKind::StatusChanged {
-                from: previous,
-                to: status,
-            },
-        )
-        .await
-        .map(|_| ())
     }
 
     pub(super) async fn handle_failure(
@@ -238,22 +182,6 @@ pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
         .runtime
         .as_ref()
         .map(|binding| RuntimeHandle(binding.runtime_id.clone()))
-}
-
-pub(super) fn operation_id(sandbox: &Sandbox) -> String {
-    if sandbox.work.authority_protocol.is_some() {
-        // A new claimant continues the same effect. Runtime and credential
-        // generations distinguish later obligations without using lease fences.
-        return format!(
-            "sandbox-work-v1:{}:{:?}:{}:{}",
-            sandbox.id,
-            sandbox.work.step,
-            sandbox.lifecycle.runtime_generation_high_water,
-            sandbox.credential.key_generation
-        );
-    }
-    let fence = sandbox.work.lease.as_ref().map_or(0, |lease| lease.fence);
-    format!("{}:{:?}:{fence}", sandbox.id, sandbox.work.step)
 }
 
 pub(super) fn system_time(stamp: &str) -> Option<SystemTime> {
