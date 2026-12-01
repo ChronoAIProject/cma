@@ -42,7 +42,7 @@ mod b1_mongo_contracts {
             owner_epoch: u64,
         ) -> Result<Option<CredentialReceiverProof>, SandboxStoreError> {
             assert_eq!(scope.member_instance_id, "fixture-member");
-            assert_eq!(owner_epoch, 2);
+            assert!(matches!(owner_epoch, 0 | 2));
             let binding = sandbox.runtime.as_ref().unwrap();
             Ok(Some(CredentialReceiverProof {
                 runtime: RuntimeIdentity {
@@ -51,7 +51,7 @@ mod b1_mongo_contracts {
                     boot_id: binding.boot_id.clone().unwrap(),
                     home_identity: "fixture-home".into(),
                 },
-                owner_epoch,
+                owner_epoch: 2,
             }))
         }
     }
@@ -125,7 +125,9 @@ mod b1_mongo_contracts {
     async fn active_credential_publication_preserves_runtime_and_retires_old_custody() {
         use crate::agent_manager::shard_router::DispatchRouting;
         use crate::sandbox::credential::CredentialMaterial;
-        use crate::sandbox::worker::credential_rotation::CredentialMaintenanceGrant;
+        use crate::sandbox::worker::credential_rotation::{
+            CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
+        };
         use layer2_core::sandbox::store::SandboxStore as _;
         use layer2_core::sandbox::{
             RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource, SandboxStatus,
@@ -229,10 +231,37 @@ mod b1_mongo_contracts {
             )
             .unwrap();
             let id = doc! { "_id": sandbox.id.as_str() };
-            fixture
-                .rows
-                .update_one(
-                    id,
+            if managed {
+                sandbox = migrate_legacy_credential_rotation(&fixture, &sandbox).await;
+                assert!(sandbox.operation_lease().is_none());
+                assert_eq!(sandbox.credential.pending.as_ref(), Some(&pending));
+                assert_eq!(
+                    worker
+                        .run_due_in(SystemTime::now(), &routing)
+                        .await
+                        .unwrap(),
+                    0
+                );
+                let still_pending = fixture
+                    .store
+                    .get_sandbox(&sandbox.id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(still_pending, sandbox);
+                // The receiver's positive epoch must already be durable before
+                // an independent grant can authorize delivery.
+                fixture
+                    .rows
+                    .update_one(
+                        doc! { "_id": sandbox.id.as_str(), "owner_epoch": { "$exists": false } },
+                        doc! { "$set": { "owner_epoch": 2_i64 } },
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                fixture.rows.update_one(
+                    id.clone(),
                     doc! { "$set": {
                         "op_lease": bson::serialize_to_document(&lease).unwrap(),
                         "owner_epoch": 2_i64,
@@ -241,7 +270,8 @@ mod b1_mongo_contracts {
                 )
                 .await
                 .unwrap();
-            sandbox.hydrate_operation_lease(Some(lease.clone()));
+                sandbox.hydrate_operation_lease(Some(lease.clone()));
+            }
             let due = fixture
                 .store
                 .due_credential_deliveries(&work_scope, None, 50)
@@ -263,7 +293,12 @@ mod b1_mongo_contracts {
                 owner_epoch: 2,
                 generation: 3,
                 boot_id: boot_id.clone(),
-                write_fence: i64::try_from(lease.op_fence).unwrap(),
+                write_fence: i64::try_from(if managed {
+                    HISTORICAL_CREDENTIAL_WIRE_FENCE
+                } else {
+                    lease.op_fence
+                })
+                .unwrap(),
                 lease_until_ms: phases.server_time_ms().await.unwrap() + 15_000,
             };
             let mut stale = grant.clone();
@@ -374,6 +409,7 @@ mod b1_mongo_contracts {
                 .unwrap();
             assert!(settled.credential.revoke_debt.is_empty());
             assert_eq!(settled.runtime, sandbox.runtime);
+            assert_eq!(settled.operation_lease(), sandbox.operation_lease());
             let settled_usage = usage
                 .find_one(doc! { "_id": sandbox.id.as_str() })
                 .await
@@ -401,6 +437,56 @@ mod b1_mongo_contracts {
             }
         }
         fixture.drop_database().await;
+    }
+
+    async fn migrate_legacy_credential_rotation(fixture: &Fixture, sandbox: &Sandbox) -> Sandbox {
+        use cma_service_migrations::{lifecycle_v2, Release};
+        use layer2_core::sandbox::store::SandboxStore as _;
+
+        let key = doc! { "_id": sandbox.id.as_str() };
+        let updated = fixture
+            .rows
+            .update_one(
+                key.clone(),
+                doc! {
+                    "$set": {
+                        "status": "credential_rotating",
+                        "record.status": "credential_rotating",
+                        "record.work.step": { "kind": "deliver_rotated_credential" },
+                        "work_pending": true,
+                    },
+                    "$unset": { "runtime_generation": "" },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+        let db = fixture.client.database(&fixture.rows.namespace().db);
+        let runner = lifecycle_v2::runner(&db).await.unwrap();
+        let manifest = lifecycle_v2::manifest(&db).await.unwrap();
+        runner
+            .activate("disposable credential fixture")
+            .await
+            .unwrap();
+        let release = Release {
+            source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        };
+        let result = lifecycle_v2::apply(&runner, &manifest.checksum(), release)
+            .await
+            .unwrap();
+        assert_eq!(result["outcome"], "completed");
+        let row = fixture.rows.find_one(key).await.unwrap().unwrap();
+        assert_eq!(row.get_str("status").unwrap(), "active");
+        assert!(!row.contains_key("op_lease"));
+        assert!(!row.contains_key("owner_epoch"));
+        assert!(!row.contains_key("runtime_generation"));
+        fixture
+            .store
+            .get_sandbox(&sandbox.id)
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     #[tokio::test]

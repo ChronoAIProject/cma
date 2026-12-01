@@ -16,6 +16,11 @@ use layer3_adapter::{RuntimeCredential, RuntimeHandle};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+/// A retained receiver predating major-operation leases starts at the same
+/// wire fence as the first admitted major operation. Mongo binds its exact
+/// absent lease, positive receiver epoch and independent maintenance grant.
+pub(crate) const HISTORICAL_CREDENTIAL_WIRE_FENCE: u64 = 1;
+
 /// E5 confirms the selected member at this exact, running receiver.
 pub(crate) struct CredentialReceiverProof {
     pub(crate) runtime: RuntimeIdentity,
@@ -84,10 +89,12 @@ impl SandboxWorker {
         member: &str,
         placement_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
-        let (Some(binding), Some(lease)) = (sandbox.runtime.as_ref(), sandbox.operation_lease())
-        else {
+        let Some(binding) = sandbox.runtime.as_ref() else {
             return Ok(false);
         };
+        let write_fence = sandbox
+            .operation_lease()
+            .map_or(HISTORICAL_CREDENTIAL_WIRE_FENCE, |lease| lease.op_fence);
         let runtime = confirmed.runtime;
         if runtime.sandbox_id != sandbox.id.as_str()
             || binding.provision_generation != Some(runtime.generation)
@@ -114,7 +121,7 @@ impl SandboxWorker {
             generation: i64::try_from(runtime.generation).map_err(unavailable)?,
             owner_epoch: i64::try_from(confirmed.owner_epoch).map_err(unavailable)?,
             boot_id: runtime.boot_id.clone(),
-            write_fence: i64::try_from(lease.op_fence).map_err(unavailable)?,
+            write_fence: i64::try_from(write_fence).map_err(unavailable)?,
             lease_until_ms: now_ms.saturating_add(15_000),
         };
         if !store.claim_credential_maintenance(sandbox, &grant).await? || !placement_current() {
@@ -183,7 +190,7 @@ impl SandboxWorker {
                 .supervisor_operation_key("rotate_credential")
                 .to_string();
             let request = FencedRequest::new_v4(
-                lease.op_fence,
+                write_fence,
                 RotateCredentialPayload {
                     rt_op_id: action.clone(),
                     credential: CredentialPlan {
@@ -193,7 +200,7 @@ impl SandboxWorker {
                     },
                 },
                 layer3_adapter::wire::v4::MutationProvenance {
-                    originating_fence: lease.op_fence,
+                    originating_fence: write_fence,
                     runtime,
                     workspace_id: None,
                 },
@@ -204,7 +211,7 @@ impl SandboxWorker {
                 .rotate_credential(&RuntimeHandle::new(&binding.runtime_id), &request)
                 .await
                 .map_err(unavailable)?;
-            if receipt.authority_fence != lease.op_fence
+            if receipt.authority_fence != write_fence
                 || receipt.receipt.rt_op_id != action
                 || !receipt.receipt.installed
             {

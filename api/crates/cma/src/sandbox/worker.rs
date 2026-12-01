@@ -105,6 +105,8 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
         incumbent: &fenced_timeout::OperationContext,
     ) -> Result<Option<u64>, SandboxStoreError>;
 
+    /// An absent historical epoch is passed as zero. The implementation must
+    /// durably establish a positive epoch before returning receiver custody.
     async fn confirm_active_credential_receiver(
         &self,
         _scope: &WorkScope<'_>,

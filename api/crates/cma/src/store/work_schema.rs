@@ -288,12 +288,16 @@ pub(super) mod admitted {
 
 pub(crate) mod credential_maintenance {
     use super::*;
-    use crate::sandbox::worker::credential_rotation::CredentialMaintenanceGrant;
+    use crate::sandbox::worker::credential_rotation::{
+        CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
+    };
     use crate::sandbox::worker::{CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE};
     use crate::store::sandbox_transactions::ApplyError;
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use crate::store::{sandbox_mongo, MongoSandboxStore};
-    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+    use cma_am_mongo_primitives::guarded::{
+        transition_with_fence_where, GuardedWriteError, TransitionOutcome,
+    };
     use futures_util::TryStreamExt as _;
     use layer2_core::agent_ownership::WorkScope;
     use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxEventKind};
@@ -303,7 +307,7 @@ pub(crate) mod credential_maintenance {
     pub(in crate::store) fn active_grant_filter(
         sandbox: &Sandbox,
         grant: &CredentialMaintenanceGrant,
-    ) -> Result<(u64, Document), SandboxStoreError> {
+    ) -> Result<(Option<u64>, Document), SandboxStoreError> {
         let binding = sandbox
             .runtime
             .as_ref()
@@ -317,6 +321,42 @@ pub(crate) mod credential_maintenance {
             ] } },
         ] };
         Ok((fence, predicate))
+    }
+
+    pub(in crate::store) async fn write_active_credential(
+        rows: &mongodb::Collection<Document>,
+        session: &mut ClientSession,
+        id: &str,
+        fence: Option<u64>,
+        predicate: Document,
+        mutation: Document,
+    ) -> Result<TransitionOutcome, GuardedWriteError> {
+        if let Some(fence) = fence {
+            return transition_with_fence_where(
+                rows, session, id, fence, "active", predicate, mutation,
+            )
+            .await;
+        }
+        // A new major admission must invalidate the historical grant, even if
+        // the status has already returned to Active at the first major fence.
+        let outcome = rows
+            .update_one(
+                doc! {
+                    "_id": id,
+                    "status": "active",
+                    "$and": [predicate, doc! { "$expr": {
+                        "$in": [{ "$type": "$op_lease" }, ["missing", "null"]],
+                    }}],
+                },
+                mutation,
+            )
+            .session(session)
+            .await?;
+        Ok(if outcome.matched_count == 1 {
+            TransitionOutcome::Applied
+        } else {
+            TransitionOutcome::Superseded
+        })
     }
 
     impl MongoSandboxStore {
@@ -358,8 +398,13 @@ pub(crate) mod credential_maintenance {
                             ] },
                         ] },
                     ] },
-                    { "$in": [{ "$type": "$owner_epoch" }, ["int", "long"]] },
-                    { "$gt": ["$owner_epoch", 0_i64] },
+                    { "$or": [
+                        { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] },
+                        { "$and": [
+                            { "$in": [{ "$type": "$owner_epoch" }, ["int", "long"]] },
+                            { "$gt": ["$owner_epoch", 0_i64] },
+                        ] },
+                    ] },
                     { "$lte": [
                         { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
                         { "$toLong": "$$NOW" },
@@ -385,6 +430,7 @@ pub(crate) mod credential_maintenance {
                     let epoch = match row.get("owner_epoch") {
                         Some(Bson::Int64(epoch)) => *epoch,
                         Some(Bson::Int32(epoch)) => i64::from(*epoch),
+                        None | Some(Bson::Null) => 0,
                         _ => return Err(SandboxStoreError::Conflict),
                     };
                     Ok((sandbox, u64::try_from(epoch).map_err(unavailable)?))
@@ -406,12 +452,11 @@ pub(crate) mod credential_maintenance {
                 .await
                 .map_err(unavailable)?;
             let fence = credential_fence(sandbox, binding, grant)?;
-            let outcome = transition_with_fence_where(
+            let outcome = write_active_credential(
                 &self.sandboxes,
                 &mut session,
                 sandbox.id.as_str(),
                 fence,
-                "active",
                 doc! { "$and": [
                     credential_source(sandbox, binding, grant)?,
                     doc! { "$expr": { "$and": [
@@ -423,7 +468,10 @@ pub(crate) mod credential_maintenance {
                         ] },
                     ]}},
                 ]},
-                doc! { "$set": { "credential_maintenance": encoded(grant)? } },
+                doc! { "$set": {
+                    "credential_maintenance": encoded(grant)?,
+                    "runtime_generation": grant.generation,
+                } },
             )
             .await;
             match outcome {
@@ -601,12 +649,11 @@ pub(crate) mod credential_maintenance {
             let (fence, predicate) = active_grant_filter(before, grant).map_err(domain)?;
             let revision = signed(next.revision, "credential publication revision")
                 .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
-            let outcome = transition_with_fence_where(
+            let outcome = write_active_credential(
                 &self.sandboxes,
                 session,
                 before.id.as_str(),
                 fence,
-                "active",
                 predicate,
                 doc! {
                     "$set": {
@@ -711,7 +758,7 @@ pub(crate) mod credential_maintenance {
                 .map_err(SandboxStoreError::Corrupt)?,
             "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
             "$expr": { "$and": [
-                { "$eq": ["$runtime_generation", grant.generation] },
+                { "$eq": [{ "$ifNull": ["$runtime_generation", grant.generation] }, grant.generation] },
                 { "$eq": ["$owner_epoch", grant.owner_epoch] },
                 { "$eq": ["$record.runtime", { "$literal": encoded(binding)? }] },
                 { "$eq": ["$record.credential", { "$literal": encoded(&sandbox.credential)? }] },
@@ -723,7 +770,7 @@ pub(crate) mod credential_maintenance {
         sandbox: &Sandbox,
         binding: &RuntimeBinding,
         grant: &CredentialMaintenanceGrant,
-    ) -> Result<u64, SandboxStoreError> {
+    ) -> Result<Option<u64>, SandboxStoreError> {
         if sandbox.status != SandboxStatus::Active
             || grant.member.is_empty()
             || grant.owner_epoch <= 0
@@ -733,10 +780,9 @@ pub(crate) mod credential_maintenance {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let fence = u64::try_from(grant.write_fence).map_err(unavailable)?;
-        if !sandbox
-            .operation_lease()
-            .is_some_and(|lease| lease.op_fence == fence)
+        let fence = sandbox.operation_lease().map(|lease| lease.op_fence);
+        if u64::try_from(grant.write_fence).ok()
+            != Some(fence.unwrap_or(HISTORICAL_CREDENTIAL_WIRE_FENCE))
         {
             return Err(SandboxStoreError::Conflict);
         }
