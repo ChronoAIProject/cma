@@ -28,10 +28,10 @@ pub(in crate::store) mod delete;
 pub(super) mod restart;
 pub(super) mod restart_cancel;
 pub(super) mod restart_dispatch;
-mod restart_publication;
+pub(super) mod restart_publication;
 mod restart_receipt;
 pub(super) mod restart_teardown;
-mod stop;
+pub(in crate::store) mod stop;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
     live_restart_expression as restart_live_lease_expression, load_restart_connection,
@@ -43,11 +43,12 @@ mod retry {
     use crate::store::{
         agent_log_integrity::{AppendCapacity, TransactionLogError},
         agent_log_segments::{
-            capture::{capture_transaction, CapturedFormat},
+            capture::{capture_transaction_for, CapturedFormat},
             publication::{self, PublicationIdentity},
             transaction_scope::TransactionScope,
             writer_commit::{publish_captured, AggregateUpdate, PublicationInput},
         },
+        agent_log_telemetry::ScanCaller,
         sandbox_mongo::record_bson,
     };
     use cma_am_mongo_primitives::guarded::{
@@ -148,9 +149,14 @@ mod retry {
                 .ok_or(SandboxStoreError::Conflict)?;
 
             // Read history only after qualifying the lifecycle fence and exact live lease.
-            let captured = capture_transaction(self, agent, &mut scope)
-                .await
-                .map_err(log_error)?;
+            let captured = capture_transaction_for(
+                self,
+                agent,
+                &mut scope,
+                ScanCaller::CapacitySettlement(lease.op_kind),
+            )
+            .await
+            .map_err(log_error)?;
             let captured_tail = captured.latest_entry();
             if captured_tail != observed_tail {
                 return Err(SandboxStoreError::SequenceConflict);
@@ -314,10 +320,12 @@ mod retry {
         assert_eq!(delay(30, 4), 300);
         assert_eq!(delay(30, u32::MAX), 300);
         assert_eq!(delay(600, u32::MAX), 600);
+        let parked = layer2_core::sandbox::work_retry::WORK_RETRY_PROBE_INTERVAL;
+        assert_eq!(retry_delay(parked, 12), parked);
     }
 }
 
-enum ApplyError {
+pub(super) enum ApplyError {
     Domain(AgentControlStoreError),
     Driver(mongodb::error::Error),
 }
@@ -352,7 +360,7 @@ async fn reconcile_control(
     store: &MongoSandboxStore,
     operation: &ControlOperation,
     expected: &Agent,
-    recorded: Option<&restart_publication::RecordedRestart>,
+    recorded: &[restart_publication::RecordedRestart],
     snapshot_time: mongodb::bson::Timestamp,
     commit_error: mongodb::error::Error,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
@@ -369,7 +377,7 @@ async fn reconcile_control(
     if !control_snapshot_matches(operation, expected, &snapshot) {
         return Err(unknown_control(commit_error));
     }
-    if let Some(recorded) = recorded {
+    for recorded in recorded {
         recorded.verify(store, &mut session).await?;
     }
     Ok(AgentControlResult::Scheduled(snapshot.agent))
@@ -475,4 +483,11 @@ pub(super) fn reconciliation_error(
 
 fn unknown_control(error: impl std::fmt::Display) -> AgentControlStoreError {
     AgentControlStoreError::Unavailable(format!("agent control commit remained unknown: {error}"))
+}
+
+fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
+    fence
+        .checked_add(1)
+        .filter(|next| i64::try_from(*next).is_ok())
+        .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))
 }
