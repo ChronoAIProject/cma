@@ -1,4 +1,5 @@
 mod clocks;
+mod distributed;
 mod inputs;
 
 use super::{coverage, timing};
