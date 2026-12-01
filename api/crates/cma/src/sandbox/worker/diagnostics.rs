@@ -1,4 +1,7 @@
+//! Routed fixture entry points and their test diagnostics.
+
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin, Phase};
 use std::cell::Cell;
 
@@ -26,5 +29,31 @@ impl SandboxWorker {
                 })
                 .await
         })
+    }
+}
+
+impl SandboxWorker {
+    pub(crate) async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
+        self.run_due_in(now, &DispatchRouting::fixture()).await
+    }
+
+    /// Run one claimed item behind a boxed boundary so callers do not inherit
+    /// the full execution and renewal state-machine stack frame.
+    pub(crate) fn run_one(
+        &self,
+        id: &SandboxId,
+        now: SystemTime,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, SandboxStoreError>> + Send + '_>> {
+        let id = id.clone();
+        Box::pin(async move { self.run_one_inner(&id, now).await })
+    }
+
+    async fn run_one_inner(
+        &self,
+        id: &SandboxId,
+        _now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        self.run_fixture_operation(id, &DispatchRouting::fixture())
+            .await
     }
 }
