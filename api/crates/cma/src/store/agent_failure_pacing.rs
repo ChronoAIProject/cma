@@ -2,7 +2,7 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::store::{AgentRetryObservation, AgentWorkMutation, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentLogKind, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentLogKind, AgentWorkStep, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
@@ -90,13 +90,16 @@ pub(super) async fn record_with_marker(
         (logs, None) => logs,
         _ => return Ok(()),
     };
-    let class = match evidence {
-        [AgentLogKind::WorkStepFailed {
-            step: AgentWorkStep::PublishConnection,
-            failure,
-        }] if matches!(failure.class.as_str(), CLASS | PARENT_CLASS) => failure.class.as_str(),
-        _ => return Ok(()),
+    let [entry] = evidence else {
+        return Ok(());
     };
+    let Some(failure) = retained_connection_failure(entry) else {
+        return Ok(());
+    };
+    let class = failure.class.as_str();
+    if !matches!(class, CLASS | PARENT_CLASS) {
+        return Ok(());
+    }
     if next.work.step != AgentWorkStep::PublishConnection || next.work.lease.is_some() {
         return Ok(());
     }
@@ -229,6 +232,18 @@ pub(super) async fn decision(
         }
     }
     Ok(Decision::Hold)
+}
+
+fn retained_connection_failure(entry: &AgentLogKind) -> Option<TypedFailure> {
+    let AgentLogKind::Historical { payload, .. } = entry else {
+        return None;
+    };
+    if payload["type"].as_str() != Some("work_step_failed")
+        || payload["step"].as_str() != Some("publish_connection")
+    {
+        return None;
+    }
+    serde_json::from_value(payload["failure"].clone()).ok()
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
