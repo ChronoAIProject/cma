@@ -256,13 +256,7 @@ impl Supervisor {
             rt_op_id,
             credential,
         } = request;
-        self.install_credential(&layer3_adapter::CredentialFrame {
-            operation_id: rt_op_id.clone(),
-            value: credential.value,
-            custody_generation: credential.custody_generation,
-            github_route: credential.github_route,
-        })
-        .await?;
+        self.install_credential(&rt_op_id, &credential).await?;
         Ok(Ok(RotateCredentialReceipt {
             rt_op_id,
             installed: true,

@@ -1,5 +1,5 @@
 use axum::http::HeaderMap;
-use layer3_adapter::{CredentialFrame, RuntimeCredential};
+use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
 use tokio::{sync::mpsc, task::JoinHandle};
 
 use super::*;
@@ -107,8 +107,7 @@ async fn serve(app: Router) -> (String, JoinHandle<()>) {
 
 async fn install(holder: &CredentialHolder, generation: u64) {
     holder
-        .install(&CredentialFrame {
-            operation_id: format!("install-{generation}"),
+        .install(&CredentialPlan {
             value: RuntimeCredential::new(format!("test-runtime-credential-{generation}")),
             custody_generation: Some(generation),
             github_route: None,
