@@ -5,7 +5,7 @@ use layer2_core::sandbox::{AgentTitle, AgentTitleStore};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::{options::ClientOptions, Client};
-use native_failure_tests::{FaultBackend, OpenFault};
+use native_failure::{FaultBackend, OpenFault};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
