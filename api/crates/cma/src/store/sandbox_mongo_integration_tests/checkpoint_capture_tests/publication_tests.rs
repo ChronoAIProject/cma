@@ -1,3 +1,5 @@
+use crate::sandbox::native_retire::{original_native_runtime_id, RetireRequest, RetirementOutcome};
+use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use layer2_core::sandbox::store::{SandboxCheckpointAgentGuard, SandboxCheckpointMutation};
 use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
@@ -90,59 +92,70 @@ async fn active_checkpoint_publication_preserves_the_exact_writer_resume_debt() 
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_preserves_checkpoint_custody_without_unblocking_claims() {
     let (client, name) = database("capture_retirement_transfer").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    for transactional in [false, true] {
-        let (parent, workspace, agent) =
-            capture_fixture(&store, &format!("retire_{transactional}")).await;
-        let mut capturing = parent.clone();
-        capturing.begin_checkpoint_capture(NOW.into()).unwrap();
-        store
-            .commit_sandbox_lifecycle(begin(&parent))
-            .await
-            .unwrap();
-        let mut retiring = capturing.clone();
-        let retire = layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
-            capturing.operation_lease(),
-            format!("retire-{}", capturing.id),
-            layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox,
-            "capture-retirement".into(),
-            i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
-        )
+    crate::store::MongoOperationStore::open_for_test(&client, &name)
+        .await
         .unwrap();
-        retiring
-            .begin_retirement(NOW.into(), retire.clone())
-            .unwrap();
-        if transactional {
-            store
-                .commit(SandboxTransaction::SaveSandboxAndAppend {
-                    command_revival: None,
-                    released_runtime: None,
-                    expected_revision: capturing.revision,
-                    sandbox: Box::new(retiring.clone()),
-                    event_at: NOW.into(),
-                    event: SandboxEventKind::StatusChanged {
-                        from: SandboxStatus::Active,
-                        to: SandboxStatus::Retiring,
-                    },
-                })
-                .await
-                .unwrap();
-        } else {
-            store
-                .save_sandbox(capturing.revision, retiring.clone())
-                .await
-                .unwrap();
-        }
-        assert_eq!(
-            store.get_sandbox(&parent.id).await.unwrap(),
-            Some(retiring.clone())
-        );
-        assert_eq!(retiring.in_flight_operation(), Some(&retire));
-        assert_eq!(
-            retiring.lifecycle.checkpoint_capture,
-            capturing.lifecycle.checkpoint_capture
-        );
-        assert_no_writer_claims(&store, &retiring, &workspace, &agent).await;
-    }
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (mut parent, workspace, agent) = capture_fixture(&store, "retiring").await;
+    let home = native_home(&parent.id);
+    let revision = parent.revision;
+    parent.runtime.as_mut().unwrap().runtime_id = original_native_runtime_id(&home).unwrap();
+    parent.lifecycle.home = Some(Box::new(home));
+    parent.credential.current = None;
+    parent.credential.delivered = false;
+    parent.revision += 1;
+    store.save_sandbox(revision, parent.clone()).await.unwrap();
+    let capture = begin(&parent);
+    let expected_capture = capture
+        .sandbox
+        .lifecycle
+        .checkpoint_capture
+        .clone()
+        .unwrap();
+    store.commit_sandbox_lifecycle(capture).await.unwrap();
+
+    let request = RetireRequest {
+        sandbox_id: &parent.id,
+        owner: &parent.owner,
+        op_id: "fixture-retire-during-checkpoint-capture",
+        member: "fixture-retiring-manager",
+        now_ms: mongodb::bson::DateTime::parse_rfc3339_str(NOW)
+            .unwrap()
+            .timestamp_millis(),
+    };
+    let RetirementOutcome::Sealed(receipt) = store
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap()
+    else {
+        panic!("retirement must seal while checkpoint capture holds writer custody");
+    };
+    let fresh = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let retiring = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(retiring.status, SandboxStatus::Retiring);
+    let expected_lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        request.op_id.into(),
+        MajorOpKind::RetireSandbox,
+        request.member.into(),
+        request.now_ms,
+    )
+    .unwrap();
+    assert_eq!(receipt.op_id, expected_lease.op_id);
+    assert_eq!(receipt.op_fence, expected_lease.op_fence);
+    assert_eq!(retiring.in_flight_operation(), Some(&expected_lease));
+    assert_eq!(
+        retiring.lifecycle.checkpoint_capture,
+        Some(expected_capture)
+    );
+    assert_no_writer_claims(&fresh, &retiring, &workspace, &agent).await;
+    assert_eq!(
+        fresh
+            .seal_retirement_with_wake(&request, |_, _| {})
+            .await
+            .unwrap(),
+        RetirementOutcome::Replayed(receipt)
+    );
+    assert_eq!(fresh.get_sandbox(&parent.id).await.unwrap(), Some(retiring));
     client.database(&name).drop().await.unwrap();
 }
