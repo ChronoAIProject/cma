@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{SandboxId, SubjectId};
 use crate::profiles::SandboxProfileSnapshot;
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{
     SandboxCredentialState, SandboxLifecycleState, SandboxModelError, SandboxOrigin,
     SandboxReviveCause, SandboxRotationIdentity, SandboxStatus, SandboxWorkState, SandboxWorkStep,
@@ -81,6 +82,53 @@ impl Sandbox {
     /// Attach the lease verified against this Sandbox by the persistence adapter.
     pub fn hydrate_operation_lease(&mut self, lease: Option<super::lifecycle::ActiveOpLease>) {
         self.lifecycle.op_lease = lease;
+    }
+
+    /// The lease is retained at settlement. The aggregate status identifies
+    /// whether this operation can still own work, including after expiry.
+    pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
+        let lease = self.operation_lease()?;
+        let owns_work = match self.status {
+            SandboxStatus::Provisioning => matches!(
+                lease.op_kind,
+                MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+            ),
+            SandboxStatus::Pausing => lease.op_kind == MajorOpKind::PauseSandbox,
+            SandboxStatus::Reviving => lease.op_kind == MajorOpKind::ReviveSandbox,
+            SandboxStatus::Rotating => lease.op_kind == MajorOpKind::UpdateSandboxImage,
+            SandboxStatus::Retiring => lease.op_kind == MajorOpKind::RetireSandbox,
+            SandboxStatus::Active
+            | SandboxStatus::Paused
+            | SandboxStatus::Failed
+            | SandboxStatus::Retired => false,
+        };
+        owns_work.then_some(lease)
+    }
+
+    /// Check the exact next fence and the original execution deadline.
+    pub fn validate_operation_successor(
+        &self,
+        lease: &ActiveOpLease,
+        kind: MajorOpKind,
+    ) -> Result<(), SandboxModelError> {
+        // Admission uses the store clock and a fresh five-second lease. This
+        // reconstructs the successor without changing its original deadline.
+        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
+            .expect("the fixed lease duration fits in i64");
+        let admitted_at = lease.lease_until_ms.checked_sub(lease_ms);
+        let expected = admitted_at.filter(|time| *time >= 0).and_then(|time| {
+            ActiveOpLease::successor(
+                self.operation_lease(),
+                lease.op_id.clone(),
+                kind,
+                lease.owner_member.clone(),
+                time,
+            )
+        });
+        if expected.as_ref() != Some(lease) {
+            return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
+        }
+        Ok(())
     }
 
     /// The pinned image to apply after the current same-image revival.
