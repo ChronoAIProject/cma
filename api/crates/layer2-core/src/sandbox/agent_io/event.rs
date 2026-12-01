@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sandbox::{
     AgentAvailableCommand, AgentConfigOption, AgentLogEntry, AgentLogKind, AgentOperationDelivery,
-    AgentOperationKind, AgentPlanStep, AgentStatus, AgentWorkStep, FirstMessageDelivery,
-    TypedFailure,
+    AgentOperationKind, AgentPlanStep, AgentStatus, FirstMessageDelivery, TypedFailure,
 };
 use crate::AgentId;
 
@@ -42,13 +41,6 @@ pub enum AgentEventKind {
     SkillInstallationChanged {
         skill_id: String,
         status: crate::sandbox::AgentSkillInstallStatus,
-    },
-    WorkCompleted {
-        step: AgentWorkStep,
-    },
-    WorkFailed {
-        step: AgentWorkStep,
-        failure: TypedFailure,
     },
     TurnStarted {
         turn_sequence: u64,
@@ -190,9 +182,9 @@ impl TryFrom<AgentLogEntry> for AgentEvent {
             AgentLogKind::SkillInstallationChanged { skill_id, status } => {
                 AgentEventKind::SkillInstallationChanged { skill_id, status }
             }
-            AgentLogKind::WorkStepCompleted { step } => AgentEventKind::WorkCompleted { step },
-            AgentLogKind::WorkStepFailed { step, failure } => {
-                AgentEventKind::WorkFailed { step, failure }
+            // The replay window still advances over the private entry.
+            AgentLogKind::WorkStepCompleted { .. } | AgentLogKind::WorkStepFailed { .. } => {
+                return Err(());
             }
             AgentLogKind::TurnStarted { turn_sequence, .. } => {
                 AgentEventKind::TurnStarted { turn_sequence }
@@ -365,6 +357,38 @@ impl TryFrom<AgentLogEntry> for AgentEvent {
             appended_at: entry.appended_at,
             kind,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox::AgentWorkStep;
+
+    #[test]
+    fn private_work_history_leaves_the_next_public_event_at_its_original_cursor() {
+        let entry = |seq, kind| AgentLogEntry {
+            agent_id: AgentId("agt_history".into()),
+            seq,
+            appended_at: "2026-09-05T00:00:00Z".into(),
+            kind,
+        };
+        let step = AgentWorkStep::AddWorktree;
+        assert!(AgentEvent::try_from(entry(7, AgentLogKind::WorkStepCompleted { step })).is_err());
+        assert!(AgentEvent::try_from(entry(
+            8,
+            AgentLogKind::WorkStepFailed {
+                step,
+                failure: TypedFailure {
+                    class: "example".into(),
+                    detail: "private diagnostic".into(),
+                },
+            },
+        ))
+        .is_err());
+        let next = AgentEvent::try_from(entry(9, AgentLogKind::Deleted)).unwrap();
+        assert_eq!(next.cursor, 9);
+        assert_eq!(next.kind, AgentEventKind::Deleted);
     }
 }
 
