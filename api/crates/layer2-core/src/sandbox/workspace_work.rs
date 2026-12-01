@@ -70,6 +70,22 @@ impl WorkspaceWorkState {
         Self::new(WorkspaceWorkStep::None, ready_at)
     }
 
+    pub fn finish(&mut self, at: String) {
+        self.schedule(WorkspaceWorkStep::None, at);
+    }
+
+    pub fn queue_removal(&mut self, at: String) {
+        self.schedule(WorkspaceWorkStep::Remove, at);
+    }
+
+    pub(super) fn queue_historical_recovery(&mut self, at: String) {
+        self.schedule(WorkspaceWorkStep::RecoverPrepare, at);
+    }
+
+    pub fn reset_preparation(&mut self, at: String) {
+        self.schedule(WorkspaceWorkStep::Prepare, at);
+    }
+
     /// Retained work is settled once the operation and its holder have cleared.
     pub fn is_settled(&self) -> bool {
         !self.step.is_pending() && self.lease.is_none()

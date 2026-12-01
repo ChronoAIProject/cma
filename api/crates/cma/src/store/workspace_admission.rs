@@ -18,7 +18,8 @@ use layer2_core::sandbox::store::{
     WorkspaceAdmissionStore,
 };
 use layer2_core::sandbox::{
-    SandboxEvent, SandboxEventKind, SandboxReviveCause, Workspace, WorkspaceOrigin, WorkspaceStatus,
+    SandboxEvent, SandboxEventKind, SandboxReviveCause, Workspace, WorkspaceOrigin,
+    WorkspaceStatus, WorkspaceWorkStep,
 };
 use mongodb::bson::{doc, Bson};
 pub(super) use retry::ApplyError;
