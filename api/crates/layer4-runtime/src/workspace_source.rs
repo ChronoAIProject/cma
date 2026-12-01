@@ -19,6 +19,25 @@ pub(crate) mod staging;
 #[allow(dead_code)]
 pub(crate) mod trash;
 
+fn require_unpublished_workspace(
+    config: &crate::config::RuntimeConfig,
+    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+) -> Result<()> {
+    use crate::workspace_removal_paths::{inspect_live, Presence};
+
+    match inspect_live(
+        &config.home,
+        &request.workspace.workspace_id,
+        &request.workspace.name,
+    ) {
+        Ok(Presence::Absent | Presence::Successor) => Ok(()),
+        Ok(Presence::Original) | Err(_) => Err(RuntimeError::unavailable(
+            "workspace_cleanup_unconfirmed",
+            "the runtime cannot confirm absence of the original published workspace",
+        )),
+    }
+}
+
 fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata> {
     let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
     for directory in [path.to_owned(), path.join(".git"), path.join(".git/info")] {
@@ -351,4 +370,4 @@ fn io_error(operation: &'static str, error: std::io::Error) -> RuntimeError {
 
 #[cfg(test)]
 #[path = "workspace_source_tests.rs"]
-mod tests;
+pub(crate) mod tests;

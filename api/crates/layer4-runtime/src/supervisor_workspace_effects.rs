@@ -55,7 +55,12 @@ impl Supervisor {
                     .publish_mutation(permit, move || staging::discard(&config, &request))
                     .await?
                 {
-                    Ok(()) => return Err(error),
+                    Ok(()) => {
+                        return Err(RuntimeError::rejected(
+                            "workspace_initialize_discarded",
+                            format!("{}: {}", error.code, error.detail),
+                        ));
+                    }
                     Err(refusal) => return Ok(Err(refusal)),
                 }
             }

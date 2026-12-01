@@ -184,11 +184,11 @@ pub(super) async fn prepare_checkpoint(
     })
 }
 
-/// Call after the workspace's clone/setup writers have been joined and while
-/// still holding the mutation's workspace guard. The durable intent remains
-/// available to refuse ambiguous setup replays.
+/// Call after joining clone/setup writers while holding the workspace guard.
+/// The durable intent remains available to refuse ambiguous setup replays.
 pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePayload) -> Result<()> {
     validate(payload)?;
+    super::require_unpublished_workspace(config, payload)?;
     let directory = config.home.join(".cma/staging").join(&payload.rt_op_id);
     if !exists(&directory)? {
         return Ok(());
@@ -205,6 +205,12 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
     if intent.rt_op_id != payload.rt_op_id || intent.request_sha256 != digest(payload)? {
         return Err(invalid("staging intent belongs to a different request"));
     }
+    let discarded = read_json::<Intent>(&directory.join("discarded.json"))?;
+    if discarded.as_ref().is_some_and(|record| record != &intent) {
+        return Err(invalid(
+            "workspace discard evidence belongs to another request",
+        ));
+    }
     let checkout_root = directory.join("checkout");
     ensure_directory(&config.home, &checkout_root)?;
     let checkout = checkout_root.join(&payload.workspace.name);
@@ -214,7 +220,9 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
         if checkpoint.request_sha256 != intent.request_sha256
             || checkpoint.operation.rt_op_id != intent.rt_op_id
             || checkpoint.operation.stage == InitializeWorkspaceStage::Published
-            || (!checkout_exists && exists(&config.home.join(&payload.workspace.name))?)
+            || (!checkout_exists
+                && discarded.is_none()
+                && exists(&config.home.join(&payload.workspace.name))?)
         {
             return Err(invalid(
                 "cannot discard a foreign or published workspace checkpoint",
@@ -236,7 +244,7 @@ pub(crate) fn discard(config: &RuntimeConfig, payload: &InitializeWorkspacePaylo
     }
     let owned = super::trash::OwnedPath::capture(&config.home, &checkout)?;
     super::trash::atomic_move_to_trash(&config.home, &owned, &payload.rt_op_id)?;
-    Ok(())
+    super::require_unpublished_workspace(config, payload)
 }
 
 impl Stage {
