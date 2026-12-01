@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::{
     store::{AgentRestartRequest, AgentRestartSource},
-    RuntimeBinding, SandboxHome,
+    AgentEffect, RuntimeBinding, SandboxHome,
 };
 use layer2_core::{Authorization, Caller, Capability, OperationClaim};
 use layer3_adapter::{
@@ -322,8 +322,8 @@ async fn owner_restart_dispatch_is_durable_and_cannot_be_retargeted() {
     };
     assert_eq!(pending.operation_id, dispatch.open.operation_id);
     assert!(armed.work.receipts.iter().all(|receipt| !matches!(
-        receipt.step,
-        AgentWorkStep::OpenConversation | AgentWorkStep::CloseProcess
+        receipt.effect,
+        AgentEffect::OpenConversation | AgentEffect::CloseProcess
     )));
     assert_eq!(
         store.prepare_agent_restart_dispatch(dispatch.clone()).await,
@@ -445,12 +445,12 @@ pub(in crate::store::sandbox_mongo_integration_tests) async fn stop_fixture_at(
         .work
         .receipts
         .iter()
-        .find(|receipt| receipt.step == AgentWorkStep::OpenConversation)
+        .find(|receipt| receipt.effect == AgentEffect::OpenConversation)
         .unwrap()
         .clone();
     let close = stopped.close_process_request().unwrap();
     let closed = AgentWorkReceipt {
-        step: AgentWorkStep::CloseProcess,
+        effect: AgentEffect::CloseProcess,
         operation_id: close.operation_id,
         request_sha256: close.request_sha256,
         completed_at: stopped_at.into(),

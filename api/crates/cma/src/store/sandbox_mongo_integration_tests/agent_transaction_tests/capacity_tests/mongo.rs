@@ -2,6 +2,7 @@ use super::*;
 use crate::store::sandbox_mongo_integration_tests::capacity_fixtures::{
     fill_normal_capacity, fingerprint,
 };
+use layer2_core::sandbox::AgentEffect;
 
 mod failure_prefix_tests;
 mod retry_tests;
@@ -289,14 +290,23 @@ fn advance(current: &Agent, next: AgentWorkStep, at: &str) -> AgentWorkMutation 
 
 fn add_receipt(publication: &mut AgentWorkMutation, step: AgentWorkStep) {
     let agent = &mut publication.agent;
-    let operation_id = match step {
-        AgentWorkStep::CloseProcess => format!("agent:{}:close:v1", agent.id),
-        AgentWorkStep::RemoveHome => format!("agent:{}:home:remove:v1", agent.id),
-        AgentWorkStep::RemoveWorktree => format!("worktree:{}:remove:v1", agent.worktree_id),
+    let (effect, operation_id) = match step {
+        AgentWorkStep::CloseProcess => (
+            AgentEffect::CloseProcess,
+            format!("agent:{}:close:v1", agent.id),
+        ),
+        AgentWorkStep::RemoveHome => (
+            AgentEffect::RemoveHome,
+            format!("agent:{}:home:remove:v1", agent.id),
+        ),
+        AgentWorkStep::RemoveWorktree => (
+            AgentEffect::RemoveWorktree,
+            format!("worktree:{}:remove:v1", agent.worktree_id),
+        ),
         _ => panic!("unexpected cleanup receipt"),
     };
     agent.work.receipts.push(AgentWorkReceipt {
-        step,
+        effect,
         operation_id,
         request_sha256: "b".repeat(64),
         completed_at: publication.appended_at.clone(),
