@@ -71,6 +71,10 @@ pub struct StaleTurnSeal {
 }
 
 impl StaleTurnSeal {
+    pub fn matches_admitted_stop(&self, expected: &StaleTurnTarget, stop_key: &str) -> bool {
+        self.stop_receipt_id == stop_key && self.matches(expected)
+    }
+
     pub fn matches(&self, expected: &StaleTurnTarget) -> bool {
         if &self.target != expected
             || self.version != SEAL_VERSION
@@ -187,16 +191,22 @@ mod tests {
             native_conversation_id: target.conversation_id.clone(),
             payload_sha256: "a".repeat(64),
         };
+        let stop_key = "c".repeat(64);
         let mut seal = StaleTurnSeal {
             version: SEAL_VERSION,
             prompt_id: target.prompt().as_str().to_owned(),
-            stop_receipt_id: "receipt".into(),
+            stop_receipt_id: stop_key.clone(),
             target: target.clone(),
             output: SealedOutput::Through {
                 source: source.clone(),
             },
         };
         assert!(seal.matches(&target));
+        assert!(seal.matches_admitted_stop(&target, &stop_key));
+        let mut different_stop = seal.clone();
+        different_stop.stop_receipt_id = "d".repeat(64);
+        assert!(different_stop.matches(&target));
+        assert!(!different_stop.matches_admitted_stop(&target, &stop_key));
         assert!(seal.matches_durable_output(Some(&source)));
         let mut later = source.clone();
         later.cursor += 1;

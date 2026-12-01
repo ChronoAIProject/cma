@@ -363,7 +363,7 @@ impl Worker {
                     }
                 };
                 let seal = producer_evidence.seal;
-                if !seal.matches(&expected) || seal.stop_receipt_id != stop_key.as_str() {
+                if !seal.matches_admitted_stop(&expected, stop_key.as_str()) {
                     return Err("producer_seal_unconfirmed");
                 }
                 let seal_bytes = serde_json::to_vec(&seal)
