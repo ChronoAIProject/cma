@@ -432,6 +432,7 @@ pub(super) async fn claim_startup_fixture(
     store
         .claim_in(&scope, candidate, now, None)
         .await
+        .map_err(|error| error.store_error)
         .unwrap()
         .unwrap()
 }

@@ -183,6 +183,7 @@ async fn mongo_skill_material_is_atomic_fenced_and_immutable_for_ordinary_saves(
         let current = store
             .claim_in(&scope, &candidate, now, None)
             .await
+            .map_err(|error| error.store_error)
             .unwrap()
             .unwrap()
             .agent;
