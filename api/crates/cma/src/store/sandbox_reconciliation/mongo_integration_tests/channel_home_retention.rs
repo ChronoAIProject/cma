@@ -1,11 +1,12 @@
 //! Exercise the real reconciler against Mongo and disposable home storage.
 use super::*;
 use crate::sandbox::SandboxReconciler;
-use layer2_core::sandbox::{SandboxHome, SandboxPolicy, SandboxWorkState};
 use layer2_core::SandboxId;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::{SandboxHome, SandboxPolicy, SandboxWorkState};
 use layer3_adapter::{
-    codex::{CodexAdapter, CodexSandboxSpec},
     HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore,
+    codex::{CodexAdapter, CodexSandboxSpec},
 };
 use mongodb::bson::{Bson, Document};
 use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
@@ -97,7 +98,16 @@ async fn root(
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox(id);
     sandbox.name = id.into();
     sandbox.status = SandboxStatus::Retiring;
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::MarkRetired, sandbox.updated_at.clone());
+    sandbox.work = SandboxWorkState::settled(sandbox.updated_at.clone());
+    let retirement = ActiveOpLease::successor(
+        None,
+        format!("retire:{id}"),
+        MajorOpKind::RetireSandbox,
+        "fixture-home-retention".into(),
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    )
+    .unwrap();
+    sandbox.hydrate_operation_lease(Some(retirement.clone()));
     let retained = home(homes, &sandbox.id).await;
     let mut current = retained.clone();
     match canonical {
@@ -120,6 +130,10 @@ async fn root(
     sandbox.validate().unwrap();
     if canonical != "missing_root" {
         let mut row = sandbox_document(&sandbox, 0).unwrap();
+        row.insert(
+            "op_lease",
+            mongodb::bson::serialize_to_document(&retirement).unwrap(),
+        );
         if let Some(marker) = marker {
             // Even a malformed/null marker must hold generic cleanup.
             row.insert(marker, Bson::Null);
