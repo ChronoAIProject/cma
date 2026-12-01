@@ -5,50 +5,6 @@ use layer3_adapter::HomeVolumeRequest;
 mod due;
 
 impl InMemorySandboxStore {
-    /// Acquire the current numbered operation against the supplied store clock.
-    /// A takeover retains the admitted deadline and original effect keys.
-    pub fn claim_numbered_sandbox_operation(
-        &self,
-        id: &SandboxId,
-        member: &str,
-        now_ms: i64,
-    ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        let mut state = self.lock();
-        let Some(current) = state.sandboxes.get_mut(id) else {
-            return Ok(None);
-        };
-        if current.retirement_archive_pending() || current.lifecycle.checkpoint_capture.is_some() {
-            return Ok(None);
-        }
-        let Some(lease) = current.in_flight_operation() else {
-            return Ok(None);
-        };
-        let ready_at = crate::seconds_from_rfc3339(&current.work.ready_at)
-            .ok_or_else(|| SandboxStoreError::Corrupt("invalid sandbox work time".into()))?;
-        if i128::from(ready_at) * 1_000 > i128::from(now_ms) {
-            return Ok(None);
-        }
-        let local = lease.owner_member == member;
-        let unassigned_create = lease.owner_member == CREATE_ADMISSION_MEMBER
-            && lease.op_kind == MajorOpKind::ProvisionSandbox
-            && lease.op_fence == 1
-            && lease.phase == OpExecPhase::Executing
-            && current.revision == 1
-            && current.runtime.is_none()
-            && current.lifecycle.home.is_none();
-        if lease.lease_until_ms > now_ms && (local || !unassigned_create) {
-            return Ok(local.then(|| current.clone()));
-        }
-        let next = if local {
-            lease.reacquire_expired(now_ms)
-        } else {
-            lease.take_over(member.to_owned(), now_ms)
-        }
-        .ok_or(SandboxStoreError::Conflict)?;
-        current.hydrate_operation_lease(Some(next));
-        Ok(Some(current.clone()))
-    }
-
     /// Return a snapshot only while the exact executing claim can publish.
     pub fn read_numbered_sandbox_execution(
         &self,
@@ -416,6 +372,12 @@ mod tests {
         .unwrap();
         provisioning.hydrate_operation_lease(Some(lease.clone()));
         store.create_sandbox(provisioning.clone()).await.unwrap();
+        assert!(store
+            .claim_numbered_sandbox_operation_for(&provisioning.id, "first", now, |kind| {
+                kind == MajorOpKind::ReviveSandbox
+            })
+            .unwrap()
+            .is_none());
         assert_eq!(
             store
                 .claim_numbered_sandbox_operation(&provisioning.id, "first", now)
