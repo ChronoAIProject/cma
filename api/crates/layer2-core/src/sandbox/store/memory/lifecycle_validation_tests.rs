@@ -10,7 +10,7 @@ use crate::sandbox::{
     AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord, AgentStatus,
     AgentWorkReceipt, AgentWorkStep, FirstMessageRecord, QueuedAgentMessage, SandboxEventKind,
     SandboxLifecycleOperation, SandboxPausePhase, SandboxReviveCause, SandboxRevivePhase,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    SandboxStatus, SandboxWorkState,
 };
 
 const LATER: &str = "2026-09-05T00:31:00Z";
@@ -542,7 +542,7 @@ fn claimed_revive_phase(phase: SandboxRevivePhase) -> Sandbox {
         .publish(checkpoint(1, NOW))
         .unwrap();
     value.status = SandboxStatus::Paused;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     value
         .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
         .unwrap();
@@ -764,13 +764,11 @@ fn queue_progress_mutation(
             ],
         }],
         SandboxLifecycleAgentScope::Touched,
-        vec![
-            SandboxEventKind::AgentStatusChanged {
-                agent_id: agent.id.clone(),
-                from: AgentStatus::Ready,
-                to: AgentStatus::Working,
-            },
-        ],
+        vec![SandboxEventKind::AgentStatusChanged {
+            agent_id: agent.id.clone(),
+            from: AgentStatus::Ready,
+            to: AgentStatus::Working,
+        }],
     )
 }
 
@@ -857,7 +855,6 @@ async fn assert_publish_active_rejected(agent: Agent) {
 fn lifecycle_lease(sandbox: &Sandbox) -> crate::sandbox::SandboxWorkLease {
     sandbox.work.lease.clone().unwrap()
 }
-
 
 #[path = "reopen_output_tests.rs"]
 mod reopen_output_tests;

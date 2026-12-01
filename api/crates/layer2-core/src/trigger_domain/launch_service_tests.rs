@@ -13,9 +13,8 @@ use crate::profiles::{
 use crate::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
     FirstMessageDelivery, FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
-    WorkspaceWorkStep,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace,
+    WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
 };
 use crate::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
@@ -1904,7 +1903,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,

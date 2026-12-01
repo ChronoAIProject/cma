@@ -67,6 +67,9 @@ pub enum AgentLogKind {
         stage: AgentPreparationStage,
         failure: TypedFailure,
     },
+    LifecycleCapacityExhausted {
+        failure: TypedFailure,
+    },
     TurnStarted {
         turn_sequence: u64,
         /// Exact owner-selected runtime model fenced with this turn. Absent on
@@ -249,6 +252,29 @@ impl AgentPreparationStage {
 }
 
 impl AgentLogKind {
+    /// Recover the original failure from admitted or retained lifecycle evidence.
+    pub fn capacity_recovery_failure(&self) -> Option<std::borrow::Cow<'_, TypedFailure>> {
+        use std::borrow::Cow;
+
+        match self {
+            Self::LifecycleCapacityExhausted { failure } => Some(Cow::Borrowed(failure)),
+            Self::Historical { payload, .. }
+                if payload["type"].as_str() == Some("work_step_failed")
+                    && matches!(
+                        payload["step"].as_str(),
+                        Some("publish_connection" | "dispatch_first_message")
+                    ) =>
+            {
+                serde_json::from_value(payload["failure"].clone())
+                    .ok()
+                    .map(Cow::Owned)
+            }
+            _ => self
+                .initial_preparation_failure()
+                .map(|(_, failure)| Cow::Borrowed(failure)),
+        }
+    }
+
     /// Project recorded initial preparation evidence for the owner diagnostic.
     pub fn initial_preparation_failure(&self) -> Option<(AgentPreparationStage, &TypedFailure)> {
         match self {
@@ -419,26 +445,6 @@ mod tests {
         ] {
             let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
             assert!(kind.is_public_replay_event());
-            assert_eq!(serde_json::to_value(kind).unwrap(), document);
-        }
-    }
-
-    #[test]
-    fn historical_agent_log_steps_preserve_their_original_payloads() {
-        for document in [
-            json!({"type": "work_step_completed", "step": "publish_ready"}),
-            json!({
-                "type": "work_step_failed",
-                "step": "close_process",
-                "failure": {"class": "runtime_unavailable", "detail": "agent did not stop"}
-            }),
-        ] {
-            assert!(serde_json::from_value::<AgentLogKind>(document.clone()).is_err());
-            let kind = AgentLogKind::Historical {
-                payload: document.clone(),
-                preparation_failure: None,
-            };
-            assert!(kind.initial_preparation_failure().is_none());
             assert_eq!(serde_json::to_value(kind).unwrap(), document);
         }
     }

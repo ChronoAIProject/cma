@@ -273,7 +273,7 @@ async fn admit_failed(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
         bound_at: BOUND_AT.into(),
     });
     failed.lifecycle.runtime_generation_high_water = 1;
-    failed.work = SandboxWorkState::new(SandboxWorkStep::None, COMMAND_AT.into());
+    failed.work = SandboxWorkState::settled(COMMAND_AT.into());
     failed.updated_at = COMMAND_AT.into();
     failed.revision = 2;
     store.save_sandbox(1, failed.clone()).await.unwrap();
@@ -288,7 +288,7 @@ async fn admit_paused(store: &InMemorySandboxStore, suffix: &str, launch_id: &st
     let reaches = paused.credential.reaches.clone();
     paused.credential = sandbox().credential;
     paused.credential.reaches = reaches;
-    paused.work = SandboxWorkState::new(SandboxWorkStep::None, COMMAND_AT.into());
+    paused.work = SandboxWorkState::settled(COMMAND_AT.into());
     paused.lifecycle.checkpoints.latest = Some(checkpoint(1, BOUND_AT));
     paused.updated_at = COMMAND_AT.into();
     paused.revision = 2;
@@ -344,7 +344,7 @@ fn manual_paused(suffix: &str) -> Sandbox {
     value.name = format!("launch-store-{suffix}");
     value.status = SandboxStatus::Paused;
     value.runtime = None;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, COMMAND_AT.into());
+    value.work = SandboxWorkState::settled(COMMAND_AT.into());
     value.lifecycle.checkpoints.latest = Some(checkpoint(2, BOUND_AT));
     value.revision = 1;
     value

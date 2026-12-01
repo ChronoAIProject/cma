@@ -31,7 +31,9 @@ impl AgentVisibleLogEntry {
             _ => None,
         };
         let mut kind = match entry.kind {
-            AgentLogKind::Historical { .. } | AgentLogKind::InitialPreparationFailed { .. } => None,
+            AgentLogKind::Historical { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
+            | AgentLogKind::LifecycleCapacityExhausted { .. } => None,
             kind if personal => Some(kind),
             kind => shared_kind(kind),
         };
@@ -57,6 +59,7 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | SkillInstallationChanged { .. }
         | Historical { .. }
         | InitialPreparationFailed { .. }
+        | LifecycleCapacityExhausted { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
         | FirstMessageChanged { .. }
@@ -162,6 +165,28 @@ fn preparation_diagnostics_are_hidden_without_losing_the_cursor() {
             assert!(visible.deferred_failure_detail.is_none());
             assert!(visible.retained_output.is_none());
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn historical_agent_log_steps_preserve_their_original_payloads() {
+    use serde_json::json;
+    for document in [
+        json!({"type": "work_step_completed", "step": "publish_ready"}),
+        json!({
+            "type": "work_step_failed",
+            "step": "close_process",
+            "failure": {"class": "runtime_unavailable", "detail": "agent did not stop"}
+        }),
+    ] {
+        assert!(serde_json::from_value::<AgentLogKind>(document.clone()).is_err());
+        let kind = AgentLogKind::Historical {
+            payload: document.clone(),
+            preparation_failure: None,
+        };
+        assert!(kind.initial_preparation_failure().is_none());
+        assert_eq!(serde_json::to_value(kind).unwrap(), document);
     }
 }
 

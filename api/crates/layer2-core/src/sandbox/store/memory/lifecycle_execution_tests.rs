@@ -130,7 +130,7 @@ async fn lifecycle_checkpoint_accepts_an_exact_empty_live_agent_set() {
     let store = InMemorySandboxStore::default();
     let mut value = sandbox();
     value.revision = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(value.clone()).await.unwrap();
     store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
@@ -164,7 +164,7 @@ async fn checkpoint_metadata_retains_only_the_latest_complete_generation() {
     let store = InMemorySandboxStore::default();
     let mut value = sandbox();
     value.revision = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(value.clone()).await.unwrap();
     let mut agents = vec![
         agent("agt_a", "conversation-a", 0),
@@ -492,7 +492,7 @@ async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
     let store = InMemorySandboxStore::default();
     let mut value = sandbox();
     value.revision = 1;
-    value.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    value.work = SandboxWorkState::settled(NOW.into());
     store.create_sandbox(value.clone()).await.unwrap();
 
     let mut agents = vec![
