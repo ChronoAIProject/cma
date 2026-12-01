@@ -31,7 +31,7 @@ pub(super) mod restart_dispatch;
 pub(super) mod restart_publication;
 mod restart_receipt;
 pub(super) mod restart_teardown;
-mod stop;
+pub(in crate::store) mod stop;
 pub(super) use restart::schedule_restart;
 pub(super) use restart_dispatch::{
     live_restart_expression as restart_live_lease_expression, load_restart_connection,
@@ -354,7 +354,7 @@ async fn reconcile_control(
     store: &MongoSandboxStore,
     operation: &ControlOperation,
     expected: &Agent,
-    recorded: Option<&restart_publication::RecordedRestart>,
+    recorded: &[restart_publication::RecordedRestart],
     snapshot_time: mongodb::bson::Timestamp,
     commit_error: mongodb::error::Error,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
@@ -371,7 +371,7 @@ async fn reconcile_control(
     if !control_snapshot_matches(operation, expected, &snapshot) {
         return Err(unknown_control(commit_error));
     }
-    if let Some(recorded) = recorded {
+    for recorded in recorded {
         recorded.verify(store, &mut session).await?;
     }
     Ok(AgentControlResult::Scheduled(snapshot.agent))
@@ -477,4 +477,11 @@ pub(super) fn reconciliation_error(
 
 fn unknown_control(error: impl std::fmt::Display) -> AgentControlStoreError {
     AgentControlStoreError::Unavailable(format!("agent control commit remained unknown: {error}"))
+}
+
+fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
+    fence
+        .checked_add(1)
+        .filter(|next| i64::try_from(*next).is_ok())
+        .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))
 }

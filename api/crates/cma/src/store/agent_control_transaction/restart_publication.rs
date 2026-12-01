@@ -3,7 +3,7 @@
 pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     commit_transaction, fence_control_lineage, load_control_snapshot, signed, start_transaction,
-    store_error, ApplyError, CommitOutcome, DOCUMENT_SCHEMA_VERSION,
+    ApplyError, CommitOutcome, DOCUMENT_SCHEMA_VERSION,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::{
@@ -21,25 +21,25 @@ use crate::store::{
     sandbox_mongo::{record_bson, MongoSandboxStore},
     work_publication,
 };
-use layer2_core::sandbox::{
-    store::{AgentControlStoreError, SandboxStoreError},
-    Agent, AgentLogKind,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
     options::ReadConcern,
     ClientSession,
 };
 
+#[path = "publication_error.rs"]
+mod error;
+pub(in crate::store) use error::PublicationError;
+
 async fn legacy_summary(
     store: &MongoSandboxStore,
     current: &Agent,
     row: &Document,
     session: &mut ClientSession,
-) -> Result<LogSummary, ApplyError> {
+) -> Result<LogSummary, TransactionLogError> {
     if let Some(summary) = trusted_summary_at_head(store, current, row, session)
-        .await
-        .map_err(log_error)?
+        .await?
         .filter(|summary| {
             summary
                 .semantic()
@@ -61,9 +61,8 @@ async fn legacy_summary(
             Ok(())
         },
     )
-    .await
-    .map_err(log_error)?;
-    let semantic = SemanticCheckpoint::from_entries(current, &entries).map_err(domain_error)?;
+    .await?;
+    let semantic = SemanticCheckpoint::from_entries(current, &entries)?;
     Ok(summary.with_semantic(semantic))
 }
 
@@ -72,8 +71,21 @@ pub(in crate::store) async fn record<'session>(
     mut scope: TransactionScope<'session>,
     row: &Document,
     input: PublicationInput<'_>,
-    mut update: AggregateUpdate,
+    update: AggregateUpdate,
 ) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
+    let recorded = record_in_scope(store, &mut scope, row, input, update)
+        .await
+        .map_err(PublicationError::into_control)?;
+    Ok((recorded, scope.release()))
+}
+
+pub(in crate::store) async fn record_in_scope(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    row: &Document,
+    input: PublicationInput<'_>,
+    update: AggregateUpdate,
+) -> Result<Option<RecordedRestart>, PublicationError> {
     if input
         .logs
         .iter()
@@ -81,32 +93,32 @@ pub(in crate::store) async fn record<'session>(
     {
         scope
             .settle_owner_stop_budget(store, input.current, &input.operation.appended_at)
-            .await
-            .map_err(log_error)?;
+            .await?;
     }
-    if read_format(row).map_err(domain_error)?.is_some() {
-        let recorded = writer_commit::publish_existing(store, &mut scope, input, update)
-            .await
-            .map_err(log_error)?;
-        return Ok((
-            Some(RecordedRestart::Segmented(Box::new(recorded))),
-            scope.release(),
-        ));
+    if read_format(row)?.is_some() {
+        let recorded = writer_commit::publish_existing(store, scope, input, update).await?;
+        return Ok(Some(RecordedRestart::Segmented(Box::new(recorded))));
     }
+    scope
+        .record_legacy_agent_control(store, row, input, update)
+        .await
+}
 
-    let session = scope.release();
+pub(in crate::store) async fn record_legacy(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    row: &Document,
+    input: PublicationInput<'_>,
+    mut update: AggregateUpdate,
+) -> Result<Option<RecordedRestart>, PublicationError> {
     let interruption = if !input.logs.is_empty() {
         let summary = legacy_summary(store, input.current, row, session).await?;
-        let checkpoint = summary.semantic().ok_or(ApplyError::Domain(
-            AgentControlStoreError::RestartTurnUnsettled,
-        ))?;
-        let semantic = checkpoint
-            .after_append(input.logs, input.next)
-            .map_err(domain_error)?;
+        let checkpoint = summary
+            .semantic()
+            .ok_or(PublicationError::LegacyTurnUnsettled)?;
+        let semantic = checkpoint.after_append(input.logs, input.next)?;
         if !semantic.valid {
-            return Err(ApplyError::Domain(
-                AgentControlStoreError::RestartTurnUnsettled,
-            ));
+            return Err(PublicationError::LegacyTurnUnsettled);
         }
         let prepared = prepare_append(
             input.current,
@@ -115,19 +127,16 @@ pub(in crate::store) async fn record<'session>(
             input.next.revision,
             semantic,
             input.capacity,
-        )
-        .map_err(domain_error)?;
+        )?;
         update.fields.insert(INTEGRITY_FIELD, prepared.integrity);
         update.fields.insert(
             "last_seq",
             signed(input.next.conversation.last_seq, "agent log sequence")
-                .map_err(SandboxStoreError::Corrupt)
-                .map_err(domain_error)?,
+                .map_err(SandboxStoreError::Corrupt)?,
         );
         Some(prepared.documents)
     } else {
-        carry_integrity_for_revision(row, input.current, input.next, &mut update.fields)
-            .map_err(domain_error)?;
+        carry_integrity_for_revision(row, input.current, input.next, &mut update.fields)?;
         None
     };
     update
@@ -135,18 +144,18 @@ pub(in crate::store) async fn record<'session>(
         .insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
     let filter = work_publication::for_collection(&store.agents, update.filter)
         .map_err(mongodb::error::Error::custom)
-        .map_err(ApplyError::Driver)?;
+        .map_err(TransactionLogError::Driver)?;
     let applied = store
         .agents
         .update_one(filter, doc! {"$set": update.fields})
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
+        .map_err(TransactionLogError::Driver)?;
     if applied.matched_count != 1 {
-        return Err(ApplyError::Domain(AgentControlStoreError::Conflict));
+        return Err(PublicationError::LegacyConflict);
     }
     let Some(documents) = interruption else {
-        return Ok((None, session));
+        return Ok(None);
     };
     for document in documents {
         store
@@ -155,23 +164,9 @@ pub(in crate::store) async fn record<'session>(
             .insert_one(document)
             .session(&mut *session)
             .await
-            .map_err(ApplyError::Driver)?;
+            .map_err(TransactionLogError::Driver)?;
     }
-    Ok((Some(RecordedRestart::Legacy(input.logs.to_vec())), session))
-}
-
-fn domain_error(error: SandboxStoreError) -> ApplyError {
-    ApplyError::Domain(match error {
-        SandboxStoreError::AgentLogCapacityExceeded => AgentControlStoreError::RestartTurnUnsettled,
-        other => store_error(other),
-    })
-}
-
-fn log_error(error: TransactionLogError) -> ApplyError {
-    match error {
-        TransactionLogError::Driver(error) => ApplyError::Driver(error),
-        TransactionLogError::Domain(error) => domain_error(error),
-    }
+    Ok(Some(RecordedRestart::Legacy(input.logs.to_vec())))
 }
 
 /// Receiver authority reserved before issuing a rollback Stop. Admission of a
