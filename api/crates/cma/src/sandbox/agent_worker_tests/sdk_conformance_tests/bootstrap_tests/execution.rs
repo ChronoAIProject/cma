@@ -223,7 +223,7 @@ async fn c3c_sdk_startup_replays_one_real_open_after_reply_loss() {
     let [prompt] = inputs.as_slice() else {
         panic!("expected exactly one accepted startup prompt")
     };
-    assert_eq!(prompt.conversation_id.as_str(), conversation);
+    assert_eq!(prompt.conversation_id.0.as_ref(), conversation.as_str());
     assert_eq!(prompt.slot, slot);
     assert!(
         matches!(prompt.content.as_slice(), [ContentBlock::Text(text)] if text.text == FIRST_PROMPT)
@@ -313,7 +313,13 @@ async fn c3c_sdk_stale_open_cannot_publish_after_stop() {
     let (router, _) = conversation_router_with_probe(harness, None, "sdk-stopped-route").await;
     let commands = command_worker_for_startup(harness, "sdk-stopped-command").await;
     let id = AgentCommandId(command.get_str("_id").unwrap().to_owned());
-    commands.run_one(&id).await.unwrap();
+    fixture
+        .authority(&agent)
+        .await
+        .run(commands.run_one(&id))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(harness.backend.prompt_acceptances().is_empty());
     sdk_read(router, &current, false).await;
     fixture.database.drop().await.unwrap();
