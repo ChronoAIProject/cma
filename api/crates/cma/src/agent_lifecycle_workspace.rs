@@ -116,17 +116,12 @@ impl InlineAgentLifecycle {
                 .read(caller, &AgentId(id.clone()))
                 .await
                 .map_err(agent_error)?;
-            if agent.workspace_id != workspace.id
-                || agent.sandbox_id != sandbox.id
-                || agent.origin
-                    != (AgentOrigin::Lifecycle {
-                        operation_id: input.lease.id.clone(),
-                    })
-            {
-                return Err(AgentLifecycleProvisioningError::Conflict(
-                    "the recorded Agent belongs to another lifecycle context".into(),
-                ));
-            }
+            bootstrap::validate_recorded_agent(
+                &agent,
+                &sandbox.id,
+                &workspace.id,
+                &input.lease.id,
+            )?;
             agent.id
         } else {
             let profile = validation::agent_content_for(
