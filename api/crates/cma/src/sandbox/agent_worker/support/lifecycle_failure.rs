@@ -320,6 +320,18 @@ impl ScopedTimeout<'_> {
                 .ok_or_else(|| write_unavailable(commit_error))
         }
         .await;
+        if matches!(&result, Ok(Confirmed::Replayed(()))) {
+            // Snapshot proof must be backed by the majority commit of the
+            // read-only transaction before a subsequent effect can use it.
+            return match commit_with(&mut StartupCommit(&mut session)).await {
+                CommitResolution::Committed if (self.scope_is_current)() => result,
+                CommitResolution::Committed => Ok(Confirmed::Superseded),
+                CommitResolution::Retry(_) => Err(SandboxStoreError::Conflict),
+                CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
+                    Err(write_unavailable(error))
+                }
+            };
+        }
         session
             .abort_transaction()
             .await
