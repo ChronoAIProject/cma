@@ -361,13 +361,15 @@ async fn startup_event_gap_quarantines_only_the_damaged_binding() {
                 sandbox_id: broken.id.clone(),
                 seq,
                 appended_at: BEFORE.into(),
-                kind: if seq == 1 {
-                    SandboxEventKind::Created
-                } else {
-                    SandboxEventKind::StatusChanged {
+                kind: match seq {
+                    1 => SandboxEventKind::Created,
+                    2 => SandboxEventKind::CredentialChanged {
+                        key_generation: broken.credential.key_generation,
+                    },
+                    _ => SandboxEventKind::StatusChanged {
                         from: SandboxStatus::Provisioning,
-                        to: SandboxStatus::Installing,
-                    }
+                        to: SandboxStatus::Active,
+                    },
                 },
             };
             store
