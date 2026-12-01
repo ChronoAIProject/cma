@@ -158,11 +158,11 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
                 native.cleanup = Some(layer3_adapter::agent_sandbox::NativePoolCleanup {
                     request: native.request.clone(),
                     claim: native.claim.clone(),
-                    members: vec![layer3_adapter::agent_sandbox::NativePoolMember {
-                        name: "member".into(),
-                        uid: "sandbox-uid".into(),
-                        pvc_uid: Some("pvc-uid".into()),
-                    }],
+                    members: vec![layer3_adapter::agent_sandbox::NativePoolMember::new(
+                        "member".into(),
+                        "sandbox-uid".into(),
+                        Some("storage-uid".into()),
+                    )],
                 });
                 native.cleaned = true;
             }

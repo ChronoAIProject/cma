@@ -72,7 +72,7 @@ impl Fixture {
             .with_renewable_work(enabled);
         let mut row = provisioning_sandbox(Kind::Sandbox.id());
         row.credential.reaches = vec![layer2_core::ServiceId::new("fixture-service")];
-        row.profile.content.nyxid_services = row.credential.reaches.clone();
+        row.profile.content.service_scopes = row.credential.reaches.clone();
         let mint_step = SandboxWorkState::new(SandboxWorkStep::MintInitialCredential, at(-1));
         if let Some(origin) = origin {
             use crate::store::work_schema::floor;

@@ -48,6 +48,9 @@ pub(super) fn validate_mutation(
         HostedMutationReceipt::Bootstrap(response) => {
             (response.authority_fence, response.receipt.rt_op_id.as_str())
         }
+        HostedMutationReceipt::BootstrapPrepared(response) => {
+            (response.authority_fence, response.receipt.rt_op_id.as_str())
+        }
         HostedMutationReceipt::InitializeWorkspace(response) => {
             (response.authority_fence, response.receipt.rt_op_id.as_str())
         }
@@ -90,6 +93,37 @@ pub(super) fn validate_mutation(
     Ok(())
 }
 
+pub(super) fn prepared_install_evidence_matches(
+    plan: &v4::CommandPlan,
+    receipt: &v4::BootstrapPreparedRuntimeReceipt,
+) -> bool {
+    receipt.install_request_sha256 == prepared_install_sha256(plan)
+        && validate_command_receipts(&receipt.install_commands, plan.commands.len()).is_ok()
+}
+
+pub(super) fn prepared_install_sha256(plan: &v4::CommandPlan) -> String {
+    // Match the durable install intent's versioned hash of the plan and bounds.
+    let mut digest = Sha256::new();
+    digest.update(b"chrono.install.request.v2\0");
+    digest.update(plan.timeout_seconds.to_be_bytes());
+    digest.update(plan.total_timeout_seconds.to_be_bytes());
+    digest.update(plan.output_limit_bytes.to_be_bytes());
+    digest.update(
+        u32::try_from(plan.commands.len())
+            .unwrap_or(u32::MAX)
+            .to_be_bytes(),
+    );
+    for command in &plan.commands {
+        digest.update(
+            u32::try_from(command.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        digest.update(command.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
 fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationReceipt) -> bool {
     match (request, receipt) {
         (HostedMutation::Bootstrap(request), HostedMutationReceipt::Bootstrap(response)) => {
@@ -102,6 +136,10 @@ fn mutation_evidence_matches(request: &HostedMutation, receipt: &HostedMutationR
                 )
                 .is_ok()
         }
+        (
+            HostedMutation::BootstrapPrepared(request),
+            HostedMutationReceipt::BootstrapPrepared(response),
+        ) => prepared_install_evidence_matches(&request.request.install, &response.receipt),
         (
             HostedMutation::InitializeWorkspace(request),
             HostedMutationReceipt::InitializeWorkspace(response),
