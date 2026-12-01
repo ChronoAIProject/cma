@@ -333,7 +333,14 @@ pub(in crate::store) fn replay(
     next: &AgentMessageCheckpoint,
 ) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
     match actual.filter(|value| value.update_id == next.update_id) {
-        Some(recorded) if recorded.update_fingerprint == next.update_fingerprint => {
+        Some(recorded)
+            if recorded.update_fingerprint == next.update_fingerprint
+                && recorded.native_conversation_id == next.native_conversation_id
+                && recorded.runtime_generation == next.runtime_generation
+                && recorded.active_turn == next.active_turn
+                && recorded.output == next.output
+                && recorded.outcome == next.outcome =>
+        {
             Ok(Some(recorded.outcome.clone()))
         }
         Some(_) => Err(SandboxStoreError::Conflict),

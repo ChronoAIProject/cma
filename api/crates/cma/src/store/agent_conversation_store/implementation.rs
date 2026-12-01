@@ -453,15 +453,11 @@ pub(super) mod mongo_cases {
         let next = start(&writer, &parent, &current).await;
         let next_turn = next.conversation.active_turn.unwrap();
         for turn in [turn_sequence, next_turn] {
-            let row = writer
-                .agent_log
-                .find_one(doc! {
-                    "agent_id": current.id.as_str(), "turn_id": turn.to_string(), "seq_no": 1_i64,
-                })
+            let row = crate::store::agent_log_store::seek_turn(&writer, &next, turn, 1)
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(row.get_i64("seq").unwrap(), i64::try_from(turn).unwrap());
+            assert_eq!(row.seq, turn);
         }
         client.database(&name).drop().await.unwrap();
     }

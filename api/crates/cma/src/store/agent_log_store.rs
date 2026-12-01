@@ -5,7 +5,7 @@ use crate::store::{
     agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity, ReadHead},
     agent_log_segments::{self as segments, LogRange},
     agent_log_telemetry::ScanCaller,
-    sandbox_mongo::MongoSandboxStore,
+    sandbox_mongo::{signed, MongoSandboxStore},
 };
 use layer2_core::{
     sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError, AgentLogEntry},
@@ -168,6 +168,92 @@ pub(in crate::store) async fn point(
         return Ok(None);
     };
     point_at(store, id, seq, &head, &mut session).await
+}
+
+/// Resolve a per-turn position against the same Agent incarnation and durable
+/// head as the certified global point. A missing start index identifies older
+/// history, whose caller can continue through its existing ordered reader.
+#[allow(
+    dead_code,
+    reason = "Published before the authorized Layer 2 cursor port"
+)]
+pub(in crate::store) async fn seek_turn(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::sandbox::Agent,
+    turn: u64,
+    after: u64,
+) -> Result<Option<AgentLogEntry>> {
+    use layer2_core::sandbox::AgentLogKind;
+
+    let ordinal =
+        signed(after.max(1), "turn cursor").map_err(|_| SandboxStoreError::InvalidPage)?;
+    let sequence = turn
+        .checked_sub(1)
+        .and_then(|first| first.checked_add(after.max(1)))
+        .ok_or(SandboxStoreError::InvalidPage)?;
+    if sequence > agent.conversation.last_seq {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    let identity = store.agents.find_one(doc! {
+        "_id":agent.id.as_str(),"record.created_at":&agent.created_at,"creation_key":&agent.creation_key,
+    }).projection(doc! {"_id":1}).read_concern(ReadConcern::snapshot())
+        .session(&mut session).await.map_err(unavailable)?;
+    if identity.is_none() {
+        return Err(SandboxStoreError::NotFound);
+    }
+    let start = store
+        .agent_log
+        .find_one(doc! {
+            "agent_id":agent.id.as_str(),"turn_id":turn.to_string(),"seq_no":1_i64,
+        })
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
+        .await
+        .map_err(unavailable)?;
+    let Some(start) = start.as_ref().map(read_entry).transpose()? else {
+        return Ok(None);
+    };
+    if start.seq != turn
+        || !matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == turn)
+    {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    let selected = if ordinal == 1 {
+        start
+    } else {
+        store
+            .agent_log
+            .find_one(doc! {
+                "agent_id":agent.id.as_str(),"turn_id":turn.to_string(),"seq_no":ordinal,
+            })
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?
+            .as_ref()
+            .map(read_entry)
+            .transpose()?
+            .ok_or(SandboxStoreError::InvalidPage)?
+    };
+    let head = PreparedIntegrity
+        .read_head(store, &agent.id, &mut session)
+        .await?
+        .ok_or(SandboxStoreError::NotFound)?;
+    if selected.seq != sequence
+        || point_at(store, &agent.id, sequence, &head, &mut session)
+            .await?
+            .as_ref()
+            != Some(&selected)
+    {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok(Some(selected))
 }
 
 pub(in crate::store) async fn command_points(
