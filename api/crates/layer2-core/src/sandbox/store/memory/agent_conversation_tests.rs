@@ -8,7 +8,8 @@ use layer3_adapter::{
 
 use crate::sandbox::store::{
     AgentAdmissionStore, AgentConversationMutation, AgentConversationStore, AgentLogStore,
-    AgentStore, SandboxEventStore, SandboxMutationGuard, WorktreeStore,
+    AgentStore, AgentWorkMutation, AgentWorkerStore, SandboxEventStore, SandboxMutationGuard,
+    WorktreeStore,
 };
 use crate::sandbox::{
     AgentConversationError, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentStatus,
