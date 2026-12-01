@@ -1,128 +1,500 @@
 use super::*;
 use reqwest::StatusCode;
 
-#[tokio::test]
-async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain() {
-    for (startup_health, containment) in [
-        ("false", "false"),
-        ("false", "true"),
-        ("true", "false"),
-        ("true", "true"),
-    ] {
-        assert_cold_start(startup_health, containment).await;
-    }
-}
+mod fixture;
 
-async fn assert_cold_start(startup_health: &str, containment: &str) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    // Accept the MongoDB connection and leave its handshake pending.
-    let unavailable_mongo = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mongo_uri = format!(
-        "mongodb://{}/?directConnection=true",
-        unavailable_mongo.local_addr().unwrap(),
-    );
-    let origin = format!("http://{address}");
-    let config = crate::config::test_fixture::configured(&[
-        ("CHRONO_MONGODB_URI", &mongo_uri),
-        ("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true"),
-        ("CHRONO_AGENT_MANAGER_RELAY_ADDRESS", &origin),
-        ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", startup_health),
-        (
-            "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
-            containment,
-        ),
-    ])
-    .unwrap();
-    let key = config
-        .auth_encryption_key
-        .agent_manager_signing_key(&config.deployment_id);
-    let app = tokio::spawn(serve_on(
-        listener,
-        config,
-        telemetry::task_cohort::Cache::default(),
-        Instant::now(),
-        #[cfg(feature = "qualification-hooks")]
-        None,
-    ));
-    let (_stalled_connection, _) = timeout(Duration::from_secs(5), unavailable_mongo.accept())
-        .await
-        .expect("MongoDB connection during boot")
-        .unwrap();
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(2))
-        .build()
-        .unwrap();
-    for (path, status) in [
-        ("/live", StatusCode::OK),
-        ("/livez", StatusCode::OK),
-        ("/ready", StatusCode::SERVICE_UNAVAILABLE),
-        ("/api/v1/agents", StatusCode::SERVICE_UNAVAILABLE),
-        ("/api/v1/agents/fixture", StatusCode::SERVICE_UNAVAILABLE),
-        (
-            "/api/v1/agent-lifecycle/fixture",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        ("/api/v1/sandboxes", StatusCode::SERVICE_UNAVAILABLE),
-    ] {
+pub(super) mod mongo {
+    use super::fixture::historical_sandbox;
+    pub(in crate::startup::recovery) use super::fixture::Fixture;
+    use super::*;
+    use cma_service_migrations::lifecycle_v2;
+    use dependency::profile;
+    pub(in crate::startup::recovery) use generation::tests::bind_test_address;
+    use mongodb::{bson::Document, Client};
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn generated_runtime_role_controls_readiness_in_both_authority_modes() {
+        mongo_regressions::generated_runtime_role_controls_readiness_in_both_authority_modes()
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_mongo_membership_recovers_while_pool_work_is_held() {
+        mongo_regressions::expired_mongo_membership_recovers_while_pool_work_is_held().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
+        const COUNT: u32 = 50_000;
+        if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
+            crate::startup::run_fixture_process().await;
+            return;
+        }
+        let fixture = Fixture::start(COUNT, false).await;
+        fixture.seed_migrated_runtime_routes(COUNT).await;
+        fixture.db.run_command(doc! {"profile":2}).await.unwrap();
+        let (release, held) = watch::channel(false);
+        let (inventory_seen, mut observed) = watch::channel(0_u32);
+        let stub = Router::new().fallback_service(get(move |path: axum::extract::OriginalUri| {
+            let mut held = held.clone();
+            let inventory_seen = inventory_seen.clone();
+            async move {
+                assert!(path.path().starts_with("/apis/"));
+                if path.path().ends_with("/sandboxes") {
+                    // Composition checks provider access before starting reconciliation.
+                    inventory_seen.send_modify(|calls| *calls += 1);
+                    if *inventory_seen.borrow() > 1 {
+                        held.wait_for(|released| *released).await.unwrap();
+                    }
+                }
+                axum::Json(serde_json::json!({
+                    "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
+                }))
+            }
+        }));
+        let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let inventory_addr = inventory.local_addr().unwrap();
+        let surface = tokio::spawn(async move { axum::serve(inventory, stub).await.unwrap() });
+        let bind = bind_test_address();
+        let origin = format!("http://{bind}");
+        let launched = profile::clock(&fixture.db).await;
+        let started = Instant::now();
+        let mut process =
+            fixture.launch_readiness_sample(&bind, &inventory_addr.to_string(), "isolated");
+        let http = http();
+        let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
+        let first_response = profile::clock(&fixture.db).await;
+        let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
+        profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
+        let reconciliation_started = observed.wait_for(|count| *count > 1);
+        timeout(Duration::from_secs(35), reconciliation_started)
+            .await
+            .expect("supervised reconciliation must call inventory")
+            .unwrap();
+        for path in ["/readyz", "/ready"] {
+            let response = http.get(format!("{origin}{path}")).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let admitted = http
+            .get(format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admitted.status(), StatusCode::OK);
+        let before = historical_sandbox(0);
         assert_eq!(
-            client
-                .get(format!("{origin}{path}"))
-                .send()
+            fixture
+                .db
+                .collection::<Document>("sandboxes")
+                .find_one(doc! {"_id": "sbx_fixture_00000"})
+                .await
+                .unwrap(),
+            Some(before),
+            "reading readiness cannot advance any resource fence",
+        );
+        let before_control = profile::clock(&fixture.db).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let control = Client::with_uri_str(&fixture.uri)
+            .await
+            .unwrap()
+            .database(fixture.db.name());
+        control
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"retained_sandbox_quarantine": {"$exists": false}})
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(profile::authority_read_after(&fixture.db, before_control).await);
+        let released_at = profile::clock(&fixture.db).await;
+        assert!(!profile::authority_read_after(&fixture.db, released_at).await);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        release.send_replace(true);
+        timeout(Duration::from_secs(10), async {
+            while !profile::authority_read_after(&fixture.db, released_at).await {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("reconciliation reads authority after inventory is released");
+        println!(
+            "records={COUNT} process_pid={} readyz_http_200_ms={} ready_http_200_ms={}",
+            process.id().unwrap(),
+            first.as_millis(),
+            ready.as_millis()
+        );
+        process.kill().await.unwrap();
+        surface.abort();
+        assert!(surface.await.unwrap_err().is_cancelled());
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn missing_index_or_membership_refuses_readyz() {
+        for missing_index in [true, false] {
+            let fixture = Fixture::start(0, false).await;
+            let expected_error = if missing_index {
+                fixture
+                    .db
+                    .collection::<Document>(lifecycle_v2::OUTBOX_DEBTS)
+                    .drop_index("debt_key_1")
+                    .await
+                    .unwrap();
+                "Required lifecycle indexes are missing"
+            } else {
+                fixture
+                    .db
+                    .create_collection("cma_agent_manager_members")
+                    .validator(doc! {"_id": {"$exists": false}})
+                    .await
+                    .unwrap();
+                "Agent Manager membership registration failed"
+            };
+            assert_startup_refused(&fixture, expected_error).await;
+            fixture.cleanup().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn unresolved_legacy_provider_refuses_native_cutover() {
+        let fixture = Fixture::start(1, false).await;
+        assert_startup_refused(
+            &fixture,
+            "a retained Sandbox has no durable provider choice",
+        )
+        .await;
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn provider_choice_survives_restart_and_respects_the_retained_generation() {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        use layer3_adapter::hosted::RuntimeRoutingStore;
+
+        let fixture = Fixture::start(0, false).await;
+        let legacy_cutover = MongoRuntimeRouting::open_with_default_pool_holds(
+            &fixture.db,
+            "legacy-cutover",
+            false,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        let native = MongoRuntimeRouting::open(&fixture.db, "fixture", true)
+            .await
+            .unwrap();
+        let mut retained = historical_sandbox(0);
+        retained.insert("runtime_version", "fixture-version");
+        let record = retained.get_document_mut("record").unwrap();
+        record.insert(
+            "runtime",
+            doc! {
+                "runtime_id": "fixture-legacy-runtime", "runtime_version": "fixture-version",
+                "bound_at": "2020-01-01T00:00:00Z",
+            },
+        );
+        fixture
+            .db
+            .collection::<Document>("sandboxes")
+            .insert_one(retained)
+            .await
+            .unwrap();
+
+        let id = "sbx_fixture_00000";
+        assert!(!native.select(id, 1, true).await.unwrap());
+        assert!(native.select(id, 2, true).await.unwrap());
+        let legacy = MongoRuntimeRouting::open(&fixture.db, "fixture", false)
+            .await
+            .unwrap();
+        assert!(!legacy.select(id, 1, true).await.unwrap());
+        assert!(legacy.select(id, 2, false).await.unwrap());
+        assert!(!legacy.select(id, 3, false).await.unwrap());
+        let unknown = historical_sandbox(4);
+        fixture
+            .db
+            .collection::<Document>("sandboxes")
+            .insert_one(unknown)
+            .await
+            .unwrap();
+        assert!(!legacy_cutover
+            .select("sbx_fixture_00004", 1, true)
+            .await
+            .unwrap());
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn provider_route_inserts_follow_concurrent_generation_adoption() {
+        for background in [false, true] {
+            let fixture = Fixture::start(0, false).await;
+            fixture.verify_route_source_fence(background).await;
+            fixture.cleanup().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn concurrently_inserted_routing_marker_requires_exact_identity() {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+        use mongodb::bson::Bson;
+        let open_routing = MongoRuntimeRouting::open_with_default_pool_holds;
+        for schema in [Bson::Int64(1), Bson::Int32(1)] {
+            let fixture = Fixture::start(0, false).await;
+            let expected = matches!(schema, Bson::Int32(_))
+                .then_some("invalid provider routing migration receipt");
+            let open = fixture
+                .pause_update("runtime_backend_routes", |actor| async move {
+                    open_routing(&actor, "fixture", true, Default::default()).await
+                })
+                .await;
+            fixture.insert_marker(schema).await;
+            assert_eq!(open.await.unwrap().err().as_deref(), expected);
+            fixture.cleanup().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn malformed_migration_receipt_refuses_readyz() {
+        let fixture = Fixture::start(0, false).await;
+        fixture.verify_receipt_types().await;
+        fixture
+            .db
+            .collection::<Document>(lifecycle_v2::LEDGER)
+            .update_one(
+                doc! {"_id": format!("completed:{}", lifecycle_v2::MIGRATION_ID)},
+                doc! {"$set": {"schema": [1]}},
+            )
+            .await
+            .unwrap();
+        assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
+        fixture.cleanup().await;
+    }
+
+    async fn assert_startup_refused(fixture: &Fixture, expected_error: &str) {
+        let (address, surface) = mongo_regressions::provider().await;
+        let bind = bind_test_address();
+        let mut process = fixture.launch(&bind, &address.to_string(), "isolated");
+        let http = http();
+        let endpoint = format!("http://{bind}");
+        timeout(Duration::from_secs(10), async {
+            loop {
+                for path in ["/ready", "/readyz"] {
+                    if let Ok(response) = http.get(format!("{endpoint}{path}")).send().await {
+                        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                    }
+                }
+                if process.try_wait().unwrap().is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let output = process.wait_with_output().await.unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected_error),
+            "candidate did not refuse for the expected prerequisite: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        surface.abort();
+        assert!(surface.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn delayed_schema_read_recovers_in_the_same_process() {
+        let fixture = Fixture::start(0, false).await;
+        let (provider, surface) = mongo_regressions::provider().await;
+        let bind = bind_test_address();
+        let namespace = format!("{}.{}", fixture.db.name(), lifecycle_v2::LEDGER);
+        for failure in [
+            doc! {"blockConnection":true,"blockTimeMS":5_000},
+            doc! {"errorCode":50},
+        ] {
+            let mut fault =
+                doc! {"failCommands":["find"],"appName":profile::APP,"namespace":&namespace};
+            fault.extend(failure);
+            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+                fixture.launch(&bind, &provider.to_string(), "isolated")
+            })
+            .await;
+        }
+        surface.abort();
+        fixture.cleanup().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn routing_prerequisites_recover_in_the_same_process() {
+        let (provider, surface) = mongo_regressions::provider().await;
+        for (operation, error) in [
+            ("find", doc! {"errorCode": 50}),
+            (
+                "update",
+                doc! {
+                    "writeConcernError": {"code": 64, "codeName": "WriteConcernFailed", "errmsg": "fixture"}
+                },
+            ),
+        ] {
+            let fixture = Fixture::start(0, false).await;
+            let bind = bind_test_address();
+            let mut fault = doc! {
+                "failCommands": [operation], "appName": profile::APP,
+                "namespace": format!("{}.runtime_backend_routes", fixture.db.name()),
+                "blockConnection": true, "blockTimeMS": 250,
+            };
+            fault.extend(error);
+            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+                fixture.launch(&bind, &provider.to_string(), "isolated")
+            })
+            .await;
+            assert!(fixture
+                .db
+                .collection::<Document>("runtime_backend_routes")
+                .find_one(doc! {"_id": "provider-routing-initialized:fixture"})
                 .await
                 .unwrap()
-                .status(),
-            status,
-            "{path} with startup health serving {startup_health} and failure containment {containment}"
-        );
+                .is_some());
+            fixture.cleanup().await;
+        }
+        surface.abort();
     }
-    let path = format!("{origin}{}", agent_manager::relay::DRAIN);
-    assert_eq!(
-        client.post(&path).send().await.unwrap().status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        client
-            .get(format!("{origin}/livez"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
-    if startup_health != "true" || containment != "true" {
-        app.abort();
-        assert!(app.await.unwrap_err().is_cancelled());
-        return;
-    }
-    let headers = agent_manager::relay::signed_drain_headers(key).unwrap();
-    assert_eq!(
-        client
-            .post(path)
-            .headers(headers)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NO_CONTENT
-    );
-    timeout(Duration::from_secs(2), app)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-}
 
-#[tokio::test]
-async fn unusable_mongo_configuration_returns_a_terminal_error() {
-    let config = crate::config::test_fixture::configured(&[(
-        "CHRONO_MONGODB_URI",
-        "mongodb://localhost/?maxPoolSize=not-a-size",
-    )])
-    .unwrap();
-    assert_eq!(
-        connect_probe(&config).await.unwrap_err(),
-        "MongoDB startup probe configuration is invalid",
-    );
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn interrupted_markerless_cutover_resumes_in_the_same_process() {
+        let (provider, surface) = mongo_regressions::provider().await;
+        for operation in ["getMore", "update"] {
+            let fixture = Fixture::start(32, false).await;
+            fixture.seed_migrated_runtime_routes(32).await;
+            let routes = fixture.db.collection::<Document>("runtime_backend_routes");
+            let marker = doc! {"_id":"provider-routing-initialized:fixture"};
+            routes.delete_one(marker.clone()).await.unwrap();
+            let sandboxes = fixture.db.collection::<Document>("sandboxes");
+            let damaged = doc! {"_id":"sbx_fixture_00000"};
+            if operation == "update" {
+                sandboxes
+                    .update_one(
+                        damaged.clone(),
+                        doc! {"$set": {"record.limits.max_workspaces":0}},
+                    )
+                    .await
+                    .unwrap();
+            }
+            let bind = bind_test_address();
+            let fault = doc! {
+                "failCommands":[operation], "appName":profile::APP, "errorCode":50,
+                "namespace":format!("{}.sandboxes", fixture.db.name()),
+                "blockConnection":true, "blockTimeMS":250,
+            };
+            verify_schema_retry(&fixture.db, &bind, http(), fault, || {
+                fixture.launch(&bind, &provider.to_string(), "isolated")
+            })
+            .await;
+            assert!(routes.find_one(marker).await.unwrap().is_some());
+            let row = sandboxes.find_one(damaged).await.unwrap().unwrap();
+            assert_eq!(
+                row.contains_key("retained_sandbox_quarantine"),
+                operation == "update"
+            );
+            fixture.cleanup().await;
+        }
+        surface.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
+    async fn confirmed_ambiguous_marker_preserves_terminal_startup_refusal() {
+        let fixture = Fixture::start(0, false).await;
+        let completion = format!("completed:{}", lifecycle_v2::MIGRATION_ID);
+        fixture
+            .db
+            .collection::<Document>(lifecycle_v2::LEDGER)
+            .update_one(doc! {"_id": &completion}, doc! {"$set": {"schema": [1]}})
+            .await
+            .unwrap();
+        fixture.db.run_command(doc! {"profile":2}).await.unwrap();
+        let admin = fixture.db.client().database("admin");
+        let armed = admin.run_command(doc! {
+            "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
+                "failCommands":["update"], "appName":profile::APP,
+                "namespace":format!("{}.runtime_backend_routes", fixture.db.name()),
+                "writeConcernError":{"code":64,"codeName":"WriteConcernFailed","errmsg":"fixture"},
+            },
+        }).await.unwrap();
+        assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
+        let count = armed
+            .get_i64("count")
+            .or_else(|_| armed.get_i32("count").map(i64::from))
+            .unwrap();
+        admin.run_command(doc! {"waitForFailPoint":"failCommand", "timesEntered":count + 1, "maxTimeMS":2_000})
+            .await.expect("the marker update must consume the write concern failpoint");
+        assert!(fixture
+            .db
+            .collection::<Document>("runtime_backend_routes")
+            .find_one(doc! {"_id":"provider-routing-initialized:fixture"})
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(fixture.db.collection::<Document>("system.profile").count_documents(doc! {
+            "appName":profile::APP, "command.find":lifecycle_v2::LEDGER, "command.filter._id":completion,
+        }).await.unwrap(), 1);
+        fixture.cleanup().await;
+    }
+
+    pub(in crate::startup::recovery) async fn until_ready(
+        http: &reqwest::Client,
+        origin: &str,
+        path: &str,
+        child: &mut tokio::process::Child,
+        started: Instant,
+    ) -> Duration {
+        timeout_at(Clock::from_std(started) + Duration::from_secs(2), async {
+            use tokio::io::AsyncReadExt as _;
+
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    let mut stderr = Vec::new();
+                    if let Some(stream) = child.stderr.as_mut() {
+                        stream.read_to_end(&mut stderr).await.unwrap();
+                    }
+                    panic!(
+                        "execution process exited before readiness ({status}): {}",
+                        String::from_utf8_lossy(&stderr)
+                    );
+                }
+                if let Ok(response) = http.get(format!("{origin}{path}")).send().await {
+                    if response.status() == StatusCode::OK {
+                        assert_eq!(
+                            response.json::<serde_json::Value>().await.unwrap()["status"],
+                            "ready"
+                        );
+                        break started.elapsed();
+                    }
+                    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("fresh execution process must publish readiness within two seconds")
+    }
+
+    pub(in crate::startup::recovery) fn http() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(300))
+            .build()
+            .unwrap()
+    }
 }

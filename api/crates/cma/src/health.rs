@@ -37,12 +37,27 @@ pub trait ReadinessProbe: Send + Sync {
 }
 
 #[derive(Clone)]
-struct CompletedCheck {
+pub(crate) struct CompletedCheck {
+    pub(crate) started: Instant,
     completed: Instant,
     checked_at: String,
     duration_ms: u128,
     failure: Option<&'static str>,
     diagnostic_check: u64,
+}
+
+impl CompletedCheck {
+    pub(crate) fn success(started: Instant) -> Self {
+        let completed = Instant::now();
+        Self {
+            started,
+            completed,
+            checked_at: layer2_core::rfc3339_at(std::time::SystemTime::now()),
+            duration_ms: completed.duration_since(started).as_millis(),
+            failure: None,
+            diagnostic_check: 0,
+        }
+    }
 }
 
 type CheckState = watch::Receiver<Option<CompletedCheck>>;
@@ -54,6 +69,7 @@ struct HealthState {
     diagnostics: Option<Arc<Recorder>>,
     backend_free: bool,
     runtime_release: Option<Arc<releases::Proof>>,
+    startup_check: Option<Instant>,
 }
 
 #[cfg(test)]
@@ -94,8 +110,12 @@ fn monitored(
     diagnostics: Option<Arc<Recorder>>,
     runtime_release: Option<Arc<releases::Proof>>,
 ) -> Router {
-    let (result, state) = watch::channel(None);
     let recovery = crate::startup::Dependency::current();
+    let seed = recovery
+        .as_ref()
+        .and_then(crate::startup::Dependency::initial_check);
+    let startup_check = seed.as_ref().map(|check| check.started);
+    let (result, state) = watch::channel(seed);
     // The sender owns no receiver. Dropping the last router cancels the check
     // and stops the worker, including during checkout or an unanswered ping.
     tokio::spawn(
@@ -112,6 +132,7 @@ fn monitored(
         diagnostics,
         backend_free,
         runtime_release,
+        startup_check,
     })
 }
 
@@ -123,6 +144,7 @@ fn routes(state: CheckState, diagnostics: Option<Arc<Recorder>>) -> Router {
         diagnostics,
         backend_free: false,
         runtime_release: None,
+        startup_check: None,
     })
 }
 
@@ -130,6 +152,7 @@ fn health_routes(state: HealthState) -> Router {
     Router::new()
         .route("/livez", get(liveness))
         .route("/ready", get(readiness))
+        .route("/readyz", get(readiness))
         .with_state(state)
         .merge(build_info::router())
 }
@@ -183,6 +206,7 @@ async fn monitor(
                 metrics::histogram!("cma_readiness_check_seconds", "outcome" => failure.unwrap_or("ready"))
                     .record(completed.duration_since(started).as_secs_f64());
                 let check = CompletedCheck {
+                    started,
                     completed,
                     checked_at: layer2_core::rfc3339_at(std::time::SystemTime::now()),
                     duration_ms: completed.duration_since(started).as_millis(),
@@ -244,7 +268,13 @@ async fn readiness(State(state): State<HealthState>, headers: HeaderMap) -> Resp
         .as_ref()
         .map(|workers| workers.snapshot())
         .unwrap_or_default();
-    let execution_available = workers.iter().all(|worker| worker.available());
+    let execution_available = workers.iter().all(|worker| {
+        worker.available()
+            || (worker.state == "starting"
+                && state
+                    .startup_check
+                    .is_some_and(|start| start.elapsed() < MAX_CHECK_AGE))
+    });
     let ready = failure.is_none() && execution_available;
     if let Some(diagnostics) = &state.diagnostics {
         // Response evidence must include worker refusal even after a healthy ping.
