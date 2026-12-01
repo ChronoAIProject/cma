@@ -425,7 +425,7 @@ pub(super) fn validate_attachment_ready(
     validate_ready: impl FnOnce(
         tokio_tungstenite::tungstenite::Message,
     ) -> crate::Result<Option<uuid::Uuid>>,
-) -> crate::Result<Option<uuid::Uuid>> {
+) -> crate::Result<(Option<uuid::Uuid>, Option<u64>)> {
     let boundary = current_attachment_identity()
         .map(|identity| validated_retained_boundary(&declaration, identity.stream_id))
         .transpose()?;
@@ -437,8 +437,9 @@ pub(super) fn validate_attachment_ready(
             ));
         }
         remember_attachment_boundary(confirmed_stream, first_cursor)?;
+        return Ok((stream, Some(first_cursor - 1)));
     }
-    Ok(stream)
+    Ok((stream, None))
 }
 
 pub(super) fn validated_retained_boundary(

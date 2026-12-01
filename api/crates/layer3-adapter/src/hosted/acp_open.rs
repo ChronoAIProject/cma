@@ -300,14 +300,15 @@ impl Bridge {
             ingress::IncomingFrame::Legacy(declaration) => declaration,
             ingress::IncomingFrame::Admitted(declaration) => (*declaration).clone(),
         };
-        let output_stream = validate_attachment_ready(declaration, |declaration| {
-            validate_ready(
-                declaration,
-                expected_agent,
-                output_json_budget,
-                json_pools.as_ref(),
-            )
-        })?;
+        let (output_stream, acknowledged_prefix) =
+            validate_attachment_ready(declaration, |declaration| {
+                validate_ready(
+                    declaration,
+                    expected_agent,
+                    output_json_budget,
+                    json_pools.as_ref(),
+                )
+            })?;
         drop(ready_copy);
         if json_pools.is_some() && output_stream.is_none() {
             return Err(make(
@@ -398,15 +399,16 @@ impl Bridge {
                 conversation: Mutex::new(ConversationState::default(), ingress.as_ref())?,
                 output: output_stream
                     .map(|stream| {
-                        output::ReliableOutput::new(
+                        let output = output::ReliableOutput::new(
                             stream,
                             acknowledgements,
                             settings.bounded_raw_output,
                             json_pools,
                             aggregate,
                             ingress.as_ref(),
-                        )
-                        .and_then(|value| Mutex::new(value, ingress.as_ref()).map_err(Into::into))
+                        )?
+                        .with_acknowledged_prefix(acknowledged_prefix);
+                        Mutex::new(output, ingress.as_ref()).map_err(AdapterError::from)
                     })
                     .transpose()?,
                 blocked: Mutex::new(HashMap::new(), ingress.as_ref())?,

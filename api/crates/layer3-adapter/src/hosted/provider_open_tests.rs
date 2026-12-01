@@ -322,20 +322,18 @@ async fn measure_open(
     let channel = result.expect("agent attaches through concrete transport");
     let elapsed = started.elapsed();
     assert_eq!(channel.conversation_id.as_deref(), Some("conversation-1"));
-    assert_eq!(transport.state.lock().await.links.len(), 1);
+    let (bridge, has_ownership) = {
+        let state = transport.state.lock().await;
+        assert_eq!(state.links.len(), 1);
+        let link = state.links.values().next().unwrap();
+        (Arc::clone(&link.bridge), link._ownership.is_some())
+    };
     assert_eq!(
-        transport
-            .state
-            .lock()
-            .await
-            .links
-            .values()
-            .next()
-            .unwrap()
-            ._ownership
-            .is_some(),
-        owned,
+        *bridge.output_progress().await.unwrap().borrow(),
+        first_cursor - 1,
+        "Ready initializes durable output progress before any local ACK"
     );
+    assert_eq!(has_ownership, owned);
     if retained || resume {
         let last_cursor = first_cursor + 1 + u64::from(retained);
         for cursor in first_cursor..=last_cursor {

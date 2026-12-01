@@ -111,6 +111,14 @@ impl ReliableOutput {
             session_storage: None,
         })
     }
+
+    pub(super) fn with_acknowledged_prefix(mut self, prefix: Option<u64>) -> Self {
+        if let Some(prefix) = prefix {
+            self.last_received = Some(prefix);
+            self.durable_progress.send_replace(prefix);
+        }
+        self
+    }
 }
 
 impl Bridge {
