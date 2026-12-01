@@ -86,21 +86,25 @@ async fn terminal_failure_stops_compute_retains_disk_and_does_not_release_quota(
     let (client, name, store, mut parent) = retained_fixture("usage_terminal").await;
     let runtime = parent.runtime.clone();
     let expected = parent.revision;
+    let previous_status = parent.status;
     fail(&mut parent);
     store
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             expected_revision: expected,
             sandbox: Box::new(parent.clone()),
             event_at: MINUTE.into(),
-            event: SandboxEventKind::WorkStepFailed {
-                step: parent.work.step,
-                failure: parent.failure.clone().unwrap(),
+            event: SandboxEventKind::StatusChanged {
+                from: previous_status,
+                to: SandboxStatus::Failed,
             },
             command_revival: None,
             released_runtime: None,
         })
         .await
         .unwrap();
+    let stored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(stored.status, SandboxStatus::Failed);
+    assert_eq!(stored.failure, parent.failure);
     let failed = store.usage(&parent.id).await.unwrap().unwrap();
     assert_eq!(failed.totals.uptime_seconds, 60);
     assert_eq!(failed.totals.cpu_millis_seconds, 60_000);
